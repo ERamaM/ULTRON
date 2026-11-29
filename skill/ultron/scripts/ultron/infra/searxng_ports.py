@@ -14,7 +14,7 @@ def _bind_port(port: int) -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        listener.bind(("127.0.0.1", port))
+        listener.bind(("127.0.0.1", int(port)))
         return listener.getsockname()[1]
 
 

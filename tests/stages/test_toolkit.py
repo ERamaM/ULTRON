@@ -377,7 +377,6 @@ def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
         "inspected": {"open": 65, "skipped_memory": 9},
         "returned": 60,
     }
-    inspect.save_gather_metadata(SLUG, {**meta, "dossiers": [{"title": "excluded from telemetry"}]})
     rows = [
         {"url": f"https://acme.example/jobs/{n}", "company": "Acme", "title": f"Role {n}",
          "verdict": "keep" if n < 6 else "unsure" if n < 10 else "discard",
@@ -385,6 +384,8 @@ def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
          **({"discard_category": "ineligible_location"} if n == 10 else {})}
         for n in range(60)
     ]
+    verified = [{"id": f"url://acme.example/jobs/{n}"} for n in range(60)]
+    inspect.save_gather_metadata(SLUG, meta, verified)
     result = shortlist.save_shortlist(SLUG, rows)
     assert result["saved"] == {"keep": 6, "unsure": 4, "discard": 50}
     assert result["discarded"] == 50 and result["verified_finds"] == 10
@@ -406,3 +407,16 @@ def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
     runs = web_data.build_ledger_snapshot()["runs"]
     entry, = [entry for entry in runs if entry["run_id"] == result["run_id"]]
     assert entry["ats_pages_opened"] == 65 and sum(entry["discard_counts"].values()) == 50
+    subsequent = shortlist.save_shortlist(SLUG, rows[:1])
+    assert subsequent["coverage"]["web_search"] is None and subsequent["coverage"]["dossiers_opened"] == 1
+
+
+def test_unrelated_shortlist_does_not_inherit_abandoned_gather():
+    inspect.save_gather_metadata(SLUG, {"web_search": {}, "sources": {}, "inspected": {"open": 20}},
+                                 [{"id": "url://acme.example/jobs/previous"}])
+    result = shortlist.save_shortlist(SLUG, [
+        {"url": "https://acme.example/jobs/new", "company": "Acme", "title": "New", "verdict": "keep"},
+    ])
+    assert result["coverage"]["dossiers_opened"] == 1
+    assert result["coverage"]["web_search"] is None
+    assert not inspect.gather_metadata_path(SLUG).exists()

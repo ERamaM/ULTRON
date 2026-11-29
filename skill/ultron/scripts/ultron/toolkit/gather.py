@@ -369,6 +369,6 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     payload = {"profile": profile_slug, "queries": queries, "web_search": metadata, "sources": sources.sources,
                "inspected": inspected, "returned": len(returned), "dossiers": returned, "unresolved": unresolved}
     response = select_response(payload) if select_response is not None else payload
-    save_gather_metadata(profile_slug, {**payload, "returned": len(response["dossiers"])})
+    save_gather_metadata(profile_slug, payload, response["dossiers"])
     _mark_gather_watch(profile_slug, response["dossiers"], sources.dossiers)
     return response

@@ -47,7 +47,7 @@ from ultron.stages.watch_boards import blocked_seed_keys, watch_seeds
 from ultron.storage import ledger, watchlist
 from ultron.toolkit.boards import NETWORK_ERRORS, PAYLOAD_ERRORS, board_dossiers, list_board
 from ultron.toolkit.dossier import ProfileContext, employer_name, geo_excerpt, role_excerpt
-from ultron.toolkit.inspect import cache_postings, run_context
+from ultron.toolkit.inspect import cache_postings, gather_metadata_path, run_context
 
 DEFAULT_LIMIT = 60
 WORKERS = 8
@@ -306,6 +306,7 @@ def search_jobs(profile_slug: str, query: str = "", *, new_only: bool = False, l
     ``inspect``.
     """
     run = run_context(profile_slug, preset)
+    gather_metadata_path(profile_slug).unlink(missing_ok=True)
     terms = query_terms(run["profile_snapshot"], query)
     if query.strip():  # match titles against the asked role; location and eligibility rules stay the profile's
         run = {**run, "profile_snapshot": profile_for_query(run["profile_snapshot"], terms)}

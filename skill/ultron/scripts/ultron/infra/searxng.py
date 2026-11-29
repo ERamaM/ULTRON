@@ -18,6 +18,13 @@ from ultron.infra.fs import atomic_create_bytes, atomic_write_bytes, is_link
 from ultron.infra.home import data_dir, ultron_home
 from ultron.infra.loopback import explicit_loopback_origin, read_loopback
 from ultron.infra.net import HttpClient, HttpError, RequestBudgetExceeded
+from ultron.infra.searxng_ports import (
+    DEFAULT_PORT,
+    LifecycleError,
+    is_loopback_port_free,
+    is_port_conflict_output,
+    select_loopback_port,
+)
 from ultron.infra.urlpolicy import admit_url
 
 IMAGE = ("ghcr.io/searxng/searxng:2026.11.23-a7163d091"
@@ -37,8 +44,12 @@ _CONTAINER_ENV = (
 )
 
 
-class LifecycleError(RuntimeError):
-    """The local service could not be safely managed."""
+class _PortConflict(LifecycleError):
+    """The requested loopback port is occupied."""
+
+    def __init__(self, port: int, state: str | None = None) -> None:
+        super().__init__(f"Loopback port {port} is already in use. Stop the conflicting service or choose another port.")
+        self.state = state
 
 
 def _saved_port() -> str:
@@ -55,7 +66,7 @@ def _saved_port() -> str:
 def configured_port(port: int | None = None) -> int:
     """Choose and validate the local published port."""
     try:
-        value = int(os.environ.get("ULTRON_SEARXNG_PORT") or _saved_port() or "8888") if port is None else port
+        value = int(os.environ.get("ULTRON_SEARXNG_PORT") or _saved_port() or DEFAULT_PORT) if port is None else port
     except ValueError as error:
         raise LifecycleError("SearXNG port must be an integer from 1024 to 65535.") from error
     if not 1024 <= value <= 65535:
@@ -283,6 +294,8 @@ def _launch(root: Path, port: int, endpoint: str, deadline: float | None) -> Non
                          "--cpus", str(_RESOURCES["cpus"]), "--memory", _RESOURCES["mem_limit"],
                          "--pids-limit", str(_RESOURCES["pids_limit"]),
                          *environment_args, IMAGE, timeout=180, secret=secret, deadline=deadline, endpoint=endpoint)
+    if result.returncode and is_port_conflict_output(result.stderr + result.stdout):
+        raise _PortConflict(port)
     if result.returncode:
         raise LifecycleError("Docker could not launch SearXNG. Verify the daemon, port and file sharing.")
 
@@ -330,28 +343,72 @@ def _config_drift(root: Path) -> bool:
     return settings.is_file() and settings.read_bytes() != (data_dir() / "searxng" / "settings.yml").read_bytes()
 
 
+def _start_container(root: Path, container: dict | None, port: int, endpoint: str, deadline: float | None) -> None:
+    if container is None:
+        _launch(root, port, endpoint, deadline)
+        return
+    result = _docker("container", "start", container["id"], deadline=deadline, endpoint=endpoint)
+    if result.returncode and is_port_conflict_output(result.stderr + result.stdout):
+        raise _PortConflict(port, container["state"])
+    if result.returncode:
+        raise LifecycleError("Docker could not start the managed SearXNG container.")
+
+
+def _recover_port(container: dict | None, rejected: set[int], endpoint: str, deadline: float | None) -> int:
+    if container and container["state"] == "running":
+        raise LifecycleError("The managed SearXNG container is already running. Retry the operation.")
+    _remove(container, endpoint, deadline)
+    return select_loopback_port(exclude=rejected)
+
+
+def _start_on_port(
+    root: Path, container: dict | None, candidate: int, pinned: bool, endpoint: str, deadline: float | None,
+) -> None:
+    rejected: set[int] = set()
+    if not is_loopback_port_free(candidate):
+        if pinned:
+            raise _PortConflict(candidate, container["state"] if container else "absent")
+        rejected.add(candidate)
+        candidate = _recover_port(container, rejected, endpoint, deadline)
+        container = None
+    try:
+        _start_container(root, container, candidate, endpoint, deadline)
+    except _PortConflict as conflict:
+        failed = _inspect(root, endpoint, deadline)
+        conflict.state = failed["state"] if failed else "absent"
+        if pinned:
+            raise
+        rejected.add(candidate)
+        candidate = _recover_port(failed, rejected, endpoint, deadline)
+        try:
+            _launch(root, candidate, endpoint, deadline)
+        except _PortConflict as retry_error:
+            failed = _inspect(root, endpoint, deadline)
+            retry_error.state = failed["state"] if failed else "absent"
+            raise
+
+
 def _bring_up(
     root: Path, container: dict | None, action: str, port: int | None, endpoint: str, deadline: float | None,
 ) -> dict | None:
-    desired = default_url(port)
+    desired = configured_port(port)
+    pinned = port is not None or bool(os.environ.get("ULTRON_SEARXNG_PORT"))
+    current = urlsplit(container["url"]).port if container else None
     if action == "restart":
         _remove(container, endpoint, deadline)
         container = None
-    if container and (container["url"] != desired or container["image"] != IMAGE):
+        current = None
+    if container and (container["image"] != IMAGE or (pinned and current != desired)):
         raise LifecycleError("Run ultron searxng restart to apply the requested port or image.")
     if container and _config_drift(root):
         _remove(container, endpoint, deadline)
         container = None
-    if container is None:
-        _launch(root, configured_port(port), endpoint, deadline)
-    elif (container["state"] != "running"
-          and _docker("container", "start", container["id"], deadline=deadline, endpoint=endpoint).returncode):
-        raise LifecycleError("Docker could not start the managed SearXNG container.")
-    container = _inspect(root, endpoint, deadline)
-    if container and container["url"] == desired:
-        atomic_write_bytes(root / "port", f"{urlsplit(desired).port}\n".encode("ascii"))
+    if container is None or container["state"] != "running":
+        _start_on_port(root, container, current or desired, pinned, endpoint, deadline)
+        container = _inspect(root, endpoint, deadline)
+    if container and container["state"] == "running":
+        atomic_write_bytes(root / "port", f"{urlsplit(container['url']).port}\n".encode("ascii"))
     return container
-
 
 def manage(action: str, *, port: int | None = None, deadline: float | None = None) -> dict:
     """Report Docker and container state or perform a bounded lifecycle operation."""
@@ -394,8 +451,19 @@ def prepare_search() -> dict:
             return {"docker_available": available, "json_healthy": True,
                     **({"install_hint": install_hint()} if not available else {})}
         state = manage("up", deadline=time.monotonic() + _SEARCH_START_SECONDS)
+    except _PortConflict as error:
+        state = {"docker_available": available, "daemon_running": True, "json_healthy": False,
+                 "reason": "port_conflict", "state": error.state}
     except (LifecycleError, OSError, ValueError):
-        return {"docker_available": available, "json_healthy": False,
-                "start_hint": "Run ultron searxng status or ultron searxng up to finish local setup."}
-    fields = ("docker_available", "daemon_running", "json_healthy", "install_hint", "start_hint")
-    return {key: state[key] for key in fields if key in state}
+        state = {"docker_available": available, "json_healthy": False}
+    if not state["json_healthy"]:
+        if not state["docker_available"]:
+            reason = "docker_missing"
+        elif state.get("daemon_running") is False:
+            reason = "daemon_unreachable"
+        else:
+            reason = "container_unhealthy"
+        state.setdefault("reason", reason)
+        state.setdefault("start_hint", "Run ultron searxng up or ultron searxng diagnose to check local SearXNG.")
+    fields = ("docker_available", "daemon_running", "json_healthy", "state", "reason", "install_hint", "start_hint")
+    return {key: state[key] for key in fields if state.get(key) is not None}

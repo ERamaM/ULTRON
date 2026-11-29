@@ -115,6 +115,12 @@ def test_ambiguous_heuristic_keep_without_evaluation_stays_keep(capsys):
     out = json.loads(capsys.readouterr().out)
     assert [r["evaluation_verdict"] for r in _results(run_id)["rows"]] == ["keep"]
     assert out["agent_evaluated"] == 0 and out["heuristic_fallback"] == 1 and out["unsure"] == 0
+    assert out["coverage"]["mode"] == "sweep"
+    assert out["coverage"]["postings_fetched"] == 1
+    assert out["coverage"]["heuristic_fallback"] == 1
+    assert {item["id"] for item in out["next_actions"]} == {
+        "web_viewer", "export_xlsx", "export_html", "tailor_cv", "cover_letter",
+    }
 
 
 def test_ambiguous_heuristic_unsure_without_evaluation_stays_unsure(capsys):

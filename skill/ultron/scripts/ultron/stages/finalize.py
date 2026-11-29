@@ -14,7 +14,9 @@ from ultron.core.reporting.export import write_outputs
 from ultron.core.rules.geography import geo_scope, other_country_restriction
 from ultron.core.rules.hard_filters import is_full_remote_only
 from ultron.salary.display import format_salary_disclosure
-from ultron.stages.final_helpers import TOP_N, candidate_of, discard_record, row_identity, seed_kept
+from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
+from ultron.stages.feeds import FEED_PREFIX
+from ultron.stages.final_helpers import TOP_N, build_next_actions, candidate_of, discard_record, row_identity, seed_kept
 from ultron.stages.scout_finalize import finalize_scout
 from ultron.storage import run_publication, runs
 
@@ -135,6 +137,19 @@ def finalize(run_id: str) -> dict:
             query_hits[q] = {"query_id": str(cand.get("query_id") or ""), "query": q, "hits": 1}
         else:
             entry_q["hits"] += 1
+    board_report = runs.read_jsonl(out_dir / BOARD_REPORT_FILE)
+    coverage = {
+        "mode": "sweep", "preset": run["preset"],
+        "boards_queried": len(board_report),
+        "boards_attempted": len(runs.read_jsonl(out_dir / SEED_ATTEMPTS_FILE)),
+        "postings_fetched": len(candidates), "web_queries_with_hits": len(query_hits),
+        "feed_postings_fetched": sum(
+            isinstance(candidate, dict) and str(candidate.get("source_type", "")).startswith(FEED_PREFIX)
+            for candidate in candidates.values()
+        ),
+        "agent_evaluated": len(agent), "heuristic_fallback": len(current - agent.keys()),
+    }
+    run["coverage"] = coverage
     summary = RunSummary(
         run_id=run_id, started_at=started_at, ended_at=ended_at,
         ats_pages_opened=len(candidates), roles_kept=len(ranked), discard_counts=counts,
@@ -153,6 +168,8 @@ def finalize(run_id: str) -> dict:
         "final_cap": len(capped),
         "agent_evaluated": len(agent),
         "heuristic_fallback": len(current - agent.keys()),
+        "coverage": coverage,
+        "next_actions": build_next_actions(run_id, run["profile_slug"], mode="sweep"),
         "outputs": outputs,
         "top": [
             {"title": r.title, "company": r.company, "match_score": r.match_score, "is_new": is_new[row_identity(r)]}

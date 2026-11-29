@@ -17,7 +17,7 @@ from ultron.core.ranker.final_rows import rank_scout_rows
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
 from ultron.stages import scout_verified
-from ultron.stages.final_helpers import TOP_N, row_identity, seed_kept
+from ultron.stages.final_helpers import TOP_N, build_next_actions, row_identity, scout_coverage, seed_kept
 from ultron.storage import run_publication, runs
 
 
@@ -35,9 +35,11 @@ class _Collector:
     def discard(self, row: FinalRow, reason: str, detail: str, stage: str) -> None:
         record = DiscardRecord(apply_url=row.apply_url, reason=reason, detail=detail, title=row.title,
                                company=row.company, location=row.location)
+        self.record_discard(record, self.identity[id(row)], stage)
+
+    def record_discard(self, record: DiscardRecord, identity: str, stage: str) -> None:
         self.discards.append(record)
-        self.stage_discards.append({**record.model_dump(mode="json"), "identity_key": self.identity[id(row)],
-                                    "stage": stage})
+        self.stage_discards.append({**record.model_dump(mode="json"), "identity_key": identity, "stage": stage})
 
     def add(self, row: FinalRow, key: str, *, new: bool) -> None:
         self.identity[id(row)] = key
@@ -55,6 +57,13 @@ def _verified(verified: dict[str, dict], out: _Collector) -> int:
         if row is not None:
             out.add(row, found["identity_key"], new=found.get("memory") == "new")
             exported += 1
+        elif found["verdict"] == "discard":
+            record = DiscardRecord(
+                apply_url=found["apply_url"], reason=str(found.get("discard_category") or "agent_discard"),
+                detail=str(found.get("discard_reason") or ""), title=found.get("title", ""),
+                company=found.get("company", ""), location=found.get("location", ""),
+            )
+            out.record_discard(record, found["identity_key"], "scout")
     return exported
 
 
@@ -84,9 +93,11 @@ def _write(run_id: str, run: dict, out_dir: Path, ranked: list[FinalRow], out: _
     counts: dict[str, int] = {}
     for record in out.discards:
         counts[record.reason] = counts.get(record.reason, 0) + 1
+    coverage = scout_coverage(out_dir, run["preset"], len(out.verdicts))
+    run["coverage"] = coverage
     summary = RunSummary(
         run_id=run_id, started_at=started_at, ended_at=datetime.fromisoformat(run["finalized_at"]),
-        ats_pages_opened=0, roles_kept=len(ranked), discard_counts=counts,
+        ats_pages_opened=coverage["dossiers_opened"], roles_kept=len(ranked), discard_counts=counts,
         full_query_log=[], unsure_to_keep_count=sum(1 for r in ranked if r.evaluation_verdict == "unsure"),
     )
     is_new, outputs = run_publication.publish_run(
@@ -100,6 +111,8 @@ def _write(run_id: str, run: dict, out_dir: Path, ranked: list[FinalRow], out: _
         "discarded": len(out.discards),
         "final_cap": stats["final_cap"],
         "verified_finds": stats["verified_finds"],
+        "coverage": coverage,
+        "next_actions": build_next_actions(run_id, run["profile_slug"], mode="scout"),
         "outputs": outputs,
         "top": [{"title": r.title, "company": r.company, "priority": r.priority, "is_new": is_new[row_identity(r)]}
                 for r in ranked[:TOP_N]],

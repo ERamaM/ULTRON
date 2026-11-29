@@ -9,7 +9,7 @@ import yaml
 
 from ultron.cli import main
 from ultron.diagnostics import doctor
-from ultron.infra import searxng
+from ultron.infra import searxng, searxng_ports
 from ultron.infra.fs import atomic_create_bytes
 from ultron.infra.net import HttpClient, HttpError
 from ultron.infra.urlpolicy import URLRejected
@@ -112,7 +112,8 @@ def docker(monkeypatch, tmp_path):
     monkeypatch.delenv("ULTRON_SEARXNG_PORT", raising=False)
     monkeypatch.setattr(searxng, "docker_executable", lambda: "docker")
     monkeypatch.setattr(searxng, "json_health", lambda url=None, **_options: bool(url and url.startswith("http://127.0.0.1:")))
-    state = SimpleNamespace(issued=[], container=None, compose=True, remote=False, foreign=False, daemon=True)
+    monkeypatch.setattr(searxng, "is_loopback_port_free", lambda _port: True)
+    state = SimpleNamespace(issued=[], container=None, compose=True, remote=False, foreign=False, daemon=True, conflicts=set())
     identity = "a" * 64
 
     def run(argv, *, env, shell, timeout, cwd, **kwargs):
@@ -165,14 +166,23 @@ def docker(monkeypatch, tmp_path):
                 assert service["volumes"][0]["read_only"]
             assert binding.startswith("127.0.0.1:")
             host, port, _ = binding.split(":")
-            state.container = [identity, "running", searxng.IMAGE, owner, {"8080/tcp": [
+            conflicted = int(port) in state.conflicts
+            if conflicted:
+                result.returncode = 1
+                result.stderr = "Bind failed: port is already allocated"
+            state.container = [identity, "created" if conflicted else "running", searxng.IMAGE, owner, {"8080/tcp": [
                 {"HostIp": host, "HostPort": port},
             ]}]
         elif args[:2] == ["container", "rm"]:
             assert args[-1] == identity
             state.container = None
         elif args[:2] == ["container", "start"]:
-            state.container[1] = "running"
+            port = int(state.container[-1]["8080/tcp"][0]["HostPort"])
+            if port in state.conflicts:
+                result.returncode = 1
+                result.stderr = "Address already in use"
+            else:
+                state.container[1] = "running"
         elif args[0] == "version":
             result.stdout = "29.0.0"
         elif args[0] == "logs":
@@ -322,7 +332,7 @@ def test_prepare_search_skips_override_and_respects_opt_out(docker, monkeypatch)
     assert not docker.issued
     monkeypatch.delenv("ULTRON_SEARXNG_URL", raising=False)
     state = searxng.prepare_search()
-    assert state == {"docker_available": True, "daemon_running": True, "json_healthy": True}
+    assert state == {"docker_available": True, "daemon_running": True, "json_healthy": True, "state": "running"}
     monkeypatch.setattr(searxng, "json_health", lambda *a, **k: True)
     assert searxng.prepare_search()["json_healthy"]
 
@@ -350,3 +360,100 @@ def test_up_replaces_stale_managed_settings(tmp_path, docker):
     assert searxng.manage("up")["json_healthy"]
     assert "formats: [html, json]" in settings.read_text(encoding="utf-8")
     assert any(args[:2] == ["container", "rm"] for args in docker.issued)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("race", [False, True])
+def test_automatic_port_recovery_preserves_owned_container_boundary(docker, monkeypatch, existing, race):
+    if existing:
+        assert searxng.manage("up")["json_healthy"]
+        docker.container[1] = "created"
+    if race:
+        docker.conflicts.add(8888)
+    else:
+        monkeypatch.setattr(searxng, "is_loopback_port_free", lambda port: port != 8888)
+    monkeypatch.setattr(searxng, "select_loopback_port", lambda *, exclude: 8889 if exclude == {8888} else 8890)
+    docker.issued.clear()
+    health = searxng.manage("up")
+    assert health["json_healthy"] and health["url"] == "http://127.0.0.1:8889"
+    assert searxng.default_url() == health["url"]
+    removes = [command for command in docker.issued if command[:2] == ["container", "rm"]]
+    assert len(removes) == int(existing or race)
+
+
+@pytest.mark.parametrize("pin", ["flag", "environment"])
+@pytest.mark.parametrize("race", [False, True])
+def test_pinned_busy_port_does_not_switch(docker, monkeypatch, capsys, pin, race):
+    if race:
+        docker.conflicts.add(8888)
+    else:
+        monkeypatch.setattr(searxng, "is_loopback_port_free", lambda _port: False)
+    args = ["searxng", "up"]
+    if pin == "flag":
+        args.extend(["--port", "8888"])
+    else:
+        monkeypatch.setenv("ULTRON_SEARXNG_PORT", "8888")
+    monkeypatch.setattr(searxng, "select_loopback_port", lambda **k: pytest.fail("pinned port changed"))
+    assert main(args) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["error"] == "searxng_error"
+    assert "Loopback port 8888 is already in use" in output["detail"]
+
+
+def test_prepare_search_reports_port_conflict_and_retries_once(docker, monkeypatch):
+    monkeypatch.setenv("ULTRON_SEARXNG_AUTO_START", "1")
+    monkeypatch.delenv("ULTRON_SEARXNG_URL", raising=False)
+    docker.conflicts.update({8888, 8889})
+    monkeypatch.setattr(searxng, "select_loopback_port", lambda *, exclude: 8889)
+    state = searxng.prepare_search()
+    assert state["reason"] == "port_conflict" and state["state"] == "created"
+    assert state["daemon_running"] and not state["json_healthy"]
+    assert sum(command[0] == "compose" and "up" in command for command in docker.issued) == 2
+
+
+@pytest.mark.parametrize("message", [
+    "PORT IS ALREADY ALLOCATED", "Address already in use", "Failed programming external connectivity",
+    "bind: An attempt was made to access a socket",
+])
+def test_port_conflict_message_is_recognized(message):
+    assert searxng_ports.is_port_conflict_output(message)
+    assert not searxng_ports.is_port_conflict_output("image failed to pull")
+
+
+def test_free_port_scan_skips_exclusions_and_uses_ephemeral_port(monkeypatch):
+    seen = []
+
+    def free(port):
+        seen.append(port)
+        return port == 8890
+
+    monkeypatch.setattr(searxng_ports, "is_loopback_port_free", free)
+    assert searxng_ports.select_loopback_port(preferred=8899, exclude={8888}) == 8890
+    assert seen == [8899, 8889, 8890]
+    monkeypatch.setattr(searxng_ports, "is_loopback_port_free", lambda _port: False)
+    monkeypatch.setattr(searxng_ports, "_bind_port", lambda port: 49123 if port == 0 else port)
+    assert searxng_ports.select_loopback_port() == 49123
+    with pytest.raises(searxng.LifecycleError, match="No free loopback port"):
+        searxng_ports.select_loopback_port(exclude={49123})
+
+
+@pytest.mark.parametrize(("listening", "bind_fails"), [(True, False), (False, True), (False, False)])
+def test_port_probe_checks_listener_and_exclusive_bind(monkeypatch, listening, bind_fails):
+    from unittest.mock import MagicMock
+
+    probe = MagicMock()
+    listener = MagicMock()
+    probe.__enter__.return_value = probe
+    listener.__enter__.return_value = listener
+    probe.connect_ex.return_value = 0 if listening else 1
+    listener.getsockname.return_value = ("127.0.0.1", 8888)
+    if bind_fails:
+        listener.bind.side_effect = OSError("busy")
+    sockets = iter((probe, listener))
+    monkeypatch.setattr(searxng_ports.socket, "socket", lambda *a: next(sockets))
+    assert searxng_ports.is_loopback_port_free(8888) == (not listening and not bind_fails)
+    probe.connect_ex.assert_called_once_with(("127.0.0.1", 8888))
+    if listening:
+        listener.bind.assert_not_called()
+    else:
+        listener.bind.assert_called_once_with(("127.0.0.1", 8888))

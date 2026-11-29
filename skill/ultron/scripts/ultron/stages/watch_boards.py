@@ -44,6 +44,17 @@ def watch_seeds(run: dict) -> list:
     return out
 
 
+def blocked_seed_keys(profile_slug: str) -> set[str]:
+    """Return explicit exclusions when the profile's ledger is available."""
+    if not (home.ultron_home() / "ultron.sqlite3").exists():
+        return set()
+    try:
+        with closing(ledger.connect()) as conn:
+            return watchlist.blocked(conn, profile_slug)
+    except sqlite3.Error:
+        return set()
+
+
 def board_seed(key: str, company: str = ""):
     """A board seed for a ``vendor:board`` key outside the inventory, or ``None`` for an unknown vendor."""
     vendor, _, board = key.partition(":")

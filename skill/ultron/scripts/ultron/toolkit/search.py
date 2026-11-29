@@ -17,6 +17,7 @@ host to one request at a time.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -30,7 +31,7 @@ from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.infra import home
 from ultron.infra.net import HostGate, VendorBudget
 from ultron.stages.candidates import candidate_identity
-from ultron.stages.discover import profile_seeds, seed_key
+from ultron.stages.discover import profile_seeds, seed_key, seed_request_host
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run, load_vendor_budget
 from ultron.stages.role_feeds import (
     known_resolutions,
@@ -42,15 +43,17 @@ from ultron.stages.role_feeds import (
 )
 from ultron.stages.scout_finds import memory_flags, web_candidate
 from ultron.stages.watch import as_postings, profile_matches
-from ultron.stages.watch_boards import watch_seeds
+from ultron.stages.watch_boards import blocked_seed_keys, watch_seeds
 from ultron.storage import ledger, watchlist
 from ultron.toolkit.boards import NETWORK_ERRORS, PAYLOAD_ERRORS, board_dossiers, list_board
 from ultron.toolkit.dossier import ProfileContext, employer_name, geo_excerpt, role_excerpt
-from ultron.toolkit.inspect import cache_postings, run_context
+from ultron.toolkit.inspect import cache_postings, gather_metadata_path, run_context
 
 DEFAULT_LIMIT = 60
 WORKERS = 8
 DAY_ONE_BOARDS = 40
+MIN_EXPLORATION_BOARDS = 8
+MAX_SEARCH_BOARDS = 60
 _WATCH_AFTER_DELIVERY: ContextVar[list[Callable[[], None]] | None] = ContextVar("watch_after_delivery", default=None)
 
 
@@ -246,13 +249,28 @@ class SourceDiscovery:
     boards: set[str]
 
 
+def search_seeds(run: dict) -> tuple[list, int, int]:
+    """Keep every watched board and fill the exploration slots with eligible inventory boards."""
+    watched = watch_seeds(run)
+    target = max(DAY_ONE_BOARDS, min(len(watched) + MIN_EXPLORATION_BOARDS, MAX_SEARCH_BOARDS))
+    wanted = target - len(watched)
+    if wanted <= 0:
+        return watched, len(watched), 0
+    slug = run["profile_slug"]
+    excluded = {seed_key(seed) for seed in watched} | blocked_seed_keys(slug)
+    occupied = Counter(seed_request_host(seed) for seed in watched)
+    per_host = max(1, int(run["settings"]["max_requests_per_host"]))
+    inventory = profile_seeds(slug, run["profile_snapshot"], wanted, per_host,
+                              exclude=excluded, occupied_hosts=occupied)
+    return [*watched, *inventory], len(watched), len(inventory)
+
+
 def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget: VendorBudget | None, *,
                      detail: bool = False, deadline: float | None = None) -> SourceDiscovery:
     """Discover pending watch postings, ATS boards and feeds with shared network budgets."""
     searcher = _Searcher(run, terms, gate, vendor_budget, detail=detail, deadline=deadline)
     profile_slug = run["profile_slug"]
-    seeds = watch_seeds(run) or profile_seeds(profile_slug, run["profile_snapshot"], DAY_ONE_BOARDS,
-                                              run["settings"]["max_requests_per_host"])
+    seeds, watched_count, inventory_count = search_seeds(run)
     boards_to_query = [(searcher.board, seed) for seed in seeds]
     feeds_to_query = [(searcher.role_source, source) for source in SOURCES]
     feeds_to_query += [(searcher.local_feed, source) for source in local_feeds()]
@@ -271,7 +289,8 @@ def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget:
             (boards if ":" in name else sources)[name] = status
             dossiers.extend(found)
             cache.extend(rows)
-    sources["boards"] = {"queried": len(boards), "failed": sum(1 for s in boards.values() if s["status"] == "failed"),
+    sources["boards"] = {"queried": len(boards), "watched": watched_count, "inventory": inventory_count,
+                         "failed": sum(1 for s in boards.values() if s["status"] == "failed"),
                          "results": sum(s.get("results", 0) for s in boards.values())}
     return SourceDiscovery(dossiers, cache, sources, {seed_key(seed) for seed in seeds})
 
@@ -287,6 +306,7 @@ def search_jobs(profile_slug: str, query: str = "", *, new_only: bool = False, l
     ``inspect``.
     """
     run = run_context(profile_slug, preset)
+    gather_metadata_path(profile_slug).unlink(missing_ok=True)
     terms = query_terms(run["profile_snapshot"], query)
     if query.strip():  # match titles against the asked role; location and eligibility rules stay the profile's
         run = {**run, "profile_snapshot": profile_for_query(run["profile_snapshot"], terms)}

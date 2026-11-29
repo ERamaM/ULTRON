@@ -47,6 +47,7 @@ def hit(url, title, *, query="initial"):
 @pytest.fixture(autouse=True)
 def _profile(tmp_path, monkeypatch):
     offline(tmp_path, monkeypatch)
+    monkeypatch.setattr(gather, "prepare_search", lambda: {"json_healthy": True})
 
 
 def _setup_transport(monkeypatch, handler):
@@ -92,7 +93,7 @@ def test_gather_reads_sources_reuses_board_posts_and_caches_for_save(monkeypatch
         return default_handler(request)
 
     def web(queries, provider, *, deadline):
-        assert provider == "auto" and len(queries) == 5
+        assert provider == "searxng" and len(queries) == 5
         barrier.wait(timeout=15)
         hits = (
             hit(POSTING, "Senior Machine Learning Engineer at Acme"),
@@ -150,6 +151,10 @@ def test_gather_reads_sources_reuses_board_posts_and_caches_for_save(monkeypatch
     assert cache[by_url[WATCH]["id"]]["job"]["body_text"]
     saved = save_shortlist(SLUG, [{"id": by_url[WATCH]["id"], "verdict": "keep", "priority": 1}])
     assert saved["saved"]["keep"] == 1
+    assert saved["coverage"]["web_search"] == result["web_search"]
+    assert saved["coverage"]["boards"] == result["sources"]["boards"]
+    assert saved["coverage"]["dossiers_opened"] == result["inspected"]["open"]
+    assert saved["coverage"]["skipped_memory"] == 2
 
 
 def test_gather_expands_the_requested_ats_board(monkeypatch):
@@ -278,13 +283,13 @@ def test_gather_limits_unresolved_aggregator_targets():
     assert len(aggregators) == 12
     assert sum("arbeitnow" in item["id"] for item in aggregators) == 3
 
-@pytest.mark.parametrize("mode", ["auto", "searxng", "ddg_html"])
+@pytest.mark.parametrize("mode", ["auto", "searxng", "multi", "ddg", "ddg_html", "none"])
 def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatch, mode):
     order = []
 
     def prepare():
         order.append("prepare")
-        return {"docker_available": False, "install_hint": "Install Docker for this OS"}
+        return {"docker_available": False, "json_healthy": True, "install_hint": "Install Docker for this OS"}
 
     def search(_queries, provider, **_options):
         order.append(provider)
@@ -295,8 +300,8 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
     monkeypatch.setattr(gather, "search_web", search)
     monkeypatch.setattr(gather, "discover_sources", lambda *a, **k: gather_empty_sources())
     result = gather.gather_candidates(SLUG)
-    if mode in {"auto", "searxng"}:
-        assert order == ["prepare", mode]
+    if mode in {"auto", "searxng", "multi"}:
+        assert order == ["prepare", "searxng" if mode == "auto" else mode]
         assert result["web_search"]["docker_available"] is False
         assert result["web_search"]["install_hint"]
     else:
@@ -419,3 +424,65 @@ def test_gather_excludes_target_whose_fetched_title_fails_verification(monkeypat
     assert LOOKUP in {row["url"] for row in result["unresolved"]}
     assert LOOKUP_TARGET not in {row["url"] for row in result["dossiers"]}
     assert gather._identity(LOOKUP_TARGET) not in cached_postings(SLUG)
+
+
+@pytest.mark.parametrize(("provider", "approved"), [("auto", False), ("multi", False), ("searxng", True)])
+def test_unhealthy_searxng_blocks_all_discovery_and_preserves_pending(monkeypatch, provider, approved):
+    health = {"docker_available": True, "daemon_running": True, "json_healthy": False,
+              "state": "created", "reason": "port_conflict"}
+    monkeypatch.setattr(gather, "prepare_search", lambda: health)
+    for name in ("discover_sources", "search_web", "load_vendor_budget", "cache_postings", "mark_watch_served"):
+        monkeypatch.setattr(gather, name, lambda *a, **k: pytest.fail("gated search performed work"))
+    with closing(ledger.connect()) as conn:
+        watchlist.add_pending(conn, SLUG, [("pending", {"normalized_url": WATCH})])
+    with pytest.raises(gather.SearxngUnavailableError) as error:
+        gather.gather_candidates(SLUG, web_provider=provider, allow_fallback=approved)
+    assert error.value.web_search == {"status": "unavailable", **health}
+    with closing(ledger.connect()) as conn:
+        assert len(watchlist.pending(conn, SLUG)) == 1
+
+
+@pytest.mark.parametrize(("configured", "reason"), [(True, "configured_url_unhealthy"), (False, "auto_start_disabled")])
+def test_gate_probes_when_docker_autostart_is_bypassed(monkeypatch, configured, reason):
+    if configured:
+        monkeypatch.setenv("ULTRON_SEARXNG_URL", "https://example.net")
+    else:
+        monkeypatch.delenv("ULTRON_SEARXNG_URL", raising=False)
+    monkeypatch.setattr(gather, "prepare_search", dict)
+    monkeypatch.setattr(gather, "json_health", lambda *, timeout: timeout != 1.5)
+    with pytest.raises(gather.SearxngUnavailableError) as error:
+        gather.gather_candidates(SLUG)
+    assert error.value.web_search["reason"] == reason
+
+
+def test_cli_gate_and_mcp_approval(monkeypatch, capsys):
+    monkeypatch.setattr(gather, "prepare_search", lambda: {
+        "docker_available": False, "json_healthy": False, "reason": "docker_missing",
+    })
+    monkeypatch.setattr(gather, "discover_sources", lambda *a, **k: gather_empty_sources())
+    providers = []
+
+    def search(_queries, provider, **_options):
+        providers.append(provider)
+        return WebSearchResult("unavailable", "ddg_html", 0, 1, ())
+
+    monkeypatch.setattr(gather, "search_web", search)
+    assert main(["gather", "--profile", SLUG]) == 2
+    cli_error = json.loads(capsys.readouterr().out)
+    assert cli_error["error"] == "searxng_unavailable"
+    assert cli_error["user_confirmation_required"] is True
+    assert providers == []
+
+    budgets = {}
+    response = call_tool("gather_candidates", {"profile": SLUG}, budgets=budgets)
+    assert response["isError"]
+    assert json.loads(response["content"][0]["text"])["web_search"] == cli_error["web_search"]
+    assert budgets == {}
+    invalid = call_tool("gather_candidates", {"profile": SLUG, "allow_fallback": "true"}, budgets=budgets)
+    assert invalid["isError"] and budgets == {}
+    response = call_tool("gather_candidates", {"profile": SLUG, "allow_fallback": True}, budgets=budgets)
+    assert not response["isError"] and SLUG in budgets
+    assert json.loads(response["content"][0]["text"])["web_search"]["reason"] == "docker_missing"
+    assert main(["gather", "--profile", SLUG, "--allow-fallback"]) == 0
+    assert json.loads(capsys.readouterr().out)["web_search"]["provider"] == "ddg_html"
+    assert providers == ["ddg", "ddg"]

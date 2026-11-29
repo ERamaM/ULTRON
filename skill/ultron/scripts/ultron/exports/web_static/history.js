@@ -32,6 +32,9 @@ export function renderRuns(snapshot, showRun) {
       )
     );
 
+    if (Number.isInteger(run.ats_pages_opened)) {
+      card.appendChild(el("p", "job-org", `Pages opened: ${run.ats_pages_opened}`));
+    }
     const discards = Object.entries(run.discard_counts || {});
     if (discards.length > 0) {
       const ul = el("ul", "pill-list");

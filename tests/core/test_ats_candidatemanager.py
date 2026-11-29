@@ -23,7 +23,7 @@ from ultron.infra.net import HttpClient, HttpError, URLRejected
 from ultron.seeds import PROBE_VENDORS, Proposal, verify_proposal
 from ultron.seeds.rounds import validate_proposal
 from ultron.stages import http_factory
-from ultron.stages.discover import _seed_request_host
+from ultron.stages.discover import seed_request_host
 
 BOARD = "QwErT-ZxCv"
 BOARD_URL = "https://www.candidatemanager.net/cm/p/pJobs.aspx?mid=QwErT&sid=ZxCv"
@@ -150,7 +150,7 @@ def test_candidatemanager_is_not_guessed_by_slug():
 
 def test_candidatemanager_seeds_count_against_the_vendor_host():
     seed = SimpleNamespace(ats="candidatemanager", board_identifier=BOARD)
-    assert _seed_request_host(seed) == "www.candidatemanager.net"
+    assert seed_request_host(seed) == "www.candidatemanager.net"
 
 
 def test_candidatemanager_posting_identity_ignores_the_extra_token_and_stays_fetchable():

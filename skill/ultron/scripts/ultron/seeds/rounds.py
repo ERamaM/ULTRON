@@ -28,10 +28,10 @@ from ultron.stages.discover import (
     FEED_SOURCE_TYPES,
     _profile_region_text,
     _rank,
-    _seed_request_host,
     _select_seeds,
     load_seed_yields,
     seed_key,
+    seed_request_host,
 )
 from ultron.storage import runs
 
@@ -139,7 +139,7 @@ def fitting_seeds(run: dict) -> tuple[int, list[str]]:
     )
     per_host: dict[str, int] = {}
     for seed, _group in selected:
-        host = _seed_request_host(seed)
+        host = seed_request_host(seed)
         per_host[host] = per_host.get(host, 0) + 1
     full = sorted(h for h, n in per_host.items() if n >= max(1, settings["max_requests_per_host"]))
     return sum(1 for seed, _group in selected if _counts(seed)), full

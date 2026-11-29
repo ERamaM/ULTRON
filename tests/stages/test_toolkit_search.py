@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,9 +16,11 @@ from toolkit_helpers import GH_BOARD, GH_PAGE, OTHER_POSTING, POSTING
 from ultron import seeds
 from ultron.cli import main
 from ultron.core.feeds import role_search
+from ultron.core.models import AtsBoardSeed
 from ultron.profiles import store as profiles
-from ultron.stages import http_factory, role_feeds
+from ultron.stages import discover, http_factory, role_feeds, watch_boards
 from ultron.stages.watch import latest_shortlist
+from ultron.storage import ledger, watchlist
 from ultron.toolkit import search, shortlist
 
 SLUG = profiles.EXAMPLE_SLUG
@@ -363,3 +367,38 @@ def test_watch_retries_link_resolution_after_temporary_page_failure(capsys):
     assert main(["watch", "--profile", SLUG]) == 0
     capsys.readouterr()
     assert POSTING in {row["url"] for row in search.search_jobs(SLUG)["dossiers"] if row["source"] == "watch"}
+
+
+@pytest.mark.parametrize(("watched_count", "inventory_count"), [(0, 40), (1, 39), (18, 22), (38, 8), (61, 0)])
+def test_search_blends_watched_and_eligible_inventory(monkeypatch, watched_count, inventory_count):
+    def board(key, ats="hirehive"):
+        return AtsBoardSeed(seed_id=key, company=key, ats=ats, board_identifier=key, enabled=True)
+
+    followed = [board("followed", "greenhouse"), *(board(f"watch{i}") for i in range(max(0, watched_count - 1)))]
+    followed = followed[:watched_count]
+    blocked = board("blocked")
+    same_host = board("samehost", "greenhouse")
+    inventory = [blocked, *followed, same_host, *(board(f"inventory{i}") for i in range(50))]
+    monkeypatch.setattr(search, "watch_seeds", lambda _run: followed)
+    monkeypatch.setattr(discover, "load_inventory", lambda _slug: inventory)
+    with closing(ledger.connect()) as conn:
+        watchlist.remove(conn, SLUG, discover.seed_key(blocked))
+    run = {"profile_slug": SLUG, "profile_snapshot": {}, "settings": {"max_requests_per_host": 1}}
+    chosen, watched, fresh = search.search_seeds(run)
+    assert watched == watched_count and fresh == inventory_count
+    assert chosen[:watched] == followed and len(chosen) == watched + fresh
+    assert blocked not in chosen
+    if watched:
+        assert same_host not in chosen
+    assert len({discover.seed_key(seed) for seed in chosen}) == len(chosen)
+
+
+def test_blocked_boards_without_ledger_or_with_unreadable_schema(monkeypatch):
+    assert watch_boards.blocked_seed_keys(SLUG) == set()
+
+    def corrupt():
+        raise sqlite3.DatabaseError("broken")
+
+    with closing(ledger.connect()):
+        monkeypatch.setattr(ledger, "connect", corrupt)
+        assert watch_boards.blocked_seed_keys(SLUG) == set()

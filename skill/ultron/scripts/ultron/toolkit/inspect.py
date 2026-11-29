@@ -13,11 +13,14 @@ time, spaced across clients, and one vendor budget holds for the whole call. The
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -29,6 +32,7 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
+from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostGate, RequestBudgetExceeded, VendorBlocked, VendorBudget
 from ultron.profiles import store as profile_store
 from ultron.stages.candidates import candidate_identity
@@ -344,6 +348,41 @@ class InspectionBatch:
 def board_aliases(cache: dict[str, dict]) -> dict[str, str]:
     """Posting URLs a board listed, mapped to that board's ``vendor:board`` key (from the inspect cache)."""
     return {row["url"]: row["source_key"] for row in cache.values() if row.get("source_key") and row.get("url")}
+
+
+def gather_metadata_path(profile_slug: str) -> Path:
+    """Return the profile's bounded snapshot of its latest quick discovery."""
+    return home.ultron_home() / CACHE_DIR / profile_slug / runs.GATHER_META_FILE
+
+
+def _gather_identity(identity: str) -> str:
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def save_gather_metadata(profile_slug: str, payload: dict, delivered: list[dict]) -> None:
+    """Save bounded discovery counts and fingerprints for the delivered dossiers."""
+    snapshot = {key: payload[key] for key in ("web_search", "sources", "inspected")}
+    snapshot["returned"] = len(delivered)
+    snapshot["identities"] = [_gather_identity(row["id"]) for row in delivered]
+    atomic_write_text(gather_metadata_path(profile_slug), json.dumps(snapshot, ensure_ascii=False))
+
+
+def claim_gather_metadata(profile_slug: str, target: Path, identities: Iterable[str]) -> None:
+    """Associate the latest gather with at most one shortlist containing a delivered dossier."""
+    try:
+        gather_metadata_path(profile_slug).replace(target)
+    except FileNotFoundError:
+        return
+    try:
+        snapshot = json.loads(target.read_text(encoding="utf-8"))
+        delivered = set(snapshot.pop("identities"))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        target.unlink()
+        return
+    if delivered.isdisjoint(map(_gather_identity, identities)):
+        target.unlink()
+        return
+    atomic_write_text(target, json.dumps(snapshot, ensure_ascii=False))
 
 
 def cache_postings(profile_slug: str, rows: list[dict]) -> None:

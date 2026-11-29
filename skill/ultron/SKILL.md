@@ -6,7 +6,7 @@ description: ULTRON (Universal Locator & Triage of Roles, Openings and Niches) r
 # ULTRON — Universal Locator & Triage of Roles, Openings and Niches
 
 ULTRON discovers and reads job postings, remembers past decisions and saves ranked shortlists.
-In the default interactive search, it returns factual dossiers in one call. Judge them against
+Quick search returns factual dossiers in one call. Judge them against
 the selected profile and summarize the saved shortlist. The profile sets the role, seniority and
 geography for any region or role family (`references/profile.md`).
 
@@ -49,7 +49,7 @@ a request to search before launching a run. If the intent is unclear, ask what t
 
 ## The search loop
 
-For every interactive search, including `search quick` and requests in natural language, resolve
+For every search, including requests in natural language, resolve
 the profile before creating a run or starting discovery:
 
 1. If the user explicitly selected a saved profile by its slug, unique name, or an earlier
@@ -57,7 +57,7 @@ the profile before creating a run or starting discovery:
    Load the profile with `ultron profile show <slug>` and proceed when it resolves.
 2. If the selection is missing, ambiguous, or unavailable, run `ultron profile list`. Present
    the available profiles by name and slug and ask in the user's language which to use. Wait for
-   their answer, even if only one profile is listed. Use any relevant context to suggest an
+   their answer, even if only one profile is listed. If the mode is also missing, ask for both in that question. Use any relevant context to suggest an
    option while asking.
 3. Offer to create a profile if none fits. If the only option is the bundled example, label it
    as a demo and offer to create the user's own profile. Use their CV if they provide one, or
@@ -65,16 +65,18 @@ the profile before creating a run or starting discovery:
    `references/profile.md` to show and confirm the draft before saving it. If the user confirms
    that draft for this search, use the new profile.
 
-Then pick the way to search:
+If the user has not specified a mode, ask which they want in their language and wait before discovery.
+Use these estimates when presenting the choice:
 
-- **Interactive search (the default):** call `gather_candidates` through MCP or run
-  `ultron gather --profile <slug> --new-only`. Judge the open dossiers in one pass, then call
-  `save_shortlist` or `ultron shortlist save` once with keeps, unsures and discards. If the batch falls short
-  or signals web search fallback, make at most one targeted discovery pass, then save. Follow
-  `references/toolkit.md` for evidence, fallback and output details.
-- **The user asks for the planned board sweep (`search planned`):** run the table below with the
-  requested preset or `balanced` (`fast`, `deep`, and `seed_boost` are also available).
-- **No agent, or a zero-token or scheduled run:** see the unattended run at the end of this section.
+- **Quick search (~2?3 minutes):** SearXNG, public feeds and about 40 watched and inventory ATS boards.
+  Judge dossiers in one pass. For an explicit quick interactive search or `gather`, use
+  `gather_candidates` or `ultron gather --profile <slug> --new-only` and save with `save_shortlist`
+  or `ultron shortlist save`. Follow `references/toolkit.md` for evidence, fallback and output.
+- **Full sweep (~15?25 minutes):** discover and verify companies, mine feeds, search the full query plan
+  and sweep up to 180?350 ATS boards across 22 vendors. For an explicit full or deep search or
+  `search planned`, run the table below. Default to `balanced` and use `deep` when requested.
+- **Unattended:** an explicit zero-token or unattended search or the `search quick` shortcut uses
+  `ultron run --unattended`. See the unattended run below.
 
 A named saved search uses its saved profile. A standalone unattended command uses its explicit
 `--profile` argument.
@@ -90,7 +92,7 @@ A named saved search uses its saved profile. A standalone unattended command use
 | 7 | CLI | `ultron filter --run <id>` | |
 | 8 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
 | 9 | CLI | `ultron finalize --run <id>` | |
-| 10 | you | summarize for the user: new roles, best matches, unsure ones, main discard reasons, companies added, where `results.md` is | |
+| 10 | you | summarize the matches, coverage and next actions | `references/search-workflow.md` ?10 |
 
 Order is enforced: fetch needs `discover ats` or `discover feeds` (running both gives the best coverage), filter needs fetch, evaluate and finalize need filter.
 In step 8 `evaluate pending` serves heuristic `unsure` items first, then heuristic keeps. Evaluate at
@@ -107,15 +109,27 @@ filter → finalize with heuristics only (no web search, no evaluation).
 
 ## Local web search setup
 
-For the default search, ULTRON can start an installed Docker daemon and its local SearXNG container.
-When the user asks to stop SearXNG, run `ultron searxng down`. See `references/toolkit.md` for setup.
+Quick search can start installed Docker and ULTRON's local SearXNG container. When gather returns
+`searxng_unavailable` or reports `json_healthy: false`, stop before fallback discovery. Explain the
+reason and guidance in the user's language. Explain that coverage will be reduced without SearXNG
+and ask whether to fix or start it first, or continue with fallback. Wait for explicit approval
+before passing `--allow-fallback`, passing `allow_fallback: true` in MCP, or selecting another
+provider or no web search. An explicit SearXNG provider requires a healthy service.
 
-If `ultron searxng status` or the `web_search` result reports `docker_available: false`, explain
-that SearXNG uses Docker for better keyless web coverage. Walk the user through the steps in
-`install_hint` for their operating system. On Windows, point out the WSL 2 requirement and possible
-restart. Ask them to confirm when Docker is installed, then run `ultron searxng up` and retry the
-search. Ask before installing any system software. If the user wants to proceed without Docker,
-use `ddg` or `ddg_html` for web search alongside feeds and boards.
+Use `references/toolkit.md` for setup. Run `ultron searxng down` if the user asks to stop it.
+Ask before installing system software.
+
+## Reporting a search
+
+After Quick search or Full sweep, report these three points in the user's language.
+
+- **Results:** ranked links, important uncertainties, main discard reasons and the saved results path.
+- **Coverage:** mode, web queries and unique URLs, watched and inventory boards or new sweep boards,
+  feeds checked and postings skipped by memory. Use the available figures from `coverage` and stage
+  summaries. Name missing measurements and any approved fallback.
+- **Next steps:** offer the interactive local dashboard (Cards, Table, Kanban, Salaries and Watchlist),
+  Excel or offline HTML export, and CV audit or a tailored cover letter for a shortlisted role.
+  After Quick search also offer a Full sweep. Start the dashboard only if asked.
 
 ## Other intents
 

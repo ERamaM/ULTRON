@@ -17,6 +17,7 @@ from ultron.core import presets
 from ultron.infra import home
 from ultron.profiles import store as profiles
 
+GATHER_META_FILE = "gather_meta.json"
 RUN_ID_RE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}", re.ASCII)  # always used with fullmatch
 STAGES = ("new", "seeds", "discover_feeds", "discover_ats", "candidates", "fetch", "filter", "evaluate", "finalize")
 # A tuple value means "any of these stages must be done".

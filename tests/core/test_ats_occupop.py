@@ -24,7 +24,7 @@ from ultron.seeds import PROBE_VENDORS, Proposal, verify_proposal
 from ultron.seeds.rounds import validate_proposal
 from ultron.stages import fetch as fetch_stage
 from ultron.stages import http_factory
-from ultron.stages.discover import _seed_request_host
+from ultron.stages.discover import seed_request_host
 from ultron.storage import runs
 
 TOKEN = "Synthetic" + "Tok3nAbCdEf0123456789XyZ"  # built at runtime: a synthetic board id, not a secret
@@ -176,7 +176,7 @@ def test_occupop_is_not_guessed_by_slug():
 
 
 def test_occupop_seeds_count_against_the_api_host():
-    assert _seed_request_host(SimpleNamespace(ats="occupop", board_identifier=TOKEN)) == "api.occupop.com"
+    assert seed_request_host(SimpleNamespace(ats="occupop", board_identifier=TOKEN)) == "api.occupop.com"
 
 
 @pytest.mark.parametrize(

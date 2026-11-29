@@ -1,9 +1,11 @@
 """Gather inspectable candidates from web search, watch, boards, and public feeds."""
 
+import os
 import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ultron.core import presets
@@ -16,7 +18,7 @@ from ultron.core.web_search.dedup import deduplicate_hits
 from ultron.core.web_search.models import WebSearchResult
 from ultron.core.web_search.query_builder import build_queries, relaxed_queries
 from ultron.infra.net import HostGate, VendorBudget
-from ultron.infra.searxng import prepare_search
+from ultron.infra.searxng import json_health, prepare_search
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.http_factory import load_vendor_budget
 from ultron.stages.role_feeds import known_resolutions, query_terms, remember_resolutions
@@ -28,8 +30,10 @@ from ultron.toolkit.inspect import (
     board_aliases,
     cache_postings,
     cached_postings,
+    gather_metadata_path,
     inspection_candidate,
     run_context,
+    save_gather_metadata,
 )
 from ultron.toolkit.search import (
     DEFAULT_LIMIT,
@@ -245,9 +249,42 @@ def _inspect_lookups(
     return result.requests, resolved
 
 
+class SearxngUnavailableError(RuntimeError):
+    """The selected search requires a working SearXNG service or approved fallback."""
+
+    def __init__(self, detail: str, web_search: dict[str, Any]) -> None:
+        """Retain the user-facing explanation and diagnostic metadata."""
+        super().__init__(detail)
+        self.detail = detail
+        self.web_search = web_search
+
+
+def _searxng_status(queries: list[str], mode: str, allow_fallback: bool) -> dict:
+    if not queries or mode not in {"auto", "searxng", "multi"}:
+        return {}
+    status = prepare_search()
+    if "json_healthy" not in status:
+        healthy = json_health(timeout=1.5)
+        status = {"json_healthy": healthy}
+        if not healthy:
+            status.update(
+                reason="configured_url_unhealthy" if os.environ.get("ULTRON_SEARXNG_URL") else "auto_start_disabled",
+                start_hint="Verify ULTRON_SEARXNG_URL serves /search?format=json or run ultron searxng up.",
+            )
+    if not status["json_healthy"] and (not allow_fallback or mode == "searxng"):
+        fields = ("docker_available", "daemon_running", "state", "reason", "install_hint", "start_hint")
+        guidance = ("Fix SearXNG before retrying this provider." if mode == "searxng" else
+                    "Warn the user and ask whether to fix SearXNG first or continue without it (--allow-fallback).")
+        raise SearxngUnavailableError(
+            f"SearXNG web search is unavailable. {guidance}",
+            {"status": "unavailable", "json_healthy": False, **{key: status[key] for key in fields if key in status}},
+        )
+    return status
+
+
 def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAULT_LIMIT,
                       max_queries: int = DEFAULT_QUERIES, web_provider: str | None = None,
-                      new_only: bool = False, detail: bool = False,
+                      new_only: bool = False, detail: bool = False, allow_fallback: bool = False,
                       preset: str = presets.DEFAULT_PRESET,
                       select_response: Callable[[dict], dict] | None = None,
                       vendor_budget: VendorBudget | None = None) -> dict:
@@ -261,7 +298,12 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     if query.strip():
         run = {**run, "profile_snapshot": profile_for_query(profile, terms)}
     mode = provider_mode(web_provider)
-    docker_status = prepare_search() if queries and mode in {"auto", "searxng"} else {}
+    gather_metadata_path(profile_slug).unlink(missing_ok=True)
+    docker_status = _searxng_status(queries, mode, allow_fallback)
+    if docker_status.get("json_healthy") is False:
+        mode = "ddg"
+    elif mode == "auto" and not allow_fallback:
+        mode = "searxng"
     start = time.monotonic()
     gate, budget = HostGate(), vendor_budget or load_vendor_budget(run)
     discovery_deadline = start + DISCOVERY_SECONDS
@@ -327,5 +369,6 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     payload = {"profile": profile_slug, "queries": queries, "web_search": metadata, "sources": sources.sources,
                "inspected": inspected, "returned": len(returned), "dossiers": returned, "unresolved": unresolved}
     response = select_response(payload) if select_response is not None else payload
+    save_gather_metadata(profile_slug, payload, response["dossiers"])
     _mark_gather_watch(profile_slug, response["dossiers"], sources.dossiers)
     return response

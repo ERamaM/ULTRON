@@ -20,7 +20,7 @@ from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.infra.net import VendorBudget
 from ultron.stages.http_factory import load_vendor_budget
 from ultron.stages.scout_verified import ELIGIBILITIES, REMOTE_POLICIES
-from ultron.toolkit.gather import DEFAULT_QUERIES, MAX_LIMIT, MAX_QUERIES, gather_candidates
+from ultron.toolkit.gather import DEFAULT_QUERIES, MAX_LIMIT, MAX_QUERIES, SearxngUnavailableError, gather_candidates
 from ultron.toolkit.inspect import MAX_COMPANIES, MAX_URLS, MCP_INSPECTION_SECONDS, inspect_jobs
 from ultron.toolkit.mcp_output import compact_dossiers, compact_gather, encode_inline
 from ultron.toolkit.search import DEFAULT_LIMIT, defer_watch_delivery, search_jobs
@@ -44,6 +44,8 @@ TOOLS: list[dict[str, Any]] = [
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
             "max_queries": {"type": "integer", "minimum": 1, "maximum": MAX_QUERIES, "default": DEFAULT_QUERIES},
             "web_provider": {"type": "string", "enum": list(WEB_PROVIDERS)},
+            "allow_fallback": {"type": "boolean",
+                               "description": "set true only after the user confirms continuing without SearXNG"},
             "new_only": {"type": "boolean"},
             "detail": {"type": "boolean"},
         }},
@@ -104,6 +106,7 @@ TOOLS: list[dict[str, Any]] = [
                     "eligibility_evidence": {"type": "string"},
                     "fit_signals": {"type": "array", "items": {"type": "string"}},
                     "discard_reason": {"type": "string"},
+                    "discard_category": {"type": "string"},
                 }}},
         }},
     },
@@ -138,7 +141,7 @@ def _profile(arguments: dict) -> str:
 
 
 def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
-    allowed = {"profile", "query", "limit", "max_queries", "web_provider", "new_only", "detail"}
+    allowed = {"profile", "query", "limit", "max_queries", "web_provider", "new_only", "detail", "allow_fallback"}
     if unknown := set(arguments) - allowed:
         raise ToolInputError(f"unsupported gather argument: {min(unknown)}")
     query = arguments.get("query", "")
@@ -150,12 +153,12 @@ def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
     limit, max_queries = arguments.get("limit", DEFAULT_LIMIT), arguments.get("max_queries", DEFAULT_QUERIES)
     if any(type(value) is not int for value in (limit, max_queries)):
         raise ToolInputError("limit and max_queries must be integers")
-    new_only, detail = arguments.get("new_only", False), arguments.get("detail", False)
-    if not isinstance(new_only, bool) or not isinstance(detail, bool):
-        raise ToolInputError("new_only and detail must be booleans")
+    flags = {key: arguments.get(key, False) for key in ("new_only", "detail", "allow_fallback")}
+    if any(not isinstance(value, bool) for value in flags.values()):
+        raise ToolInputError("new_only, detail and allow_fallback must be booleans")
     return gather_candidates(_profile(arguments), query, limit=limit, max_queries=max_queries,
-                             web_provider=arguments.get("web_provider"), new_only=new_only, detail=detail,
-                             select_response=compact_gather, vendor_budget=budget)
+                             web_provider=arguments.get("web_provider"), select_response=compact_gather,
+                             vendor_budget=budget, **flags)
 
 
 def _search(arguments: dict, budget: VendorBudget | None) -> dict:
@@ -216,6 +219,9 @@ def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | N
             payload = handler(arguments, budget)
             budgets[profile] = budget
         return _text_result(payload)
+    except SearxngUnavailableError as exc:
+        return _text_result({"error": "searxng_unavailable", "message": str(exc),
+                             "user_confirmation_required": True, "web_search": exc.web_search}, error=True)
     except FileNotFoundError:
         return _text_result({"error": "profile_not_found", "message": "profile not found"}, error=True)
     except (ToolInputError, ValueError, KeyError) as exc:

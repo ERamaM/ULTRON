@@ -12,6 +12,7 @@ from toolkit_helpers import EMPLOYER_PAGE as EMPLOYER_PAGE_HTML
 
 from ultron import seeds
 from ultron.cli import main
+from ultron.exports import web_data
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.toolkit import dossier, inspect, shortlist
@@ -366,3 +367,56 @@ def test_empty_verified_shortlist_keeps_the_previous_report_without_leaving_a_ru
     assert result["run_id"] is None and result["outputs"] == {}
     assert result["not_saved"] and runs.list_runs() == previous_runs
     assert report_path.read_bytes() == prior
+
+
+def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
+    meta = {
+        "web_search": {"provider": "searxng", "queries_run": 7, "unique_urls": 45},
+        "sources": {"boards": {"queried": 40, "watched": 18, "inventory": 22},
+                    "feed-a": {"status": "cached", "results": 3}, "watch": {"status": "ok", "results": 5}},
+        "inspected": {"open": 65, "skipped_memory": 9},
+        "returned": 60,
+    }
+    rows = [
+        {"url": f"https://acme.example/jobs/{n}", "company": "Acme", "title": f"Role {n}",
+         "verdict": "keep" if n < 6 else "unsure" if n < 10 else "discard",
+         "discard_reason": "Wrong geography",
+         **({"discard_category": "ineligible_location"} if n == 10 else {})}
+        for n in range(60)
+    ]
+    verified = [{"id": f"url://acme.example/jobs/{n}"} for n in range(60)]
+    inspect.save_gather_metadata(SLUG, meta, verified)
+    result = shortlist.save_shortlist(SLUG, rows)
+    assert result["saved"] == {"keep": 6, "unsure": 4, "discard": 50}
+    assert result["discarded"] == 50 and result["verified_finds"] == 10
+    assert result["coverage"] == {
+        "mode": "scout", "preset": "balanced", "web_search": meta["web_search"], "boards": meta["sources"]["boards"],
+        "feeds_checked": 1, "feeds_matched": 3, "dossiers_opened": 65, "skipped_memory": 9, "judged": 60,
+    }
+    assert {item["id"] for item in result["next_actions"]} == {
+        "web_viewer", "export_xlsx", "export_html", "tailor_cv", "cover_letter", "full_sweep",
+    }
+    run_path = Path(result["outputs"]["results_json"]).parent
+    assert json.loads((run_path / "gather_meta.json").read_text(encoding="utf-8")) == meta
+    report = json.loads((run_path / "results.json").read_text(encoding="utf-8"))
+    assert report["summary"]["ats_pages_opened"] == 65
+    assert report["summary"]["discard_counts"] == {"agent_discard": 49, "ineligible_location": 1}
+    discards = [json.loads(row) for row in (run_path / "finalize_discards.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(discards) == 50 and all(row["stage"] == "scout" for row in discards)
+    assert discards[0]["detail"] == "Wrong geography"
+    runs = web_data.build_ledger_snapshot()["runs"]
+    entry, = [entry for entry in runs if entry["run_id"] == result["run_id"]]
+    assert entry["ats_pages_opened"] == 65 and sum(entry["discard_counts"].values()) == 50
+    subsequent = shortlist.save_shortlist(SLUG, rows[:1])
+    assert subsequent["coverage"]["web_search"] is None and subsequent["coverage"]["dossiers_opened"] == 1
+
+
+def test_unrelated_shortlist_does_not_inherit_abandoned_gather():
+    inspect.save_gather_metadata(SLUG, {"web_search": {}, "sources": {}, "inspected": {"open": 20}},
+                                 [{"id": "url://acme.example/jobs/previous"}])
+    result = shortlist.save_shortlist(SLUG, [
+        {"url": "https://acme.example/jobs/new", "company": "Acme", "title": "New", "verdict": "keep"},
+    ])
+    assert result["coverage"]["dossiers_opened"] == 1
+    assert result["coverage"]["web_search"] is None
+    assert not inspect.gather_metadata_path(SLUG).exists()

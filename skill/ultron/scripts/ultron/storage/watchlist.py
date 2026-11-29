@@ -40,6 +40,13 @@ def remove(conn: sqlite3.Connection, profile_slug: str, seed_key: str) -> None:
         )
 
 
+def blocked(conn: sqlite3.Connection, profile_slug: str) -> set[str]:
+    """Return the board keys this profile explicitly removed."""
+    return {key for (key,) in conn.execute(
+        "SELECT seed_key FROM watchlist WHERE profile_slug = ? AND state = 'blocked'", (profile_slug,),
+    )}
+
+
 def _yields(conn: sqlite3.Connection, slugs: list[str]) -> dict[str, tuple[int, int]]:
     marks = ", ".join("?" for _ in slugs)
     return {

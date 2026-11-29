@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core import presets
+from ultron.infra.fs import atomic_write_bytes
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import SEED_ATTEMPTS_FILE
 from ultron.stages.final_helpers import row_board_key
@@ -20,7 +21,7 @@ from ultron.stages.scout_finds import add_scout_finds
 from ultron.stages.scout_verified import ELIGIBILITIES, EXPORTED_VERDICTS, REMOTE_POLICIES, final_row, load_verified
 from ultron.storage import maintenance, runs
 from ultron.toolkit.dossier import employer_name
-from ultron.toolkit.inspect import board_aliases, cached_postings
+from ultron.toolkit.inspect import board_aliases, cached_postings, gather_metadata_path
 
 MAX_ROWS = 200
 FILLED_FIELDS = ("title", "company", "location")
@@ -107,6 +108,12 @@ def save_shortlist(profile_slug: str, rows: list, *, preset: str = presets.DEFAU
         return {"run_id": None, "saved": added["verified"], "not_saved": not_saved,
                 "roles": 0, "new_roles": 0, "unsure": 0, "discarded": 0,
                 "final_cap": 0, "verified_finds": 0, "outputs": {}, "top": []}
+    try:
+        snapshot = gather_metadata_path(profile_slug).read_bytes()
+    except FileNotFoundError:
+        pass
+    else:
+        atomic_write_bytes(runs.run_dir(run_id) / runs.GATHER_META_FILE, snapshot)
     _credit_boards(run_id)
     for stage in ("fetch", "filter"):
         runs.mark_stage(run_id, stage)

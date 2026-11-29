@@ -23,7 +23,7 @@ from ultron.infra.net import HttpClient, HttpError, URLRejected
 from ultron.seeds import PROBE_VENDORS, Proposal, verify_proposal
 from ultron.seeds.rounds import validate_proposal
 from ultron.stages import http_factory
-from ultron.stages.discover import _seed_request_host
+from ultron.stages.discover import seed_request_host
 
 
 class FakeClient:
@@ -188,8 +188,8 @@ def test_hirehive_is_not_guessed_by_slug():
 def test_hirehive_seeds_use_their_tenant_host_for_the_per_host_cap():
     one = SimpleNamespace(ats="hirehive", board_identifier="ExampleCare")
     two = SimpleNamespace(ats="hirehive", board_identifier="othercare")
-    assert _seed_request_host(one) == "examplecare.hirehive.com"
-    assert _seed_request_host(two) == "othercare.hirehive.com"
+    assert seed_request_host(one) == "examplecare.hirehive.com"
+    assert seed_request_host(two) == "othercare.hirehive.com"
 
 
 def test_hirehive_posting_identity_drops_the_tracking_query():

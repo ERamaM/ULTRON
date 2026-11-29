@@ -15,8 +15,10 @@ from ultron.exports import sanitize, web_queries
 from ultron.exports.view_model import MATCH_BANDS, summarize_job_display
 from ultron.exports.web_watch import read_closed_watch
 from ultron.infra import home
+from ultron.infra.fs import is_link
 from ultron.profiles.families import load_profile_families
 from ultron.storage.review import STATES
+from ultron.storage.runs import RUN_ID_RE
 
 _DIAGNOSTIC_LIMIT = 200
 
@@ -187,7 +189,27 @@ def _read_jobs(
     return items
 
 
-def _read_runs(conn: sqlite3.Connection, tables: set[str], new_per_run: Counter) -> list[dict[str, Any]]:
+def _pages_opened(runs_root: Path, run_id: str) -> int | None:
+    if not RUN_ID_RE.fullmatch(run_id):
+        return None
+    directory = runs_root / run_id
+    path = directory / "run.json"
+    try:
+        if any(is_link(item) for item in (runs_root, directory, path)) or not path.is_file():
+            return None
+        with path.open("rb") as file:
+            data = file.read(2_000_001)
+        if len(data) > 2_000_000:
+            return None
+        coverage = json.loads(data).get("coverage", {})
+        pages = coverage.get("dossiers_opened", coverage.get("postings_fetched"))
+        return pages if type(pages) is int and pages >= 0 else None
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return None
+
+
+def _read_runs(conn: sqlite3.Connection, tables: set[str], new_per_run: Counter,
+               runs_root: Path) -> list[dict[str, Any]]:
     if "runs" not in tables:
         return []
     sql = (
@@ -209,6 +231,7 @@ def _read_runs(conn: sqlite3.Connection, tables: set[str], new_per_run: Counter)
                 "roles_kept": max(0, int(row["roles_kept"] or 0)),
                 "new_roles_count": new_per_run.get(run_id, 0),
                 "discard_counts": discard_counts,
+                "ats_pages_opened": _pages_opened(runs_root, row["run_id"]),
             }
         )
     return items
@@ -374,7 +397,7 @@ def build_ledger_snapshot(db_path: Path | None = None) -> dict[str, Any]:
         schema_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         occurrences_by_job, new_per_run = _read_occurrences(conn, tables)
         jobs = _read_jobs(conn, tables, occurrences_by_job)
-        runs_list = _read_runs(conn, tables, new_per_run)
+        runs_list = _read_runs(conn, tables, new_per_run, target.parent / "runs")
         seed_yields = _read_seed_yields(conn, tables)
         saved_searches = _read_saved_searches(conn, tables)
         diagnostics = _read_diagnostics(conn, tables)

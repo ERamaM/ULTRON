@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -14,6 +15,41 @@ from ultron.stages.discover import SEED_ATTEMPTS_FILE
 from ultron.storage import runs
 
 TOP_N = 5
+
+
+def build_next_actions(run_id: str, profile_slug: str, *, mode: str) -> list[dict]:
+    """Describe the available follow-up actions for a finalized search."""
+    actions = [
+        {"id": "web_viewer", "command": f"ultron export web --run {run_id} --profile {profile_slug}",
+         "editable_flag": "--editable"},
+        {"id": "export_xlsx", "command": f"ultron export xlsx --run {run_id}"},
+        {"id": "export_html", "command": f"ultron export html --run {run_id}"},
+        {"id": "tailor_cv", "commands": ["ultron cv audit", "ultron cv build-docx"]},
+        {"id": "cover_letter", "commands": ["ultron cover-letter prepare", "ultron cover-letter build-docx"]},
+    ]
+    if mode == "scout":
+        actions.append({"id": "full_sweep", "presets": ["balanced", "deep"], "profile": profile_slug})
+    return actions
+
+
+def scout_coverage(out_dir: Path, preset: str, judged: int) -> dict:
+    """Read a scout run's discovery snapshot and preserve coverage for older saved runs."""
+    try:
+        meta = json.loads((out_dir / runs.GATHER_META_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    meta = meta if isinstance(meta, dict) else {}
+    sources = meta.get("sources", {})
+    inspected = meta.get("inspected", {})
+    feeds = [value for key, value in sources.items() if key not in {"watch", "boards"}]
+    return {
+        "mode": "scout", "preset": preset, "web_search": meta.get("web_search"),
+        "boards": sources.get("boards"),
+        "feeds_checked": sum(feed.get("status") in {"ok", "cached", "failed"} for feed in feeds),
+        "feeds_matched": sum(int(feed.get("results", 0)) for feed in feeds),
+        "dossiers_opened": max(judged, int(inspected.get("open", 0))),
+        "skipped_memory": int(inspected.get("skipped_memory", 0)), "judged": judged,
+    }
 
 
 def candidate_of(raw: dict | None, job: ExtractedJob) -> CandidateUrl:

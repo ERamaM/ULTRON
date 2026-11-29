@@ -330,11 +330,15 @@ Output:
 
 ## 10. Summarize for the user
 
-In the user's language, briefly: how many roles and how many are new; the best 3-5 (title, company,
-why they fit, link from `results.md`); the unsure ones worth a manual look; main discard reasons
-(from the filter output); companies added this run (`verified` from step 2); how many ambiguous
-postings were left to the heuristic; where `results.md` is. Read `results.md` only as far as you need
-(the top section), not the whole file.
+Report three concise blocks in the user's language.
+
+- **Results:** roles and new roles, the best 3?5 links, uncertainties, main discard reasons and the
+  `results.md` path. Read only the part of the report needed for the summary.
+- **Coverage:** Full sweep, attempted web queries and unique URLs from your search log, ATS boards
+  queried and new boards added, feed counts, postings skipped by memory when measured, and agent versus
+  heuristic judgments. Use the stage outputs and finalize's `coverage` field.
+- **Next steps:** offer the interactive local dashboard (Cards, Table, Kanban, Salaries, Watchlist),
+  Excel or offline HTML export, CV audit or a tailored cover letter. Open the dashboard only if asked.
 
 ## Unattended mode (no agent)
 

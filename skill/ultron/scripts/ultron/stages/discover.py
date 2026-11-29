@@ -45,7 +45,7 @@ EXPLORATION_RESERVE = 0.1
 SEED_ATTEMPTS_FILE = "seed_attempts.jsonl"
 # Per queried board: postings the vendor listed, those that matched the profile, and those the per-board cap cut.
 BOARD_REPORT_FILE = "board_report.jsonl"
-# MARK III ``_seed_request_host``: the host group protected by ``max_requests_per_host``.
+# MARK III ``seed_request_host``: the host group protected by ``max_requests_per_host``.
 _VENDOR_HOSTS = {
     "greenhouse": "boards.greenhouse.io",
     "lever": "jobs.lever.co",
@@ -56,7 +56,8 @@ _VENDOR_HOSTS = {
 }
 
 
-def _seed_request_host(seed) -> str:
+def seed_request_host(seed) -> str:
+    """Return the host against which this board uses request capacity."""
     vendor = str(seed.ats or "").strip().lower()
     if vendor == "ashby":
         return ASHBY_API_HOST
@@ -230,18 +231,20 @@ def eligible_seed_count(profile_slug: str, profile: dict) -> int:
     )
 
 
-def profile_seeds(profile_slug: str, profile: dict, limit: int, per_host: int) -> list:
+def profile_seeds(profile_slug: str, profile: dict, limit: int, per_host: int, *,
+                  exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None) -> list:
     """Up to ``limit`` inventory boards that fit the profile's sectors and region, as ``discover ats`` picks them."""
     criteria = profile.get("criteria") or {}
     seeds, _groups, _stats = _select_seeds(profile_slug, criteria.get("sectors"), limit, per_host,
                                            geo=geo_scope(profile), yields=load_seed_yields(profile_slug),
-                                           profile=profile)
+                                           profile=profile, exclude=exclude, occupied_hosts=occupied_hosts)
     return [seed for seed, _group in seeds]
 
 
 def _select_seeds(
     profile_slug: str, profile_sectors, limit: int, per_host: int, *, geo: GeoScope = "eu",
     yields: dict[str, tuple[int, int]] | None = None, profile: dict | None = None,
+    exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None,
 ) -> tuple[list[tuple[object, str]], dict[str, dict[str, int]], dict[str, int]]:
     """Curated seeds first, then ``limit`` with a non-feed reserve, then the MARK III per-host cap.
 
@@ -266,7 +269,9 @@ def _select_seeds(
         attempts, keeps = history.get(seed_key(seed), (0, 0))
         return SeedYield(max(0, int(attempts)), max(0, int(keeps or 0)))
 
-    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text)) for seed in load_inventory(profile_slug))
+    excluded = exclude or set()
+    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text))
+                  for seed in load_inventory(profile_slug) if seed_key(seed) not in excluded)
     ranked = sorted(
         (item for item in ranked_all if item[1] < EXCLUDED_RANK),
         key=lambda item: (
@@ -280,10 +285,10 @@ def _select_seeds(
     per_host = max(1, per_host)
     counts = {g: {"queried": 0, "failed": 0, "skipped": 0, "host_capped": 0, "capped": 0} for g in GROUPS}
     # Non-feed seeds that would fit under the host cap on their own: the size of the reserve.
-    hosts: dict[str, int] = {}
+    hosts = dict(occupied_hosts or {})
     non_feed = 0
     for seed, _order, group in ranked:
-        host = _seed_request_host(seed)
+        host = seed_request_host(seed)
         if group != "feed" and hosts.get(host, 0) < per_host:
             hosts[host] = hosts.get(host, 0) + 1
             non_feed += 1
@@ -293,7 +298,7 @@ def _select_seeds(
 
     def fill(explore: list[int], wanted: int) -> tuple[list[int], dict[int, str]]:
         """Pick up to ``wanted`` of ``explore`` first, then fill the remaining slots in ranked order."""
-        hosts: dict[str, int] = {}
+        hosts = dict(occupied_hosts or {})
         chosen: list[int] = []
         reason: dict[int, str] = {}
         feeds = 0
@@ -301,7 +306,7 @@ def _select_seeds(
         def consider(i: int) -> bool:
             nonlocal feeds
             seed, _order, group = ranked[i]
-            host = _seed_request_host(seed)
+            host = seed_request_host(seed)
             if hosts.get(host, 0) >= per_host:
                 reason[i] = "host_capped"
                 return False

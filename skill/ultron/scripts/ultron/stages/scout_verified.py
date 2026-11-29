@@ -89,6 +89,8 @@ def judgment(row: dict) -> dict[str, Any]:
         "updated_at": iso_vacancy_date(row.get("updated_at")),
         "unverified_date": iso_vacancy_date(row.get("unverified_date")),
         "discard_reason": _text(row.get("discard_reason"), EVIDENCE_LIMIT) if verdict == "discard" else "",
+        **({"discard_category": _text(row.get("discard_category"), TEXT_LIMIT)}
+           if verdict == "discard" and row.get("discard_category") else {}),
     }
 
 

@@ -21,7 +21,7 @@ conversational walkthrough in SKILL.md. Show syntax when the user explicitly ask
 A group without an action runs its default (marked "default").
 
 ```
-ultron search [profile] [preset]      full search with the agent (default)
+ultron search [profile] [preset]      choose Quick search or Full sweep
        search quick [profile] [preset] heuristic-only search, no web search or evaluation
        search watch [profile]         re-check the watched boards with no agent
        search saved [list|run|create|delete] [name]
@@ -54,14 +54,17 @@ the JSON as a short table or list in the user's language; never paste raw JSON u
 
 ### search
 
-- `search [profile]`: follow the profile selection steps in SKILL.md, then `references/toolkit.md`
-  (`gather_candidates` or `ultron gather --profile <slug> --new-only`, judge, then `ultron shortlist save`).
-- `search planned [profile] [preset]`: the planned board sweep, the table of the search loop in SKILL.md.
-  Preset defaults to `balanced`. Other presets are `fast`, `deep`, and `seed_boost`.
-- `search quick [profile] [preset]`: follow the same profile selection steps. Once the profile is
-  selected, run `ultron run --unattended --profile <slug> [--preset <p>]` with the requested preset
-  and summarize the counts and top matches. Use `balanced` by default.
-  Tell the user it used heuristics only.
+- For a generic search, ask in the user's language whether to run **Quick search** (~2?3 minutes,
+  SearXNG, feeds and about 40 ATS boards) or **Full sweep** (~15?25 minutes, company discovery and
+  up to 180?350 ATS boards). Combine this with profile selection if needed and wait for the answer.
+- An explicit interactive Quick search or `gather` uses `ultron gather --profile <slug> --new-only`,
+  then `ultron shortlist save`. If SearXNG is unavailable, ask before retrying with `--allow-fallback`.
+  See `references/toolkit.md`.
+- `search planned [profile] [preset]` or an explicit full or deep search uses the Full sweep in SKILL.md.
+  Preset defaults to `balanced`. Use `deep` for a deep search.
+- `search quick [profile] [preset]` and explicit unattended requests use
+  `ultron run --unattended --profile <slug> [--preset <p>]`. Summarize it as a heuristic-only run.
+- After either interactive mode report results, coverage and available next steps in the user's language.
 - `search watch [profile]`: `ultron watch --profile <slug>`; summarize the new postings per employer and the
   postings that closed, and offer a search to judge the new ones. `ultron watchlist list|add|remove --profile
   <slug>` shows or edits the watched boards (`references/toolkit.md`).

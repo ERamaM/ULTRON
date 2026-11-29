@@ -12,7 +12,7 @@ from ultron.core import presets
 from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.profiles import store as profile_store
 from ultron.storage import runs
-from ultron.toolkit.gather import DEFAULT_QUERIES, gather_candidates
+from ultron.toolkit.gather import DEFAULT_QUERIES, SearxngUnavailableError, gather_candidates
 from ultron.toolkit.inspect import inspect_jobs
 from ultron.toolkit.mcp_server import serve
 from ultron.toolkit.search import DEFAULT_LIMIT, search_jobs
@@ -80,7 +80,11 @@ def _gather(args: argparse.Namespace) -> int:
     try:
         result = gather_candidates(args.profile, args.query, limit=args.limit, max_queries=args.max_queries,
                                    web_provider=args.web_provider, new_only=args.new_only, detail=args.detail,
-                                   preset=args.preset)
+                                   preset=args.preset, allow_fallback=args.allow_fallback)
+    except SearxngUnavailableError as error:
+        emit({"error": "searxng_unavailable", "detail": error.detail, "user_confirmation_required": True,
+              "web_search": error.web_search})
+        return 2
     except ValueError as error:
         return fail("invalid_input", str(error))
     emit(result)
@@ -120,6 +124,8 @@ def register(subparsers) -> None:
     gather.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="maximum dossiers to return (1-100)")
     gather.add_argument("--max-queries", type=int, default=DEFAULT_QUERIES, help="maximum web queries (1-40)")
     gather.add_argument("--web-provider", choices=WEB_PROVIDERS, help="keyless web provider, or none")
+    gather.add_argument("--allow-fallback", action="store_true",
+                        help="continue without SearXNG using fallback sources after user confirmation")
     gather.add_argument("--new-only", action="store_true", help="only postings the profile has never seen")
     gather.add_argument("--detail", action="store_true", help="longer role excerpts")
     gather.add_argument("--preset", default=presets.DEFAULT_PRESET)

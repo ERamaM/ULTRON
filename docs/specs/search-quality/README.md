@@ -25,9 +25,9 @@ Specifications 17, 18 and 20 patch the current pipeline. The [agent-first redesi
 - [19 · Confident matches first in the shortlist](19-confident-matches-first-in-the-shortlist.md)
 - [20 · Relevant postings on large boards](20-relevant-postings-on-large-boards.md)
 
-- [40 ? Quick search recall and ranking](40-quick-search-recall.md)
-- [41 ? Quick search evidence, inspection and fallback](41-quick-search-evidence.md)
-- [42 ? Controlled Quick search comparison](42-controlled-quick-search-comparison.md)
+- [40 · Quick search recall and ranking](40-quick-search-recall.md)
+- [41 · Quick search evidence, inspection and fallback](41-quick-search-evidence.md)
+- [42 · Controlled Quick search comparison](42-controlled-quick-search-comparison.md)
 
 ## Baseline comparison of 2026-11-25
 

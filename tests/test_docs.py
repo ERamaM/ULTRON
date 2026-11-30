@@ -80,6 +80,20 @@ def test_skill_and_references_contain_no_spanish_prompt_leftovers():
             assert needle not in text, f"{path.name} contains non-English phrase {needle!r}"
 
 
+# A non-UTF-8 editor save turns dashes, middle dots and section signs into "?": "~2?3", "[40 ? Title]".
+LOST_CHARACTER = re.compile(r"\d\?\d|[\w`\]] \? [\w\[]")
+
+
+def test_markdown_keeps_unicode_punctuation():
+    damaged = [
+        f"{path.relative_to(ROOT)}:{number}"
+        for path in [README, *SKILL.rglob("*.md"), *(ROOT / "docs").rglob("*.md")]
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if LOST_CHARACTER.search(line)
+    ]
+    assert not damaged, f"replace the '?' left by a lost Unicode character: {damaged}"
+
+
 def test_readme_describes_presets_unattended_and_links_user_guide():
     text = README.read_text(encoding="utf-8")
     for needle in (

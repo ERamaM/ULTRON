@@ -107,3 +107,43 @@ def test_mcp_reports_shortened_evidence_even_when_all_rows_fit():
     assert result["returned"] == len(rows)
     assert result["evidence_shortened"] is True
     assert not result.get("truncated")
+
+
+def test_requested_cache_hits_precede_board_expansions(monkeypatch):
+    def posting(key, via):
+        return {"id": key, "url": f"https://jobs.example/{key}", "status": "open", "title": key, "via": via}
+
+    cached = posting("asked", "gather_cache")
+    expansions = [posting("sibling", "same_board"), posting("asked", "same_board")]
+
+    class Session:
+        def __init__(self, *_args, **_kwargs):
+            self.resolutions = {}
+
+        def inspect(self, _targets, _companies):
+            return inspect.InspectionBatch(expansions, [], [], 1)
+
+    monkeypatch.setattr(inspect, "cached_detail", lambda *_args: ([cached], []))
+    monkeypatch.setattr(inspect, "InspectionSession", Session)
+    result = inspect.inspect_jobs(SLUG, [cached["url"]], detail=True)
+    assert [row["id"] for row in result["dossiers"]] == ["asked", "sibling"]
+    assert result["dossiers"][0]["via"] == "gather_cache"
+    assert result["cache_hits"] == 1
+
+
+def test_cache_hit_replaced_by_explicit_read_is_not_counted(monkeypatch):
+    cached = {"id": "asked", "url": "https://jobs.example/a", "status": "listed", "title": "a", "via": "gather_cache"}
+    read = {"id": "asked", "url": "https://jobs.example/a?alias", "status": "open", "title": "a"}
+
+    class Session:
+        def __init__(self, *_args, **_kwargs):
+            self.resolutions = {}
+
+        def inspect(self, _targets, _companies):
+            return inspect.InspectionBatch([read], [], [], 1)
+
+    monkeypatch.setattr(inspect, "cached_detail", lambda *_args: ([cached], [(read["url"], "")]))
+    monkeypatch.setattr(inspect, "InspectionSession", Session)
+    result = inspect.inspect_jobs(SLUG, [cached["url"], read["url"]], detail=True)
+    assert [row["url"] for row in result["dossiers"]] == [read["url"]]
+    assert result["cache_hits"] == 0

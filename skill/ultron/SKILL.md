@@ -68,12 +68,12 @@ the profile before creating a run or starting discovery:
 If the user has not specified a mode, ask which they want in their language and wait before discovery.
 Use these estimates when presenting the choice:
 
-- **Quick search (~2?3 minutes):** SearXNG, public feeds and about 40 watched and inventory ATS boards.
+- **Quick search (~2–3 minutes):** SearXNG, public feeds and about 40 watched and inventory ATS boards.
   Judge dossiers in one pass. For an explicit quick interactive search or `gather`, use
   `gather_candidates` or `ultron gather --profile <slug> --new-only --new-search` and save with `save_shortlist`
   or `ultron shortlist save`. Follow `references/toolkit.md` for evidence, fallback and output.
-- **Full sweep (~15?25 minutes):** discover and verify companies, mine feeds, search the full query plan
-  and sweep up to 180?350 ATS boards across 22 vendors. For an explicit full or deep search or
+- **Full sweep (~15–25 minutes):** discover and verify companies, mine feeds, search the full query plan
+  and sweep up to 180–350 ATS boards across 22 vendors. For an explicit full or deep search or
   `search planned`, run the table below. Default to `balanced` and use `deep` when requested.
 - **Unattended:** an explicit zero-token or unattended search or the `search quick` shortcut uses
   `ultron run --unattended`. See the unattended run below.
@@ -92,7 +92,7 @@ A named saved search uses its saved profile. A standalone unattended command use
 | 7 | CLI | `ultron filter --run <id>` | |
 | 8 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
 | 9 | CLI | `ultron finalize --run <id>` | |
-| 10 | you | summarize the matches, coverage and next actions | `references/search-workflow.md` ?10 |
+| 10 | you | summarize the matches, coverage and next actions | `references/search-workflow.md` §10 |
 
 Order is enforced: fetch needs `discover ats` or `discover feeds` (running both gives the best coverage), filter needs fetch, evaluate and finalize need filter.
 In step 8 `evaluate pending` serves heuristic `unsure` items first, then heuristic keeps. Evaluate at

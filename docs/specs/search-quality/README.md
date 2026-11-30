@@ -25,6 +25,10 @@ Specifications 17, 18 and 20 patch the current pipeline. The [agent-first redesi
 - [19 · Confident matches first in the shortlist](19-confident-matches-first-in-the-shortlist.md)
 - [20 · Relevant postings on large boards](20-relevant-postings-on-large-boards.md)
 
+- [40 ? Quick search recall and ranking](40-quick-search-recall.md)
+- [41 ? Quick search evidence, inspection and fallback](41-quick-search-evidence.md)
+- [42 ? Controlled Quick search comparison](42-controlled-quick-search-comparison.md)
+
 ## Baseline comparison of 2026-11-25
 
 A live comparison ran ULTRON 0.4.1 (`balanced`) against the same agent searching with plain web search and no ULTRON. It followed the [baseline comparison protocol](../../self-improvement.md#baseline-comparison-ultron-against-an-agent-without-it): one senior AI engineering profile, remote in the EU, three repetitions per arm, the top 25 rows scored, blind labels and a user spot check of 20 jobs with no disagreement. The pool held 71 jobs, 44 of them relevant.

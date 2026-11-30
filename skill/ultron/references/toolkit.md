@@ -8,8 +8,9 @@
    up to 60 dossiers. If SearXNG is unavailable, follow the confirmation gate below.
 2. **Judge in one pass.** Assess every `open` dossier for role, seniority, eligibility, work mode, language and
    exclusions from the profile. Keep strong fits, mark material uncertainty and discard clear mismatches.
-   Read the factual excerpts first. For high-priority postings where the excerpt is truncated, use
-   `inspect_jobs` with `detail: true` (CLI `ultron inspect --detail`) before opening a raw page.
+   Read the factual excerpts first. When confirmed matches fall short, batch promising postings whose
+   evidence is incomplete with `inspect_jobs` and `detail: true` (CLI `ultron inspect --detail`).
+   Use recent cached evidence first and judge any newly supported matches before saving.
 3. **Use at most one targeted discovery follow-up.** When the batch yields the requested strong keeps (25
    by default) and `fallback_to_agent_web_search` is false, go straight to saving. If keeps fall short or the
    flag is true, either gather once with a narrower `query` or use the agent's web search once and inspect
@@ -33,13 +34,14 @@ Use an `open` dossier for judging. Inspect a promising `listed` dossier if more 
 
 ## Gather options
 
-- `--query <role>` overrides the target titles. `--limit` defaults to 60 and accepts 1 to 100.
+- `--query <role>` adds a role signal and preserves the profile's role coverage. `--limit` defaults to 60 and accepts 1 to 100.
 - `--max-queries` defaults to 20 and accepts 1 to 40. The built-in DuckDuckGo HTML/Lite client tries at most 10.
 - `--web-provider` accepts `auto`, `searxng`, `ddg`, `ddg_html`, `multi` and `none`.
   `auto` uses local or configured SearXNG. Approving fallback also permits DuckDuckGo.
   `none` gathers from watch, boards and feeds only.
-- `--detail` requests longer role excerpts. The response includes provider status, source and inspection
-  counts, and unresolved aggregator listings. Dossiers use the employer's posting URL.
+- `--detail` requests longer role excerpts. The response reports provider hits, usable web candidates,
+  board prefilter counts, ranked candidates and any omitted by the candidate limit. An enabled web
+  source with no usable candidates signals agent web fallback. Dossiers use the employer's posting URL.
 
 ## Set up local SearXNG
 
@@ -80,6 +82,10 @@ show its postings. Remotive and Jobicy postings link to the aggregator's own pag
 saving, and `inspect` follows them to the employer's posting. Save a `listed` posting by its `id`.
 
 ## Inspecting
+
+Exact posting URLs from a recent gather can reuse full bodies with `detail: true`. Inspect reports
+`cache_hits` and actual requests. Use MCP `refresh: true` or CLI `--refresh` to read the current source.
+MCP reports `evidence_shortened` when evidence was compressed, independently of any omitted dossiers.
 
 `ultron inspect` takes `--url` (repeatable), `--company` (repeatable) and `--from <file>`. The file has one URL
 per line, or JSONL rows with `url` (and its `company` when you know it: it helps follow an aggregator page) or

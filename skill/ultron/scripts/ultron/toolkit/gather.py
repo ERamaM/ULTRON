@@ -296,7 +296,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     terms = query_terms(profile, query)
     queries = build_queries(profile, max_queries, query=query if query.strip() else None)
     if query.strip():
-        run = {**run, "profile_snapshot": profile_for_query(profile, terms)}
+        run = {**run, "profile_snapshot": profile_for_query(profile, terms, retain_profile_roles=True)}
     mode = provider_mode(web_provider)
     gather_metadata_path(profile_slug).unlink(missing_ok=True)
     docker_status = _searxng_status(queries, mode, allow_fallback)
@@ -315,6 +315,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     aliases = board_aliases(cached_postings(profile_slug))
     aliases.update(board_aliases({row["identity_key"]: row for row in sources.cache}))
     opened, candidates = _candidate_pool(sources.dossiers, web, aliases)
+    usable_web_urls = {normalize_url(row["url"]) for row in _web_candidates(web)}
     flag_memory(profile_slug, candidates)
     eligible = [row for row in candidates if not _blocked(row["memory"], new_only=new_only)]
     skipped = len(candidates) - len(eligible)
@@ -351,21 +352,26 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
                     and row["url"] not in blocked_urls and _canonical(row))
     flag_memory(profile_slug, verified)
     safe = [row for row in verified if not _blocked(row["memory"], new_only=new_only)]
+    ranked = ranker.shortlist(safe, len(safe), diversify=False)
     returned = [{key: value for key, value in row.items() if key not in {"snippet", "kind"}}
-                for row in ranker.shortlist(safe, limit)]
+                for row in ranked[:limit]]
     _persist(profile_slug, returned, caches, sources.boards)
 
     counts = Counter(row["status"] for row in rows)
     metadata = {**web.metadata(), **docker_status}
     metadata["provider"] = metadata.pop("provider_used")
     metadata["unique_urls"] = metadata.pop("unique_hits")
+    usable_web = sum(row.get("source") == "web" or row["url"] in usable_web_urls for row in safe)
+    metadata["usable_candidates"] = usable_web
+    metadata["fallback_to_agent_web_search"] = web.status != "disabled" and not usable_web
     unresolved = [{"url": row["url"], "company": row.get("company") or original.get(row["url"], {}).get("company", "")}
                   for row in failed]
     inspected = {status: counts[status] for status in ("open", "listed", "closed", "failed", "unresolved_aggregator")}
     inspected["failed"] += counts["unusable"] + counts["rejected"]
     inspected["unresolved_aggregator"] = len(failed)
     inspected.update(attempted=len(locations) + len(followed), skipped_memory=skipped + counts["skipped_memory"],
-                     requests=result.requests + extra_requests)
+                     requests=result.requests + extra_requests, ranked=len(ranked),
+                     candidate_limit_omitted=max(0, len(ranked) - limit))
     payload = {"profile": profile_slug, "queries": queries, "web_search": metadata, "sources": sources.sources,
                "inspected": inspected, "returned": len(returned), "dossiers": returned, "unresolved": unresolved}
     response = select_response(payload) if select_response is not None else payload

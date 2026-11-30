@@ -212,10 +212,14 @@ def ingest_agent(session: str, rep: int, source: str, arm: str = BASELINE_ARM, p
     return store_rows(state, phase_key(arm, phase), rep, parse_jsonl(read_text(source) or ""), source=source)
 
 
+TOKEN_USAGE_FIELDS = ("uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")
+RESOURCE_USAGE_FIELDS = (*TOKEN_USAGE_FIELDS, "api_seconds", "capture_seconds")
+
+
 def _check_cost(field: str, value: float) -> float | int:
     if not math.isfinite(value) or value < 0:
         raise ComparisonError(f"--{field.replace('_', '-')} must be a finite number >= 0")
-    if field != "seconds":
+    if field not in {"seconds", "api_seconds", "capture_seconds"}:
         if value != int(value):
             raise ComparisonError(f"--{field.replace('_', '-')} must be a whole number")
         return int(value)
@@ -224,9 +228,11 @@ def _check_cost(field: str, value: float) -> float | int:
 
 def record_cost(session: str, arm: str, rep: int, phase: int = 1, **cost: float | None) -> dict[str, Any]:
     """Store the agent usage of an ingested repetition; given values replace earlier ones."""
+    if unknown := set(cost) - {*COST_FIELDS, *RESOURCE_USAGE_FIELDS}:
+        raise ComparisonError(f"unknown cost field: {min(unknown)}")
     known = {field: _check_cost(field, value) for field, value in cost.items() if value is not None}
     if not known:
-        raise ComparisonError("give at least one of --tokens, --tool-calls, --seconds")
+        raise ComparisonError("give at least one cost or token usage field")
     state = load_state(session)
     arm_spec(state, arm)
     entry = state["arms"].get(phase_key(arm, phase), {}).get(_rep_key(rep))
@@ -364,6 +370,7 @@ def build_report(session: str, *, allow_partial: bool = False) -> dict[str, Any]
         "ultron_version": state["ultron_version"],
         "top_n": state["top_n"],
         "expected_arms": session_arms(state),
+        "resource_usage": _resource_usage(state),
         "pipeline_seconds": {
             key: {rep: entry.get("pipeline_seconds") for rep, entry in reps.items()}
             for key, reps in state["arms"].items() if session_arms(state).get(split_key(key)[0], {}).get("kind") == "ultron"
@@ -371,6 +378,16 @@ def build_report(session: str, *, allow_partial: bool = False) -> dict[str, Any]
         **compare_arms(first, scored, {key: costs[key] for key in first}),
         "second_phase": second_phase(state, ids, scored),
     }
+
+
+def _resource_usage(state: dict[str, Any]) -> dict:
+    usage = {}
+    for arm, reps in state["arms"].items():
+        for rep, entry in reps.items():
+            breakdown = {key: entry["cost"][key] for key in RESOURCE_USAGE_FIELDS if key in entry.get("cost", {})}
+            if breakdown:
+                usage.setdefault(arm, {})[rep] = breakdown
+    return usage
 
 
 def trace(session: str, arm: str, output: str | None = None) -> dict[str, Any]:
@@ -437,8 +454,8 @@ def _parser() -> argparse.ArgumentParser:
     agent.add_argument("--arm", default=BASELINE_ARM)
     cost = sub.add_parser("record-cost", help="store the agent usage of one repetition")
     cost.add_argument("--arm", required=True)
-    for name in ("--tokens", "--tool-calls", "--seconds"):
-        cost.add_argument(name, type=float)
+    for name in (*COST_FIELDS, *RESOURCE_USAGE_FIELDS):
+        cost.add_argument("--" + name.replace("_", "-"), type=float)
     drop = sub.add_parser("discard", help="drop one repetition")
     drop.add_argument("--arm", required=True)
     sub.add_parser("pool", help="write the blind labels file")
@@ -466,8 +483,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "ingest-agent":
         return ingest_agent(args.session, args.rep, args.source, args.arm, args.phase)
     if args.command == "record-cost":
-        return record_cost(args.session, args.arm, args.rep, args.phase, tokens=args.tokens,
-                           tool_calls=args.tool_calls, seconds=args.seconds)
+        return record_cost(args.session, args.arm, args.rep, args.phase,
+                           **{key: getattr(args, key) for key in (*COST_FIELDS, *RESOURCE_USAGE_FIELDS)})
     if args.command == "discard":
         return discard(args.session, args.arm, args.rep, args.phase)
     if args.command == "trace":

@@ -40,7 +40,7 @@ TOOLS: list[dict[str, Any]] = [
                        "excerpts and reports any ranked dossiers omitted. " + UNTRUSTED,
         "inputSchema": {"type": "object", "required": ["profile"], "additionalProperties": False, "properties": {
             "profile": PROFILE,
-            "query": {"type": "string", "description": "a role query instead of the profile's target titles"},
+            "query": {"type": "string", "description": "an additional role query for the profile"},
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
             "max_queries": {"type": "integer", "minimum": 1, "maximum": MAX_QUERIES, "default": DEFAULT_QUERIES},
             "web_provider": {"type": "string", "enum": list(WEB_PROVIDERS)},
@@ -79,7 +79,8 @@ TOOLS: list[dict[str, Any]] = [
                     "url": {"type": "string"}, "company": {"type": "string"}}}]},
                 "description": "posting, aggregator or board URLs; give the company when you know it"},
             "companies": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_COMPANIES},
-            "detail": {"type": "boolean", "description": "longer role excerpts"},
+            "refresh": {"type": "boolean", "description": "read the current source instead of recent gather evidence"},
+              "detail": {"type": "boolean", "description": "longer role excerpts"},
             "all": {"type": "boolean", "description": "also return closed, failed and unresolved results"},
         }},
     },
@@ -177,8 +178,11 @@ def _inspect(arguments: dict, budget: VendorBudget | None) -> dict:
     urls, companies = _targets(arguments), _strings(arguments, "companies", MAX_COMPANIES)
     if not urls and not companies:
         raise ToolInputError("give urls or companies")
+    refresh = arguments.get("refresh", False)
+    if not isinstance(refresh, bool):
+        raise ToolInputError("refresh must be a boolean")
     inspected = inspect_jobs(_profile(arguments), urls, companies, detail=bool(arguments.get("detail")),
-                             show_all=bool(arguments.get("all")), time_budget=MCP_INSPECTION_SECONDS, vendor_budget=budget)
+                             show_all=bool(arguments.get("all")), time_budget=MCP_INSPECTION_SECONDS, vendor_budget=budget, refresh=refresh)
     return compact_dossiers(inspected)
 
 

@@ -95,6 +95,24 @@ A/B comparisons must change one thing only: the code.
 - **Prefer paired replays.** To compare two versions of the decision code, replay the same run
   with each version (see below) instead of running two live searches.
 
+## Controlled Quick replay
+
+[Spec 42](specs/search-quality/42-controlled-quick-search-comparison.md) defines the common-corpus protocol.
+Run `uv run python tools/quick_replay.py freeze` with a JSON document on stdin, containing
+`boards`. Each board has a production `seed` and `rows`. Each row includes an optional
+`source_id` and a `posting` with the `AtsPosting` fields. Archive the resulting board counts
+and checksum before ranking or labeling. Set an ISO date in the optional freeze field as_of
+to pin freshness ranking. An omitted date defaults to the current UTC date.
+
+Run `uv run python tools/quick_replay.py replay` with `profile`, `snapshot` and `labels` on
+stdin. Labels map frozen identities to `true`, `false` or `null`. The replay runs production
+gather with ATS inputs injected, and web and feeds disabled. Report deterministic retrieval
+separately from agent results and cost. Preserve a second set of blinded labels for a live
+comparison on a fresh snapshot. The arm harness accepts optional per-repetition
+uncached input, cache read, cache write and output token counts. Use the record-cost options
+--uncached-input-tokens, --cache-read-tokens, --cache-write-tokens, --output-tokens, --api-seconds
+and --capture-seconds. Report capture time once when both arms share it.
+
 ## Measurement tools
 
 The tools live in `tools/` at the repository root. They are developer tools: they are not part

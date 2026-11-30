@@ -73,7 +73,7 @@ def _inspect(args: argparse.Namespace) -> int:
     try:
         emit(_discover_with_budget(args, lambda budget: inspect_jobs(
             args.profile, urls, companies, detail=args.detail, show_all=args.all, preset=args.preset,
-            vendor_budget=budget,
+            vendor_budget=budget, refresh=args.refresh,
         )))
     except SearchBudgetError as exc:
         return fail("search_budget_unavailable", str(exc))
@@ -149,7 +149,7 @@ def register(subparsers) -> None:
 
     gather = subparsers.add_parser("gather", help="discover and inspect candidates for one round of judging")
     gather.add_argument("--profile", required=True)
-    gather.add_argument("--query", default="", help="a role query instead of the profile's target titles")
+    gather.add_argument("--query", default="", help="an additional role query for the profile")
     gather.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="maximum dossiers to return (1-100)")
     gather.add_argument("--max-queries", type=int, default=DEFAULT_QUERIES, help="maximum web queries (1-40)")
     gather.add_argument("--web-provider", choices=WEB_PROVIDERS, help="keyless web provider, or none")
@@ -175,6 +175,7 @@ def register(subparsers) -> None:
     inspect.add_argument("--url", action="append", help="a posting, aggregator or ATS board URL (repeatable)")
     inspect.add_argument("--company", action="append", help="a company name whose ATS board to list (repeatable)")
     inspect.add_argument("--from", dest="source", help="file with one URL per line, or JSONL with url/company")
+    inspect.add_argument("--refresh", action="store_true", help="read the current source, bypassing recent gather evidence")
     inspect.add_argument("--detail", action="store_true", help="longer role excerpts")
     inspect.add_argument("--all", action="store_true", help="also return closed, failed and unresolved results")
     inspect.add_argument("--preset", default=presets.DEFAULT_PRESET)

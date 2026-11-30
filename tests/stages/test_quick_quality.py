@@ -1,0 +1,109 @@
+import json
+
+import httpx
+import pytest
+from toolkit_helpers import GH_BOARD, POSTING, offline
+
+from ultron.core.models import AtsBoardSeed
+from ultron.core.web_search.models import SearchHit, WebSearchResult
+from ultron.profiles import store as profiles
+from ultron.stages import http_factory
+from ultron.toolkit import evidence_cache, gather, inspect
+from ultron.toolkit.dossier import geo_excerpt, role_excerpt
+from ultron.toolkit.mcp_output import compact_dossiers
+
+SLUG = profiles.EXAMPLE_SLUG
+
+
+@pytest.fixture(autouse=True)
+def _profile(tmp_path, monkeypatch):
+    offline(tmp_path, monkeypatch)
+
+
+def test_dossiers_show_late_posting_evidence():
+    introduction = "We are a technology company with very few office-based roles. " + "Long overview. " * 220
+    location = "Location: This role is home-based in EMEA."
+    evidence = "You will own production LLM evaluation with RAG."
+    text = f"{introduction}\n{location}\n{evidence}"
+    assert location in geo_excerpt(text)
+    assert "Candidates must reside in Germany." in geo_excerpt(
+        "This is a remote role. Candidates must reside in Germany."
+    )
+    responsibility = "This role is responsible for " + "building products and " * 15 + "reporting."
+    restriction = "Remote work is permitted only within Germany."
+    assert geo_excerpt(f"{responsibility}\n{restriction}") == restriction
+    profile = {"criteria": {"role_signal_terms": ["LLM evaluation", "RAG"]}}
+    assert evidence in role_excerpt(text, detail=False, profile=profile)
+
+
+@pytest.mark.parametrize("force_refresh", [False, True])
+def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypatch, force_refresh):
+    requests = []
+    closed = False
+
+    def fixture(request):
+        requests.append(request.url)
+        if closed:
+            if request.url.path.startswith("/v1/boards/"):
+                return httpx.Response(200, json={"jobs": []})
+            return httpx.Response(410)
+        board = json.loads(GH_BOARD)
+        for job in board["jobs"]:
+            job["content"] = "<p>Location: Fully remote within Spain.</p><p>You will build production ML.</p>"
+        return httpx.Response(200, json=board)
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(fixture),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+    seed = AtsBoardSeed(seed_id="greenhouse:acme", company="Acme", ats="greenhouse", board_identifier="acme")
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: ([seed], 0, 1))
+    gathered = gather.gather_candidates(SLUG, web_provider="none")
+    url = gathered["dossiers"][0]["url"]
+    initial_count = len(requests)
+    result = inspect.inspect_jobs(SLUG, [url], detail=True)
+    assert result["requests"] == 0
+    assert result["cache_hits"] == 1
+    assert result["dossiers"][0]["url"] == url
+    assert len(requests) == initial_count
+    refreshed = inspect.inspect_jobs(SLUG, [url], detail=True, refresh=True)
+    assert refreshed["cache_hits"] == 0
+    assert refreshed["requests"] == 1
+    inspect.save_gather_metadata(SLUG, gathered, [{**gathered["dossiers"][0], "status": "listed"}])
+    listed = inspect.inspect_jobs(SLUG, [url], detail=True)
+    assert listed["cache_hits"] == 0
+    assert listed["requests"] == 1
+    inspect.save_gather_metadata(SLUG, gathered, gathered["dossiers"])
+    with monkeypatch.context() as expired:
+        expired.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
+        stale = inspect.inspect_jobs(SLUG, [url], detail=True)
+    assert stale["cache_hits"] == 0
+    assert stale["requests"] == 1
+    closed = True
+    closed_read = inspect.inspect_jobs(SLUG, [url], refresh=force_refresh, show_all=True)
+    assert closed_read["status"] == {"closed": 1}
+    after = inspect.inspect_jobs(SLUG, [url], detail=True)
+    assert after["cache_hits"] == 0
+    assert after["status"] == {"closed": 1}
+
+
+def test_noisy_web_hits_trigger_fallback(monkeypatch):
+    hit = SearchHit("Job", "https://en.wikipedia.org/wiki/Job", "", "query", "ddg")
+    monkeypatch.setattr(gather, "search_web",
+                        lambda *_args, **_kwargs: WebSearchResult("ok", "ddg", 1, 1, (hit,)))
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: ([], 0, 0))
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+    result = gather.gather_candidates(SLUG, web_provider="ddg")
+    assert result["web_search"]["unique_urls"] == 1
+    assert result["web_search"]["usable_candidates"] == 0
+    assert result["web_search"]["fallback_to_agent_web_search"] is True
+
+
+def test_mcp_reports_shortened_evidence_even_when_all_rows_fit():
+    rows = [{"id": str(i), "url": POSTING, "geo_excerpt": "g" * 350, "role_excerpt": "r" * 2500} for i in range(20)]
+    result = compact_dossiers({"returned": len(rows), "dossiers": rows})
+    assert result["returned"] == len(rows)
+    assert result["evidence_shortened"] is True
+    assert not result.get("truncated")

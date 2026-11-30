@@ -31,6 +31,7 @@ from ultron.core.vocabulary import VocabularyPack
 _HYBRID_ONSITE_HINTS = ("hybrid", "onsite", "on-site", "in-office", "in office")
 _STRONG_REMOTE_HINTS = ("fully remote", "100% remote", "remote-first", "remote first", "remote friendly", "remote-friendly")
 _EU_POSITIVE_HINTS = tuple(dict.fromkeys((*EUROPEAN_RANK_HINTS, *EU_COUNTRY_TERMS, *SPAIN_LOCALITY_TERMS, "emea", "eea")))
+_REMOTE_ALTERNATIVE_TERMS = (*_STRONG_REMOTE_HINTS, "remote", "home based", "home-based", "work from home")
 _GLOBAL_SCOPE_HINTS = ("worldwide", "global", "anywhere")
 _NON_EU_TITLE_LOC_RE = re.compile(
     r"(?:,|\s[-–|/]|\()[ \t]{0,4}(?:usa|u\.s\.a?\.?|united states|india|canada|brazil|australia|mexico|japan|singapore|uk|united kingdom)\b",
@@ -67,6 +68,16 @@ def _preferred_match_terms(regions: tuple[str, ...], eligibility_terms: tuple[st
     return tuple(dict.fromkeys(out))
 
 
+def _has_european_remote_alternative(location: str, excluded: tuple[str, ...]) -> bool:
+    # Commas are part of location names; ATS providers separate alternatives with pipes or semicolons.
+    for alternative in re.split(r"[;|\n]", location):
+        if (find_terms(alternative, _REMOTE_ALTERNATIVE_TERMS)
+                and find_terms(alternative, _EU_POSITIVE_HINTS)
+                and not find_terms(alternative, (*excluded, *_HYBRID_ONSITE_HINTS))):
+            return True
+    return False
+
+
 def is_clearly_ineligible_at_discovery(
     posting: PostingLike,
     *,
@@ -79,6 +90,13 @@ def is_clearly_ineligible_at_discovery(
     if not scope_text:
         return False
     low = _fold_accents(scope_text).lower()
+    if (
+        geo == "eu" and remote_required
+        and not find_terms(posting.remote_hint, _HYBRID_ONSITE_HINTS)
+        and not find_terms(posting.remote_hint, excluded_location_terms)
+        and _has_european_remote_alternative(posting.location, excluded_location_terms)
+    ):
+        return False
     if (
         remote_required
         and contains_any_term_boundary(low, _HYBRID_ONSITE_HINTS)

@@ -10,6 +10,10 @@ import pytest
 
 from ultron.exports import web_data
 
+# The first Node.js launch on a fresh Windows CI runner can take over 15 s (cold disk cache and
+# antivirus scan of node.exe); the scripts themselves finish in well under a second.
+NODE_TIMEOUT_SECONDS = 60
+
 
 def _run_js(script: str) -> None:
     node = shutil.which("node")
@@ -18,7 +22,7 @@ def _run_js(script: str) -> None:
     assets = Path(web_data.__file__).with_name("web_static")
     result = subprocess.run(
         [node, "--input-type=module", "-", str(assets)], input=_HARNESS + script,
-        capture_output=True, text=True, check=False, timeout=15,
+        capture_output=True, text=True, check=False, timeout=NODE_TIMEOUT_SECONDS,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 

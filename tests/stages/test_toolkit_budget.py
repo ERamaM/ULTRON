@@ -146,8 +146,18 @@ def test_successful_new_search_without_requests_resets_budget(tmp_path, monkeypa
     with cli_search_budget(SLUG, "balanced", new_search=True) as (budget, _):
         assert budget.requests == {}
     assert json.loads(state.read_text(encoding="utf-8"))["requests"] == {}
-    with pytest.raises(RuntimeError), cli_search_budget(SLUG, "balanced") as (budget, _):
-        budget.charge("workday")
-        raise RuntimeError("command failed after a request")
+
+
+def _fail_after_request(budget):
+    budget.charge("greenhouse")
+    raise RuntimeError("command failed after a request")
+
+
+def test_failed_new_search_keeps_the_requests_it_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
     with cli_search_budget(SLUG, "balanced") as (budget, _):
-        assert budget.requests == {"workday": 1}
+        budget.charge("workday")
+    with pytest.raises(RuntimeError), cli_search_budget(SLUG, "balanced", new_search=True) as (budget, _):
+        _fail_after_request(budget)
+    with cli_search_budget(SLUG, "balanced") as (budget, _):
+        assert budget.requests == {"greenhouse": 1}

@@ -75,7 +75,22 @@ def report_markdown(report: dict[str, Any]) -> str:
     for pair, values in report["between_arms"].items():
         lines.append(f"- {pair}: Jaccard all {_value(values['jaccard_all'])}, "
                      f"relevant {_value(values['jaccard_relevant'])}")
-    return "\n".join(lines + _second_phase_lines(report.get("second_phase") or {})) + "\n"
+    return "\n".join(lines + _usage_lines(report.get("resource_usage") or {})
+                     + _second_phase_lines(report.get("second_phase") or {})) + "\n"
+
+
+def _usage_lines(usage: dict[str, Any]) -> list[str]:
+    if not usage:
+        return []
+    fields = ("uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens",
+              "api_seconds", "capture_seconds")
+    labels = ["Arm", "Repetition", "Uncached input", "Cache read", "Cache write", "Output", "API seconds", "Capture seconds"]
+    lines = ["", "## Resource usage by repetition", "", "| " + " | ".join(labels) + " |",
+             "|" + "---|" * len(labels)]
+    for arm, reps in sorted(usage.items()):
+        for rep, cost in sorted(reps.items()):
+            lines.append(_row(arm, [rep, *(_value(cost.get(field)) for field in fields)]))
+    return lines
 
 
 def _second_phase_lines(phase: dict[str, Any]) -> list[str]:

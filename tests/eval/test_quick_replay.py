@@ -27,14 +27,32 @@ def test_freeze_rejects_conflicting_source_identities():
 
 
 def test_replay_preserves_remote_emea_alternative_and_office_control():
-    snapshot = freeze([{"seed": SEED, "rows": [row(100), row(101, location="Office Based - London, UK")]}])
-    labels = {"greenhouse:example:100": True, "greenhouse:example:101": False}
+    hybrid = row(103)
+    hybrid["posting"]["remote_hint"] = "Hybrid"
+    snapshot = freeze([{"seed": SEED, "rows": [
+        row(100), row(101, location="Office Based - London, UK"),
+        row(102, location="Home based - EMEA | On-site London, UK"), hybrid,
+    ]}])
+    labels = {f"greenhouse:example:{job}": job in {100, 102} for job in range(100, 104)}
     result = replay(PROFILE, snapshot, labels)
     assert result == replay(PROFILE, snapshot, labels)
-    assert result["ranked"] == ["greenhouse:example:100"]
-    assert result["relevant_returned"] == 1
-    assert result["sources"]["boards"]["prefiltered"] == 1
+    assert set(result["ranked"]) == {"greenhouse:example:100", "greenhouse:example:102"}
+    assert result["relevant_returned"] == 2
+    assert result["sources"]["boards"]["prefiltered"] == 2
     with pytest.raises(ValueError, match="checksum"):
         replay(PROFILE, {**snapshot, "sha256": "wrong"}, labels)
     with pytest.raises(ValueError, match="frozen identities"):
         replay(PROFILE, snapshot, {"outside": True})
+    with pytest.raises(ValueError, match="frozen identities"):
+        replay(PROFILE, snapshot, {"greenhouse:example:100": 1})
+    assert replay(PROFILE, snapshot, {"greenhouse:example:100": None})["unjudged_returned"] == 2
+
+
+def test_replay_lists_a_metadata_only_posting_without_attempting_network():
+    entry = row(100)
+    del entry["posting"]["description"]
+    snapshot = freeze([{"seed": SEED, "rows": [entry]}])
+    result = replay(PROFILE, snapshot, {"greenhouse:example:100": True})
+    assert result["ranked"] == ["greenhouse:example:100"]
+    assert result["inspected"]["attempted"] == 1
+    assert result["inspected"]["requests"] == 0

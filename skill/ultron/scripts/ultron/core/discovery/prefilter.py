@@ -91,18 +91,18 @@ def is_clearly_ineligible_at_discovery(
         return False
     low = _fold_accents(scope_text).lower()
     if (
-        remote_required
-        and contains_any_term_boundary(low, _HYBRID_ONSITE_HINTS)
-        and not any(term in low for term in _STRONG_REMOTE_HINTS)
-    ):
-        return True
-    if (
         geo == "eu" and remote_required
         and not find_terms(posting.remote_hint, _HYBRID_ONSITE_HINTS)
         and not find_terms(posting.remote_hint, excluded_location_terms)
         and _has_european_remote_alternative(posting.location, excluded_location_terms)
     ):
         return False
+    if (
+        remote_required
+        and contains_any_term_boundary(low, _HYBRID_ONSITE_HINTS)
+        and not any(term in low for term in _STRONG_REMOTE_HINTS)
+    ):
+        return True
     if excluded_location_terms and find_terms(scope_text, excluded_location_terms):
         return True
     if geo == "eu":

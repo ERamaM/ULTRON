@@ -64,7 +64,8 @@ def build_geo_body_excerpt(body_text: str, *, max_chars: int = 1200, prioritize:
         if not line:
             continue
         low = line.lower()
-        if not contains_any_substring(low, rules_data.GEO_BODY_CONTEXT_TERMS):
+        relevant = contains_any_substring(low, rules_data.GEO_BODY_CONTEXT_TERMS)
+        if not relevant and not (prioritize and contains_any_substring(low, _GEO_EVIDENCE)):
             continue
         key = low
         if key in seen:

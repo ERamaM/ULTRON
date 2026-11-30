@@ -26,6 +26,9 @@ def test_dossiers_show_late_posting_evidence():
     evidence = "You will own production LLM evaluation with RAG."
     text = f"{introduction}\n{location}\n{evidence}"
     assert location in geo_excerpt(text)
+    assert "Candidates must reside in Germany." in geo_excerpt(
+        "This is a remote role. Candidates must reside in Germany."
+    )
     profile = {"criteria": {"role_signal_terms": ["LLM evaluation", "RAG"]}}
     assert evidence in role_excerpt(text, detail=False, profile=profile)
 
@@ -58,6 +61,11 @@ def test_detail_reuses_recent_gather_and_refresh_reads_same_board(monkeypatch):
     refreshed = inspect.inspect_jobs(SLUG, [url], detail=True, refresh=True)
     assert refreshed["cache_hits"] == 0
     assert refreshed["requests"] == 1
+    inspect.save_gather_metadata(SLUG, gathered, [{**gathered["dossiers"][0], "status": "listed"}])
+    listed = inspect.inspect_jobs(SLUG, [url], detail=True)
+    assert listed["cache_hits"] == 0
+    assert listed["requests"] == 1
+    inspect.save_gather_metadata(SLUG, gathered, gathered["dossiers"])
     monkeypatch.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
     stale = inspect.inspect_jobs(SLUG, [url], detail=True)
     assert stale["cache_hits"] == 0

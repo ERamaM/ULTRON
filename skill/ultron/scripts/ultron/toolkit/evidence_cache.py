@@ -23,7 +23,7 @@ def recent_gather_rows(path: Path, cache: dict[str, dict]) -> dict[str, dict]:
     try:
         if not 0 <= time.time() - path.stat().st_mtime < GATHER_EVIDENCE_SECONDS:
             return {}
-        delivered = set(json.loads(path.read_text(encoding="utf-8"))["identities"])
+        delivered = set(json.loads(path.read_text(encoding="utf-8"))["open_identities"])
     except (OSError, ValueError, KeyError, TypeError):
         return {}
     return {row["url"]: row for identity, row in cache.items()

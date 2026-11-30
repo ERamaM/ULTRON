@@ -475,12 +475,20 @@ def test_cli_end_to_end(session, home, reports_dir, capsys):
     assert ac.main(["ingest-ultron", "--session", session, "--rep", "1", "--run", RUN_IDS[0]]) == 0
     _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
     assert ac.main(["ingest-agent", "--session", session, "--rep", "1", "--from", "b1.jsonl"]) == 0
-    assert ac.main(["record-cost", "--session", session, "--arm", "baseline", "--rep", "1", "--tokens", "5"]) == 0
+    assert ac.main(["record-cost", "--session", session, "--arm", "baseline", "--rep", "1", "--tokens", "5",
+                    "--uncached-input-tokens", "1", "--cache-read-tokens", "2", "--cache-write-tokens", "1",
+                    "--output-tokens", "1", "--api-seconds", "1.25", "--capture-seconds", "2.5"]) == 0
     assert ac.main(["pool", "--session", session]) == 0
     assert ac.main(["spotcheck", "--session", session]) == 0
     capsys.readouterr()
     assert ac.main(["score", "--session", session, "--allow-partial"]) == 0
-    assert json.loads(capsys.readouterr().out)["top_n"] == 3
+    report = json.loads(capsys.readouterr().out)
+    assert report["top_n"] == 3
+    assert report["resource_usage"]["baseline"]["1"] == {
+        "uncached_input_tokens": 1, "cache_read_tokens": 2, "cache_write_tokens": 1,
+        "output_tokens": 1, "api_seconds": 1.25, "capture_seconds": 2.5,
+    }
+    assert "| baseline | 1 | 1 | 2 | 1 | 1 | 1.25 | 2.5 |" in arm_report.report_markdown(report)
     assert ac.main(["discard", "--session", session, "--arm", "baseline", "--rep", "1"]) == 0
 
 

@@ -360,6 +360,7 @@ def save_gather_metadata(profile_slug: str, payload: dict, delivered: list[dict]
     snapshot = {key: payload[key] for key in ("web_search", "sources", "inspected")}
     snapshot["returned"] = len(delivered)
     snapshot["identities"] = [gather_identity(row["id"]) for row in delivered]
+    snapshot["open_identities"] = [gather_identity(row["id"]) for row in delivered if row.get("status") == "open"]
     atomic_write_text(gather_metadata_path(profile_slug), json.dumps(snapshot, ensure_ascii=False))
 
 
@@ -372,6 +373,7 @@ def claim_gather_metadata(profile_slug: str, target: Path, identities: Iterable[
     try:
         snapshot = json.loads(target.read_text(encoding="utf-8"))
         delivered = set(snapshot.pop("identities"))
+        snapshot.pop("open_identities", None)
     except (ValueError, TypeError, AttributeError, KeyError):
         target.unlink()
         return

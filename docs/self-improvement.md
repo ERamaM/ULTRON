@@ -108,7 +108,10 @@ Run `uv run python tools/quick_replay.py replay` with `profile`, `snapshot` and 
 stdin. Labels map frozen identities to `true`, `false` or `null`. The replay runs production
 gather with ATS inputs injected, and web and feeds disabled. Report deterministic retrieval
 separately from agent results and cost. Preserve a second set of blinded labels for a live
-comparison on a fresh snapshot.
+comparison on a fresh snapshot. The arm harness accepts optional per-repetition
+uncached input, cache read, cache write and output token counts. Use the record-cost options
+--uncached-input-tokens, --cache-read-tokens, --cache-write-tokens, --output-tokens, --api-seconds
+and --capture-seconds. Report capture time once when both arms share it.
 
 ## Measurement tools
 

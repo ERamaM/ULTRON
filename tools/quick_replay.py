@@ -24,7 +24,8 @@ from ultron.core.models import AtsBoardSeed
 from ultron.core.ranker.lexical import LexicalRanker
 from ultron.stages import http_factory
 from ultron.stages.discover import clean_posting, seed_key
-from ultron.toolkit import gather, search
+from ultron.stages.fetch import PostingFetch
+from ultron.toolkit import gather, inspect, search
 
 SLUG = "quick-replay"
 
@@ -73,6 +74,15 @@ def _no_network(_request: httpx.Request) -> httpx.Response:
     raise AssertionError("offline replay attempted a network request")
 
 
+def _no_dns(_host: str, _port: int) -> list[str]:
+    raise AssertionError("offline replay attempted DNS resolution")
+
+
+def _missing_body(candidate, _client, _allowed_domains) -> PostingFetch:
+    return PostingFetch(error={"url": candidate.normalized_url, "error": "inaccessible: body not in snapshot"},
+                        sent=False)
+
+
 def _run(profile: dict, snapshot: dict, *, limit: int, query: str, detail: bool) -> dict:
     seeds = []
     by_board = {}
@@ -95,9 +105,11 @@ def _run(profile: dict, snapshot: dict, *, limit: int, query: str, detail: bool)
             patch.object(search, "SOURCES", []),
             patch.object(search, "local_feeds", list),
             patch.object(search, "list_board", list_board),
+            patch.object(inspect, "list_board", list_board),
+            patch.object(inspect, "fetch_posting", _missing_body),
             patch.object(gather, "LexicalRanker", lambda p, *, query: LexicalRanker(p, query=query, today=as_of)),
             patch.dict(http_factory.TEST_OVERRIDES,
-                       {"transport": httpx.MockTransport(_no_network), "resolver": lambda _h, _p: ["93.184.216.34"]}),
+                       {"transport": httpx.MockTransport(_no_network), "resolver": _no_dns}),
         ):
             return gather.gather_candidates(SLUG, query, web_provider="none", new_only=True, limit=limit, detail=detail)
 
@@ -109,7 +121,7 @@ def replay(profile: dict, snapshot: dict, labels: dict, *, limit: int = 60,
     if _digest(frozen) != snapshot["sha256"]:
         raise ValueError("snapshot checksum mismatch")
     ids = {row["identity"] for board in snapshot["boards"] for row in board["rows"]}
-    if not labels.keys() <= ids or any(mark is not None and type(mark) is not bool for mark in labels.values()):
+    if not labels.keys() <= ids or any(not isinstance(mark, bool | type(None)) for mark in labels.values()):
         raise ValueError("labels must map frozen identities to true, false or null")
     gathered = _run(profile, snapshot, limit=limit, query=query, detail=detail)
     by_url = {row["posting"]["apply_url"]: row["identity"] for board in snapshot["boards"] for row in board["rows"]}

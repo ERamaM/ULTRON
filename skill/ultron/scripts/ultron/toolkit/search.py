@@ -125,7 +125,8 @@ class _Searcher:
         dossiers = [d for d in dossiers if d["status"] != "closed"]
         for dossier in dossiers:
             dossier["source"] = seed_key(seed)
-        return seed_key(seed), {"status": "ok", "results": len(dossiers)}, dossiers, cache
+        return seed_key(seed), {"status": "ok", "results": len(dossiers), "listed": len(postings),
+                                "prefiltered": len(postings) - len(cache)}, dossiers, cache
 
 
 def _ledger_ready() -> bool:
@@ -186,9 +187,13 @@ def mark_watch_served(profile_slug: str, dossiers: list[dict], *, origin: str = 
         pending.append(acknowledge)
 
 
-def profile_for_query(profile: dict, terms: list[str]) -> dict:
-    """``profile`` with its role titles and focus terms replaced by an explicit role query."""
+def profile_for_query(profile: dict, terms: list[str], *, retain_profile_roles: bool = False) -> dict:
+    """Build the discovery vocabulary for an explicit query with optional profile coverage."""
     criteria = dict(profile.get("criteria") or {})
+    if retain_profile_roles:
+        for key in ("target_titles", "role_focus_terms"):
+            criteria[key] = list(dict.fromkeys([*terms, *(criteria.get(key) or [])]))
+        return {**profile, "criteria": criteria}
     criteria.update(target_titles=list(terms), role_focus_terms=list(terms), role_family_label=terms[0])
     # The profile's role vocabulary (packs, specialties, role signals) would match its usual role again.
     for key in ("must_have_terms", "vocabulary_packs", "specialties", "role_signal_terms"):
@@ -291,7 +296,8 @@ def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget:
             cache.extend(rows)
     sources["boards"] = {"queried": len(boards), "watched": watched_count, "inventory": inventory_count,
                          "failed": sum(1 for s in boards.values() if s["status"] == "failed"),
-                         "results": sum(s.get("results", 0) for s in boards.values())}
+                         **{key: sum(s.get(key, 0) for s in boards.values())
+                            for key in ("listed", "prefiltered", "results")}}
     return SourceDiscovery(dossiers, cache, sources, {seed_key(seed) for seed in seeds})
 
 

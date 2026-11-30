@@ -4,14 +4,17 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from math import log1p
 
-from ultron.core.rules.geography import location_scope
+from ultron.core.rules.geography import location_scope, other_country_restriction
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
 from ultron.core.web_search.query_builder import work_mode_term
 
 MAX_PER_COMPANY = 3
+_ROLE_EVIDENCE_BOOST = 1.8
+_TITLE_PHRASE_BOOST = 1.3
+_CONTEXT_SCOPE_BOOST = 1.1
 _FIELDS = {"title": (5.0, 6), "location": (1.8, 5), "remote": (1.0, 4),
-           "geo_excerpt": (1.1, 28), "role_excerpt": (0.9, 90), "snippet": (0.65, 38)}
+           "geo_excerpt": (1.3, 28), "role_excerpt": (1.5, 90), "snippet": (0.65, 38)}
 
 
 def _tokens(text: str) -> list[str]:
@@ -25,6 +28,20 @@ def _values(criteria: dict, *names: str) -> list[str]:
         items = raw if isinstance(raw, list | tuple) else [raw]
         values.extend(clean_text(item)[:200] for item in items[:40] if isinstance(item, str))
     return [value for value in values if value]
+
+
+def role_evidence_terms(profile: dict) -> tuple[str, ...]:
+    """Return bounded role-specific phrases for ranking and evidence selection."""
+    return tuple(dict.fromkeys(_values(profile.get("criteria") or {},
+                                      "specialties", "must_have_terms", "role_signal_terms")))
+
+
+def _phrase_text(text: str) -> str:
+    return " " + " ".join(_tokens(text)) + " "
+
+
+def _phrases(values: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(text for value in values if (text := _phrase_text(value)).strip()))
 
 
 def _fresh(posted: object, today: date) -> float:
@@ -52,13 +69,20 @@ class LexicalRanker:
 
     def __init__(self, profile: dict, *, query: str = "", today: date | None = None) -> None:
         criteria = profile.get("criteria") or {}
-        titles = [query] if query else _values(criteria, "target_titles", "role_focus_terms")
-        body = _values(criteria, "specialties", "must_have_terms", "role_signal_terms", "work_mode")
-        body.extend((*location_scope(profile)["preferred"], work_mode_term(profile)))
-        self.roles = tuple(dict.fromkeys(_tokens(" ".join(titles))))
+        titles = _values(criteria, "target_titles", "role_focus_terms")
+        scope = location_scope(profile)
+        regions = [region.removeprefix("remote ") for value in scope["preferred"]
+                   if (region := normalize_text(value).strip()) not in {"remote", "worldwide", "global", "anywhere"}]
+        evidence = role_evidence_terms(profile)
+        body = [*evidence, *_values(criteria, "work_mode"), *regions, work_mode_term(profile)]
+        self.roles = tuple(dict.fromkeys(_tokens(" ".join(titles or [query]))))
         self.context = tuple(sorted(set(_tokens(" ".join(body))) - set(self.roles)))
-        self.exclusions = tuple(dict.fromkeys(" ".join(_tokens(phrase)) for phrase in
-                                             _values(criteria, "excluded_titles", "exclude_terms")))
+        self.title_phrases = _phrases(titles)
+        self.evidence_phrases = _phrases(evidence)
+        self.regions = _phrases(regions)
+        self.criteria = criteria
+        self.query_phrase = _phrase_text(query) if query.strip() else ""
+        self.exclusions = _phrases(_values(criteria, "excluded_titles", "exclude_terms", "exclusion_terms"))
         self.today = today if today is not None else datetime.now(UTC).date()
 
     def ordered(self, dossiers: list[dict]) -> list[dict]:
@@ -73,20 +97,30 @@ class LexicalRanker:
             role = sum(idf[term] * weights[term] / (1.2 + weights[term]) for term in self.roles if term in weights)
             context = sum(idf[term] * weights[term] / (1.2 + weights[term])
                           for term in self.context if term in weights)
-            title = " " + " ".join(_tokens(str(dossier.get("title") or ""))) + " "
-            penalty = 1.4 * sum(1 for term in self.exclusions if term and f" {term} " in title)
+            title = _phrase_text(str(dossier.get("title") or ""))
+            role_text = _phrase_text(str(dossier.get("role_excerpt") or ""))
+            location = _phrase_text(" ".join(str(dossier.get(k) or "") for k in ("location", "remote")))
+            title_match = _TITLE_PHRASE_BOOST * any(phrase in title for phrase in self.title_phrases)
+            query_match = _TITLE_PHRASE_BOOST * bool(self.query_phrase and self.query_phrase in title)
+            evidence = _ROLE_EVIDENCE_BOOST * min(4, sum(phrase in role_text for phrase in self.evidence_phrases))
+            regional_match = _CONTEXT_SCOPE_BOOST * any(phrase in location for phrase in self.regions)
+            outside_home = other_country_restriction(str(dossier.get("location") or ""),
+                                                     str(dossier.get("remote") or ""), self.criteria)
+            if outside_home:
+                regional_match -= 5.0
+            penalty = 2.0 * sum(term in title for term in self.exclusions)
             boost = (0.3 * (dossier.get("source") == "watch") + 0.2 * (dossier.get("memory") == "new")
                      + 0.2 * bool(dossier.get("board")) + _fresh(dossier.get("posted"), self.today))
-            return 2.0 * role + 0.65 * context + boost - penalty
+            return 1.4 * role + 0.65 * context + title_match + query_match + evidence + regional_match + boost - penalty
 
         pairs = zip(dossiers, weighted, strict=True)
         return [dossier for dossier, _ in sorted(pairs, key=lambda pair: -score(*pair))]
 
-    def shortlist(self, dossiers: list[dict], limit: int) -> list[dict]:
-        """Keep open dossiers first, with one identity and at most three roles per employer."""
+    def shortlist(self, dossiers: list[dict], limit: int, *, diversify: bool = True) -> list[dict]:
+        """Keep open dossiers first and optionally balance the result across employers."""
         ranked = sorted(self.ordered(dossiers), key=lambda dossier: dossier.get("status") != "open")
         seen_ids: set[str] = set()
-        seen_roles: set[tuple[str, str]] = set()
+        seen_roles: set[tuple[str, str, str]] = set()
         companies: Counter = Counter()
         result = []
         for dossier in ranked:
@@ -94,9 +128,12 @@ class LexicalRanker:
                 break
             company = normalize_text(str(dossier.get("company") or ""))
             title = normalize_text(str(dossier.get("title") or ""))
-            role = (company, title)
+            location = "" if diversify else normalize_text(str(dossier.get("location") or ""))
+            role = (company, title, location)
             identity = dossier["id"]
-            if identity in seen_ids or (company and (role in seen_roles or companies[company] >= MAX_PER_COMPANY)):
+            if identity in seen_ids or (company and role in seen_roles):
+                continue
+            if diversify and company and companies[company] >= MAX_PER_COMPANY:
                 continue
             seen_ids.add(identity)
             seen_roles.add(role)

@@ -13,7 +13,9 @@ from urllib.parse import urlsplit
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.models import ExtractedJob
+from ultron.core.ranker.lexical import role_evidence_terms
 from ultron.core.rules.geography import build_geo_body_excerpt
+from ultron.core.rules.term_matching import find_terms
 from ultron.salary.disclosure import extract_salaries_from_text
 from ultron.salary.display import SALARY_SCAN_CHARS
 
@@ -62,12 +64,33 @@ def employer_name(company: str, url: str) -> str:
 
 def geo_excerpt(body_text: str) -> str:
     """The posting's location, remote and eligibility lines, bounded."""
-    return _short(build_geo_body_excerpt(body_text or "", max_chars=GEO_EXCERPT), GEO_EXCERPT)
+    return _short(build_geo_body_excerpt(body_text or "", max_chars=GEO_EXCERPT, prioritize=True), GEO_EXCERPT)
 
 
-def role_excerpt(body_text: str, *, detail: bool) -> str:
-    """The start of the posting's own text (role, requirements), bounded; longer with ``detail``."""
-    return _short(body_text, DETAIL_ROLE_EXCERPT if detail else ROLE_EXCERPT)
+_ROLE_CLAUSES = (
+    "responsibilities", "you will", "you'll", "requirements", "years of experience", "years of professional",
+    "what you bring", "what you will do", "what you'll do", "we are looking for", "required qualifications",
+)
+_SENTENCE = re.compile(r"[\r\n]+|(?<=[.!?]) (?=[A-Z])")
+
+
+def role_excerpt(body_text: str, *, detail: bool, profile: dict | None = None) -> str:
+    """Extract posting responsibilities and qualifications within the response budget."""
+    limit = DETAIL_ROLE_EXCERPT if detail else ROLE_EXCERPT
+    text = body_text or ""
+    if len(text) <= limit:
+        return _short(text, limit)
+    signals = role_evidence_terms(profile or {})
+    text = text[:80_000]
+    present_signals = find_terms(text, signals)
+    sentences = [sentence.strip() for sentence in _SENTENCE.split(text) if sentence.strip()]
+    def priority(sentence: str) -> int:
+        return 2 * len(find_terms(sentence, present_signals)) + bool(find_terms(sentence, _ROLE_CLAUSES))
+    scored = [(priority(sentence), sentence) for sentence in dict.fromkeys(sentences)]
+    if not any(score for score, _ in scored):
+        return _short(text, limit)
+    stated = sorted(scored, key=lambda pair: pair[0], reverse=True)
+    return _short(" ".join(sentence for _, sentence in stated), limit)
 
 
 def salary(body_text: str) -> str:
@@ -85,7 +108,7 @@ def salary(body_text: str) -> str:
 
 
 def posting_dossier(job: ExtractedJob, identity_key: str, status: str, *,
-                    detail: bool = False) -> dict[str, Any]:
+                    detail: bool = False, profile: dict | None = None) -> dict[str, Any]:
     """The dossier of a read posting; ``status`` is ``open`` or ``closed``."""
     dossier: dict[str, Any] = {
         "id": identity_key, "url": job.apply_url, "status": status, "title": _short(job.title),
@@ -96,7 +119,7 @@ def posting_dossier(job: ExtractedJob, identity_key: str, status: str, *,
         dossier["posted"] = str(job.posting_date)[:10]
     if status == "open":
         dossier["geo_excerpt"] = geo_excerpt(job.body_text)
-        dossier["role_excerpt"] = role_excerpt(job.body_text, detail=detail)
+        dossier["role_excerpt"] = role_excerpt(job.body_text, detail=detail, profile=profile)
         if pay := salary(job.body_text):
             dossier["salary"] = pay
     return dossier

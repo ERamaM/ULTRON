@@ -34,3 +34,22 @@ def test_open_first_diversity_and_freshness():
     assert sum(row["title"] == "Nurse 1" for row in ranked) <= 1
     assert ranked[-1]["id"] == "listed"
     assert all(row["status"] == "open" for row in ranked[:-1])
+
+
+def test_production_evidence_and_scoped_location_outrank_title_only():
+    profile = {"criteria": {"target_titles": ["Senior AI Engineer"],
+                            "role_signal_terms": ["large language model", "retrieval augmented generation", "production"],
+                            "location_scope": {"preferred": ["Spain", "Remote EU"]}}}
+    ranker = LexicalRanker(profile, query="Senior AI Engineer Remote Spain")
+    viable = dossier("viable", "Example", "AI Engineer", location="Spain", remote="Remote",
+                     role_excerpt="In production, own retrieval augmented generation and large language model evaluation.")
+    overseas = dossier("overseas", "Example", "Senior AI Engineer", location="Australia", remote="Remote",
+                        role_excerpt=viable["role_excerpt"])
+    assert ranker.ordered([overseas, viable])[0] == viable
+
+
+def test_discovery_keeps_distinct_roles_and_locations_before_judgment():
+    ranker = LexicalRanker({}, query="Engineer")
+    rows = [dossier(str(i), "Example", "Engineer", location=str(i)) for i in range(5)]
+    rows.append(dossier("duplicate", "example", "Engineer", location="4"))
+    assert [r["id"] for r in ranker.shortlist(rows, 10, diversify=False)] == list("01234")

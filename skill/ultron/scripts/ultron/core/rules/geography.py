@@ -39,7 +39,14 @@ __all__ = [
 ]
 
 
-def build_geo_body_excerpt(body_text: str, *, max_chars: int = 1200) -> str:
+_GEO_EVIDENCE = (
+    "location:", "this role is", "this position is", "this is a remote role", "candidates must",
+    "applicants must", "right to work", "eligible to work", "required to be based", "must be based",
+    "must reside", "within commuting distance", "remote from", "home-based in", "home based in",
+)
+
+
+def build_geo_body_excerpt(body_text: str, *, max_chars: int = 1200, prioritize: bool = False) -> str:
     """Extract the most geo-relevant section of body text up to ``max_chars``."""
     text = (body_text or "").strip()
     if not text:
@@ -48,7 +55,11 @@ def build_geo_body_excerpt(body_text: str, *, max_chars: int = 1200) -> str:
     selected_lines: list[str] = []
     seen: set[str] = set()
     total = 0
-    for raw_line in re.split(r"[\r\n]+", text or ""):
+    lines = re.split(r"[\r\n]+", text)
+    if prioritize:
+        lines = [sentence for line in lines for sentence in _SENTENCE_BOUNDARY.split(line)]
+        lines.sort(key=lambda line: not contains_any_substring(line.lower(), _GEO_EVIDENCE))
+    for raw_line in lines:
         line = " ".join(raw_line.split()).strip()
         if not line:
             continue
@@ -59,9 +70,12 @@ def build_geo_body_excerpt(body_text: str, *, max_chars: int = 1200) -> str:
         if key in seen:
             continue
         seen.add(key)
-        chunk = line[:400]
+        limit = min(400, normalized_max) if prioritize else 400
+        chunk = line[:limit]
         extra = len(chunk) + (1 if selected_lines else 0)
         if selected_lines and total + extra > normalized_max:
+            if prioritize:
+                continue
             break
         selected_lines.append(chunk)
         total += extra

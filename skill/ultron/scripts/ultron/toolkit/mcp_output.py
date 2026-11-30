@@ -59,15 +59,17 @@ def compact_dossiers(payload: dict, *, gather: bool = False) -> dict:
     result = {**summary, "dossiers": rows}
     if _size(result) <= MAX_INLINE_BYTES:
         return result
-    summary = {key: value for key, value in summary.items() if key not in _OPTIONAL_DIAGNOSTICS}
-    if _size({**summary, "dossiers": rows}) <= MAX_INLINE_BYTES:
-        return {**summary, "dossiers": rows}
+    essential = {key: value for key, value in summary.items() if key not in _OPTIONAL_DIAGNOSTICS}
+    if _size({**essential, "dossiers": rows}) <= MAX_INLINE_BYTES:
+        return {**essential, "dossiers": rows}
     for geo_limit, role_limit in _EXCERPT_LIMITS:
         compact = [_with_excerpt_limits(row, geo_limit, role_limit) for row in rows]
-        result = {**summary, "dossiers": compact}
-        if _size(result) <= MAX_INLINE_BYTES:
-            return result
-    return _ranked_prefix(summary, compact)
+        evidence = {"evidence_shortened": True} if compact != rows else {}
+        for header in (summary, essential):
+            result = {**header, **evidence, "dossiers": compact}
+            if _size(result) <= MAX_INLINE_BYTES:
+                return result
+    return _ranked_prefix({**essential, **evidence}, compact)
 
 
 def compact_gather(payload: dict) -> dict:

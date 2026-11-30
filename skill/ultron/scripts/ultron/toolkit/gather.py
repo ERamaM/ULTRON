@@ -25,6 +25,7 @@ from ultron.stages.role_feeds import known_resolutions, query_terms, remember_re
 from ultron.stages.scout_finds import memory_flags
 from ultron.stages.scout_resolve import classify_find
 from ultron.toolkit.aggregators import aggregator_company, lookup_query, matches_lookup, title_company
+from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.inspect import (
     InspectionSession,
     board_aliases,
@@ -287,7 +288,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
                       new_only: bool = False, detail: bool = False, allow_fallback: bool = False,
                       preset: str = presets.DEFAULT_PRESET,
                       select_response: Callable[[dict], dict] | None = None,
-                      vendor_budget: VendorBudget | None = None) -> dict:
+                      vendor_budget: VendorBudget | None = None, compact: bool = False) -> dict:
     """Cache ranked dossiers and mark only the watch postings selected for the response as served."""
     if not 1 <= limit <= MAX_LIMIT or not 1 <= max_queries <= MAX_QUERIES:
         raise ValueError("limit must be 1-100 and max_queries must be 1-40")
@@ -374,7 +375,8 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
                      candidate_limit_omitted=max(0, len(ranked) - limit))
     payload = {"profile": profile_slug, "queries": queries, "web_search": metadata, "sources": sources.sources,
                "inspected": inspected, "returned": len(returned), "dossiers": returned, "unresolved": unresolved}
-    response = select_response(payload) if select_response is not None else payload
+    response = select_evidence_response(payload, caches, profile, compact=compact, detail=detail,
+                                        select_response=select_response)
     save_gather_metadata(profile_slug, payload, response["dossiers"])
     _mark_gather_watch(profile_slug, response["dossiers"], sources.dossiers)
     return response

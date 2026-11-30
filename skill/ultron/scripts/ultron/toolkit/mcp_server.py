@@ -48,6 +48,7 @@ TOOLS: list[dict[str, Any]] = [
                                "description": "set true only after the user confirms continuing without SearXNG"},
             "new_only": {"type": "boolean"},
             "detail": {"type": "boolean"},
+            "compact": {"type": "boolean", "description": "short role excerpts with source eligibility quotes"},
         }},
     },
     {
@@ -80,7 +81,8 @@ TOOLS: list[dict[str, Any]] = [
                 "description": "posting, aggregator or board URLs; give the company when you know it"},
             "companies": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_COMPANIES},
             "refresh": {"type": "boolean", "description": "read the current source instead of recent gather evidence"},
-              "detail": {"type": "boolean", "description": "longer role excerpts"},
+            "detail": {"type": "boolean", "description": "longer role excerpts"},
+            "compact": {"type": "boolean", "description": "focused detail with source eligibility quotes"},
             "all": {"type": "boolean", "description": "also return closed, failed and unresolved results"},
         }},
     },
@@ -142,7 +144,7 @@ def _profile(arguments: dict) -> str:
 
 
 def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
-    allowed = {"profile", "query", "limit", "max_queries", "web_provider", "new_only", "detail", "allow_fallback"}
+    allowed = {"profile", "query", "limit", "max_queries", "web_provider", "new_only", "detail", "allow_fallback", "compact"}
     if unknown := set(arguments) - allowed:
         raise ToolInputError(f"unsupported gather argument: {min(unknown)}")
     query = arguments.get("query", "")
@@ -154,9 +156,9 @@ def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
     limit, max_queries = arguments.get("limit", DEFAULT_LIMIT), arguments.get("max_queries", DEFAULT_QUERIES)
     if any(type(value) is not int for value in (limit, max_queries)):
         raise ToolInputError("limit and max_queries must be integers")
-    flags = {key: arguments.get(key, False) for key in ("new_only", "detail", "allow_fallback")}
+    flags = {key: arguments.get(key, False) for key in ("new_only", "detail", "allow_fallback", "compact")}
     if any(not isinstance(value, bool) for value in flags.values()):
-        raise ToolInputError("new_only, detail and allow_fallback must be booleans")
+        raise ToolInputError("new_only, detail, allow_fallback and compact must be booleans")
     return gather_candidates(_profile(arguments), query, limit=limit, max_queries=max_queries,
                              web_provider=arguments.get("web_provider"), select_response=compact_gather,
                              vendor_budget=budget, **flags)
@@ -181,8 +183,13 @@ def _inspect(arguments: dict, budget: VendorBudget | None) -> dict:
     refresh = arguments.get("refresh", False)
     if not isinstance(refresh, bool):
         raise ToolInputError("refresh must be a boolean")
+    compact = arguments.get("compact", False)
+    if not isinstance(compact, bool):
+        raise ToolInputError("compact must be a boolean")
     inspected = inspect_jobs(_profile(arguments), urls, companies, detail=bool(arguments.get("detail")),
-                             show_all=bool(arguments.get("all")), time_budget=MCP_INSPECTION_SECONDS, vendor_budget=budget, refresh=refresh)
+                             show_all=bool(arguments.get("all")), time_budget=MCP_INSPECTION_SECONDS,
+                             vendor_budget=budget, refresh=refresh, compact=compact,
+                             select_response=compact_dossiers if compact else None)
     return compact_dossiers(inspected)
 
 

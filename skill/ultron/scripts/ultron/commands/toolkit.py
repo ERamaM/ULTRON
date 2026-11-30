@@ -73,7 +73,7 @@ def _inspect(args: argparse.Namespace) -> int:
     try:
         emit(_discover_with_budget(args, lambda budget: inspect_jobs(
             args.profile, urls, companies, detail=args.detail, show_all=args.all, preset=args.preset,
-            vendor_budget=budget, refresh=args.refresh,
+            vendor_budget=budget, refresh=args.refresh, compact=args.compact,
         )))
     except SearchBudgetError as exc:
         return fail("search_budget_unavailable", str(exc))
@@ -100,7 +100,7 @@ def _gather(args: argparse.Namespace) -> int:
         result = _discover_with_budget(args, lambda budget: gather_candidates(
             args.profile, args.query, limit=args.limit, max_queries=args.max_queries,
             web_provider=args.web_provider, new_only=args.new_only, detail=args.detail,
-            preset=args.preset, allow_fallback=args.allow_fallback, vendor_budget=budget,
+            preset=args.preset, allow_fallback=args.allow_fallback, vendor_budget=budget, compact=args.compact,
         ))
     except SearchBudgetError as exc:
         return fail("search_budget_unavailable", str(exc))
@@ -157,6 +157,7 @@ def register(subparsers) -> None:
                         help="continue without SearXNG using fallback sources after user confirmation")
     gather.add_argument("--new-search", action="store_true", help="reset the profile's previous interactive budget")
     gather.add_argument("--new-only", action="store_true", help="only postings the profile has never seen")
+    gather.add_argument("--compact", action="store_true", help="short role excerpts with source eligibility quotes")
     gather.add_argument("--detail", action="store_true", help="longer role excerpts")
     gather.add_argument("--preset", default=presets.DEFAULT_PRESET)
     gather.set_defaults(func=_gather)
@@ -176,6 +177,7 @@ def register(subparsers) -> None:
     inspect.add_argument("--company", action="append", help="a company name whose ATS board to list (repeatable)")
     inspect.add_argument("--from", dest="source", help="file with one URL per line, or JSONL with url/company")
     inspect.add_argument("--refresh", action="store_true", help="read the current source, bypassing recent gather evidence")
+    inspect.add_argument("--compact", action="store_true", help="focused detail with source eligibility quotes")
     inspect.add_argument("--detail", action="store_true", help="longer role excerpts")
     inspect.add_argument("--all", action="store_true", help="also return closed, failed and unresolved results")
     inspect.add_argument("--preset", default=presets.DEFAULT_PRESET)

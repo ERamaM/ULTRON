@@ -40,9 +40,9 @@ __all__ = [
 
 
 _GEO_EVIDENCE = (
-    "location:", "this role is", "this position is", "this is a remote role", "candidates must",
-    "applicants must", "right to work", "eligible to work", "required to be based", "must be based",
-    "must reside", "within commuting distance", "remote from", "home-based in", "home based in",
+    "location:", "this is a remote role", "right to work", "eligible to work",
+    "required to be based", "must be based", "must reside", "must live in", "within commuting distance",
+    "remote from", "home-based in", "home based in", "remote work is permitted",
 )
 
 

@@ -104,8 +104,10 @@ class LexicalRanker:
             query_match = _TITLE_PHRASE_BOOST * bool(self.query_phrase and self.query_phrase in title)
             evidence = _ROLE_EVIDENCE_BOOST * min(4, sum(phrase in role_text for phrase in self.evidence_phrases))
             regional_match = _CONTEXT_SCOPE_BOOST * any(phrase in location for phrase in self.regions)
-            outside_home = other_country_restriction(str(dossier.get("location") or ""),
-                                                     str(dossier.get("remote") or ""), self.criteria)
+            outside_home = other_country_restriction(
+                str(dossier.get("location") or ""), str(dossier.get("remote") or ""),
+                self.criteria, str(dossier.get("geo_excerpt") or ""),
+            )
             if outside_home:
                 regional_match -= 5.0
             penalty = 2.0 * sum(term in title for term in self.exclusions)

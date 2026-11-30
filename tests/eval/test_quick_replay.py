@@ -56,3 +56,12 @@ def test_replay_lists_a_metadata_only_posting_without_attempting_network():
     assert result["ranked"] == ["greenhouse:example:100"]
     assert result["inspected"]["attempted"] == 1
     assert result["inspected"]["requests"] == 0
+
+
+def test_ndcg_lower_bound_accounts_for_unjudged_rows_beyond_the_limit():
+    rows = [row(100), row(101, location="Home based - EMEA | On-site London, UK")]
+    snapshot = freeze([{"seed": SEED, "rows": rows}])
+    result = replay(PROFILE, snapshot, {"greenhouse:example:100": True}, limit=1)
+    assert result["ranked"] == ["greenhouse:example:100"]
+    assert result["ndcg_at_10_lower_bound"] == pytest.approx(0.613147)
+    assert result["unjudged_returned"] == 0

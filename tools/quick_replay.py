@@ -130,12 +130,13 @@ def replay(profile: dict, snapshot: dict, labels: dict, *, limit: int = 60,
     top = ranked[:10]
     hits = relevant.intersection(top)
     dcg = sum(1 / log2(i + 2) for i, identity in enumerate(top) if identity in relevant)
-    ideal = sum(1 / log2(i + 2) for i in range(min(10, len(relevant))))
+    unjudged = sum(labels.get(identity) is None for identity in ids)
+    # Unknown rows can all be relevant in the ideal ordering, even outside the returned batch.
+    ideal = sum(1 / log2(i + 2) for i in range(min(10, len(relevant) + unjudged)))
     return {"snapshot_sha256": snapshot["sha256"], "ranked": ranked, "positive_labels": len(relevant),
             "relevant_returned": len(relevant.intersection(ranked)),
             "relevant_top10": len(hits), "precision_at_10_lower_bound": len(hits) / 10,
-            "ndcg_at_10_lower_bound": dcg / ideal if ideal and all(i in labels and labels[i] is not None
-                                                                  for i in ranked) else None,
+            "ndcg_at_10_lower_bound": dcg / ideal if ideal else None,
             "unjudged_returned": sum(labels.get(identity) is None for identity in ranked),
             "sources": gathered["sources"], "inspected": gathered["inspected"]}
 

@@ -53,3 +53,13 @@ def test_discovery_keeps_distinct_roles_and_locations_before_judgment():
     rows = [dossier(str(i), "Example", "Engineer", location=str(i)) for i in range(5)]
     rows.append(dossier("duplicate", "example", "Engineer", location="4"))
     assert [r["id"] for r in ranker.shortlist(rows, 10, diversify=False)] == list("01234")
+
+
+def test_explicit_home_country_evidence_overrides_foreign_location_penalty():
+    profile = {"criteria": {"target_titles": ["AI Engineer"],
+                            "location_scope": {"preferred": ["Spain"]}}}
+    ranker = LexicalRanker(profile)
+    role = dossier("remote", "Example", "AI Engineer", location="Berlin, Germany", remote="Remote",
+                   geo_excerpt="Candidates can work remotely from anywhere in Spain.")
+    noise = dossier("onsite", "Other", "Office Assistant", location="Spain")
+    assert ranker.ordered([noise, role])[0] == role

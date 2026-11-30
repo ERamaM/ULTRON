@@ -29,15 +29,23 @@ def test_dossiers_show_late_posting_evidence():
     assert "Candidates must reside in Germany." in geo_excerpt(
         "This is a remote role. Candidates must reside in Germany."
     )
+    responsibility = "This role is responsible for " + "building products and " * 15 + "reporting."
+    restriction = "Remote work is permitted only within Germany."
+    assert geo_excerpt(f"{responsibility}\n{restriction}") == restriction
     profile = {"criteria": {"role_signal_terms": ["LLM evaluation", "RAG"]}}
     assert evidence in role_excerpt(text, detail=False, profile=profile)
 
 
 def test_detail_reuses_recent_gather_and_refresh_reads_same_board(monkeypatch):
     requests = []
+    closed = False
 
     def fixture(request):
         requests.append(request.url)
+        if closed:
+            if request.url.path.startswith("/v1/boards/"):
+                return httpx.Response(200, json={"jobs": []})
+            return httpx.Response(410)
         board = json.loads(GH_BOARD)
         for job in board["jobs"]:
             job["content"] = "<p>Location: Fully remote within Spain.</p><p>You will build production ML.</p>"
@@ -66,10 +74,17 @@ def test_detail_reuses_recent_gather_and_refresh_reads_same_board(monkeypatch):
     assert listed["cache_hits"] == 0
     assert listed["requests"] == 1
     inspect.save_gather_metadata(SLUG, gathered, gathered["dossiers"])
-    monkeypatch.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
-    stale = inspect.inspect_jobs(SLUG, [url], detail=True)
+    with monkeypatch.context() as expired:
+        expired.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
+        stale = inspect.inspect_jobs(SLUG, [url], detail=True)
     assert stale["cache_hits"] == 0
     assert stale["requests"] == 1
+    closed = True
+    refresh_closed = inspect.inspect_jobs(SLUG, [url], refresh=True, show_all=True)
+    assert refresh_closed["status"] == {"closed": 1}
+    after = inspect.inspect_jobs(SLUG, [url], detail=True)
+    assert after["cache_hits"] == 0
+    assert after["status"] == {"closed": 1}
 
 
 def test_noisy_web_hits_trigger_fallback(monkeypatch):

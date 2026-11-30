@@ -466,8 +466,9 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     run = run_context(profile_slug, preset)
     cache = cached_postings(profile_slug)
     inspector = InspectionSession(run, detail, board_aliases(cache), deadline=deadline, vendor_budget=vendor_budget)
-    recent = recent_gather_rows(gather_metadata_path(profile_slug), cache) if detail else {}
-    reused, targets = cached_detail(as_targets(urls), {} if refresh else recent, run["profile_snapshot"])
+    recent = recent_gather_rows(gather_metadata_path(profile_slug), cache) if detail or refresh else {}
+    available = recent if detail and not refresh else {}
+    reused, targets = cached_detail(as_targets(urls), available, run["profile_snapshot"])
     result = inspector.inspect(targets, companies)
     if refresh:
         for dossier in result.dossiers:

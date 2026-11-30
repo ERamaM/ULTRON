@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core import presets
+from ultron.infra.net import VendorBudget
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import SEED_ATTEMPTS_FILE
 from ultron.stages.final_helpers import row_board_key
@@ -83,7 +84,9 @@ def _credit_boards(run_id: str) -> None:
     runs.write_jsonl(runs.run_dir(run_id) / SEED_ATTEMPTS_FILE, [{"seed_key": key} for key in sorted(keys)])
 
 
-def save_shortlist(profile_slug: str, rows: list, *, preset: str = presets.DEFAULT_PRESET) -> dict[str, Any]:
+def save_shortlist(
+    profile_slug: str, rows: list, *, preset: str = presets.DEFAULT_PRESET, vendor_budget: VendorBudget | None = None,
+) -> dict[str, Any]:
     """Save ``rows`` (the agent's judged postings) as a finalized shortlist for ``profile_slug``.
 
     Returns the run ID, the rows that were not saved (``invalid``, ``already_rejected``...) and the finalize
@@ -100,7 +103,7 @@ def save_shortlist(profile_slug: str, rows: list, *, preset: str = presets.DEFAU
     run_id = runs.new_run(profile_slug, preset, mode="scout")
     run = runs.load_run(run_id)
     # Board context comes only from ULTRON's own cache, never from the rows, so a row cannot claim an identity.
-    added = add_scout_finds(run_id, run, rows, boards=board_aliases(cache))
+    added = add_scout_finds(run_id, run, rows, boards=board_aliases(cache), vendor_budget=vendor_budget)
     not_saved = [row for row in added["rows"] if row["outcome"] != "verified"] + over
     if not sum(added["verified"].values()):
         maintenance.delete_run(run_id, yes=True)

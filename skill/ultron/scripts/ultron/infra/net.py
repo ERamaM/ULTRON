@@ -116,13 +116,19 @@ class VendorBudget:
 
     def __init__(
         self, *, max_requests: int | None, block_threshold: int = 2, state: Mapping[str, Any] | None = None,
-        on_change: Callable[[VendorBudget], None] | None = None,
+        on_change: Callable[[VendorBudget], None] | None = None, max_requests_per_host: int | None = None,
     ) -> None:
         self.max_requests = max_requests
         self.block_threshold = block_threshold
         self.on_change = on_change
         state = state if isinstance(state, Mapping) else {}
         self.requests: dict[str, int] = _int_map(state.get("requests"))
+        self.max_requests_per_host = max_requests_per_host
+        self.host_requests = _int_map(state.get("host_requests"))
+        host_blocks = state.get("host_blocks")
+        self.host_blocks: dict[str, dict] = {
+            host: entry for host, entry in host_blocks.items() if isinstance(entry, dict)
+        } if isinstance(host_blocks, Mapping) else {}
         self.rate_limited: dict[str, int] = _int_map(state.get("rate_limited"))
         self.forbidden_streak: dict[str, int] = _int_map(state.get("forbidden_streak"))
         blocked = state.get("blocked")
@@ -137,7 +143,33 @@ class VendorBudget:
             "rate_limited": dict(sorted(self.rate_limited.items())),
             "forbidden_streak": dict(sorted(self.forbidden_streak.items())),
             "blocked": sorted(self.blocked),
+            **({"host_requests": dict(sorted(self.host_requests.items())),
+                "host_blocks": dict(sorted(self.host_blocks.items()))} if self.max_requests_per_host is not None else {}),
         }
+
+    def check_host(self, host: str) -> None:
+        """Refuse outbound traffic to an exhausted or blocked host in this interactive search."""
+        with self._lock:
+            if host in self.host_blocks:
+                raise HostBlocked(host)
+            if self.max_requests_per_host is not None and self.host_requests.get(host, 0) >= self.max_requests_per_host:
+                raise RequestBudgetExceeded("interactive search host budget exhausted", scope="host", host=host)
+
+    def charge_host(self, host: str) -> None:
+        """Reserve a host request before dispatching it."""
+        with self._lock:
+            self.check_host(host)
+            self.host_requests[host] = self.host_requests.get(host, 0) + 1
+            self._changed()
+
+    def block_host(self, host: str, method: str, url: str, status: int, retry_after: float | None) -> None:
+        """Quarantine a host on its first 403 or 429 and retain only bounded diagnostic fields."""
+        with self._lock:
+            self.host_blocks.setdefault(host, {
+                "status": status, "method": method, "endpoint": _endpoint_kind(url),
+                "host_attempt": self.host_requests.get(host, 0), "retry_after_seconds": retry_after,
+            })
+            self._changed()
 
     def strikes(self, vendor: str) -> int:
         """Return total rate-limit and consecutive forbidden strikes for ``vendor``."""
@@ -153,9 +185,12 @@ class VendorBudget:
             return None
         return max(0, self.max_requests - self.requests.get(vendor, 0))
 
-    def charge(self, vendor: str) -> None:
-        """Increment request count for ``vendor`` and notify any observer."""
+    def charge(self, vendor: str, *, host: str | None = None) -> None:
+        """Reserve a vendor request and its optional interactive host request together."""
         with self._lock:
+            if host is not None:
+                self.check_host(host)
+                self.host_requests[host] = self.host_requests.get(host, 0) + 1
             self.requests[vendor] = self.requests.get(vendor, 0) + 1
             self._changed()
 
@@ -187,6 +222,14 @@ class VendorBudget:
             self.on_change(self)
 
 
+def _endpoint_kind(url: str) -> str:
+    path = urlsplit(url).path
+    for prefix in ("/wday/cxs/", "/posting-api/", "/api/", "/v1/", "/jobs/api/"):
+        if path.startswith(prefix):
+            return prefix + "{path}"
+    return "/{path}"
+
+
 def _int_map(value: object) -> dict[str, int]:
     if not isinstance(value, Mapping):
         return {}
@@ -201,7 +244,7 @@ def _is_transient(exc: HttpError, method: str) -> bool:
     return isinstance(cause, httpx.ReadTimeout) and method in {"GET", "HEAD"}
 
 
-def _retry_after(response: httpx.Response, now: float) -> float | None:
+def _retry_after(response: httpx.Response, now: float, *, cap: float = MAX_RETRY_AFTER) -> float | None:
     """Seconds from ``Retry-After`` (delta-seconds or HTTP-date against wall-clock ``now``), capped."""
     raw = (response.headers.get("Retry-After") or "").strip()
     if not raw:
@@ -218,7 +261,7 @@ def _retry_after(response: httpx.Response, now: float) -> float | None:
             return None
     if not value >= 0:  # NaN or negative delta-seconds
         return None
-    return min(value, MAX_RETRY_AFTER)
+    return min(value, cap)
 
 
 def _decode_body(raw: bytes, declared: str | None) -> str:
@@ -331,6 +374,9 @@ class HttpClient:
         self._vendor_of = vendor_of
         self.vendor_budget = vendor_budget
         self.vendor_share = vendor_share
+        self._interactive_budget = (
+            vendor_budget if vendor_budget is not None and vendor_budget.max_requests_per_host is not None else None
+        )
         self.min_interval_per_vendor = min_interval_per_vendor
         self._vendor_intervals = dict(vendor_intervals or {})
         self._vendor_spent: dict[str, int] = {}
@@ -506,9 +552,11 @@ class HttpClient:
         self._charge(host)
         if vendor is not None:
             self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
-            self.vendor_budget.charge(vendor)
+            self.vendor_budget.charge(vendor, host=host if self._interactive_budget is not None else None)
             self._throttle(host, _VENDOR_KEY + vendor)
         else:
+            if self._interactive_budget is not None:
+                self._interactive_budget.charge_host(host)
             self._throttle(host)
         kwargs: dict[str, Any] = {"timeout": self._remaining(timeout), "extensions": {PINNED_ADDRESSES: self._validated.get(host, ())}}
         if json_body is not None:
@@ -521,6 +569,9 @@ class HttpClient:
                 blocked = status in (403, 429)
                 if blocked:
                     self._adapt_response_delays(host, vendor, status)
+                    if self._interactive_budget is not None:
+                        retry_after = _retry_after(response, self._wall_clock(), cap=86_400)
+                        self._interactive_budget.block_host(host, method, url, status, retry_after)
                 if vendor is not None:
                     self.vendor_budget.record(vendor, status)
                 body = bytearray()
@@ -564,6 +615,8 @@ class HttpClient:
         for _hop in range(MAX_REDIRECTS + 1):
             self._remaining(effective_timeout)
             admitted = admit_url(current, allowed_domains=allowed_domains)
+            if self._interactive_budget is not None:
+                self._interactive_budget.check_host(admitted.hostname)
             origin = (urlsplit(admitted.url).scheme, admitted.hostname, admitted.port)
             if self.require_https and origin[0] != "https":
                 raise URLRejected("https_required")
@@ -591,7 +644,8 @@ class HttpClient:
                         raise
                     self._budget_sleep(0.5 * attempt)
                     continue
-                if vendor is not None and self.vendor_budget.is_blocked(vendor):
+                if (status in (403, 429) and self._interactive_budget is not None
+                        or vendor is not None and self.vendor_budget.is_blocked(vendor)):
                     break
                 if status not in RETRY_STATUSES or attempt == MAX_ATTEMPTS or (status == 429 and not retry_rate_limited):
                     break

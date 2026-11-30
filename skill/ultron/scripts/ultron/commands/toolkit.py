@@ -16,6 +16,7 @@ from ultron.toolkit.gather import DEFAULT_QUERIES, SearxngUnavailableError, gath
 from ultron.toolkit.inspect import inspect_jobs
 from ultron.toolkit.mcp_server import serve
 from ultron.toolkit.search import DEFAULT_LIMIT, search_jobs
+from ultron.toolkit.search_budget import SearchBudgetError, cli_search_budget
 from ultron.toolkit.shortlist import EmptyShortlist, save_shortlist
 
 
@@ -51,6 +52,12 @@ def read_inputs(path: str) -> tuple[list[str | dict], list[str]]:
     return urls, companies
 
 
+def _discover_with_budget(args: argparse.Namespace, operation) -> dict:
+    with cli_search_budget(args.profile, args.preset, new_search=getattr(args, "new_search", False)) as (budget, _):
+        result = operation(budget)
+        return {**result, "search_budget": {"blocked_hosts": budget.host_blocks, "blocked_vendors": sorted(budget.blocked)}}
+
+
 def _inspect(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
@@ -63,14 +70,26 @@ def _inspect(args: argparse.Namespace) -> int:
         urls, companies = urls + more_urls, companies + more_companies
     if not urls and not companies:
         return fail("usage", "give --url, --company or --from")
-    emit(inspect_jobs(args.profile, urls, companies, detail=args.detail, show_all=args.all, preset=args.preset))
+    try:
+        emit(_discover_with_budget(args, lambda budget: inspect_jobs(
+            args.profile, urls, companies, detail=args.detail, show_all=args.all, preset=args.preset,
+            vendor_budget=budget,
+        )))
+    except SearchBudgetError as exc:
+        return fail("search_budget_unavailable", str(exc))
     return 0
 
 
 def _search(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
-    emit(search_jobs(args.profile, args.query or "", new_only=args.new_only, limit=args.limit, preset=args.preset))
+    try:
+        emit(_discover_with_budget(args, lambda budget: search_jobs(
+            args.profile, args.query or "", new_only=args.new_only, limit=args.limit, preset=args.preset,
+            vendor_budget=budget,
+        )))
+    except SearchBudgetError as exc:
+        return fail("search_budget_unavailable", str(exc))
     return 0
 
 
@@ -78,9 +97,13 @@ def _gather(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
     try:
-        result = gather_candidates(args.profile, args.query, limit=args.limit, max_queries=args.max_queries,
-                                   web_provider=args.web_provider, new_only=args.new_only, detail=args.detail,
-                                   preset=args.preset, allow_fallback=args.allow_fallback)
+        result = _discover_with_budget(args, lambda budget: gather_candidates(
+            args.profile, args.query, limit=args.limit, max_queries=args.max_queries,
+            web_provider=args.web_provider, new_only=args.new_only, detail=args.detail,
+            preset=args.preset, allow_fallback=args.allow_fallback, vendor_budget=budget,
+        ))
+    except SearchBudgetError as exc:
+        return fail("search_budget_unavailable", str(exc))
     except SearxngUnavailableError as error:
         emit({"error": "searxng_unavailable", "detail": error.detail, "user_confirmation_required": True,
               "web_search": error.web_search})
@@ -99,7 +122,13 @@ def _save(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         return fail("invalid_input", str(exc))
     try:
-        emit(save_shortlist(args.profile, rows, preset=args.preset))
+        with cli_search_budget(args.profile, args.preset) as (budget, state):
+            result = save_shortlist(args.profile, rows, preset=args.preset, vendor_budget=budget)
+            if result["run_id"] is not None:
+                state.unlink(missing_ok=True)
+        emit(result)
+    except SearchBudgetError as exc:
+        return fail("search_budget_unavailable", str(exc))
     except EmptyShortlist as exc:
         return fail("usage", str(exc))
     return 0
@@ -126,6 +155,7 @@ def register(subparsers) -> None:
     gather.add_argument("--web-provider", choices=WEB_PROVIDERS, help="keyless web provider, or none")
     gather.add_argument("--allow-fallback", action="store_true",
                         help="continue without SearXNG using fallback sources after user confirmation")
+    gather.add_argument("--new-search", action="store_true", help="reset the profile's previous interactive budget")
     gather.add_argument("--new-only", action="store_true", help="only postings the profile has never seen")
     gather.add_argument("--detail", action="store_true", help="longer role excerpts")
     gather.add_argument("--preset", default=presets.DEFAULT_PRESET)
@@ -134,6 +164,7 @@ def register(subparsers) -> None:
     search = subparsers.add_parser("search", help="postings from the watch, watched boards and role job APIs")
     search.add_argument("--profile", required=True)
     search.add_argument("--query", help="a role query instead of the profile's target titles")
+    search.add_argument("--new-search", action="store_true", help="reset the profile's previous interactive budget")
     search.add_argument("--new-only", action="store_true", help="only postings the profile has never seen")
     search.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     search.add_argument("--preset", default=presets.DEFAULT_PRESET)

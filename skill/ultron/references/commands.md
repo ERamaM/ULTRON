@@ -57,7 +57,7 @@ the JSON as a short table or list in the user's language; never paste raw JSON u
 - For a generic search, ask in the user's language whether to run **Quick search** (~2?3 minutes,
   SearXNG, feeds and about 40 ATS boards) or **Full sweep** (~15?25 minutes, company discovery and
   up to 180?350 ATS boards). Combine this with profile selection if needed and wait for the answer.
-- An explicit interactive Quick search or `gather` uses `ultron gather --profile <slug> --new-only`,
+- An explicit interactive Quick search or `gather` uses `ultron gather --profile <slug> --new-only --new-search`,
   then `ultron shortlist save`. If SearXNG is unavailable, ask before retrying with `--allow-fallback`.
   See `references/toolkit.md`.
 - `search planned [profile] [preset]` or an explicit full or deep search uses the Full sweep in SKILL.md.

@@ -20,6 +20,7 @@ from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
+from ultron.infra.net import VendorBudget
 from ultron.seeds import Proposal, load_inventory
 from ultron.stages import scout_verified
 from ultron.stages.candidates import candidate_identity
@@ -58,13 +59,14 @@ def seed_proposal(url: str, company: str, known: set, proposed: set) -> dict | N
     return asdict(Proposal(company=company or seed.company, ats=seed.ats, board=seed.board_identifier, careers_url=url))
 
 
-def _resolve(row: dict, run: dict, client_box: list) -> Resolution:
+def _resolve(row: dict, run: dict, client_box: list, vendor_budget: VendorBudget | None) -> Resolution:
     url = str(row.get("url") or "").strip()
     found = classify_find(url)
     if found.outcome != "aggregator":
         return found
     if not client_box:
-        client_box.append(client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD))
+        options = {"vendor_budget": vendor_budget} if vendor_budget is not None else {}
+        client_box.append(client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, **options))
     return resolve_aggregator(url, client_box[0], run["settings"]["ats_api_timeout"], clean_text(row.get("company")))
 
 
@@ -107,7 +109,9 @@ class _Batch:
         return True
 
 
-def _first_pass(rows: list, run: dict, batch: _Batch, boards: dict[str, str]) -> list[dict]:
+def _first_pass(
+    rows: list, run: dict, batch: _Batch, boards: dict[str, str], vendor_budget: VendorBudget | None,
+) -> list[dict]:
     """Validate, resolve and identify every row; nothing is written yet.
 
     ``boards`` maps posting URLs to the ``vendor:board`` that listed them (trusted, from ULTRON's own records), so
@@ -124,7 +128,7 @@ def _first_pass(rows: list, run: dict, batch: _Batch, boards: dict[str, str]) ->
             except scout_verified.InvalidFind as exc:
                 items.append({**item, "outcome": "invalid", "reason": str(exc)})
                 continue
-        result = _resolve(row, run, client_box)
+        result = _resolve(row, run, client_box, vendor_budget)
         item["outcome"] = result.outcome
         if result.reason:
             item["reason"] = result.reason
@@ -176,7 +180,10 @@ def _summary(items: list[dict], batch: _Batch, verified: dict[str, dict]) -> dic
             "verified": scout_verified.verdict_counts(verified), "rows": report}
 
 
-def add_scout_finds(run_id: str, run: dict, rows: list, *, boards: dict[str, str] | None = None) -> dict:
+def add_scout_finds(
+    run_id: str, run: dict, rows: list, *, boards: dict[str, str] | None = None,
+    vendor_budget: VendorBudget | None = None,
+) -> dict:
     """Resolve the agent's finds in a scout run and report the outcome and memory flag of every row.
 
     Verified finds (rows with a ``verdict``) are stored in ``judged_finds.jsonl`` and never fetched or queued; a
@@ -186,7 +193,7 @@ def add_scout_finds(run_id: str, run: dict, rows: list, *, boards: dict[str, str
     ``boards`` (trusted posting URL -> ``vendor:board``) keeps the board identity of postings ULTRON listed.
     """
     batch = _Batch(run_id, run)
-    items = _first_pass(rows, run, batch, boards or {})
+    items = _first_pass(rows, run, batch, boards or {}, vendor_budget)
     flags = memory_flags(run["profile_slug"], [item["identity_key"] for item in items if "identity_key" in item])
     for item in items:
         if "identity_key" in item:

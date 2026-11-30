@@ -70,7 +70,7 @@ Use these estimates when presenting the choice:
 
 - **Quick search (~2?3 minutes):** SearXNG, public feeds and about 40 watched and inventory ATS boards.
   Judge dossiers in one pass. For an explicit quick interactive search or `gather`, use
-  `gather_candidates` or `ultron gather --profile <slug> --new-only` and save with `save_shortlist`
+  `gather_candidates` or `ultron gather --profile <slug> --new-only --new-search` and save with `save_shortlist`
   or `ultron shortlist save`. Follow `references/toolkit.md` for evidence, fallback and output.
 - **Full sweep (~15?25 minutes):** discover and verify companies, mine feeds, search the full query plan
   and sweep up to 180?350 ATS boards across 22 vendors. For an explicit full or deep search or

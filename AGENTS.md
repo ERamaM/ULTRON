@@ -35,6 +35,50 @@ Do not stop after editing files or committing locally, and do not ask whether to
 request: opening it is part of the task. Ask only if `gh` is not authenticated
 (`gh auth status`) or the push is rejected.
 
+## Working style
+
+These rules adapt Anthropic's [Prompting Claude Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2) guide. They apply to every
+agent, whatever its model.
+
+### Finishing work
+
+Do not stop while you still owe work the user asked for. Status notes are welcome, and so is a
+question about an open decision, but carry on with the work that does not depend on the answer. If
+you notice yourself offering to wait or inviting the user to redirect you, go on with the next
+part of the task instead.
+
+Ordinary obstacles are not blockers: errors, timeouts, locked files, empty results, flaky tests,
+queued CI runners or failing tools. Diagnose them first, then work through them with the access you
+have (wait and retry, fix the request, re-run a flaky job, use another tool or source). A deliberate
+blocker is different: a file marked not to be touched, access that was withheld on purpose, a denied
+permission, or a safety guardrail. Leave it alone, say plainly what you found, and look for another
+safe way to finish. Stop early only when the task cannot move forward without the user, or when the
+blocker is deliberate. None of this removes the need to confirm risky or destructive actions.
+
+### Approvals
+
+These routine steps need no approval: creating your own worktree and branch, running tests, linters
+and builds, committing on your branch, pushing it, opening its pull request, requesting Codex
+reviews, replying to review findings and resolving the threads you addressed, re-running a failed CI
+job, and removing your own worktree and branches after the merge.
+
+Ask before actions that are hard to reverse and outside that workflow, such as deleting files or
+folders you did not create, force-pushing a branch someone else uses, changing repository settings,
+or editing comments and issues written by other people. When the user approves a step, it is
+approved for that task only.
+
+### Progress updates and final reports
+
+Before you start, say in one line what you are about to do. Give a short update every few tool
+calls, so the user can follow along during long tasks.
+
+Close with a short recap that stands on its own: what you found, what you did, and what is next. The
+reader has not seen your tool calls, your reasoning or the files you opened, and may be switching in
+from other work. Put the key points in the first sentences, use plain words and full sentences, and
+do not use terms or abbreviations that you made up during the work. Use prose where ideas connect
+and bullets for lists of separate items. Leave out details the reader does not need, but keep the
+key context, such as links, commit SHAs, and checks that failed or were skipped.
+
 ## Architecture
 
 Follow [docs/architecture.md](docs/architecture.md) strictly so package-layout and module-split
@@ -95,8 +139,8 @@ Reviewers (Codex and human) should apply these repository rules:
   (`S3776`), ReDoS-prone regexes (`S8786`), clear-text logging of sensitive data, unsafe URL/XML/HTML
   handling, or new/changed code under 80% test coverage.
 - `skill/ultron/**/*.md` files are prompts read by AI coding agents. Keep them in clear,
-  concise English, never name platform-specific tools, and keep every CLI command referenced
-  consistent with `ultron --help`.
+  concise English, never name platform-specific tools, keep every CLI command referenced
+  consistent with `ultron --help`, and follow [Writing agent prompts](#writing-agent-prompts).
 - `skill/ultron/scripts/ultron/core/rules/**` holds heuristic job-posting rules. Multilingual
   match terms (Spanish, German, etc.) are intentional. Flag changes that could break the
   heuristic parity suite (`tests/core/test_parity_heuristics.py`) or that lack a regression test.
@@ -107,6 +151,29 @@ Reviewers (Codex and human) should apply these repository rules:
   with spaces or accents, and must keep stdout as a single JSON object. Flag anything that could
   delete folders the installer did not create.
 - Code must work on Windows, macOS and Linux.
+
+## Writing agent prompts
+
+`skill/ultron/**/*.md` files, this file and other agent instructions are prompts. Newer models
+follow them closely and literally, so write them as follows (adapted from
+[Prompting Claude Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2)):
+
+- Do not ask the agent to write out its reasoning in its reply. Newer models can refuse such
+  requests (`reasoning_extraction`). Ask for the result and the evidence behind it instead.
+- Do not add lines that tell the agent to think less or to answer without deliberating. They no
+  longer change how much the model thinks.
+- Give every absolute rule its scope and reason, and put the exception inside the rule: write "ask
+  before deleting the user's files" rather than "never delete files" when the agent may do it with
+  approval. The model treats a bare "never" as absolute.
+- Name the routine steps the agent may take without approval, and name exactly which actions need
+  approval. A general "act more freely" has no effect, and a broad approval rule holds back routine
+  work.
+- Do not add standing instructions to start subagents. Ask for delegation only where a step really
+  runs in parallel, and say what it costs.
+- Do not show the agent a token budget in prompt text, and avoid hard style limits such as a maximum
+  number of words per sentence. Both change behavior more than intended.
+- Remove cautions whose reason no longer holds. Rules and notes collect over time, and stale ones
+  make agents ask for approvals they do not need or hold routine work.
 
 ## Self-improvement sessions
 

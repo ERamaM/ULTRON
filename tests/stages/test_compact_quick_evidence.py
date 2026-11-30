@@ -27,7 +27,7 @@ def public_board(tmp_path, monkeypatch):
     def serve(_request):
         board = json.loads(GH_BOARD)
         for job in board["jobs"]:
-            job["content"] = f"<p>{LONG_ROLE}</p><p>{QUOTE}</p>"
+            job["content"] = f"<p>{LONG_ROLE}</p><p>Visa sponsorship is <strong>not available</strong>.</p>"
         return httpx.Response(200, json=board)
 
     http_factory.set_test_overrides(transport=httpx.MockTransport(serve),
@@ -113,6 +113,14 @@ def test_wrapped_exception_stays_with_eligibility_quote():
     ]
     assert evidence_sentences("Remote work is permitted only from Spain. Except for current employees.") == [
         "Remote work is permitted only from Spain. Except for current employees."
+    ]
+
+
+def test_wrapped_inline_elements_rejoin_without_merging_unrelated_bullets():
+    body = "Responsibilities.\nVisa sponsorship is\nNOT available\n.\nCandidates must reside in Spain."
+    assert evidence_sentences(body) == ["Responsibilities.", QUOTE.replace("not", "NOT"), "Candidates must reside in Spain."]
+    assert evidence_sentences("Visa sponsorship is available.\n\nflexible working hours") == [
+        "Visa sponsorship is available.", "flexible working hours",
     ]
 
 

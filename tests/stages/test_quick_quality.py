@@ -36,7 +36,8 @@ def test_dossiers_show_late_posting_evidence():
     assert evidence in role_excerpt(text, detail=False, profile=profile)
 
 
-def test_detail_reuses_recent_gather_and_refresh_reads_same_board(monkeypatch):
+@pytest.mark.parametrize("force_refresh", [False, True])
+def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypatch, force_refresh):
     requests = []
     closed = False
 
@@ -80,8 +81,8 @@ def test_detail_reuses_recent_gather_and_refresh_reads_same_board(monkeypatch):
     assert stale["cache_hits"] == 0
     assert stale["requests"] == 1
     closed = True
-    refresh_closed = inspect.inspect_jobs(SLUG, [url], refresh=True, show_all=True)
-    assert refresh_closed["status"] == {"closed": 1}
+    closed_read = inspect.inspect_jobs(SLUG, [url], refresh=force_refresh, show_all=True)
+    assert closed_read["status"] == {"closed": 1}
     after = inspect.inspect_jobs(SLUG, [url], detail=True)
     assert after["cache_hits"] == 0
     assert after["status"] == {"closed": 1}

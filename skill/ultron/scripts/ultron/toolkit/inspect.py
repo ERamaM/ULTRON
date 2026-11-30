@@ -52,6 +52,7 @@ from ultron.toolkit.boards import (
     company_dossiers,
     list_board,
 )
+from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.dossier import ProfileContext, failed_dossier, posting_dossier
 from ultron.toolkit.evidence_cache import cached_detail, gather_identity, recent_gather_rows
 
@@ -451,7 +452,8 @@ def _summary(dossiers: list[dict], misses: list[dict], show_all: bool) -> dict[s
 def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterable[str] = (), *,
                  detail: bool = False, show_all: bool = False, preset: str = presets.DEFAULT_PRESET,
                  time_budget: float | None = None, vendor_budget: VendorBudget | None = None,
-                 refresh: bool = False) -> dict[str, Any]:
+                 refresh: bool = False, compact: bool = False,
+                 select_response: Callable[[dict], dict] | None = None) -> dict[str, Any]:
     """Open postings, boards and companies for ``profile_slug``; return compact dossiers of what is open.
 
     ``urls`` holds URLs, or ``{"url", "company"}`` mappings (the company helps follow an aggregator page). Each
@@ -465,6 +467,7 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     deadline = time.monotonic() + time_budget if time_budget is not None else None
     run = run_context(profile_slug, preset)
     cache = cached_postings(profile_slug)
+    detail = detail or compact
     inspector = InspectionSession(run, detail, board_aliases(cache), deadline=deadline, vendor_budget=vendor_budget)
     recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)
     available = recent if detail and not refresh else {}
@@ -481,6 +484,8 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     remember_resolutions(inspector.resolutions)
     dossiers = _unique([*result.dossiers, *reused])
     _flag(dossiers, profile_slug)
-    return {"profile": profile_slug, "results": len(dossiers), "requests": result.requests, "cache_hits": len(reused),
+    payload = {"profile": profile_slug, "results": len(dossiers), "requests": result.requests, "cache_hits": len(reused),
               **({"partial": partial} if deadline is not None else {}),
-              **_summary(dossiers, result.misses, show_all)}
+               **_summary(dossiers, result.misses, show_all)}
+    return select_evidence_response(payload, [*available.values(), *result.cache], run["profile_snapshot"],
+                                    compact=compact, detail=True, select_response=select_response)

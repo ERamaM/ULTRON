@@ -83,6 +83,15 @@ saving, and `inspect` follows them to the employer's posting. Save a `listed` po
 
 ## Inspecting
 
+Use MCP `compact: true` or CLI `--compact` with gather or inspect to request the compact evidence view.
+Gather uses shorter role passages with more space for the first ten candidates. Inspect uses a larger
+role window and can reuse recent full bodies. Ranking, identities, and URLs stay available.
+The `eligibility_quotes` field contains complete excerpts from the source, without eligibility verdicts.
+If `eligibility_quotes_omitted` is true or evidence is incomplete or contradictory, consult
+the original posting URL before confirming eligibility. The ordinary detail view remains available.
+If the MCP byte limit would drop additional candidates, the transport returns its ordinary view.
+The `evidence_mode` field identifies a delivered compact view.
+
 Exact posting URLs from a recent gather can reuse full bodies with `detail: true`. Inspect reports
 `cache_hits` and actual requests. Use MCP `refresh: true` or CLI `--refresh` to read the current source.
 MCP reports `evidence_shortened` when evidence was compressed, independently of any omitted dossiers.

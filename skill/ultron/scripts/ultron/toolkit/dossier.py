@@ -74,6 +74,26 @@ _ROLE_CLAUSES = (
 _SENTENCE = re.compile(r"[\r\n]+|(?<=[.!?]) (?=[A-Z])")
 
 
+BODY_SCAN_LIMIT = 80_000
+_CONTINUATION = re.compile(r"(?:unless|except|provided)\b", re.IGNORECASE)
+
+
+def evidence_sentences(body: str) -> list[str]:
+    """Split a bounded posting body into source lines and retain a wrapped exception or condition."""
+    lines: list[list[str]] = []
+    for line in _SENTENCE.split(body[:BODY_SCAN_LIMIT]):
+        stripped = line.strip()
+        if lines and lines[-1][0] and _CONTINUATION.match(stripped):
+            lines[-1].append(stripped)
+        else:
+            lines.append([stripped])
+    sentences = [" ".join(group) for group in lines]
+    # When the scan stops mid-body, the final line may be a partial sentence.
+    if len(body) > BODY_SCAN_LIMIT and sentences:
+        sentences.pop()
+    return list(dict.fromkeys(" ".join(line.split()) for line in sentences if line.strip()))
+
+
 def role_excerpt(body_text: str, *, detail: bool, profile: dict | None = None) -> str:
     """Extract posting responsibilities and qualifications within the response budget."""
     limit = DETAIL_ROLE_EXCERPT if detail else ROLE_EXCERPT
@@ -81,7 +101,7 @@ def role_excerpt(body_text: str, *, detail: bool, profile: dict | None = None) -
     if len(text) <= limit:
         return _short(text, limit)
     signals = role_evidence_terms(profile or {})
-    text = text[:80_000]
+    text = text[:BODY_SCAN_LIMIT]
     present_signals = find_terms(text, signals)
     sentences = [sentence.strip() for sentence in _SENTENCE.split(text) if sentence.strip()]
     def priority(sentence: str) -> int:

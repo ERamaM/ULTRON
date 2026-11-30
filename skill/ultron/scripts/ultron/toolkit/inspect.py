@@ -482,9 +482,12 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     partial = deadline is not None and time.monotonic() >= deadline
     cache_postings(profile_slug, result.cache)
     remember_resolutions(inspector.resolutions)
-    dossiers = _unique([*result.dossiers, *reused])
+    # Requested postings served from the gather cache come before board expansions, so a trimmed response keeps them.
+    dossiers = _unique([*reused, *result.dossiers])
+    reused_ids = {id(dossier) for dossier in reused}
+    cache_hits = sum(id(dossier) in reused_ids for dossier in dossiers)
     _flag(dossiers, profile_slug)
-    payload = {"profile": profile_slug, "results": len(dossiers), "requests": result.requests, "cache_hits": len(reused),
+    payload = {"profile": profile_slug, "results": len(dossiers), "requests": result.requests, "cache_hits": cache_hits,
               **({"partial": partial} if deadline is not None else {}),
                **_summary(dossiers, result.misses, show_all)}
     return select_evidence_response(payload, [*available.values(), *result.cache], run["profile_snapshot"],

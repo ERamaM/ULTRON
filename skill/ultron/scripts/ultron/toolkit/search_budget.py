@@ -56,15 +56,17 @@ def cli_search_budget(profile: str, preset: str, *, new_search: bool = False) ->
             raise SearchBudgetError("Interactive request budget paths must not be links.")
         profile_dir.mkdir(parents=True, exist_ok=True)
         with closing(open_file_lock(lock, exclusive=True)):
-            if new_search:
-                state.unlink(missing_ok=True)
             settings = presets.resolve(preset)
             budget = VendorBudget(
                 max_requests=settings["max_requests_per_vendor"],
                 max_requests_per_host=settings["max_requests_per_host"],
-                block_threshold=VENDOR_BLOCK_THRESHOLD, state=_read(state),
+                block_threshold=VENDOR_BLOCK_THRESHOLD, state={} if new_search else _read(state),
                 on_change=lambda current: atomic_write_text(state, json.dumps(current.to_dict())),
             )
             yield budget, state
+            # A new search replaces the previous budget only once its command succeeds: a command that
+            # fails before any request (for example at the SearXNG gate) leaves the previous budget intact.
+            if new_search:
+                atomic_write_text(state, json.dumps(budget.to_dict()))
     except (OSError, sqlite3.Error) as exc:
         raise SearchBudgetError("Could not lock or update the interactive request budget.") from exc

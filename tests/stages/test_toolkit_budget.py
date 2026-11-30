@@ -14,6 +14,7 @@ from ultron.infra.net import HostBlocked, RequestBudgetExceeded
 from ultron.profiles.store import EXAMPLE_SLUG
 from ultron.stages import http_factory
 from ultron.toolkit import gather
+from ultron.toolkit.inspect import gather_metadata_path
 from ultron.toolkit.search import SourceDiscovery
 from ultron.toolkit.search_budget import IDLE_SECONDS, SearchBudgetError, cli_search_budget
 
@@ -119,5 +120,34 @@ def test_overlapping_cli_budget_cannot_restart_the_same_profile(tmp_path, monkey
             cli_search_budget(SLUG, "balanced", new_search=True),
         ):
             pytest.fail("concurrent budget holder")
+    with cli_search_budget(SLUG, "balanced") as (budget, _):
+        assert budget.requests == {"workday": 1}
+
+
+def test_gated_new_search_keeps_previous_budget_and_gather_metadata(tmp_path, monkeypatch, capsys):
+    offline(tmp_path, monkeypatch)
+    with cli_search_budget(SLUG, "balanced") as (budget, state):
+        budget.charge("workday")
+    previous_budget = state.read_text(encoding="utf-8")
+    metadata = gather_metadata_path(SLUG)
+    metadata.parent.mkdir(parents=True, exist_ok=True)
+    metadata.write_text('{"previous": true}', encoding="utf-8")
+    monkeypatch.setattr(gather, "prepare_search", lambda: {"json_healthy": False, "reason": "docker_missing"})
+    assert main(["gather", "--profile", SLUG, "--new-search"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "searxng_unavailable"
+    assert state.read_text(encoding="utf-8") == previous_budget
+    assert metadata.read_text(encoding="utf-8") == '{"previous": true}'
+
+
+def test_successful_new_search_without_requests_resets_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
+    with cli_search_budget(SLUG, "balanced") as (budget, state):
+        budget.charge("workday")
+    with cli_search_budget(SLUG, "balanced", new_search=True) as (budget, _):
+        assert budget.requests == {}
+    assert json.loads(state.read_text(encoding="utf-8"))["requests"] == {}
+    with pytest.raises(RuntimeError), cli_search_budget(SLUG, "balanced") as (budget, _):
+        budget.charge("workday")
+        raise RuntimeError("command failed after a request")
     with cli_search_budget(SLUG, "balanced") as (budget, _):
         assert budget.requests == {"workday": 1}

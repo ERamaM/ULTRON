@@ -299,8 +299,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     if query.strip():
         run = {**run, "profile_snapshot": profile_for_query(profile, terms, retain_profile_roles=True)}
     mode = provider_mode(web_provider)
-    gather_metadata_path(profile_slug).unlink(missing_ok=True)
     docker_status = _searxng_status(queries, mode, allow_fallback)
+    # Only a search that passed the SearXNG gate replaces the previous session's metadata.
+    gather_metadata_path(profile_slug).unlink(missing_ok=True)
     if docker_status.get("json_healthy") is False:
         mode = "ddg"
     elif mode == "auto" and not allow_fallback:

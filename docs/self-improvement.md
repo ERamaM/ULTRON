@@ -70,8 +70,11 @@ hypotheses are documented and do not block the end of the session.
 
 **Emergency stop** (immediately, without finishing the pass):
 
-- **Blocking from 2 or more distinct sites** stops all live runs for the session. Work continues
-  offline only (replay and benchmark). Count sites as follows:
+- **Blocking from 2 or more distinct sites** pauses all live job-board runs. Count sites as follows:
+  - Only sites that ULTRON or an arm's agent contacts directly count. When a search engine behind
+    the web-search provider (an upstream engine of SearXNG, such as Brave or Google) limits that
+    provider, record it as EXTERNAL: the provider falls back to another engine, and it does not
+    count toward the stop.
   - Every host of one ATS vendor is one site: `acme.wd5.myworkdayjobs.com` and
     `globex.wd1.myworkdayjobs.com` are both the site `workday`. Any other host counts as its
     registrable domain (`careers.example.com` is `example.com`).
@@ -82,12 +85,21 @@ hypotheses are documented and do not block the end of the session.
   - An isolated 403 from one company's board is not blocking. A private or removed board answers
     this way, and ULTRON stops calling that host for the rest of the search. Record it in the
     session report, but it does not stop the session.
-  - Backstop: a 403 from **5 or more distinct sites** in one session stops all live runs too, even
-    when each one is isolated. Many sites refusing at once suggests the network itself is blocked.
+  - Backstop: a 403 from **5 or more distinct sites** in one session pauses all live job-board runs
+    too, even when each one is isolated. Many sites refusing at once suggests the network itself is
+    blocked.
+  - **First stop: pause.** Interrupt the running job-board run, then wait **60 minutes** with no
+    live job-board traffic. Meanwhile, work offline (replay, benchmark, analysis) and on steps that
+    contact no job board. Then resume the remaining live runs. The interrupted run counts against
+    the live budget; run it again from the start if the budget allows. Counts of blocking sites
+    start over after the pause.
+  - **Second stop: end.** A second stop in the same session ends all live job-board runs for the
+    session. Work continues offline only.
 
-  The A/B session of 2026-12-01 shows why the rule counts sites this way. The previous rule stopped
-  it after two isolated 403s, one Workday board and one Recruitee board, in 471 external requests to
-  114 hosts.
+  Two A/B sessions of 2026-12-01 show why the rule works this way. The first rule stopped one after
+  two isolated 403s, one Workday board and one Recruitee board, in 471 external requests to 114
+  hosts. The site rule then stopped the next one on Workable's 429s plus Brave, an upstream engine
+  of SearXNG that ULTRON never contacted directly, and each stop ended the whole comparison.
 - The full suite turns red and the current attempt does not recover it. Revert the commit that
   broke it, document it and stop.
 - The user withdraws consent for network access.

@@ -70,8 +70,24 @@ hypotheses are documented and do not block the end of the session.
 
 **Emergency stop** (immediately, without finishing the pass):
 
-- HTTP 429, HTTP 403 or a captcha from **2 or more distinct domains** stops all live runs for
-  the session. Work continues offline only (replay and benchmark).
+- **Blocking from 2 or more distinct sites** stops all live runs for the session. Work continues
+  offline only (replay and benchmark). Count sites as follows:
+  - Every host of one ATS vendor is one site: `acme.wd5.myworkdayjobs.com` and
+    `globex.wd1.myworkdayjobs.com` are both the site `workday`. Any other host counts as its
+    registrable domain (`careers.example.com` is `example.com`).
+  - A site is blocking when it returns any of these: an HTTP 429; a captcha or challenge page; a
+    vendor block from ULTRON's own breaker (`vendor_blocked` errors, or `blocked_vendors` in the
+    `search_budget` output: two 429s, or two 403s with no successful answer between them, across
+    the vendor's hosts); or, for a site that is not an ATS vendor, 3 consecutive 403s.
+  - An isolated 403 from one company's board is not blocking. A private or removed board answers
+    this way, and ULTRON stops calling that host for the rest of the search. Record it in the
+    session report, but it does not stop the session.
+  - Backstop: a 403 from **5 or more distinct sites** in one session stops all live runs too, even
+    when each one is isolated. Many sites refusing at once suggests the network itself is blocked.
+
+  The A/B session of 2026-12-01 shows why the rule counts sites this way. The previous rule stopped
+  it after two isolated 403s, one Workday board and one Recruitee board, in 471 external requests to
+  114 hosts.
 - The full suite turns red and the current attempt does not recover it. Revert the commit that
   broke it, document it and stop.
 - The user withdraws consent for network access.

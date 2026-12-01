@@ -25,7 +25,7 @@ The loop stops at the first of these:
 - **Three iterations** without a kept change.
 - **Two failed attempts** on the same cause. Mark it blocked and take the next cause.
 - **Budget.** The live budget in the [constraints](README.md#constraints) is spent. Stop and ask the user: only the user can raise it.
-- **Emergency stop** of the charter: HTTP 429 or 403 from two domains, or a red suite that the attempt does not recover.
+- **Emergency stop** of the charter: blocking from two or more distinct sites, as the charter defines it, or a red suite that the attempt does not recover.
 
 Never tune rule terms, thresholds or weights by eye from live runs. Those still go through the labelled benchmark, as the charter requires. This loop is for discovery, resolution, expansion, the queue and the instructions.
 

@@ -56,6 +56,8 @@ ML_FOCUS = ["machine learning engineer", "ml engineer", "ai engineer"]
         "Ingeniera Sr. de Machine Learning",
         "Ingeniero/a Senior de Inteligencia Artificial",
         "Ingeniero de Machine Learning",
+        "Ingeniero sénior de aprendizaje automático",
+        "Ingeniera de aprendizaje automatico",
     ],
 )
 def test_spanish_titles_with_level_or_gender_forms_match_the_role_family(title):
@@ -69,6 +71,7 @@ def test_spanish_titles_with_level_or_gender_forms_match_the_role_family(title):
     [
         "Ingeniero Senior de Ventas", "Ingeniero/a Senior de Software", "Ingeniero Junior de Machine Learning",
         "Senior Machine Learning Researcher Manager",
+        "Formador sénior de aprendizaje automático",
     ],
 )
 def test_spanish_level_reordering_does_not_widen_the_family(title):

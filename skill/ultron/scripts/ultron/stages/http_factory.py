@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from ultron.core import presets
+from ultron.core.ats.registry import PROXY_ATS_HOSTS
 from ultron.core.ats.vendors import match_vendor_by_domain
 from ultron.infra.net import HttpClient, VendorBudget
 from ultron.storage import runs
@@ -112,6 +113,8 @@ def load_vendor_budget(run: dict) -> VendorBudget:
 def client_for_run(run: dict, *, vendor_share: float = 1.0, **overrides) -> HttpClient:
     """Budgets come from the run's preset settings; ``overrides`` (transport, resolver, sleep, ...) win."""
     settings = run["settings"]
+    proxy_url = (os.environ.get("ULTRON_ATS_HTTPS_PROXY") or "").strip() or None
+    proxy_ca = (os.environ.get("ULTRON_ATS_PROXY_CA_FILE") or "").strip() or None
     options = {
         "max_requests": settings["max_pages"] + settings["max_seeds_per_run"] * 2,
         "max_requests_per_host": settings["max_requests_per_host"],
@@ -121,6 +124,9 @@ def client_for_run(run: dict, *, vendor_share: float = 1.0, **overrides) -> Http
         "vendor_share": vendor_share,
         "min_interval_per_vendor": VENDOR_MIN_INTERVAL,
         "vendor_intervals": VENDOR_MIN_INTERVALS,
+        "proxy_url": proxy_url,
+        "proxy_ca_file": proxy_ca,
+        "proxy_fallback_hosts": PROXY_ATS_HOSTS,
     }
     options.update(TEST_OVERRIDES)
     options.update(overrides)

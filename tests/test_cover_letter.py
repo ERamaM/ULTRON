@@ -1041,3 +1041,40 @@ def test_custom_letter_discards_template_pagination_before_expansion(tmp_path, m
     assert payload["layout"]["page_count_source"] == "estimated"
     assert payload["pages"] == 1 + int(manual_break)
     assert ("warning" in payload) == manual_break
+
+
+
+def test_prepare_pairs_requirements_without_cross_employer_attribution(tmp_path, capsys):
+    candidate = tmp_path / "source.txt"
+    candidate.write_text(
+        "Ada Example\nMadrid, Spain\n\nExperience\n"
+        "Search Engineer | Search Lab | 2021 - 2023\n"
+        "- Built retrieval and reranking pipelines for multilingual search.\n"
+        "Platform Engineer | Serving Co | 2023 - 2025\n"
+        "- Reduced p95 serving latency by 35% with Redis caching.\n"
+        "Engineer | Undated Co\n"
+        "- Implemented a GPU inference service.\n",
+        encoding="utf-8",
+    )
+    job = tmp_path / "posting.md"
+    job.write_text(
+        "Title: Search Infrastructure Engineer\nCompany: Research Co\nLocation: Remote - Europe\n"
+        "Our team is building a platform for clinical literature discovery.\n"
+        "Design retrieval and reranking pipelines for multilingual search.\n"
+        "Optimize p95 serving latency while controlling infrastructure cost.\n"
+        "Implement a GPU inference service.\n",
+        encoding="utf-8",
+    )
+    assert cli.main(["cover-letter", "prepare", "--cv", str(candidate), "--job-file", str(job)]) == 0
+    brief = json.loads(capsys.readouterr().out)
+    matches = {row["requirement"]: row["proof"] for row in brief["requirement_matches"]}
+    retrieval = next(proof for text, proof in matches.items() if "reranking" in text)
+    latency = next(proof for text, proof in matches.items() if "latency" in text)
+    assert retrieval["employer"] == "Search Lab" and retrieval["role_title"] == "Search Engineer"
+    assert latency["employer"] == "Serving Co" and "35%" in latency["source_excerpt"]
+    assert "2023" in latency["date_range"]
+    assert next(proof for text, proof in matches.items() if "GPU inference" in text) is None
+    context = brief["posting_context"]
+    assert any("clinical literature discovery" in sentence for sentence in context["company_and_team"])
+    assert context["work_mode_and_location"]["posting_location"] == "Remote - Europe"
+    assert context["work_mode_and_location"]["candidate_location"] == "Madrid, Spain"

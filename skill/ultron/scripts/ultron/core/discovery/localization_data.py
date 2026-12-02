@@ -1,0 +1,91 @@
+"""Offline market aliases, job intent and role vocabulary for localized web queries."""
+
+LANGUAGES = ("en", "es", "de", "fr", "pt", "it")
+
+# Market groups pair the preferred search name with whole-term aliases.
+REGIONS = {
+    "es": (
+        ("España", ("Spain", "España")),
+        ("Galicia", ("Galicia",)), ("Madrid", ("Madrid",)), ("Barcelona", ("Barcelona",)),
+        ("Valencia", ("Valencia",)), ("Sevilla", ("Seville", "Sevilla")), ("Bilbao", ("Bilbao",)),
+        ("Andalucía", ("Andalusia", "Andalucía")), ("Cataluña", ("Catalonia", "Cataluña", "Catalunya")),
+        ("México", ("Mexico", "México")), ("Latinoamérica", ("LATAM", "Latin America", "Latinoamérica")),
+        ("Argentina", ("Argentina",)), ("Colombia", ("Colombia",)), ("Chile", ("Chile",)),
+        ("Perú", ("Peru",)), ("Uruguay", ("Uruguay",)), ("Costa Rica", ("Costa Rica",)),
+    ),
+    "de": (
+        ("Deutschland", ("Germany", "Deutschland")), ("Österreich", ("Austria", "Österreich")),
+        ("Schweiz", ("Switzerland", "Schweiz")), ("DACH", ("DACH",)),
+        ("Berlin", ("Berlin",)), ("München", ("Munich", "München")),
+        ("Zürich", ("Zurich",)), ("Wien", ("Vienna", "Wien")),
+    ),
+    "fr": (
+        ("France", ("France",)), ("Belgique", ("Belgium", "Belgique")),
+        ("Paris", ("Paris",)), ("Lyon", ("Lyon",)),
+    ),
+    "pt": (
+        ("Portugal", ("Portugal",)), ("Brasil", ("Brazil", "Brasil")),
+        ("Lisboa", ("Lisbon", "Lisboa")), ("São Paulo", ("São Paulo",)),
+    ),
+    "it": (
+        ("Italia", ("Italy", "Italia")), ("Milano", ("Milan", "Milano")), ("Roma", ("Rome", "Roma")),
+    ),
+}
+
+SEARCH_TERMS = {
+    "en": ("remote", "(jobs OR careers OR apply)", "Europe"),
+    "es": ("remoto", "(empleo OR ofertas OR vacantes OR trabajo)", "Europa"),
+    "de": ("remote", "(stellenangebote OR jobs OR karriere)", "Europa"),
+    "fr": ("télétravail", "(emploi OR recrutement OR offres)", "Europe"),
+    "pt": ("remoto", "(vagas OR emprego)", "Europa"),
+    "it": ("remoto", "(lavoro OR offerte OR posizioni)", "Europa"),
+}
+
+LOCAL_ATS = (
+    "factorialhr.com", "personio.de", "personio.com", "teamtailor.com", "recruitee.com",
+    "myworkdayjobs.com", "jobs.smartrecruiters.com", "boards.greenhouse.io",
+    "jobs.ashbyhq.com", "jobs.lever.co",
+)
+
+# Cells are in es, de, fr, pt, it order. Domains include their natural attachment where needed.
+HEADS = {
+    "engineer": ("Ingeniero", "Ingenieur", "Ingénieur", "Engenheiro", "Ingegnere"),
+    "developer": ("Desarrollador", "Entwickler", "Développeur", "Desenvolvedor", "Sviluppatore"),
+    "scientist": ("Científico", "Wissenschaftler", "Scientifique", "Cientista", "Scienziato"),
+    "analyst": ("Analista", "Analyst", "Analyste", "Analista", "Analista"),
+    "specialist": ("Especialista", "Spezialist", "Spécialiste", "Especialista", "Specialista"),
+    "researcher": ("Investigador", "Forscher", "Chercheur", "Pesquisador", "Ricercatore"),
+    "technician": ("Técnico", "Techniker", "Technicien", "Técnico", "Tecnico"),
+    "architect": ("Arquitecto", "Architekt", "Architecte", "Arquiteto", "Architetto"),
+    "consultant": ("Consultor", "Berater", "Consultant", "Consultor", "Consulente"),
+    "controller": ("Controlador", "Controller", "Contrôleur", "Controlador", "Controller"),
+    "nurse": ("Enfermero", "Pflegefachkraft", "Infirmier", "Enfermeiro", "Infermiere"),
+}
+
+DOMAINS = {
+    "product development": ("de Desarrollo de Producto", "für Produktentwicklung", "en développement de produits", "de Desenvolvimento de Produto", "per lo sviluppo prodotto"),
+    "research and development": ("de I+D", "für Forschung und Entwicklung", "en R&D", "de P&D", "di ricerca e sviluppo"),
+    "research and development process": ("de Procesos I+D", "für F&E-Prozesse", "procédés R&D", "de Processos de P&D", "di processo R&S"),
+    "process": ("de Procesos", "für Verfahrenstechnik", "procédés", "de Processos", "di processo"),
+    "materials": ("de Materiales", "für Werkstoffe", "matériaux", "de Materiais", "dei materiali"),
+    "quality": ("de Calidad", "für Qualität", "qualité", "de Qualidade", "della qualità"),
+    "manufacturing": ("de Fabricación", "für Fertigung", "de fabrication", "de Manufatura", "di produzione"),
+    "operations": ("de Operaciones", "für Betriebsabläufe", "des opérations", "de Operações", "delle operazioni"),
+    "supply chain": ("de Cadena de Suministro", "für Lieferketten", "de la chaîne logistique", "de Cadeia de Suprimentos", "della catena di approvvigionamento"),
+    "finance": ("Financiero", "für Finanzen", "financier", "Financeiro", "finanziario"),
+    "fp&a": ("de Planificación Financiera", "für Finanzplanung", "en planification financière", "de Planejamento Financeiro", "di pianificazione finanziaria"),
+    "accounting": ("de Contabilidad", "für Buchhaltung", "comptable", "de Contabilidade", "contabile"),
+    "data": ("de Datos", "für Daten", "de données", "de Dados", "dei dati"),
+    "machine learning": ("de Aprendizaje Automático", "für maschinelles Lernen", "en apprentissage automatique", "de Aprendizado de Máquina", "di apprendimento automatico"),
+    "artificial intelligence": ("de Inteligencia Artificial", "für künstliche Intelligenz", "en intelligence artificielle", "de Inteligência Artificial", "di intelligenza artificiale"),
+    "software": ("de Software", "für Software", "logiciel", "de Software", "del software"),
+    "backend": ("Backend", "für Backend", "backend", "Backend", "backend"),
+    "full-stack": ("Full Stack", "für Full Stack", "full stack", "Full Stack", "full stack"),
+    "clinical": ("Clínico", "für klinische Arbeit", "clinique", "Clínico", "clinico"),
+}
+
+DOMAIN_ALIASES = {
+    "r&d": "research and development", "r&d process": "research and development process",
+    "process r&d": "research and development process", "financial": "finance",
+    "ai": "artificial intelligence", "ml": "machine learning", "full stack": "full-stack",
+}

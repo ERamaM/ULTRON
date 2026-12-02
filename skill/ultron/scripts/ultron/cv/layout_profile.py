@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ultron.cv import docx_reader, extract
+from ultron.infra.fs import is_link
 from ultron.infra.ooxml import WRITER_SAFE_FONTS, resolve_safe_font
 
 PAGE_SIZES = {"letter": (12240, 15840), "a4": (11906, 16838)}
@@ -160,10 +161,11 @@ def extract_layout_profile(
         raise ValueError("Layout detection supports DOCX and PDF.")
     if format_meta is None:
         content = path_or_bytes if isinstance(path_or_bytes, bytes) else read_layout_source(path_or_bytes)
+        use_cache = isinstance(path_or_bytes, bytes) or not is_link(path_or_bytes)
         if kind == "docx":
-            format_meta = asdict(docx_reader.inspect_docx(content))
+            format_meta = asdict(docx_reader.inspect_cv_docx(content, use_cache=use_cache))
         else:
-            _, format_meta = extract.subprocess_pdf_inspector(content)
+            _, format_meta = extract.inspect_pdf(content, use_cache=use_cache)
     if kind == "docx":
         return asdict(_docx_style(format_meta))
     return asdict(CvLayoutStyle(

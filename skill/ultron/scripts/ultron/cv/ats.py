@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ultron.core.privacy import redact
-from ultron.cv import docx_pages
+from ultron.cv import docx_pages, preview
 from ultron.cv import docx_reader as cv_docx
 from ultron.cv import experience as cv_experience
 from ultron.cv import extract as cv
@@ -36,7 +36,12 @@ _METRIC_RE = re.compile(
     r"(?:(?<!\d)\d{1,9}(?:[.,]\d{1,4})?%|[$€£]\s{0,2}\d|(?<!\d)\d{1,6}\s{0,2}[xX]\b|\b\d{1,4}\+)"
 )
 
-def _load_cv_with_inspection(path: Path) -> tuple[str, int, str, dict[str, Any]]:
+_Inspection = tuple[str, int, str, dict[str, Any]]
+
+
+def _load_cv_with_inspection(
+    path: Path, *, with_preview: bool,
+) -> tuple[_Inspection, dict[str, Any] | None]:
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix not in cv.TEXT_SUFFIXES and suffix not in {".pdf", cv.DOCX_SUFFIX}:
@@ -50,15 +55,24 @@ def _load_cv_with_inspection(path: Path) -> tuple[str, int, str, dict[str, Any]]
 
     if suffix in cv.TEXT_SUFFIXES:
         text = cv.extract_cv_source_text(content, suffix=suffix)
-        return text, 1, suffix.lstrip("."), {}
+        unavailable = {
+            "images": [], "pdf_path": None, "detected_layout": None,
+            "warnings": ["Visual previews are available for PDF and DOCX sources."],
+        }
+        return (text, 1, suffix.lstrip("."), {}), unavailable if with_preview else None
+    count = None
     if suffix == cv.DOCX_SUFFIX:
-        return _inspect_docx(content)
-
-    pages, meta = cv.subprocess_pdf_inspector(
-        content, max_pages=cv.MAX_CV_PAGES, max_chars=cv.MAX_CV_CHARS, timeout_seconds=cv.PDF_TIMEOUT_SECONDS
-    )
-    clean = cv._clean_text("\n".join(pages), cv.MAX_CV_CHARS)
-    return clean, int(meta.get("page_count", len(pages))), "pdf", meta
+        report = cv_docx.inspect_cv_docx(content, use_cache=not fs.is_link(path))
+        count = docx_pages.measure_docx_pages(content, report=report, keep_pdf=with_preview)
+        inspected = _inspect_docx(content, report=report, page_count=count)
+    else:
+        pages, meta = cv.inspect_pdf(content, use_cache=not fs.is_link(path))
+        clean = cv._clean_text("\n".join(pages), cv.MAX_CV_CHARS)
+        inspected = (clean, int(meta.get("page_count", len(pages))), "pdf", meta)
+    visual = preview.publish_source_preview(
+        path, content, inspected[3], pages=inspected[1], docx_count=count,
+    ) if with_preview else None
+    return inspected, visual
 
 
 def _inspect_docx(
@@ -251,10 +265,11 @@ def audit_cv(
     as_of: date | None = None,
     out_path: Path | None = None,
     write_report: bool = True,
+    include_preview: bool = False,
 ) -> dict[str, Any]:
     """Audit a CV for ATS format suitability, structure, experience, and target alignment."""
     source = Path(path)
-    inspected = _load_cv_with_inspection(source)
+    inspected, visual = _load_cv_with_inspection(source, with_preview=include_preview)
     extracted_path = _write_extracted_text(source, inspected[0])
     payload = _score_cv(
         inspected, profile_slug=profile_slug, job_arg=job_arg, job_file=job_file,
@@ -262,6 +277,8 @@ def audit_cv(
     )
     payload["source_file"] = str(source.resolve())
     payload["extracted_text_path"] = str(extracted_path)
+    if visual is not None:
+        payload.update(preview=visual, detected_layout=visual["detected_layout"])
     if write_report or out_path is not None:
         report_target = Path(out_path) if out_path is not None else (home.ultron_home() / "cv" / f"{source.name}.ats-audit.md")
         fs.atomic_write_text(report_target, render_audit_markdown(payload))

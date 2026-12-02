@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Protocol
 
 import ultron
+from ultron.cv.extraction_cache import inspect_cached
+from ultron.infra.fs import is_link
 
 MAX_CV_BYTES = 2_500_000
 MAX_CV_CHARS = 60_000
@@ -239,6 +241,31 @@ def subprocess_pdf_inspector(
     return pages, dict(meta) if isinstance(meta, dict) else {}
 
 
+def _decode_pdf_inspection(payload: object) -> tuple[list[str], dict[str, object]]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("metadata"), dict):
+        raise TypeError("Invalid cached PDF inspection")
+    pages = _validate_pages(payload)
+    metadata = payload["metadata"]
+    page_count = _json_int(metadata.get("page_count", len(pages)))
+    if page_count is None or not len(pages) <= page_count <= MAX_CV_PAGES:
+        raise ValueError("Invalid cached PDF page count")
+    if sum(map(len, pages)) > MAX_CV_CHARS:
+        raise ValueError("Invalid cached PDF text length")
+    return pages, metadata
+
+
+def inspect_pdf(content: bytes, *, use_cache: bool = True) -> tuple[list[str], dict[str, object]]:
+    """Inspect a bounded CV PDF once for extraction, layout and ATS consumers."""
+    if not use_cache:
+        return subprocess_pdf_inspector(content)
+
+    def parse() -> dict:
+        pages, metadata = subprocess_pdf_inspector(content)
+        return {"pages": pages, "metadata": metadata}
+
+    return inspect_cached(content, "pdf", parse, _decode_pdf_inspection)
+
+
 # Characters that word processors and typesetters leave in CV text: invisible ones are dropped, Latin
 # ligatures are expanded (so U+FB01 + "nance" reads and greps as "finance"), and the private-use bullets of
 # the Symbol/Wingdings fonts become a plain bullet.
@@ -341,16 +368,29 @@ def extract_cv(
     if suffix in TEXT_SUFFIXES:
         return CvText(extract_cv_source_text(content, suffix=suffix, max_chars=max_chars), 1)
     if suffix == DOCX_SUFFIX:
-        from ultron.cv.docx_reader import extract_docx_text
+        from ultron.cv.docx_reader import extract_docx_text, inspect_cv_docx
 
         # The same raw-text budget as the PDF worker output, enforced while the body is parsed.
-        text, page_count = extract_docx_text(content, max_chars=max_chars * 8 + 65536)
+        if max_chars == MAX_CV_CHARS and not is_link(path):
+            try:
+                inspected = inspect_cv_docx(content)
+            except CvExtractionError:
+                # The text-only reader accepts a valid body even if optional layout parts fail.
+                text, page_count = extract_docx_text(content)
+            else:
+                text, page_count = inspected.text, inspected.pages
+        else:
+            text, page_count = extract_docx_text(content, max_chars=max_chars * 8 + 65536)
         if page_count > max_pages:  # the same page budget as a PDF
             raise CvPdfTooManyPages(max_pages)
         return CvText(_clean_text(text, max_chars), page_count)
     if pdf_runner is not None:
         pages = pdf_runner(content, max_pages=max_pages, max_chars=max_chars, timeout_seconds=timeout)
         return CvText(_clean_text("\n".join(pages), max_chars), len(pages))
+
+    if (max_pages, max_chars, timeout) == (MAX_CV_PAGES, MAX_CV_CHARS, PDF_TIMEOUT_SECONDS) and not is_link(path):
+        pages, metadata = inspect_pdf(content)
+        return CvText(_clean_text("\n".join(pages), max_chars), int(metadata.get("page_count", len(pages))))
 
     payload = _run_pdf_worker(content, max_pages=max_pages, max_chars=max_chars, timeout_seconds=timeout)
     pages = _validate_pages(payload)

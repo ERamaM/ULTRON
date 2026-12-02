@@ -93,6 +93,27 @@ def write_reference_preview(
     return payload
 
 
+def publish_source_preview(
+    source: Path, content: bytes, metadata: dict[str, Any], *, pages: int,
+    docx_count: docx_pages.DocxPageCount | None = None, out_dir: Path | None = None,
+    dpi: int = 144, max_pages: int = extract.MAX_CV_PAGES,
+) -> dict[str, Any]:
+    """Publish a preview from the same structural inspection used for an audit."""
+    kind = source.suffix.lower().lstrip(".")
+    page_source = docx_count.source if docx_count else "pdf_original"
+    result = write_reference_preview(
+        source, docx_count.pdf_bytes if docx_count else content, pages=pages, out_dir=out_dir, dpi=dpi,
+        max_pages=max_pages, warning=docx_count.warning if docx_count else "",
+        rendered_pages_verified=page_source in {"pdf_render", "pdf_original"},
+    )
+    return {
+        "source_file": str(source.resolve()), "file_type": kind, "pages": pages,
+        "page_count_source": page_source, "page_count_converter": docx_count.converter if docx_count else None,
+        "detected_layout": layout_profile.extract_layout_profile(content, file_type=kind, format_meta=metadata),
+        **result,
+    }
+
+
 def preview_cv(
     source: Path, *, out_dir: Path | None = None, dpi: int = 144, max_pages: int = extract.MAX_CV_PAGES,
 ) -> dict[str, Any]:
@@ -102,27 +123,16 @@ def preview_cv(
     if kind not in {"pdf", "docx"}:
         raise extract.CvExtractionError("CV preview supports DOCX and PDF.", code="unsupported_type")
     content = layout_profile.read_layout_source(source)
-    warning = ""
-    converter = None
+    count = None
     if kind == "docx":
-        report = docx_reader.inspect_docx(content)
+        report = docx_reader.inspect_cv_docx(content, use_cache=not fs.is_link(source))
         count = docx_pages.measure_docx_pages(content, report=report, keep_pdf=True)
-        pages, page_source, converter = count.pages, count.source, count.converter
-        pdf, warning = count.pdf_bytes, count.warning
-        metadata = asdict(report)
+        pages, metadata = count.pages, asdict(report)
     else:
-        _, metadata = extract.subprocess_pdf_inspector(content)
+        _, metadata = extract.inspect_pdf(content, use_cache=not fs.is_link(source))
         pages = int(metadata.get("page_count", 0))
         if pages < 1:
             raise extract.CvExtractionError("The PDF has no pages.")
-        page_source, pdf = "pdf_original", content
-    result = write_reference_preview(
-        source, pdf, pages=pages, out_dir=out_dir, dpi=dpi, max_pages=max_pages, warning=warning,
-        rendered_pages_verified=page_source in {"pdf_render", "pdf_original"},
+    return publish_source_preview(
+        source, content, metadata, pages=pages, docx_count=count, out_dir=out_dir, dpi=dpi, max_pages=max_pages,
     )
-    return {
-        "source_file": str(source.resolve()), "file_type": kind, "pages": pages,
-        "page_count_source": page_source, "page_count_converter": converter,
-        "detected_layout": layout_profile.extract_layout_profile(content, file_type=kind, format_meta=metadata),
-        **result,
-    }

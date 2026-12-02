@@ -10,6 +10,7 @@ from typing import Any
 
 from ultron.core.privacy import redact
 from ultron.core.rules.term_matching import contains_term, normalize_text
+from ultron.cover_letter.evidence import match_requirements, select_posting_evidence
 from ultron.cv import ats as cv_ats
 from ultron.cv import ats_target
 from ultron.cv import experience as cv_experience
@@ -23,19 +24,19 @@ TONE_GUIDES: dict[str, dict[str, str]] = {
         "style": "Measured executive register, full sentences, zero contractions, structured opening and closing.",
         "salutation_hint": "Dear Hiring Manager, / Estimado/a responsable de selección,",
         "signoff_hint": "Sincerely, / Atentamente,",
-        "length_hint": "3-4 crisp paragraphs (250-350 words total).",
+        "length_hint": "Connect each paragraph to the employer’s problem and the candidate’s verified evidence.",
     },
     "direct": {
         "style": "Outcome-first engineering/operator prose, active verbs, concrete proof points early, minimal filler.",
         "salutation_hint": "Hello Hiring Team, / Hola equipo de selección,",
         "signoff_hint": "Best regards, / Un cordial saludo,",
-        "length_hint": "3 tight paragraphs + 2-3 optional highlight bullets (200-300 words total).",
+        "length_hint": "Lead with the team’s problem and connect a verified method to its trade-offs in each paragraph.",
     },
     "warm": {
         "style": "Human, collaborative voice connecting genuine product interest with verified delivery track record.",
         "salutation_hint": "Dear Team, / Hola equipo,",
         "signoff_hint": "Warm regards, / Cordialmente,",
-        "length_hint": "3 conversational yet grounded paragraphs (220-320 words total).",
+        "length_hint": "Develop a connected narrative around the team’s work and the candidate’s proven contribution.",
     },
 }
 
@@ -273,6 +274,7 @@ def resolve_job_target(
     profile_slug: str | None = None,
     run_id: str | None = None,
     fetch: bool = True,
+    include_evidence: bool = False,
 ) -> dict[str, Any]:
     """Resolve target job requirements from ``--job``, ``--job-file``, or ``--profile``."""
     if job and job_file is not None:
@@ -298,6 +300,7 @@ def resolve_job_target(
             "detected_language": detect_language(f"{title}\n{raw}"),
             **_application_language(raw),
             "description_excerpt": str(redact(raw[:1600])),
+            **({"posting_evidence": select_posting_evidence(raw, terms, location)} if include_evidence else {}),
             "path": str(src),
         }
 
@@ -330,6 +333,7 @@ def resolve_job_target(
             "detected_language": detect_language(f"{title}\n{body}"),
             **_application_language(body),
             "description_excerpt": str(redact(body[:1600])),
+            **({"posting_evidence": select_posting_evidence(body, terms, loc_text)} if include_evidence else {}),
         }
 
     if profile is None:
@@ -398,7 +402,10 @@ def prepare_cover_letter_brief(
         profile_slug=profile_slug,
         run_id=run_id,
         fetch=fetch,
+        include_evidence=True,
     )
+    posting_evidence = target.pop("posting_evidence", {})
+    requirements = posting_evidence.pop("requirements", [])
     target_terms = list(target.get("terms") or [])
     matched_terms = [term for term in target_terms if contains_term(extracted.text, term)]
     missing_terms = [term for term in target_terms if term not in matched_terms]
@@ -408,6 +415,8 @@ def prepare_cover_letter_brief(
     language_source = "application_instruction" if requested_lang else "auto_detected"
     header = extract_candidate_header(extracted.text)
     evidence = extract_cv_evidence_bullets(extracted.text, target_terms=target_terms)
+    logistics = posting_evidence.get("work_mode_and_location", {"posting_location": "", "evidence": []})
+    logistics["candidate_location"] = header["location"]
 
     return {
         "as_of": ref.isoformat(),
@@ -440,6 +449,11 @@ def prepare_cover_letter_brief(
             ],
         },
         "target_job": target,
+        "requirement_matches": match_requirements(requirements, extracted.text, as_of=ref),
+        "posting_context": {
+            "company_and_team": posting_evidence.get("company_and_team", []),
+            "work_mode_and_location": logistics,
+        },
         "keyword_overlap": {
             "matched": matched_terms,
             "missing_from_cv": missing_terms,
@@ -449,6 +463,8 @@ def prepare_cover_letter_brief(
             "Write strictly in the resolved language and requested tone.",
             "Every metric, date, credential, company, and technical skill must come from verified CV evidence or confirmed facts.",
             "Do not claim missing_from_cv keywords unless the candidate explicitly confirmed them.",
-            "Aim for a crisp single-page letter tailored to target_job.",
+            "Connect the team’s stated problem with verified methods from the matching source role.",
+            "Confirm logistical fit only when the posting and candidate evidence both support it.",
+            "Use connected paragraphs. Reserve highlights for requested bullets or several distinct verified metrics.",
         ],
     }

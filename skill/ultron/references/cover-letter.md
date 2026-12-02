@@ -3,8 +3,8 @@
 Use `--preview` when building and pass `--page-size a4` or `--page-size letter` for bundled
 templates so the letter matches the CV. A custom template controls its own page size.
 Open every PNG in `preview.images` with vision. Check for one balanced page, clean margins,
-legible text, and spillover. Make at most three review passes and repeat strict truth verification
-if the text changes. If images are unavailable, report that visual review was skipped, explain
+legible text, and spillover. Rebuild with `--strict --preview` when text changes so the same
+verification and visual checks apply. If images are unavailable, report that visual review was skipped, explain
 the local tool hint in `warnings`, and still deliver the DOCX.
 
 Check `pages` and `page_count_source` (in `layout` for cover letters) after generating a DOCX. `pdf_render` means the count was verified against a temporary local PDF rendered with LibreOffice or Microsoft Word. Otherwise, ULTRON uses saved Word pagination or marks the count as `estimated`. Flag letters that exceed one page and use the source when describing an estimate.
@@ -13,13 +13,14 @@ ULTRON drafts tailored, truthful cover letters from a verified CV and a target j
 
 ## 1. Choose a template (or inspect placeholders)
 
-Run `ultron cover-letter templates` to list the bundled ATS-safe single-column Word templates and custom placeholder tags:
+Choose a bundled ATS-safe single-column Word template based on the desired style:
 
 - `classic`: Georgia serif letterhead with crisp divider rule and traditional business-letter cadence.
 - `modern`: Calibri contemporary layout with a deep-navy accent border on the subject block.
 - `executive`: Cambria full-width dark-slate shaded header banner with balanced executive spacing.
 
-To export customizable starter `.docx` templates containing `{{placeholder}}` tags:
+Use `ultron cover-letter templates` when the user asks about template options or custom placeholders.
+To export editable starters with `{{placeholder}}` tags:
 
 ```sh
 ultron cover-letter templates --export <dir> [--template classic|modern|executive] [--force]
@@ -39,11 +40,17 @@ Language is auto-detected from the job posting (`en`, `es`, `de`, `fr`, `pt`, `i
 
 ## 3. Draft strictly from verified facts
 
-Write the cover letter using ONLY facts present in the prepared brief or explicitly confirmed by the user (`confirmed_facts`):
+Use the prepared evidence and facts the user explicitly confirms.
 
-- Do not invent skills from `keyword_overlap.missing_from_cv`. If a missing requirement matters, ask the candidate first and record confirmed details in `--confirmed`.
-- Never alter numbers, percentages, currencies, credentials, or verified non-internship tenure.
-- Draft cleanly in the resolved language and tone (typically 200-350 words across 3-4 short paragraphs plus optional concise highlights).
+- Open with the specific product or team problem in `posting_context.company_and_team`. Connect
+  each relevant `requirement_matches` pair to a concrete method, decision, or trade-off from
+  its source role. Keep tools, dates, metrics, and outcomes attributed to that same employer.
+- Fold `posting_context.work_mode_and_location` into the narrative when both the posting and
+  candidate evidence support the fit. Confirm uncertain residence eligibility or work arrangements
+  with the user before claiming compatibility.
+- Use connected paragraphs in the resolved language and tone. Use highlights when the user wants
+  bullets or when listing distinct verified metrics makes the evidence clearer. For a requirement
+  whose proof is missing, omit the claim or ask the user to confirm it for `--confirmed`.
 
 Drafts may be YAML-frontmatter Markdown (`.md`) or JSON (`.json`):
 
@@ -58,7 +65,6 @@ Drafts may be YAML-frontmatter Markdown (`.md`) or JSON (`.json`):
   "salutation": "Dear Hiring Team,",
   "opening": "...",
   "paragraphs": ["..."],
-  "highlights": ["Cut p95 API latency by 35% using Python and FastAPI."],
   "closing": "...",
   "signoff": "Best regards,",
   "language": "en",
@@ -68,16 +74,13 @@ Drafts may be YAML-frontmatter Markdown (`.md`) or JSON (`.json`):
 
 ## 4. Verify truthfulness and export `.docx`
 
-Check every number, year, credential, tenure claim, and technical token against the source CV before delivering:
+Build, verify and preview the document in one call.
 
 ```sh
-ultron cover-letter verify-truth --source-cv <cv_path> --draft <draft_path> [--confirmed <path>] [--company <name>] [--strict] [--as-of YYYY-MM-DD]
+ultron cover-letter build-docx --from <draft_path> --source-cv <cv_path> --page-size <a4|letter> --strict --preview [--out <out.docx>] [--out-md <out.md>] [--template classic|modern|executive] [--confirmed <path>]
 ```
 
-Then render the Word document (and optional Markdown copy) with `--strict` truth enforcement:
-
-```sh
-ultron cover-letter build-docx --from <draft_path> --out <out.docx> [--out-md <out.md>] [--template classic|modern|executive] [--template-file <custom.docx>] [--font <name>] --source-cv <cv_path> [--confirmed <path>] --strict [--force] [--as-of YYYY-MM-DD]
-```
-
-If verification fails with `--strict`, stop cleanly, show the exact violations, and ask the user whether to revise or add explicit `--confirmed` facts.
+For a custom `.docx` template pass `--template-file <custom.docx>` and use its page size. If strict
+verification reports a claim issue, revise the draft or ask the user to confirm that fact. Use
+`ultron cover-letter verify-truth --source-cv <cv_path> --draft <draft_path> --strict` when diagnosing
+that failure without rendering.

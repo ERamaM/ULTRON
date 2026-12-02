@@ -96,10 +96,16 @@ class Claim:
     methods: set[str]
 
 
+def split_role_heading(title_hint: str) -> tuple[str, str]:
+    """Return the source spelling of a title and any employer in a parsed heading."""
+    parts = [part.strip() for part in _ROLE_SEPARATOR.split(title_hint.lstrip("# ")) if part.strip()]
+    return (parts[0], parts[1] if len(parts) > 1 else "") if parts else ("", "")
+
+
 def identify_role_scope(title_hint: str) -> ClaimScope:
-    """Identify a role and employer from a parsed employment heading."""
-    parts = [normalize_text(part.strip()) for part in _ROLE_SEPARATOR.split(title_hint) if part.strip()]
-    return ClaimScope(parts[1], parts[0]) if len(parts) >= 2 else ClaimScope()
+    """Identify a normalized role and employer from a parsed employment heading."""
+    title, employer = split_role_heading(title_hint)
+    return ClaimScope(normalize_text(employer), normalize_text(title)) if employer else ClaimScope()
 
 
 def _blocks(text: str, ref: date) -> list[tuple[ClaimScope, str]]:

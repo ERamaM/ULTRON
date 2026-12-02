@@ -1,7 +1,7 @@
 """No role-family or European vocabulary may be hardcoded in core Python code.
 
-Role-family terms live in vocabulary packs; European geography rules live only in
-``ultron/core/rules/geo_eu.py`` (applied only to European-scope profiles).
+Role synonyms live in vocabulary packs, geography policy lives in ``geo_eu.py``, and offline
+query translations live in the data-only ``localization_data.py`` module.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from pathlib import Path
 import ultron.core
 
 CORE = Path(ultron.core.__file__).resolve().parent
-# Geographic rules for Europe are allowed to name European places.
-EXCLUDED_FILES = {CORE / "rules" / "geo_eu.py"}
+# Geography policy and market translation data can name countries and generic role domains.
+EXCLUDED_FILES = {CORE / "rules" / "geo_eu.py", CORE / "discovery" / "localization_data.py"}
 BANNED = re.compile(r"\b(?:machine[\s_-]+learning|llm|mlops|rag|spain|españa|espana)\b", re.IGNORECASE)
 EXCEPTIONS: set[tuple[str, int]] = set()
 

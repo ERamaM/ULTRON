@@ -56,4 +56,26 @@ ultron data purge [--yes] [--include-backups] [--force]
 
 For reporting vulnerabilities, see [SECURITY.md](../../SECURITY.md).
 
+### Public ATS boards in proxy-only environments
+
+ULTRON normally resolves and pins public destination IPs itself. In a runner
+where direct DNS is unavailable, you can explicitly opt in to a trusted HTTPS
+egress proxy for the fixed, public Ashby, Greenhouse and Lever origins:
+
+```sh
+export ULTRON_ATS_HTTPS_PROXY="$HTTPS_PROXY"
+# Only if the managed proxy requires its own trusted CA bundle:
+export ULTRON_ATS_PROXY_CA_FILE="$SSL_CERT_FILE"
+ultron run --unattended --profile ai-ml-remote-eu --preset fast
+```
+
+The proxy must enforce public-only egress itself and block private, loopback and
+link-local destinations after DNS resolution. The option only applies to
+GET/HEAD calls without caller-supplied headers to the exact supported HTTPS
+origins on port 443,
+and only after a local DNS lookup failure. TLS certificate verification remains
+enabled. Explicit DNS rejections and each redirect are still checked, and
+custom company hosts, other ATS vendors and structured feeds still require
+direct DNS and connections. Standard proxy variables are otherwise ignored.
+
 Back to [ULTRON User Guide](README.md).

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import ssl
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -10,6 +12,7 @@ from concurrent.futures import Future, wait
 from contextlib import ExitStack
 from datetime import UTC
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urljoin, urlsplit
@@ -31,6 +34,34 @@ HOST_BACKOFF_MAX = 15.0
 HOST_BACKOFF_DECAY = 0.5
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DNS_SLOTS = threading.BoundedSemaphore(16)
+
+# Fixed destinations owned by the public ATS providers, never tenant domains or suffix matches.
+_PROXY_ATS_HOSTS = frozenset({
+    "api.ashbyhq.com", "jobs.ashbyhq.com",
+    "boards-api.greenhouse.io", "boards-api.eu.greenhouse.io",
+    "boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.greenhouse.io",
+    "api.lever.co", "api.eu.lever.co", "jobs.lever.co", "jobs.eu.lever.co",
+})
+
+
+@lru_cache(maxsize=4)
+def _proxy_tls_context(cafile: str | None) -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=cafile) if cafile else httpx.create_ssl_context(trust_env=False)
+
+
+def _ats_proxy_client(proxy: str, cafile: str | None) -> httpx.Client:
+    try:
+        proxy_url = httpx.URL(proxy)
+        if proxy_url.scheme not in {"http", "https"} or not proxy_url.host:
+            raise ValueError
+        context = _proxy_tls_context(cafile)
+        return httpx.Client(
+            proxy=httpx.Proxy(proxy_url, ssl_context=context if proxy_url.scheme == "https" else None),
+            verify=context, trust_env=False, follow_redirects=False, headers={"User-Agent": USER_AGENT},
+        )
+    except (ValueError, OSError, httpx.InvalidURL):
+        # Do not expose a proxy URL which may contain a password.
+        raise HttpError("invalid ULTRON_ATS_HTTPS_PROXY or ULTRON_ATS_PROXY_CA_FILE") from None
 
 
 def run_bounded[T](
@@ -380,6 +411,11 @@ class HttpClient:
         self.min_interval_per_vendor = min_interval_per_vendor
         self._vendor_intervals = dict(vendor_intervals or {})
         self._vendor_spent: dict[str, int] = {}
+        # No implicit use of HTTPS_PROXY/ALL_PROXY or environment CA settings. The operator must explicitly
+        # choose a trusted public-only egress proxy; mock/injected transports never access it.
+        self._ats_proxy = os.environ.get("ULTRON_ATS_HTTPS_PROXY") if transport is None else None
+        self._ats_proxy_ca = os.environ.get("ULTRON_ATS_PROXY_CA_FILE") if self._ats_proxy else None
+        self._proxy_client: httpx.Client | None = None
         self._client = httpx.Client(
             # An injected transport (tests) sees the logical URL; the pinned addresses travel in the extension.
             transport=PinnedTransport() if transport is None else transport,
@@ -402,7 +438,11 @@ class HttpClient:
 
     def close(self) -> None:
         """Close the underlying HTTP transport pools."""
-        self._client.close()
+        try:
+            self._client.close()
+        finally:
+            if self._proxy_client is not None:
+                self._proxy_client.close()
 
     # -- internals -------------------------------------------------------
 
@@ -564,7 +604,12 @@ class HttpClient:
         if headers:
             kwargs["headers"] = dict(headers)
         try:
-            with self._client.stream(method, url, **kwargs) as response:
+            client = self._client
+            if self._ats_proxy and self._validated.get(host) == ():
+                if self._proxy_client is None:
+                    self._proxy_client = _ats_proxy_client(self._ats_proxy, self._ats_proxy_ca)
+                client = self._proxy_client
+            with client.stream(method, url, **kwargs) as response:
                 status = response.status_code
                 blocked = status in (403, 429)
                 if blocked:
@@ -624,10 +669,24 @@ class HttpClient:
             # Resolve the ASCII host HTTPX connects to and sends as SNI/Host (IDNA2008, e.g. "xn--fa-hia.de"),
             # not the Unicode name, which Python's resolver would encode differently ("fass.de").
             try:
-                connect_host = httpx.URL(admitted.url).raw_host.decode("ascii")
+                request_url = httpx.URL(admitted.url)
+                connect_host = request_url.raw_host.decode("ascii")
             except (httpx.InvalidURL, UnicodeError) as exc:
                 raise URLRejected("invalid_url") from exc
-            self._validated[admitted.hostname] = self._resolve(connect_host, admitted.port)
+            try:
+                addresses = self._resolve(connect_host, admitted.port)
+            except URLRejected as exc:
+                if not (
+                    exc.reason == "dns_resolution_failed" and self._ats_proxy
+                    and request_url.scheme == "https" and request_url.port in {None, 443}
+                    and connect_host in _PROXY_ATS_HOSTS and method in {"GET", "HEAD"}
+                    and json_body is None and not headers
+                ):
+                    raise
+                # Only this explicit fallback delegates DNS and IP filtering to the trusted proxy.
+                # A non-public DNS answer is never a fallback condition; redirects restart all checks.
+                addresses = ()
+            self._validated[admitted.hostname] = addresses
             current = admitted.url
             first_origin = first_origin or origin
             # Request headers (credentials) go only to the origin they were meant for (scheme, host and port), never

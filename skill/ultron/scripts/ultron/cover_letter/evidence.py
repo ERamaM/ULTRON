@@ -95,6 +95,14 @@ def select_posting_evidence(body: str, terms: Sequence[str], location: str) -> d
     }
 
 
+def _is_body_sentence(line: str) -> bool:
+    # Plain CV extracts can contain sentences without bullet markers. A short label or unfinished
+    # line has ambiguous scope, so stop attributing evidence to the current dated role there.
+    return line.endswith((".", "!", "?")) and len(line.split()) >= 5 and not (
+        line.startswith("#") or "|" in line or " · " in line
+    )
+
+
 def _proof_candidates(cv_text: str, as_of: date) -> list[_Proof]:
     sections, _ = split_sections(cv_text)
     work = sections.get("experience", [])
@@ -107,10 +115,12 @@ def _proof_candidates(cv_text: str, as_of: date) -> list[_Proof]:
         end = entries[index + 1].heading_line_index if index + 1 < len(entries) else len(work)
         for raw in work[entry.line_index + 1:end]:
             line = raw.strip()
+            if not line:
+                continue
             prefix = BULLET_PREFIX_RE.match(line)
-            if not prefix and (split_role_heading(line)[1] or line.startswith("#")):
-                break  # An undated heading is still a valid boundary for evidence attribution.
-            text = BULLET_PREFIX_RE.sub("", line).strip()[:420]
+            if not prefix and not _is_body_sentence(line):
+                break  # A plain undated heading can start another role, even without an employer separator.
+            text = (line[prefix.end():] if prefix else line).strip()[:420]
             if len(text) >= 18:
                 candidates.append(_Proof(title, company, entry.date_text, text, _lexical_terms(text)))
     return candidates

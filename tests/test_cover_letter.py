@@ -1044,15 +1044,16 @@ def test_custom_letter_discards_template_pagination_before_expansion(tmp_path, m
 
 
 
-def test_prepare_pairs_requirements_without_cross_employer_attribution(tmp_path, capsys):
+@pytest.mark.parametrize("undated_heading", ["Engineer | Undated Co", "Platform Engineer\nUndated Co"])
+def test_prepare_pairs_requirements_without_cross_employer_attribution(tmp_path, capsys, undated_heading):
     candidate = tmp_path / "source.txt"
     candidate.write_text(
         "Ada Example\nMadrid, Spain\n\nExperience\n"
         "Search Engineer | Search Lab | 2021 - 2023\n"
         "- Built retrieval and reranking pipelines for multilingual search.\n"
         "Platform Engineer | Serving Co | 2023 - 2025\n"
-        "- Reduced p95 serving latency by 35% with Redis caching.\n"
-        "Engineer | Undated Co\n"
+        "\nReduced p95 serving latency by 35% with Redis caching.\n"
+        f"{undated_heading}\n"
         "- Implemented a GPU inference service.\n",
         encoding="utf-8",
     )

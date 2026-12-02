@@ -58,15 +58,15 @@ class _PinnedProxyBackend(httpcore.SyncBackend):
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.NetworkStream:
         targets = self._addresses if host == self._proxy_host else (host,)
-        last_exc: Exception | None = None
-        for target in targets:
+        for index, target in enumerate(targets):
             try:
                 return super().connect_tcp(
                     target, port, timeout=timeout, local_address=local_address, socket_options=socket_options,
                 )
-            except httpcore.ConnectError as exc:
-                last_exc = exc
-        raise last_exc  # type: ignore[misc]  # pragma: no cover
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if index == len(targets) - 1:
+                    raise
+        raise httpcore.ConnectError("no proxy addresses available")  # pragma: no cover
 
 
 def _parse_proxy_url(proxy: str) -> tuple[httpx.URL, str, int]:

@@ -656,6 +656,7 @@ def supported_ats_probe_vendors() -> tuple[AtsVendorSpec, ...]:
 
 
 __all__ = [
+    "PROXY_ATS_HOSTS",
     "AtsVendorSpec",
     "canonical_domain_for_vendor",
     "extract_seed_from_url",

@@ -149,6 +149,22 @@ def test_pinned_proxy_backend_dials_resolved_ip_without_second_lookup(monkeypatc
     assert dialed == [("10.0.0.10", 8080)]
 
 
+@pytest.mark.parametrize("error", [httpcore.ConnectError("refused"), httpcore.ConnectTimeout("timed out")])
+def test_pinned_proxy_backend_falls_back_on_connect_error_or_timeout(monkeypatch, error):
+    dialed = []
+
+    def fake_connect(self, host, port, timeout=None, local_address=None, socket_options=None):
+        dialed.append((host, port))
+        if host == "10.0.0.10":
+            raise error
+        return "connected"
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    backend = net._PinnedProxyBackend("proxy.example", ("10.0.0.10", "10.0.0.11"))
+    assert backend.connect_tcp("proxy.example", 8080) == "connected"
+    assert dialed == [("10.0.0.10", 8080), ("10.0.0.11", 8080)]
+
+
 def test_proxy_dns_lookup_is_bounded_by_request_deadline(monkeypatch):
     monkeypatch.setenv("ULTRON_ATS_HTTPS_PROXY", "http://slow-proxy.example:8080")
 

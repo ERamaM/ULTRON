@@ -47,10 +47,19 @@ the results and applies fixes. A session has **at most 3 passes**.
 4. Re-verify an accepted quality change live only if live budget remains. Otherwise the
    benchmark evidence is enough.
 
-### EXTERNAL: document only
+### EXTERNAL: quarantine per site and document
 
 Record the domain, the symptom and the evidence in the session report. It is not a ULTRON
-failure and it does not consume fix attempts.
+failure and it does not consume fix attempts:
+
+- When an individual host, employer site or aggregator answers HTTP 403, HTTP 429 or a captcha /
+  anti-bot challenge page, or when ULTRON's per-run `VendorBudget` isolates an ATS vendor
+  (`vendor_blocked` / `blocked_vendors`), **quarantine that host or vendor** for the run (never
+  retry 403s or solve/bypass challenges) and **continue the run and remaining session runs** across
+  all other providers.
+- When an upstream search engine behind the web-search provider (such as Brave or Google behind
+  SearXNG) rate-limits that provider, SearXNG falls back to its remaining engines; record it as
+  EXTERNAL and continue.
 
 ## Stop conditions
 
@@ -70,36 +79,34 @@ hypotheses are documented and do not block the end of the session.
 
 **Emergency stop** (immediately, without finishing the pass):
 
-- **Blocking from 2 or more distinct sites** pauses all live job-board runs. Count sites as follows:
-  - Only sites that ULTRON or an arm's agent contacts directly count. When a search engine behind
-    the web-search provider (an upstream engine of SearXNG, such as Brave or Google) limits that
-    provider, record it as EXTERNAL: the provider falls back to another engine, and it does not
-    count toward the stop.
-  - Every host of one ATS vendor is one site: `acme.wd5.myworkdayjobs.com` and
-    `globex.wd1.myworkdayjobs.com` are both the site `workday`. Any other host counts as its
-    registrable domain (`careers.example.com` is `example.com`).
-  - A site is blocking when it returns any of these: an HTTP 429; a captcha or challenge page; a
-    vendor block from ULTRON's own breaker (`vendor_blocked` errors, or `blocked_vendors` in the
-    `search_budget` output: two 429s, or two 403s with no successful answer between them, across
-    the vendor's hosts); or, for a site that is not an ATS vendor, 3 consecutive 403s.
-  - An isolated 403 from one company's board is not blocking. A private or removed board answers
-    this way, and ULTRON stops calling that host for the rest of the search. Record it in the
-    session report, but it does not stop the session.
-  - Backstop: a 403 from **5 or more distinct sites** in one session pauses all live job-board runs
-    too, even when each one is isolated. Many sites refusing at once suggests the network itself is
-    blocked.
-  - **First stop: pause.** Interrupt the running job-board run, then wait **60 minutes** with no
-    live job-board traffic. Meanwhile, work offline (replay, benchmark, analysis) and on steps that
-    contact no job board. Then resume the remaining live runs. The interrupted run counts against
-    the live budget; run it again from the start if the budget allows. Counts of blocking sites
-    start over after the pause.
-  - **Second stop: end.** A second stop in the same session ends all live job-board runs for the
-    session. Work continues offline only.
+- **Systemic rate limiting or a broken per-host circuit breaker** pauses or ends live job-board
+  runs only when one of these holds (never install a session-wide kill switch on isolated 403s,
+  third-party Cloudflare/WAF challenges or single-vendor `VendorBudget` isolation):
+  1. **Circuit-breaker leak:** ULTRON or an evaluation harness sends **more than 2 additional
+     requests** to the same host *after* that host returned HTTP 429 or a captcha/challenge page in
+     the same run. Pause live runs until the client or harness quarantine is fixed and verified
+     offline.
+  2. **Multi-vendor ATS API rate limiting:** **3 or more distinct public ATS API vendors** (such as
+     Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Teamtailor, Personio XML or
+     BambooHR) return **HTTP 429** within the same run. Isolated 403s on private tenant boards or
+     third-party web pages never count toward this threshold.
+  3. **Widespread network block or local search outage:** **50% or more** of external registrable
+     domains contacted in a run (with at least 10 distinct domains tried) fail with 403, 429 or
+     transport errors, or the local SearXNG service fails health/search across all queries without
+     recovery.
+  - **First systemic stop (condition 2 or 3): pause.** Interrupt the running job-board run, wait
+    **60 minutes** with no live job-board traffic while working offline (replay, benchmark,
+    analysis), reset the per-run counters and resume once. The interrupted run counts against the
+    live budget.
+  - **Second systemic stop: end.** A second systemic stop in the same session ends all live
+    job-board runs for the session. Work continues offline only.
 
-  Two A/B sessions of 2026-12-01 show why the rule works this way. The first rule stopped one after
-  two isolated 403s, one Workday board and one Recruitee board, in 471 external requests to 114
-  hosts. The site rule then stopped the next one on Workable's 429s plus Brave, an upstream engine
-  of SearXNG that ULTRON never contacted directly, and each stop ended the whole comparison.
+  Three A/B sessions on 2026-12-01 and 2026-12-02 show why per-site quarantine must stay separate
+  from the session emergency stop: earlier rules aborted sessions with 99%+ healthy traffic when
+  single private Workday tenants answered 403, `www.personio.com` answered 429, or an HTML page on
+  `himalayas.app` served a Cloudflare challenge after its JSON API answered 200. Per-host and
+  per-vendor breakers isolate individual hostile or private sites without turning a bulkhead into a
+  global abort.
 - The full suite turns red and the current attempt does not recover it. Revert the commit that
   broke it, document it and stop.
 - The user withdraws consent for network access.
@@ -122,6 +129,11 @@ A/B comparisons must change one thing only: the code.
   label every number as live or replay in the report.
 - **Prefer paired replays.** To compare two versions of the decision code, replay the same run
   with each version (see below) instead of running two live searches.
+- **Preflight custom harness helpers.** If a baseline or blind-labelling harness uses a custom
+  web-fetch helper, smoke-test it on at least 2 live URLs (`status == 200` and non-empty extracted
+  body text, preserving JSON-LD `JobPosting` metadata on SPA pages) before starting the first
+  scored repetition, and quarantine denied hosts per host instead of aborting the session on
+  isolated 403s.
 
 ## Controlled Quick replay
 

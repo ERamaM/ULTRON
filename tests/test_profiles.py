@@ -212,3 +212,18 @@ def test_bundled_and_fixture_profiles_stay_valid():
     folders = (home.data_dir() / "profiles", FIXTURE.parent)
     for path in (p for folder in folders for p in sorted(folder.glob("*.yaml"))):
         assert profiles.validate_profile(yaml.safe_load(path.read_text(encoding="utf-8"))) == [], path.name
+
+
+
+def test_localized_query_template_fields_accept_supported_lists():
+    profile = {
+        "slug": "sample-local",
+        "name": "Sample local",
+        "criteria": {"target_titles": ["Financial Analyst"]},
+        "query_templates": {"languages": ["en", "es"], "localized_titles": ["Analista Financiero"]},
+    }
+    assert not profiles.validate_profile(profile)
+    profile["query_templates"]["languages"].append("nl")
+    assert any("query_templates.languages" in error for error in profiles.validate_profile(profile))
+    profile["query_templates"]["localized_titles"] = "Analista Financiero"
+    assert any("query_templates.localized_titles" in error for error in profiles.validate_profile(profile))

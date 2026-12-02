@@ -20,10 +20,11 @@ import io
 import re
 import zipfile
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from xml.parsers import expat
 
 from ultron.cv.docx_layout import WORD_NS, DocxLayoutMetrics
+from ultron.cv.extraction_cache import inspect_cached
 
 MAX_ARCHIVE_ENTRIES = 2_000
 MAX_DOCUMENT_XML_BYTES = 25_000_000
@@ -433,3 +434,30 @@ def inspect_docx(content: bytes, max_chars: int = MAX_RAW_TEXT_CHARS) -> DocxStr
         heading_paragraph_count=body_handlers.heading_paragraph_count,
         **body_layout.report_fields(style_layout),
     )
+
+
+
+def _decode_docx_inspection(payload: object) -> DocxStructureReport:
+    if not isinstance(payload, dict):
+        raise TypeError("Invalid cached DOCX inspection")
+    report = DocxStructureReport(**payload)
+    if not isinstance(report.text, str) or len(report.text) > MAX_RAW_TEXT_CHARS:
+        raise ValueError("Invalid cached DOCX text")
+    if type(report.pages) is not int or report.pages < 1:
+        raise ValueError("Invalid cached DOCX page count")
+    for key, default in asdict(DocxStructureReport("", 1)).items():
+        value = payload.get(key)
+        if default is not None and type(value) is not type(default):
+            raise ValueError("Invalid cached DOCX metadata")
+        if default is None and value is not None and type(value) not in (int, float):
+            raise ValueError("Invalid optional DOCX metadata")
+    if not all(isinstance(font, str) for font in report.fonts):
+        raise ValueError("Invalid cached DOCX fonts")
+    return report
+
+
+def inspect_cv_docx(content: bytes, *, use_cache: bool = True) -> DocxStructureReport:
+    """Read shared source CV text and structural metadata with optional reuse."""
+    if not use_cache:
+        return inspect_docx(content)
+    return inspect_cached(content, "docx", lambda: asdict(inspect_docx(content)), _decode_docx_inspection)

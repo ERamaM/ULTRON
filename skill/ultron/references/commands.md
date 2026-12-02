@@ -1,8 +1,9 @@
 # Commands
 
-Use `ultron cv preview <path>` to inspect the detected ATS-safe layout and local PDF/PNG previews
-for a DOCX or PDF. It accepts `--out-dir`, `--dpi`, and `--max-pages`. Both
-`ultron cv build-docx` and `ultron cover-letter build-docx` support `--preview`.
+Use `ultron cv audit <path> --preview` to get the audit, extracted text, detected layout, and
+local preview images in one call. For a standalone preview use `ultron cv preview <path>` with
+optional `--out-dir`, `--dpi`, or `--max-pages`. For delivery, both `build-docx` commands can
+verify claims and render pages together with `--strict --preview`.
 See the CV and cover-letter references for visual review steps and layout options.
 
 Users can drive ULTRON with short commands grouped in five areas. A command is the words after the skill's name,
@@ -91,16 +92,14 @@ the JSON as a short table or list in the user's language; never paste raw JSON u
 
 ### cv
 
-- `cv audit <path>` / `cv optimize <path>`: follow `references/cv-ats.md` (`ultron cv audit` for
-  formatting/structure/keyword analysis, truthful rewrite, `ultron cv verify-truth`, and
-  `ultron cv build-docx` to output a clean single-column `.docx`).
+- `cv audit <path>` / `cv optimize <path>`: follow `references/cv-ats.md` (source audit with `--preview`, a
+  grounded rewrite, and `ultron cv build-docx --strict --preview` to verify and render the result).
 
 ### cover-letter
 
-- `cover-letter [job|profile]`: follow `references/cover-letter.md` (`ultron cover-letter templates`
-  to inspect or export Word templates, `ultron cover-letter prepare` to assemble verified CV evidence and
-  job requirements, `ultron cover-letter verify-truth` to check claims, and `ultron cover-letter build-docx`
-  to export a tailored Word `.docx` cover letter).
+- `cover-letter [job|profile]`: follow `references/cover-letter.md` (`ultron cover-letter prepare` for scoped
+  requirement matches and posting context, then `ultron cover-letter build-docx --strict --preview`
+  to verify and render the letter). Inspect templates only when the user asks about them.
 
 ### jobs
 

@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from ultron.core.discovery.localized_queries import interleave_localized_queries
+
 
 def build_query_plan(profile: dict, max_queries: int) -> list[str]:
     """Generate a bounded list of search query strings from a search profile."""
+    return interleave_localized_queries(profile, _base_plan(profile, max_queries), max_queries)
+
+
+def _base_plan(profile: dict, max_queries: int) -> list[str]:
     if max_queries <= 0:
         return []
     templates = profile.get("query_templates") or {}

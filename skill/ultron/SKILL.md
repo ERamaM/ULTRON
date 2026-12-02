@@ -142,8 +142,8 @@ After Quick search or Full sweep, report these three points in the user's langua
 | to know why a job did not show up | `ultron diagnose <url>`; `references/diagnose.md` |
 | to start from a CV, or create or edit a profile | `ultron cv extract`; `references/profile.md` |
 | expected salary range from a CV or profile | `ultron salary analyze`, `ultron salary save`; `references/salary.md` |
-| audit or optimize a CV for ATS compatibility | `ultron cv audit`, `ultron cv verify-truth`, `ultron cv build-docx`; `references/cv-ats.md` |
-| write a tailored cover letter for a role or posting | `ultron cover-letter templates`, `ultron cover-letter prepare`, `ultron cover-letter verify-truth`, `ultron cover-letter build-docx`; `references/cover-letter.md` |
+| audit or optimize a CV for ATS compatibility | `ultron cv audit --preview`, `ultron cv build-docx --strict --preview`; `references/cv-ats.md` |
+| write a tailored cover letter for a role or posting | `ultron cover-letter prepare`, `ultron cover-letter build-docx --strict --preview`; `references/cover-letter.md` |
 | a custom search built in conversation, without a CV | `references/profile-interview.md` |
 | to change a saved profile ("no management roles", "add Rust") | `ultron profile edit --dry-run`, confirm, apply; `references/profile.md` |
 | a saved search, or a scheduled or repeated run | `references/scheduling.md` |
@@ -155,8 +155,8 @@ After Quick search or Full sweep, report these three points in the user's langua
 
 ## Document layout and visual review
 
-Before optimizing a DOCX or PDF CV, run `ultron cv preview`. Inspect the local page images and
-the detected layout. Rebuild with `--preview` and visually check every page, following
+Before optimizing a DOCX or PDF CV, run `ultron cv audit --preview`. Inspect the local page images
+and the detected layout. Build with `--strict --preview` and visually check every page, following
 `references/cv-ats.md` and `references/cover-letter.md`. Preserve ATS-safe source cues
 and check page count, headings, wraps, and whitespace. Limit visual review to three passes.
 If no images are available, report that the DOCX was delivered without a visual review.

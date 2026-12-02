@@ -213,3 +213,13 @@ def test_salary_reference_json_example_is_valid():
     for block in blocks:
         estimate = SalaryEstimate.model_validate(json.loads(block))
         assert estimate.low <= estimate.median <= estimate.high
+
+
+
+def test_career_asset_prompts_use_the_combined_audit_and_strict_build():
+    cv = (REFERENCES / "cv-ats.md").read_text(encoding="utf-8")
+    letter = (REFERENCES / "cover-letter.md").read_text(encoding="utf-8")
+    assert "ultron cv audit <path> --preview" in cv
+    assert "--match-source-layout --strict --preview" in cv
+    assert "requirement_matches" in letter and "posting_context.work_mode_and_location" in letter
+    assert "--page-size <a4|letter> --strict --preview" in letter

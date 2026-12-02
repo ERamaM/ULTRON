@@ -53,6 +53,7 @@ def _audit(args: argparse.Namespace) -> int:
             fetch=not args.no_fetch,
             as_of=as_of,
             out_path=Path(args.out) if args.out else None,
+            include_preview=args.preview,
         )
     except cv.CvExtractionError as exc:
         return fail(exc.code, str(exc))
@@ -139,6 +140,7 @@ def register(subparsers) -> None:
         help="audit a CV (.docx, PDF, .tex, .txt, .md) for ATS formatting, structure, experience, and target alignment",
     )
     audit.add_argument("path")
+    audit.add_argument("--preview", action="store_true", help="include a local PDF reference, PNGs, and layout")
     audit.add_argument("--profile", help="saved or bundled profile slug")
     audit.add_argument("--job", help="target job identity_key or URL (local runs first, else fetched)")
     audit.add_argument("--job-file", help="path to a plain-text or Markdown job description file")

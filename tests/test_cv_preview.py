@@ -209,3 +209,19 @@ def test_preview_preserves_unrelated_or_edited_pdf_and_refreshes_its_own(tmp_pat
     payload = json.loads(capsys.readouterr().out)
     assert payload["pdf_path"] is None and "existing PDF" in payload["warnings"][0]
     assert unrelated.read_bytes() == b"edited preview PDF"
+
+
+
+def test_audit_preview_renders_source_once(tmp_path, capsys, mock_render):
+    reference, calls = mock_render
+    source = tmp_path / "source.docx"
+    source.write_bytes(docx_writer.render_docx_bytes(docx_writer.parse_markdown_cv(_DRAFT)))
+    assert main(["cv", "audit", str(source), "--preview"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["score"] >= 0
+    assert payload["keyword_alignment"] is not None
+    assert Path(payload["extracted_text_path"]).is_file()
+    assert payload["detected_layout"] == payload["preview"]["detected_layout"]
+    assert len(payload["preview"]["images"]) == 2
+    assert Path(payload["preview"]["pdf_path"]).read_bytes() == reference
+    assert len(calls) == 1

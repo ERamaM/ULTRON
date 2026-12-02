@@ -31,7 +31,10 @@ to replace it.
 ## 2. Draft and check
 
 1. Write the draft as UTF-8 JSON or YAML to a scratch file outside `<ULTRON_HOME>/profiles/`, following
-   the schema in `references/profile.md`. Fill only what the interview gave; leave other fields out.
+   the schema in `references/profile.md`. Fill only the criteria established in the interview.
+   For a supported non-English market, add the local names of the agreed roles to
+   `query_templates.localized_titles`, especially for specialized roles. Confirm unfamiliar titles
+   with the user so the queries stay in the intended role family.
 2. `ultron profile validate --from <file>`: fix every listed error.
 3. `ultron profile explain --from <file>`: read `role_match`, `geography.scope`, `remote`,
    `title_exclusions` and the `query_plan`, and fix anything in `warnings`. Check that no title the

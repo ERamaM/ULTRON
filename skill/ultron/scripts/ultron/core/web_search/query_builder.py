@@ -2,6 +2,7 @@
 
 from itertools import product
 
+from ultron.core.discovery.localized_queries import interleave_localized_queries
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
 
@@ -82,7 +83,7 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
     broad = [collapse_whitespace(f"{role} {region} {mode}") for region, role in product(regions, roles)]
     broad = list(dict.fromkeys(phrase for phrase in broad if phrase))[:limit]
     if not broad:
-        return []
+        return interleave_localized_queries(profile, [], limit, mode=mode) if override is None else []
     scopes = _terms(templates.get("site_scopes"), ATS_HOSTS)
     hosts = tuple(dict.fromkeys(scope.removeprefix("site:") for scope in scopes if scope.removeprefix("site:")))
     scoped = [_scoped_query(host, broad[(index + rotation) % len(broad)])
@@ -92,7 +93,11 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
     if override is not None:
         first = job_queries[0]
         plan = [first, *(item for item in plan if item != first)]
-    return plan[:limit]
+    final = plan[:limit]
+    if override is not None:
+        return final
+    # Preserve the Workday role rotation when localization reserves some of the Quick budget.
+    return interleave_localized_queries(profile, final, limit, mode=mode, priority_scope=f"site:{_WORKDAY_HOST} ")
 
 
 def relaxed_queries(query: str) -> tuple[str, ...]:

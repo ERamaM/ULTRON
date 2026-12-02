@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from ultron.core.discovery.localized_queries import SEARCH_LANGUAGES
 from ultron.core.vocabulary import is_known_pack
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_bytes as _atomic_write_bytes
@@ -87,6 +88,8 @@ TERM_LIST_FIELDS = (
     "criteria.vocabulary_packs",
     "query_templates.core_titles",
     "query_templates.titles",
+    "query_templates.localized_titles",
+    "query_templates.languages",
     "query_templates.regions",
     "query_templates.site_scopes",
     "query_templates.technologies",
@@ -204,7 +207,11 @@ def validate_profile(data: dict) -> list[str]:
         errors.append("criteria.remote_policy.required must be 'full_remote' or 'any'")
     errors.extend(_term_list_errors(criteria, "criteria"))
     if isinstance(data.get("query_templates"), dict):
-        errors.extend(_term_list_errors(data["query_templates"], "query_templates"))
+        templates = data["query_templates"]
+        errors.extend(_term_list_errors(templates, "query_templates"))
+        languages = templates.get("languages")
+        if isinstance(languages, list) and any(isinstance(code, str) and code not in SEARCH_LANGUAGES for code in languages):
+            errors.append("query_templates.languages must use codes en, es, de, fr, pt or it")
     errors.extend(_shape_errors(data))
     errors.extend(_vocabulary_pack_errors(criteria.get("vocabulary_packs")))
     errors.extend(_expected_salary_errors(data.get("expected_salary")))

@@ -1,0 +1,208 @@
+"""Build deterministic localized role, geography and search query variants."""
+
+import re
+from collections.abc import Iterator, Sequence
+from itertools import islice, product, zip_longest
+
+from ultron.core.discovery.localization_data import (
+    DOMAIN_ALIASES,
+    DOMAINS,
+    HEADS,
+    LANGUAGES,
+    LOCAL_ATS,
+    REGIONS,
+    SEARCH_TERMS,
+)
+from ultron.core.extractors.text import collapse_whitespace
+from ultron.core.rules.geography import location_scope
+from ultron.core.rules.term_matching import find_terms, normalize_text
+from ultron.core.vocabulary import active_pack
+
+SEARCH_LANGUAGES = frozenset(LANGUAGES)
+_LOCAL = LANGUAGES[1:]
+_TITLE_LIMIT = 12
+
+
+def _strings(items: object) -> tuple[str, ...]:
+    if not isinstance(items, (list, tuple)):
+        return ()
+    return tuple(clean for item in items[:40] if isinstance(item, str)
+                 and (clean := collapse_whitespace(item[:120]).replace('"', "")))
+
+
+def _unique(values: Sequence[str]) -> tuple[str, ...]:
+    unique: dict[str, str] = {}
+    for value in values:
+        unique.setdefault(value.casefold(), value)
+    return tuple(unique.values())
+
+
+def _market_names(region: str, language: str) -> tuple[str, ...]:
+    # The country name inside the US state's name is not an overseas eligibility signal.
+    text = re.sub(r"\bnew[ -]mexico\b", "", normalize_text(region[:160]))
+    return tuple(name for name, aliases in REGIONS.get(language, ()) if find_terms(text, aliases))
+
+
+def infer_search_languages(profile: dict) -> tuple[str, ...]:
+    """Get configured search languages or infer them from bounded geography terms."""
+    templates = profile.get("query_templates") or {}
+    explicit = templates.get("languages")
+    if explicit is not None:
+        return ("en", *dict.fromkeys(code for code in _strings(explicit) if code in _LOCAL))
+    scope = location_scope(profile)
+    regions = (*scope["preferred"][:40], *scope["eligibility_terms"][:40])
+    return ("en", *(lang for lang in _LOCAL if any(_market_names(region, lang) for region in regions)))
+
+
+def _translate(title: str, language: str) -> str:
+    title = normalize_text(title)
+    senior = title.startswith("senior ")
+    domain, _, head = title.removeprefix("senior ").rpartition(" ")
+    domain = DOMAIN_ALIASES.get(domain, domain)
+    if head not in HEADS or (domain and domain not in DOMAINS):
+        return ""
+    index = _LOCAL.index(language)
+    translated = HEADS[head][index]
+    if domain:
+        translated += " " + DOMAINS[domain][index]
+    if senior:
+        return "Senior " + translated if language == "de" else translated + " Senior"
+    return translated
+
+
+def _title_languages(title: str) -> set[str]:
+    parts = set(normalize_text(title).replace("-", " ").split())
+    matched: set[str] = set()
+    for cells in HEADS.values():
+        for language, spelling in zip(_LOCAL, cells, strict=True):
+            if normalize_text(spelling) in parts and normalize_text(spelling) != "consultant":
+                matched.add(language)
+    if parts & {"ingeniera", "desarrolladora", "cientifica", "investigadora"}:
+        matched.add("es")
+    if len(matched) <= 1:
+        return matched
+    # Some heads are shared, so use common connectors to disambiguate their domain.
+    markers = {
+        "es": {"del", "desarrollo", "procesos", "datos", "financiero"},
+        "pt": {"do", "da", "desenvolvimento", "dados", "financeiro"},
+        "it": {"di", "dello", "della", "dei", "finanziario"},
+        "fr": {"en", "des", "aux", "financier"},
+        "de": {"fur", "und"},
+    }
+    return {language for language in matched if parts & markers[language]} or matched
+
+
+def localized_role_titles(profile: dict, languages: Sequence[str]) -> dict[str, tuple[str, ...]]:
+    """Prefer explicit titles, then matching pack synonyms, then conservative translations."""
+    templates = profile.get("query_templates") or {}
+    criteria = profile.get("criteria") or {}
+    targets = _unique((*_strings(templates.get("core_titles")), *_strings(criteria.get("target_titles")),
+                       *_strings(templates.get("titles"))))
+    locales = tuple(lang for lang in languages if lang in _LOCAL)
+    explicit = [(title, _title_languages(title)) for title in _strings(templates.get("localized_titles"))]
+    target_keys = {normalize_text(title) for title in targets}
+    groups = active_pack(profile).title_synonym_groups if locales and targets else ()
+    synonyms = _unique(tuple(title for group in groups if target_keys.intersection(map(normalize_text, group))
+                             for title in group if normalize_text(title) not in target_keys))
+    options = [(title, _title_languages(title)) for title in (*targets, *synonyms)]
+
+    result = {}
+    for lang in locales:
+        titles = [title for title, matched in explicit if lang in matched or (len(locales) == 1 and not matched)]
+        titles.extend(title for title, matched in options if matched == {lang})
+        titles.extend(value for title in targets if (value := _translate(title, lang)))
+        if titles:
+            result[lang] = _unique(titles)[:_TITLE_LIMIT]
+    return result
+
+
+def localized_region_and_mode(
+    lang: str, regions: Sequence[str], remote_required: bool,
+) -> tuple[tuple[str, ...], str, str]:
+    """Translate specific geography and attach search intent and optional remote work mode."""
+    mode, intent, europe = SEARCH_TERMS[lang]
+    local_regions = _unique(tuple(name for region in regions[:40] for name in _market_names(region, lang)))
+    if not local_regions and any(find_terms(region[:160], ("Europe", "EU", "Europa")) for region in regions[:40]):
+        local_regions = (europe,)
+    if not local_regions:
+        local_regions = _unique(tuple(region for region in _strings(regions)
+                                      if not find_terms(region, ("remote", "remoto"))
+                                      and not any(_market_names(region, code) for code in _LOCAL)))
+    return local_regions, mode if remote_required else "", intent
+
+
+def _queries(titles: Sequence[str], regions: Sequence[str], mode: str, intent: str) -> Iterator[str]:
+    phrases = tuple(collapse_whitespace(f'"{title}" {region} {mode} {intent}')
+                    for title, region in product(titles, regions or ("",)))
+    # Alternate initial broad and ATS-scoped requests, rotating both titles and hosts.
+    for index, phrase in enumerate(phrases):
+        yield phrase
+        yield f"site:{LOCAL_ATS[index % len(LOCAL_ATS)]} {phrase}"
+    for rotation in range(1, len(LOCAL_ATS)):
+        for index, phrase in enumerate(phrases):
+            yield f"site:{LOCAL_ATS[(index + rotation) % len(LOCAL_ATS)]} {phrase}"
+
+
+def _expand(
+    titles: dict[str, tuple[str, ...]], regions: Sequence[str], remote: bool,
+) -> Iterator[str]:
+    pools = []
+    for lang, values in titles.items():
+        local, mode, intent = localized_region_and_mode(lang, regions, remote)
+        pools.append(_queries(values, local, mode, intent))
+    for group in zip_longest(*pools):
+        yield from (query for query in group if query)
+
+
+def _english_share(
+    profile: dict, english: list[str], regions: Sequence[str], limit: int, mode: str, priority_scope: str,
+) -> list[str]:
+    priority = [query for query in english if priority_scope and query.startswith(priority_scope)][:2]
+    selected = set(priority + [query for query in english if query not in priority][:max(0, limit - len(priority))])
+    base = [query for query in english if query in selected][:limit]
+    if len(base) >= limit:
+        return base
+
+    # Legacy sweeps without site scopes can have too few broad queries to fill the English share.
+    templates = profile.get("query_templates") or {}
+    criteria = profile.get("criteria") or {}
+    titles = _unique((*_strings(templates.get("core_titles")), *_strings(criteria.get("target_titles")),
+                      *_strings(templates.get("titles"))))
+    seen = set(english)
+    extras = (query for query in _queries(titles, regions, mode, SEARCH_TERMS["en"][1]) if query not in seen)
+    return [*base, *islice(extras, limit - len(base))]
+
+
+def _interleave(english: list[str], local: list[str]) -> list[str]:
+    total = len(english) + len(local)
+    english_pool, local_pool = iter(english), iter(local)
+    result = []
+    for index in range(total):
+        prefer_local = index * len(local) // total != (index + 1) * len(local) // total
+        result.append(next(local_pool if prefer_local else english_pool))
+    return result
+
+
+def interleave_localized_queries(
+    profile: dict, english: list[str], limit: int, *, mode: str = "", priority_scope: str = "",
+) -> list[str]:
+    """Reserve roughly 35% of the existing budget for distinct localized queries."""
+    languages = infer_search_languages(profile)
+    quota = limit * 35 // 100
+    if quota <= 0 or len(languages) == 1:
+        return english
+    titles = localized_role_titles(profile, languages)
+    if not titles:
+        return english
+
+    scope = location_scope(profile)
+    templates = profile.get("query_templates") or {}
+    regions = _unique((*scope["preferred"], *scope["eligibility_terms"], *_strings(templates.get("regions"))))[:40]
+    policy = (profile.get("criteria") or {}).get("remote_policy") or {}
+    remote = mode.casefold() == "remote" or policy.get("required") == "full_remote"
+    known = set(english)
+    local = list(islice((query for query in _expand(titles, regions, remote) if query not in known), quota))
+    if not local:
+        return english
+    base = _english_share(profile, english, regions, limit - len(local), mode or ("remote" if remote else ""), priority_scope)
+    return _interleave(base, local)

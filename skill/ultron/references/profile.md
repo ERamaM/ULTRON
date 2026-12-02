@@ -175,6 +175,18 @@ query_templates:
 The preset caps the plan. If `query_templates.site_scopes` is set, the plan interleaves general
 queries with `site:<domain>` queries.
 
+Quick search and Full sweep also include local-language queries when the preferred or eligible
+regions identify a supported market. Add authentic local role names to
+`query_templates.localized_titles` when drafting or editing profiles for markets such as Spain,
+Mexico, Germany, or France. Local wording is especially helpful for specialized roles such as
+industrial R&D or healthcare. For example, use `[Ingeniero de Desarrollo de Producto, Ingeniero de
+Procesos I+D]` for a Spanish materials profile. Include only titles that name the target role.
+
+Set `query_templates.languages` to an explicit list of search language codes (`en`, `es`, `de`,
+`fr`, `pt`, `it`) when the user wants to override geography-based inference. English stays in the
+plan. These fields affect discovery queries. Record candidate spoken languages and job language
+requirements separately.
+
 ### Fields that steer the filters
 
 Three groups of fields decide most of what a run keeps. Set all three in every profile, from the CV

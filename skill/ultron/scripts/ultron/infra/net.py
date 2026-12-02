@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import socket
+import ssl
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import Future, wait
 from contextlib import ExitStack
 from datetime import UTC
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
 
 from ultron import __version__
-from ultron.infra.pinned_transport import PINNED_ADDRESSES, PinnedTransport
+from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import Resolver, URLRejected, admit_url, resolve_public_addresses
 
 USER_AGENT = f"ULTRON/{__version__}"
@@ -31,6 +36,88 @@ HOST_BACKOFF_MAX = 15.0
 HOST_BACKOFF_DECAY = 0.5
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DNS_SLOTS = threading.BoundedSemaphore(16)
+
+@lru_cache(maxsize=4)
+def _proxy_tls_context(cafile: str | None) -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=cafile) if cafile else httpx.create_ssl_context(trust_env=False)
+
+
+class _PinnedProxyBackend(httpcore.SyncBackend):
+    """Dial pre-resolved proxy IPs so proxy connections never perform a second unbounded DNS lookup."""
+
+    def __init__(self, proxy_host: str, addresses: tuple[str, ...]) -> None:
+        self._proxy_host = proxy_host
+        self._addresses = addresses
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        targets = self._addresses if host == self._proxy_host else (host,)
+        for index, target in enumerate(targets):
+            try:
+                return super().connect_tcp(
+                    target, port, timeout=timeout, local_address=local_address, socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if index == len(targets) - 1:
+                    raise
+        raise httpcore.ConnectError("no proxy addresses available")  # pragma: no cover
+
+
+def _parse_proxy_url(proxy: str) -> tuple[httpx.URL, str, int]:
+    try:
+        proxy_url = httpx.URL(proxy)
+        if proxy_url.scheme not in {"http", "https"} or not proxy_url.host:
+            raise ValueError
+        host = proxy_url.raw_host.decode("ascii")
+        port = proxy_url.port or (443 if proxy_url.scheme == "https" else 80)
+        return proxy_url, host, port
+    except (ValueError, UnicodeError, httpx.InvalidURL):
+        # Do not expose a proxy URL which may contain a password.
+        raise HttpError("invalid proxy URL or CA file") from None
+
+
+def _resolve_proxy_addresses(host: str, port: int, resolver: Resolver | None = None) -> tuple[str, ...]:
+    try:
+        return (str(ipaddress.ip_address(host)),)
+    except ValueError:
+        pass
+    try:
+        if resolver is not None:
+            raw = tuple(resolver(host, port))
+        else:
+            raw = tuple(row[4][0] for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+    except OSError:
+        raise HttpError("proxy DNS resolution failed") from None
+    ordered = sorted(dict.fromkeys(raw), key=lambda value: ipaddress.ip_address(value).version)[:MAX_PINNED_ATTEMPTS]
+    if not ordered:
+        raise HttpError("proxy DNS resolution failed")
+    return tuple(ordered)
+
+
+def _proxy_http_client(
+    proxy: str, cafile: str | None, *, proxy_addresses: tuple[str, ...] | None = None,
+) -> httpx.Client:
+    proxy_url, host, _port = _parse_proxy_url(proxy)
+    try:
+        context = _proxy_tls_context(cafile)
+        transport = httpx.HTTPTransport(
+            proxy=httpx.Proxy(proxy_url, ssl_context=context if proxy_url.scheme == "https" else None),
+            verify=context, trust_env=False, retries=0,
+        )
+        if proxy_addresses:
+            transport._pool._network_backend = _PinnedProxyBackend(host, proxy_addresses)
+        return httpx.Client(
+            transport=transport, trust_env=False, follow_redirects=False, headers={"User-Agent": USER_AGENT},
+        )
+    except (ValueError, OSError, httpx.InvalidURL):
+        # Do not expose a proxy URL which may contain a password.
+        raise HttpError("invalid proxy URL or CA file") from None
 
 
 def run_bounded[T](
@@ -346,6 +433,10 @@ class HttpClient:
         vendor_share: float = 1.0,
         min_interval_per_vendor: float = 0.0,
         vendor_intervals: Mapping[str, float] | None = None,
+        proxy_url: str | None = None,
+        proxy_ca_file: str | None = None,
+        proxy_fallback_hosts: Collection[str] = (),
+        proxy_resolver: Resolver | None = None,
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
@@ -380,6 +471,16 @@ class HttpClient:
         self.min_interval_per_vendor = min_interval_per_vendor
         self._vendor_intervals = dict(vendor_intervals or {})
         self._vendor_spent: dict[str, int] = {}
+        # Opt-in HTTPS proxy fallback for explicitly allowlisted hosts when local DNS fails.
+        # Mock/injected transports never touch an external proxy.
+        raw_proxy = (proxy_url or "").strip() if transport is None else ""
+        raw_ca = (proxy_ca_file or "").strip() if raw_proxy else ""
+        self._proxy_url: str | None = raw_proxy or None
+        self._proxy_ca: str | None = raw_ca or None
+        self._proxy_fallback_hosts: frozenset[str] = frozenset(proxy_fallback_hosts) if raw_proxy else frozenset()
+        self._proxy_resolver = proxy_resolver
+        self._proxy_client: httpx.Client | None = None
+        self._proxy_lock = threading.Lock()
         self._client = httpx.Client(
             # An injected transport (tests) sees the logical URL; the pinned addresses travel in the extension.
             transport=PinnedTransport() if transport is None else transport,
@@ -402,7 +503,13 @@ class HttpClient:
 
     def close(self) -> None:
         """Close the underlying HTTP transport pools."""
-        self._client.close()
+        try:
+            self._client.close()
+        finally:
+            with self._proxy_lock:
+                if self._proxy_client is not None:
+                    self._proxy_client.close()
+                    self._proxy_client = None
 
     # -- internals -------------------------------------------------------
 
@@ -514,24 +621,44 @@ class HttpClient:
         for key in keys:
             self._last_request[key] = sent
 
+    def _resolve_proxy_host(self, host: str, port: int) -> tuple[str, ...]:
+        def resolve() -> tuple[str, ...]:
+            return _resolve_proxy_addresses(host, port, resolver=self._proxy_resolver)
+
+        if self.deadline is None:
+            return resolve()
+        return run_bounded(
+            resolve, slots=_DNS_SLOTS, remaining=lambda: self._remaining(threading.TIMEOUT_MAX),
+            timeout_error=lambda: RequestBudgetExceeded("request time budget exhausted while resolving proxy host"),
+        )
+
+    def _get_proxy_client(self) -> httpx.Client:
+        with self._proxy_lock:
+            if self._proxy_client is None:
+                proxy = self._proxy_url or ""
+                _, host, port = _parse_proxy_url(proxy)
+                addresses = self._resolve_proxy_host(host, port)
+                self._proxy_client = _proxy_http_client(proxy, self._proxy_ca, proxy_addresses=addresses)
+            return self._proxy_client
+
     def _send_once(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
-        headers: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None, *, use_proxy: bool = False,
     ) -> tuple[int, httpx.Headers, str]:
         """Send one request; with a shared gate, never in parallel with another client's request to ``host`` or to
         another tenant of its vendor, and spaced by both intervals across clients."""
         if self._gate is None:
-            return self._send_unlocked(method, url, host, timeout, json_body, max_bytes, headers)
+            return self._send_unlocked(method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy)
         vendor = self.vendor_for(host)
         keys = sorted({host, *((_VENDOR_KEY + vendor,) if vendor else ())})  # one lock order: no deadlock
         with ExitStack() as stack:
             for key in keys:
                 self._lock_host(stack, key)
-            return self._send_unlocked(method, url, host, timeout, json_body, max_bytes, headers)
+            return self._send_unlocked(method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy)
 
     def _send_unlocked(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
-        headers: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None, *, use_proxy: bool = False,
     ) -> tuple[int, httpx.Headers, str]:
         self._remaining(timeout)
         vendor = self.vendor_for(host)
@@ -544,6 +671,7 @@ class HttpClient:
                 )
         if self.block_threshold is not None and self.block_streak(host) >= self.block_threshold:
             raise HostBlocked(host)
+        client = self._get_proxy_client() if use_proxy else self._client
         if self._gate is not None:
             self._gate.space(host, self.host_delay(host), self._clock, self._budget_sleep)
             if vendor is not None:
@@ -558,13 +686,15 @@ class HttpClient:
             if self._interactive_budget is not None:
                 self._interactive_budget.charge_host(host)
             self._throttle(host)
-        kwargs: dict[str, Any] = {"timeout": self._remaining(timeout), "extensions": {PINNED_ADDRESSES: self._validated.get(host, ())}}
+        kwargs: dict[str, Any] = {"timeout": self._remaining(timeout)}
+        if not use_proxy:
+            kwargs["extensions"] = {PINNED_ADDRESSES: self._validated.get(host, ())}
         if json_body is not None:
             kwargs["json"] = json_body
         if headers:
             kwargs["headers"] = dict(headers)
         try:
-            with self._client.stream(method, url, **kwargs) as response:
+            with client.stream(method, url, **kwargs) as response:
                 status = response.status_code
                 blocked = status in (403, 429)
                 if blocked:
@@ -624,10 +754,24 @@ class HttpClient:
             # Resolve the ASCII host HTTPX connects to and sends as SNI/Host (IDNA2008, e.g. "xn--fa-hia.de"),
             # not the Unicode name, which Python's resolver would encode differently ("fass.de").
             try:
-                connect_host = httpx.URL(admitted.url).raw_host.decode("ascii")
+                request_url = httpx.URL(admitted.url)
+                connect_host = request_url.raw_host.decode("ascii")
             except (httpx.InvalidURL, UnicodeError) as exc:
                 raise URLRejected("invalid_url") from exc
-            self._validated[admitted.hostname] = self._resolve(connect_host, admitted.port)
+            use_proxy = False
+            try:
+                self._validated[admitted.hostname] = self._resolve(connect_host, admitted.port)
+            except URLRejected as exc:
+                if not (
+                    exc.reason == "dns_resolution_failed" and self._proxy_url
+                    and request_url.scheme == "https" and request_url.port in {None, 443}
+                    and connect_host in self._proxy_fallback_hosts and method in {"GET", "HEAD"}
+                    and json_body is None and not headers
+                ):
+                    raise
+                # Only this explicit fallback delegates DNS and IP filtering to the trusted proxy.
+                # A non-public DNS answer is never a fallback condition; redirects restart all checks.
+                use_proxy = True
             current = admitted.url
             first_origin = first_origin or origin
             # Request headers (credentials) go only to the origin they were meant for (scheme, host and port), never
@@ -638,6 +782,7 @@ class HttpClient:
                 try:
                     status, response_headers, text = self._send_once(
                         method, current, admitted.hostname, effective_timeout, json_body, byte_limit, hop_headers,
+                        use_proxy=use_proxy,
                     )
                 except HttpError as exc:
                     if attempt == MAX_ATTEMPTS or not _is_transient(exc, method):

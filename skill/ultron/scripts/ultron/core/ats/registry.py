@@ -107,6 +107,19 @@ GREENHOUSE_BOARD_HOSTS = (
     "boards.eu.greenhouse.io",
     "job-boards.eu.greenhouse.io",
 )
+# Fixed public ATS origins eligible for opt-in HTTPS proxy fallback on local DNS failure.
+# Never includes tenant subdomains or suffix matches.
+PROXY_ATS_HOSTS: frozenset[str] = frozenset({
+    "api.ashbyhq.com",
+    "jobs.ashbyhq.com",
+    "boards-api.greenhouse.io",
+    "boards-api.eu.greenhouse.io",
+    *GREENHOUSE_BOARD_HOSTS,
+    "api.lever.co",
+    "api.eu.lever.co",
+    "jobs.lever.co",
+    "jobs.eu.lever.co",
+})
 BOARD_IDENTIFIER_RE = re.compile(r"[^a-zA-Z0-9_.:/-]+")
 # Vendors whose hosted boards live on the vendor's www host (www.comeet.com/jobs/<slug>/...,
 # www.candidatemanager.net/cm/p/pJobs.aspx?mid=...&sid=...). Their seed extractors accept only board paths.
@@ -643,6 +656,7 @@ def supported_ats_probe_vendors() -> tuple[AtsVendorSpec, ...]:
 
 
 __all__ = [
+    "PROXY_ATS_HOSTS",
     "AtsVendorSpec",
     "canonical_domain_for_vendor",
     "extract_seed_from_url",

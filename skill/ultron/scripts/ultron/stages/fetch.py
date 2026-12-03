@@ -624,8 +624,11 @@ def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -
         if status in {403, 429} or status >= 500:
             return _fallback_or(candidate, client, error)
         return PostingFetch(error=error)
-    if _workable_closed_redirect(url, final_url) or _greenhouse_closed_redirect(url, final_url):
+    if is_closed_redirect(url, final_url):
         return PostingFetch(error={"url": url, "error": "expired_or_closed", "status": status})
+    final = urlsplit(final_url)
+    if final.hostname == "apply.workable.com" and final.path.rstrip("/") == "/oops":
+        return PostingFetch(error={"url": url, "error": "inaccessible: workable error landing", "status": status})
     if occupop_job_ref(url):
         job, reason = occupop_posting_job(url, html, company_hint=candidate.ats_company)
         if job is None:

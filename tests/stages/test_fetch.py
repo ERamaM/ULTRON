@@ -216,6 +216,25 @@ def test_fetch_workable_closed_job_redirecting_to_live_board(capsys):
     assert runs.read_jsonl(folder / "fetch_errors.jsonl")[0]["error"] == "expired_or_closed"
 
 
+@pytest.mark.parametrize("host, rejected", [("apply.workable.com", True), ("boards.greenhouse.io", False)])
+def test_fetch_does_not_read_workable_error_landing_as_a_posting(host, rejected):
+    url = f"https://{host}/acme/j/1234AB"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/acme/j/1234AB":
+            return httpx.Response(302, headers={"Location": "/oops?source=job"})
+        return httpx.Response(200, text=PAGE)
+
+    run_id = _run(handler)
+    folder = runs.run_dir(run_id)
+    runs.write_jsonl(folder / "candidates.jsonl", [_cand(url)])
+    runs.mark_stage(run_id, "discover_ats")
+    assert main(["fetch", "--run", run_id]) == 0
+    assert bool(runs.read_jsonl(folder / "postings.jsonl")) is not rejected
+    errors = runs.read_jsonl(folder / "fetch_errors.jsonl")
+    assert [row["error"] for row in errors] == (["inaccessible: workable error landing"] if rejected else [])
+
+
 @pytest.mark.parametrize("host", ["job-boards.greenhouse.io", "boards.greenhouse.io", "job-boards.eu.greenhouse.io"])
 def test_fetch_greenhouse_closed_job_redirecting_to_board_error(capsys, host):
     url = f"https://{host}/acme/jobs/4012345"

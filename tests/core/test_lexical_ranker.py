@@ -137,6 +137,37 @@ def test_review_matches_a_location_variant_to_its_title_with_a_specialty():
     ]
 
 
+@pytest.mark.parametrize(
+    ("changed", "deferred"),
+    [
+        ({}, True),
+        ({"board": "ashby:other"}, False),
+        ({"location": "Bogota, Colombia"}, False),
+        ({"salary": "EUR 100000-130000 annual"}, False),
+        ({"role_excerpt": "Own experiments and model decisions."}, False),
+    ],
+)
+def test_review_defers_same_board_copies_with_matching_substantive_evidence(changed, deferred):
+    ranker = LexicalRanker({}, query="Engineer", today=date(2026, 12, 3))
+    facts = {
+        "board": "ashby:acme",
+        "posted": "2026-12-03",
+        "role_excerpt": ("Develop robust services and operational tools for production software."
+                         " Own reliable deployments, model monitoring and incident coordination."
+                         " Work with product leaders on planning and technical experimentation."),
+        "salary": "EUR 85000-100000 annual",
+    }
+    first = dossier("first", "Acme", "Engineer", location="Madrid, Spain", **facts)
+    copy = dossier("copy", "Acme", "Engineer", **({"location": "Vigo, Spain", **facts, **changed}))
+    distinct = dossier("distinct", "Other", "Engineer")
+
+    ranked = ranker.review_order([first, copy, distinct])
+
+    assert [row["id"] for row in ranked] == (
+        ["first", "distinct", "copy"] if deferred else ["first", "copy", "distinct"]
+    )
+
+
 def test_review_does_not_defer_distinct_roles_at_the_same_employer():
     ranker = LexicalRanker({}, query="Engineer", today=date(2026, 12, 3))
     roles = [dossier(str(i), "Acme", f"Engineer - {specialty}", location="Spain", posted="2026-12-03")

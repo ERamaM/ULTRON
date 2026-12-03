@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from itertools import groupby
 from math import log1p
 
+from ultron.core.models import LOCATION_NOT_SHOWN
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import (
@@ -22,6 +23,8 @@ from ultron.core.web_search.query_builder import work_mode_term
 
 MAX_PER_COMPANY = 3
 _MAX_PER_REVIEW_FAMILY = 3
+_MIN_COPY_EVIDENCE = 200
+_NON_SPECIFIC_LOCATIONS = frozenset({"", LOCATION_NOT_SHOWN, "anywhere", "global", "worldwide"})
 _TITLE_DETAIL = re.compile(r" (?:-|\u2013|\u2014|\|) ")
 _REVIEW_MARKETS = frozenset(COUNTRY_TERMS).union(WIDE_REGION_WORDS, WIDE_REGION_PHRASES,
                                                 *(set(aliases) for aliases in COUNTRY_ALIASES))
@@ -79,7 +82,13 @@ def _field_weights(dossier: dict) -> dict[str, float]:
     return weights
 
 
-def _review_title(dossier: dict) -> str:
+def _review_locations(dossier: dict) -> set[str]:
+    location = str(dossier.get("location") or "")
+    segments = [*location.split(";"), *re.split(r"[;,]", location)]
+    return {normalize_title_for_dedup(segment) for segment in segments} - _NON_SPECIFIC_LOCATIONS
+
+
+def _review_title(dossier: dict, locations: set[str]) -> str:
     title = normalize_title_for_dedup(str(dossier.get("title") or ""))
     boundaries = list(_TITLE_DETAIL.finditer(title))
     if not boundaries:
@@ -87,10 +96,22 @@ def _review_title(dossier: dict) -> str:
     boundary = boundaries[-1]
     suffix = title[boundary.end():]
     market = suffix.rsplit(",", 1)[-1].strip()
-    location = str(dossier.get("location") or "")
-    segments = [*location.split(";"), *re.split(r"[;,]", location)]
-    locations = {normalize_title_for_dedup(segment) for segment in segments}
     return title[:boundary.start()] if suffix in locations or market in _REVIEW_MARKETS else title
+
+
+def _matches_review_copy(
+    dossier: dict, family: tuple[str, str], locations: set[str], evidence_markets: dict[tuple[str, ...], set[str]],
+) -> bool:
+    board = str(dossier.get("board") or "")
+    excerpt = str(dossier.get("role_excerpt") or "")
+    if not board or len(excerpt) < _MIN_COPY_EVIDENCE or not locations:
+        return False
+    salary = str(dossier.get("salary") or "")
+    reviewed = evidence_markets.setdefault((*family, board, excerpt, salary), set())
+    if not reviewed.isdisjoint(locations):
+        return True
+    reviewed.update(locations)
+    return False
 
 
 class LexicalRanker:
@@ -154,16 +175,19 @@ class LexicalRanker:
         return self.remote_required and self._other_country(dossier) is not None, dossier.get("status") != "open"
 
     def review_order(self, dossiers: list[dict]) -> list[dict]:
-        """Defer excess location variants within priority tiers and retain every distinct posting."""
+        """Defer repeated evidence and excess location variants without dropping posting identities."""
         ranked = self.shortlist(dossiers, len(dossiers), diversify=False)
         result = []
         for _, tier in groupby(ranked, key=self._review_priority):
             families: Counter[tuple[str, str]] = Counter()
+            evidence_markets: dict[tuple[str, ...], set[str]] = {}
             deferred = []
             for dossier in tier:
                 company = normalize_text(str(dossier.get("company") or ""))
-                family = (company, _review_title(dossier))
-                if company and families[family] >= _MAX_PER_REVIEW_FAMILY:
+                locations = _review_locations(dossier)
+                family = (company, _review_title(dossier, locations))
+                if company and (families[family] >= _MAX_PER_REVIEW_FAMILY
+                                or _matches_review_copy(dossier, family, locations, evidence_markets)):
                     deferred.append(dossier)
                     continue
                 families[family] += 1

@@ -65,3 +65,27 @@ drop real employer vacancies, and treating the category as a single aggregator l
 unrelated vacancy from many links. Compare the archived top ten after removing the confirmed
 index pages and report that exercise as an offline counterfactual.
 
+## Identical board evidence in the first five
+
+Both live Senior AI arms used two top-five positions for one employer's title with identical
+2500-character role evidence and overlapping eligible countries. A three-per-family soft limit
+does not address two copies. Compare three options. One per title family recovers more space but
+reduced P@5 in the first replay. Finalize-time deduplication acts after the review positions have
+already been consumed. Defer the second copy during review when the employer, title family, ATS
+board, substantive role excerpt and displayed salary text match, and the postings name at least one
+shared location component. Require 200 characters of role evidence to avoid grouping short
+boilerplate. Keep distinct scope or pay variants in the normal ordering. Preserve each identity
+and spill the deferred postings when slots remain.
+
+Test the exact captured duplicate offline and a separate holdout covering copy volume, pay,
+location, missing evidence, mixed boards, and genuine role differences. Require an increase in
+distinct relevant opportunities or unchanged results, preserve eligibility and compensation
+evidence, and measure top-five quality and cost. Preserve the earlier matrix and charter gates.
+
+The exact production rule improved four of fourteen separately frozen holdout cases by one
+distinct relevant opportunity and left ten unchanged. Test cases retained all posting identities
+and kept valid pay, board, and location distinctions. Applying only the copy-deferral ordering to
+the archived Senior AI results moved one additional confirmed match into the control's first five
+and first ten. The candidate's archived first-five and first-ten counts stayed the same. This was
+an offline use of previously gathered results.
+

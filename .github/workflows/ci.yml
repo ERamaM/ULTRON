@@ -56,41 +56,74 @@ jobs:
         run: ls -la dist
 
   test:
-    name: Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    name: Tests and installer (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: true
-          python-version: ${{ matrix.python-version }}
-      - run: uv sync --locked --no-build --no-install-workspace
-      - name: Link local workspace package
-        run: uv run --locked --no-build --no-sync python -c "import pathlib, sysconfig; (pathlib.Path(sysconfig.get_path('purelib')) / '_ultron_workspace.pth').write_text(str(pathlib.Path('skill/ultron/scripts').resolve()) + '\n', encoding='utf-8')"
-      - run: uv run --locked --no-build --no-sync pytest -q -rfE --junitxml=pytest-report.xml
-      - name: Annotate test failures
-        if: failure()
+      - name: Run bootstrap installer (Unix)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
-          uv run --locked --no-build --no-sync python - <<'PY'
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-
-          report = Path("pytest-report.xml")
-          if not report.is_file():
-              raise SystemExit(0)
-          for case in ET.parse(report).getroot().iter("testcase"):
-              for node in list(case.findall("failure")) + list(case.findall("error")):
-                  title = f"{case.get('classname')}::{case.get('name')}"
-                  body = (node.get("message") or "") + "\n" + (node.text or "")
-                  body = body[-3500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-                  print(f"::error title={title}::{body}")
-          PY
+          set -euo pipefail
+          export ULTRON_HOME="$RUNNER_TEMP/ultron-home"
+          mkdir -p "$RUNNER_TEMP/smoke-proj"
+          chmod +x ./install.sh
+          ./install.sh --project "$RUNNER_TEMP/smoke-proj" --platforms claude,codex,opencode,antigravity
+          test -f "$RUNNER_TEMP/smoke-proj/.claude/skills/ultron/SKILL.md"
+          test -f "$RUNNER_TEMP/smoke-proj/.claude/skills/ultron/RUNTIME.md"
+          test -f "$RUNNER_TEMP/smoke-proj/.agents/skills/ultron/SKILL.md"
+          test -f "$RUNNER_TEMP/smoke-proj/.agents/skills/ultron/RUNTIME.md"
+          "$ULTRON_HOME/venv/bin/ultron" version
+          "$ULTRON_HOME/venv/bin/ultron" profile list
+          "$ULTRON_HOME/venv/bin/ultron" profile install-example
+      - name: Run bootstrap installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path '.\install.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          $env:ULTRON_HOME = Join-Path $env:RUNNER_TEMP 'ultron-home'
+          $proj = Join-Path $env:RUNNER_TEMP 'smoke-proj'
+          New-Item -ItemType Directory -Path $proj -Force | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --project $proj --platforms "claude,codex,opencode,antigravity"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($dir in @('.claude\skills\ultron', '.agents\skills\ultron')) {
+            if (-not (Test-Path (Join-Path $proj "$dir\SKILL.md"))) { throw "Missing $dir\SKILL.md" }
+            if (-not (Test-Path (Join-Path $proj "$dir\RUNTIME.md"))) { throw "Missing $dir\RUNTIME.md" }
+          }
+          $exe = Join-Path $env:ULTRON_HOME 'venv\Scripts\ultron.exe'
+          & $exe version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe profile list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe profile install-example
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Regression: a single argument must not be splatted character by character.
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --dry-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = ($out -join "`n") | ConvertFrom-Json
+          if (-not $result.dry_run) { throw 'Single-argument --dry-run was not applied' }
+      - name: Test with Python 3.12
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/test-python
+        with:
+          python-version: "3.12"
+      - name: Test with Python 3.13
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        uses: ./.github/actions/test-python
+        with:
+          python-version: "3.13"
+          environment: ${{ runner.temp }}/ultron-py313
 
   coverage:
     name: Test coverage (Linux, Python 3.13)
@@ -100,20 +133,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Test with Python 3.13 and measure coverage
+        uses: ./.github/actions/test-python
         with:
-          enable-cache: true
           python-version: "3.13"
-      - run: uv sync --locked --no-build --no-install-workspace
-      - name: Link local workspace package
-        run: uv run --locked --no-build --no-sync python -c "import pathlib, sysconfig; (pathlib.Path(sysconfig.get_path('purelib')) / '_ultron_workspace.pth').write_text(str(pathlib.Path('skill/ultron/scripts').resolve()) + '\n', encoding='utf-8')"
-      - name: Measure line and branch coverage
-        run: |
-          uv run --locked --no-build --no-sync pytest -q --cov --cov-branch \
-            --cov-report=term \
-            --cov-report=html:coverage-report/html \
-            --cov-report=xml:coverage-report/coverage.xml \
-            --cov-report=json:coverage-report/coverage.json             --junitxml=coverage-report/pytest-report.xml
+          coverage: "true"
       - name: Summarize coverage
         if: ${{ !cancelled() && hashFiles('coverage-report/coverage.json') != '' }}
         run: |
@@ -187,7 +211,7 @@ jobs:
 
   coverage-badge:
     name: Publish coverage badge
-    needs: [coverage, test, lint, secrets, install-smoke]
+    needs: [coverage, test, lint, secrets]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -224,63 +248,3 @@ jobs:
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m 'Update coverage badge' -m "Measured at $GITHUB_SHA"
           git push origin HEAD:refs/heads/coverage-badge
-
-  install-smoke:
-    name: Installer Smoke (${{ matrix.os }})
-    needs: [lint]
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - name: Run bootstrap installer (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ULTRON_HOME="$RUNNER_TEMP/ultron-home"
-          mkdir -p "$RUNNER_TEMP/smoke-proj"
-          chmod +x ./install.sh
-          ./install.sh --project "$RUNNER_TEMP/smoke-proj" --platforms claude,codex,opencode,antigravity
-          test -f "$RUNNER_TEMP/smoke-proj/.claude/skills/ultron/SKILL.md"
-          test -f "$RUNNER_TEMP/smoke-proj/.claude/skills/ultron/RUNTIME.md"
-          test -f "$RUNNER_TEMP/smoke-proj/.agents/skills/ultron/SKILL.md"
-          test -f "$RUNNER_TEMP/smoke-proj/.agents/skills/ultron/RUNTIME.md"
-          "$ULTRON_HOME/venv/bin/ultron" version
-          "$ULTRON_HOME/venv/bin/ultron" profile list
-          "$ULTRON_HOME/venv/bin/ultron" profile install-example
-      - name: Run bootstrap installer (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $errors = $null
-          $tokens = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path '.\install.ps1').Path, [ref]$tokens, [ref]$errors)
-          if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.ToString() }
-            exit 1
-          }
-          $env:ULTRON_HOME = Join-Path $env:RUNNER_TEMP 'ultron-home'
-          $proj = Join-Path $env:RUNNER_TEMP 'smoke-proj'
-          New-Item -ItemType Directory -Path $proj -Force | Out-Null
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --project $proj --platforms "claude,codex,opencode,antigravity"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($dir in @('.claude\skills\ultron', '.agents\skills\ultron')) {
-            if (-not (Test-Path (Join-Path $proj "$dir\SKILL.md"))) { throw "Missing $dir\SKILL.md" }
-            if (-not (Test-Path (Join-Path $proj "$dir\RUNTIME.md"))) { throw "Missing $dir\RUNTIME.md" }
-          }
-          $exe = Join-Path $env:ULTRON_HOME 'venv\Scripts\ultron.exe'
-          & $exe version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $exe profile list
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $exe profile install-example
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Regression: a single argument must not be splatted character by character.
-          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --dry-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $result = ($out -join "`n") | ConvertFrom-Json
-          if (-not $result.dry_run) { throw 'Single-argument --dry-run was not applied' }

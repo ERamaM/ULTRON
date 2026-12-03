@@ -1,0 +1,67 @@
+name: Test Python
+description: Run the ULTRON test suite in a selected Python environment and report failures.
+inputs:
+  python-version:
+    description: Python version used for the suite.
+    required: true
+  environment:
+    description: Path to the uv project environment.
+    default: .venv
+  coverage:
+    description: Collect the coverage reports used by CI, SonarCloud, and the badge.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        enable-cache: true
+        python-version: ${{ inputs.python-version }}
+    - name: Install locked dependencies and link ULTRON
+      shell: bash
+      env:
+        UV_PROJECT_ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        uv sync --locked --no-build --no-install-workspace
+        uv run --locked --no-build --no-sync python -c "import pathlib, sysconfig; (pathlib.Path(sysconfig.get_path('purelib')) / '_ultron_workspace.pth').write_text(str(pathlib.Path('skill/ultron/scripts').resolve()) + '\n', encoding='utf-8')"
+    - name: Run pytest
+      id: test
+      shell: bash
+      env:
+        UV_PROJECT_ENVIRONMENT: ${{ inputs.environment }}
+        COLLECT_COVERAGE: ${{ inputs.coverage }}
+      run: |
+        if [[ "$COLLECT_COVERAGE" == "true" ]]; then
+          uv run --locked --no-build --no-sync pytest -q -rfE --cov --cov-branch \
+            --cov-report=term \
+            --cov-report=html:coverage-report/html \
+            --cov-report=xml:coverage-report/coverage.xml \
+            --cov-report=json:coverage-report/coverage.json \
+            --junitxml=coverage-report/pytest-report.xml
+        else
+          uv run --locked --no-build --no-sync pytest -q -rfE --junitxml=pytest-report.xml
+        fi
+    - name: Annotate test failures
+      if: ${{ !cancelled() && steps.test.outcome == 'failure' }}
+      shell: bash
+      env:
+        UV_PROJECT_ENVIRONMENT: ${{ inputs.environment }}
+        COLLECT_COVERAGE: ${{ inputs.coverage }}
+      run: |
+        uv run --locked --no-build --no-sync python - <<'PY'
+        import os
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        report = Path("pytest-report.xml")
+        if os.environ["COLLECT_COVERAGE"] == "true":
+            report = Path("coverage-report") / report
+        if not report.is_file():
+            raise SystemExit(0)
+        for case in ET.parse(report).getroot().iter("testcase"):
+            for node in list(case.findall("failure")) + list(case.findall("error")):
+                title = f"{case.get('classname')}::{case.get('name')}"
+                body = (node.get("message") or "") + "\n" + (node.text or "")
+                body = body[-3500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+                print(f"::error title={title}::{body}")
+        PY

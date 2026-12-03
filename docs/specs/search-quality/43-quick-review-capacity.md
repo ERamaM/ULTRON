@@ -69,8 +69,9 @@ index pages and report that exercise as an offline counterfactual.
 
 Both live Senior AI arms used two top-five positions for one employer's title with identical
 2500-character role evidence and overlapping eligible countries. A three-per-family soft limit
-does not address two copies. Compare three options. One per title family recovers more space but
-reduced P@5 in the first replay. Finalize-time deduplication acts after the review positions have
+does not address two copies. Compare three options. A tighter family cap can recover more space,
+but the cap of two reduced P@5 in the frozen comparison. Finalize-time deduplication acts
+after the review positions have
 already been consumed. Defer the second copy during review when the employer, title family, ATS
 board, substantive role excerpt and displayed salary text match, and the postings name at least one
 shared location component. Require 200 characters of role evidence to avoid grouping short

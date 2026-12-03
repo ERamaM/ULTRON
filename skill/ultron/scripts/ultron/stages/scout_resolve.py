@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
@@ -58,10 +59,13 @@ def classify_find(url: str) -> Resolution:
         admit_url(url)
     except URLRejected as exc:
         return Resolution("rejected", reason=str(exc) or "url_rejected")
-    host = domain_of(normalize_url(url))
+    normalized = normalize_url(url)
+    host = domain_of(normalized)
     if infer_vendor_from_host(host):
         return Resolution("ats_posting", url=url, source_type="web_search")
     if is_aggregator_host(host):
+        if host.removeprefix("www.") == "hiring.lat" and urlsplit(normalized).path.split("/", 2)[1:2] == ["jobs"]:
+            return Resolution("rejected", reason="aggregator_category_index")
         return Resolution("aggregator", url=url)
     return Resolution(EMPLOYER_PAGE, url=url, source_type=EMPLOYER_PAGE)
 

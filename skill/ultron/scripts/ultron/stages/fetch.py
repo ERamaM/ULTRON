@@ -595,6 +595,16 @@ def _fallback_or(candidate: CandidateUrl, client, error: dict, **flags) -> Posti
     return PostingFetch(error=error, **flags)
 
 
+def _workable_error_landing(candidate: CandidateUrl, client, status: int) -> PostingFetch:
+    # The HTML has no posting evidence, but an exact board and job ID can still resolve on the vendor API.
+    url = candidate.normalized_url
+    stub = ExtractedJob(apply_url=url, domain=domain_of(url), company=clean_text(candidate.ats_company))
+    job = _workable_api_enrich(candidate, stub, client)
+    if job.title and job.body_text:
+        return PostingFetch(job=job, ats_fingerprint=True, final_url=url)
+    return PostingFetch(error={"url": url, "error": "inaccessible: workable error landing", "status": status})
+
+
 def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -> PostingFetch:
     """Fetch and extract one candidate posting, with the vendor API enrichers and fallbacks ``fetch`` uses.
 
@@ -624,8 +634,11 @@ def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -
         if status in {403, 429} or status >= 500:
             return _fallback_or(candidate, client, error)
         return PostingFetch(error=error)
-    if _workable_closed_redirect(url, final_url) or _greenhouse_closed_redirect(url, final_url):
+    if is_closed_redirect(url, final_url):
         return PostingFetch(error={"url": url, "error": "expired_or_closed", "status": status})
+    final = urlsplit(final_url)
+    if final.hostname == "apply.workable.com" and final.path.rstrip("/") == "/oops":
+        return _workable_error_landing(candidate, client, status)
     if occupop_job_ref(url):
         job, reason = occupop_posting_job(url, html, company_hint=candidate.ats_company)
         if job is None:

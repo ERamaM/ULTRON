@@ -1,16 +1,34 @@
 """Deterministic BM25F-style pre-ranking of factual job dossiers."""
 
+import re
 from collections import Counter
 from datetime import UTC, date, datetime
+from itertools import groupby
 from math import log1p
 
+from ultron.core.models import LOCATION_NOT_SHOWN
+from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.remote_requirement import is_remote_required
-from ultron.core.rules.geography import location_scope, other_country_restriction
+from ultron.core.rules.geo_eu import home_locality_terms
+from ultron.core.rules.geography import (
+    COUNTRY_ALIASES,
+    COUNTRY_TERMS,
+    WIDE_REGION_PHRASES,
+    WIDE_REGION_WORDS,
+    location_scope,
+    other_country_restriction,
+)
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
 from ultron.core.web_search.query_builder import work_mode_term
 
 MAX_PER_COMPANY = 3
+_MAX_PER_REVIEW_FAMILY = 3
+_MIN_COPY_EVIDENCE = 200
+_NON_SPECIFIC_LOCATIONS = frozenset({"", LOCATION_NOT_SHOWN, "anywhere", "global", "worldwide"})
+_TITLE_DETAIL = re.compile(r" (?:-|\u2013|\u2014|\|) ")
+_REVIEW_MARKETS = frozenset(COUNTRY_TERMS).union(WIDE_REGION_WORDS, WIDE_REGION_PHRASES,
+                                                *(set(aliases) for aliases in COUNTRY_ALIASES))
 _ROLE_EVIDENCE_BOOST = 1.8
 _TITLE_PHRASE_BOOST = 1.3
 _CONTEXT_SCOPE_BOOST = 1.1
@@ -63,6 +81,45 @@ def _field_weights(dossier: dict) -> dict[str, float]:
         for token, count in Counter(tokens).items():
             weights[token] = weights.get(token, 0.0) + scale * count
     return weights
+
+
+def _review_locations(dossier: dict) -> set[str]:
+    location = str(dossier.get("location") or "")
+    segments = [*location.split(";"), *re.split(r"[;,]", location)]
+    return {normalize_title_for_dedup(segment) for segment in segments} - _NON_SPECIFIC_LOCATIONS
+
+
+def _review_title(title: str, locations: set[str]) -> str:
+    boundaries = list(_TITLE_DETAIL.finditer(title))
+    if not boundaries:
+        return title
+    boundary = boundaries[-1]
+    suffix = title[boundary.end():]
+    if suffix in locations or suffix in _REVIEW_MARKETS:
+        return title[:boundary.start()]
+    detail, separator, market = suffix.rpartition(",")
+    market = market.strip()
+    if not separator or market not in _REVIEW_MARKETS:
+        return title
+    detail = detail.strip()
+    if detail in locations or detail in home_locality_terms((market,)):
+        return title[:boundary.start()]
+    return title[:boundary.end()] + detail
+
+
+def _matches_review_copy(
+    dossier: dict, title_key: tuple[str, str], locations: set[str], evidence_markets: dict[tuple[str, ...], set[str]],
+) -> bool:
+    board = str(dossier.get("board") or "")
+    excerpt = str(dossier.get("role_excerpt") or "")
+    if not board or len(excerpt) < _MIN_COPY_EVIDENCE or not locations:
+        return False
+    salary = str(dossier.get("salary") or "")
+    reviewed = evidence_markets.setdefault((*title_key, board, excerpt, salary), set())
+    if not reviewed.isdisjoint(locations):
+        return True
+    reviewed.update(locations)
+    return False
 
 
 class LexicalRanker:
@@ -122,11 +179,36 @@ class LexicalRanker:
             self.criteria, str(dossier.get("geo_excerpt") or ""),
         )
 
+    def _review_priority(self, dossier: dict) -> tuple[bool, bool]:
+        return self.remote_required and self._other_country(dossier) is not None, dossier.get("status") != "open"
+
+    def review_order(self, dossiers: list[dict]) -> list[dict]:
+        """Defer repeated evidence and excess location variants without dropping posting identities."""
+        ranked = self.shortlist(dossiers, len(dossiers), diversify=False)
+        result = []
+        for _, tier in groupby(ranked, key=self._review_priority):
+            families: Counter[tuple[str, str]] = Counter()
+            evidence_markets: dict[tuple[str, ...], set[str]] = {}
+            deferred = []
+            for dossier in tier:
+                company = normalize_text(str(dossier.get("company") or ""))
+                locations = _review_locations(dossier)
+                display_title = clean_text(dossier.get("title"))
+                family_title = _review_title(normalize_title_for_dedup(display_title), locations)
+                family = (company, family_title)
+                title_key = (company, normalize_text(display_title))
+                if company and (families[family] >= _MAX_PER_REVIEW_FAMILY
+                                or _matches_review_copy(dossier, title_key, locations, evidence_markets)):
+                    deferred.append(dossier)
+                    continue
+                families[family] += 1
+                result.append(dossier)
+            result.extend(deferred)
+        return result
+
     def shortlist(self, dossiers: list[dict], limit: int, *, diversify: bool = True) -> list[dict]:
         """Defer other-country restrictions for remote profiles and prefer read postings within each group."""
-        ranked = sorted(self.ordered(dossiers), key=lambda dossier: (
-            self.remote_required and self._other_country(dossier) is not None, dossier.get("status") != "open",
-        ))
+        ranked = sorted(self.ordered(dossiers), key=self._review_priority)
         seen_ids: set[str] = set()
         seen_roles: set[tuple[str, str, str]] = set()
         companies: Counter = Counter()

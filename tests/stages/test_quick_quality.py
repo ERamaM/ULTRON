@@ -114,6 +114,38 @@ def test_greenhouse_gather_keeps_inline_salary_and_workplace_clauses(monkeypatch
     assert "Unused script content" not in posting["role_excerpt"]
 
 
+def test_gather_keeps_review_slots_for_distinct_employers(monkeypatch):
+    boards = {
+        "large": {"jobs": [
+            {"id": 100 + i, "title": f"Senior Machine Learning Engineer - {city}, Spain",
+             "location": {"name": "Remote"}, "content": "<p>Build production ML and RAG systems.</p>"}
+            for i, city in enumerate(("Vigo", "Madrid", "Barcelona", "Bilbao", "Valencia", "Alicante"))
+        ]},
+        "small": {"jobs": [
+            {"id": 201, "title": "ML Engineer", "location": {"name": "Spain (Remote)"},
+             "content": "<p>Build production ML and RAG systems.</p>"}
+        ]},
+    }
+
+    def fixture(request):
+        return httpx.Response(200, json=boards[request.url.path.split("/")[3]])
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(fixture),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+    seeds = [AtsBoardSeed(seed_id=f"greenhouse:{name}", company=name, ats="greenhouse", board_identifier=name)
+             for name in boards]
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: (seeds, 0, len(seeds)))
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+
+    gathered = gather.gather_candidates(SLUG, web_provider="none", limit=4)
+
+    assert gathered["returned"] == 4
+    assert {row["company"] for row in gathered["dossiers"]} == {"large", "small"}
+    assert gathered["inspected"]["ranked"] == 7
+
+
 def test_gather_reads_direct_employer_join_posting(monkeypatch):
     employer_url = "https://join.example.org/senior-ai-engineer"
     hits = (

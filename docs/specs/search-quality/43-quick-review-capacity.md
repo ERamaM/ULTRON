@@ -32,3 +32,36 @@ Use the saved Senior AI, mid-level full-stack/data, LATAM backend, EU finance/FP
 
 The implementation recovers useful review capacity without suppressing eligible distinct postings when supply is thin. Offline results reproduce from the archived inputs and controls. Live comparisons name any incomplete arms and exclude them from win totals. The report states the observation limits and the outcome of every tried hypothesis.
 
+
+## Iteration 1 finding and narrower candidate
+
+The first fifty matched replays improved top-ten employer breadth from 4.92 to 6.30 and relevant requisition families from 7.20 to 7.88. Aggregate lower-bound P@5 moved from 0.924 to 0.916. Broad employer deferral is therefore not accepted on this evidence.
+
+Compare title-family deferral with the same frozen inputs. A family requires the same normalized employer and a title matching after removal of explicit location-only suffixes or known work-mode noise. Use structured location evidence or recognized country terms to decide whether a delimited tail is geographic. Keep specialty, level and product-team suffixes. Retain every posting identity, prioritize existing market and read tiers, and spill into deferred rows when supply is thin. This narrower hypothesis should recover positions occupied by location-targeted reposts without promoting unrelated employers over genuinely different roles.
+
+A second frozen comparison showed that the initial production candidate recognized titles with a
+city and country suffix, but missed a city-only suffix when the board location read `city, country`.
+Compare the suffix to whole structured locations and their comma-separated components. Preserve
+earlier separators so `Engineer - Platform - Madrid` aligns with `Engineer - Platform` and stays
+distinct from `Engineer - Security`.
+
+The corrected production implementation recovered relevant families in five of fifty paired
+fixtures. Means moved from 7.20 to 7.62 distinct relevant families and 4.92 to 5.36 employers in the
+first ten positions. P@5 stayed at 0.924. Raw P@10 moved from 0.790 to 0.782 in aggregate, driven
+by a finance fixture where four duplicate, relevant location rows gave way to one distinct relevant
+family and other available rows. Elapsed time moved from 68.66 to 74.22 ms per offline run.
+
+## Error-page finding
+
+An observed Workable result pointed to /oops and was presented as an open posting. Test the narrow vendor-specific terminal route before parsing the returned title. Treat it as unreadable rather than evidence of closure. A generic title blacklist would create false exclusions, and requiring structured posting metadata would lose valid employer listings. Test an otherwise normal application URL redirecting to the error route and a similarly named page on an unrelated domain.
+
+## LATAM aggregator index finding
+
+The live LATAM runs presented category pages on hiring.lat as open postings. One category page
+took a top-five position ahead of a verified backend vacancy. Recognize the known portal and reject
+its category routes at URL classification. Keep single-vacancy links from that portal as aggregator
+leads and require their employer destination before reporting them. A global /jobs/ rule would
+drop real employer vacancies, and treating the category as a single aggregator lead could select an
+unrelated vacancy from many links. Compare the archived top ten after removing the confirmed
+index pages and report that exercise as an offline counterfactual.
+

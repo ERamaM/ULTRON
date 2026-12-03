@@ -357,7 +357,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
                     and row["url"] not in blocked_urls and _canonical(row))
     flag_memory(profile_slug, verified)
     safe = [row for row in verified if not _blocked(row["memory"], new_only=new_only)]
-    ranked = ranker.shortlist(safe, len(safe), diversify=False)
+    ranked = ranker.review_order(safe)
     returned = [{key: value for key, value in row.items() if key not in {"snippet", "kind"}}
                 for row in ranked[:limit]]
     _persist(profile_slug, returned, caches, sources.boards)

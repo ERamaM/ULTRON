@@ -88,6 +88,32 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
     assert after["status"] == {"closed": 1}
 
 
+def test_greenhouse_gather_keeps_inline_salary_and_workplace_clauses(monkeypatch):
+    board = json.loads(GH_BOARD)
+    board["jobs"][0]["title"] = "Senior Machine Learning Engineer"
+    board["jobs"][0]["content"] = (
+        "<h2>The role</h2><p>Build and evaluate production AI systems.</p>"
+        "<p>Location: <strong>Fully remote</strong> within Spain.</p>"
+        "<p>In Spain, the base compensation range is EUR <span>85,478</span> "
+        "- EUR <span>106,846</span>.</p>"
+        "<script>Unused script content.</script>"
+    )
+    seed = AtsBoardSeed(seed_id="greenhouse:acme", company="Acme", ats="greenhouse", board_identifier="acme")
+    http_factory.set_test_overrides(transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=board)),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: ([seed], 0, 1))
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+
+    result = gather.gather_candidates(SLUG, web_provider="none")
+
+    posting = next(row for row in result["dossiers"] if row["url"] == POSTING)
+    assert posting["salary"] == "EUR 85478-106846 annual"
+    assert "Location: Fully remote within Spain." in posting["geo_excerpt"]
+    assert "Unused script content" not in posting["role_excerpt"]
+
+
 def test_gather_reads_direct_employer_join_posting(monkeypatch):
     employer_url = "https://join.example.org/senior-ai-engineer"
     hits = (

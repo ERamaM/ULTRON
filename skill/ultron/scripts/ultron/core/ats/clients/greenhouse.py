@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import html
 import logging
+from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlparse
-
-from bs4 import BeautifulSoup
 
 from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
 from ultron.core.ats.vendors import greenhouse_job_url
@@ -107,10 +106,56 @@ def _fetch(board_identifier: str, timeout: int, client: AtsHTTPClient, *, includ
     return output
 
 
+_LINE_BREAK_TAGS = frozenset({
+    "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt", "footer", "h1", "h2", "h3",
+    "h4", "h5", "h6", "header", "hr", "li", "main", "ol", "p", "section", "table", "td", "th", "tr", "ul",
+})
+_HIDDEN_TAGS = frozenset({"script", "style"})
+
+
+class _PostingText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+        self.line: list[str] = []
+        self.hidden = False
+
+    def _break_line(self) -> None:
+        line = " ".join("".join(self.line).split())
+        if line:
+            self.lines.append(line)
+        self.line.clear()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Start a new block while leaving inline formatting inside the current line."""
+        if tag in _HIDDEN_TAGS:
+            self.hidden = True
+        elif tag in _LINE_BREAK_TAGS:
+            self._break_line()
+
+    def handle_endtag(self, tag: str) -> None:
+        """Close a text block or leave an invisible script or style block."""
+        if tag in _HIDDEN_TAGS:
+            self.hidden = False
+        elif tag in _LINE_BREAK_TAGS:
+            self._break_line()
+
+    def handle_data(self, data: str) -> None:
+        """Keep visible text and its spacing across adjacent inline elements."""
+        if not self.hidden:
+            self.line.append(data)
+
+    def text(self) -> str:
+        """Return the extracted content with one line per block."""
+        self._break_line()
+        return "\n".join(self.lines)
+
+
 def _content_text(content: object) -> str:
-    """The plain text of a Greenhouse posting's ``content`` (escaped HTML), or ``""``."""
+    """Extract posting text without breaking salary and geography clauses at inline tags."""
     if not isinstance(content, str) or not content:
         return ""
-    text = BeautifulSoup(html.unescape(content), "html.parser").get_text("\n")
-    # One line per paragraph: geography excerpts pick lines, so a restriction late in the text stays visible.
-    return "\n".join(line for line in (" ".join(raw.split()) for raw in text.splitlines()) if line)
+    parser = _PostingText()
+    parser.feed(html.unescape(content))
+    parser.close()
+    return parser.text()

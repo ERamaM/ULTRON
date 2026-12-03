@@ -184,10 +184,12 @@ class LexicalRanker:
             for dossier in tier:
                 company = normalize_text(str(dossier.get("company") or ""))
                 locations = _review_locations(dossier)
-                title = normalize_title_for_dedup(str(dossier.get("title") or ""))
-                family = (company, _review_title(title, locations))
+                display_title = clean_text(dossier.get("title"))
+                family_title = _review_title(normalize_title_for_dedup(display_title), locations)
+                family = (company, family_title)
+                title_key = (company, normalize_text(display_title))
                 if company and (families[family] >= _MAX_PER_REVIEW_FAMILY
-                                or _matches_review_copy(dossier, (company, title), locations, evidence_markets)):
+                                or _matches_review_copy(dossier, title_key, locations, evidence_markets)):
                     deferred.append(dossier)
                     continue
                 families[family] += 1

@@ -143,6 +143,7 @@ def test_review_matches_a_location_variant_to_its_title_with_a_specialty():
         ({}, True),
         ({"board": "ashby:other"}, False),
         ({"title": "Engineer - Vigo"}, False),
+        ({"title": "Engineer (Spain)"}, False),
         ({"location": "Bogota, Colombia"}, False),
         ({"salary": "EUR 100000-130000 annual"}, False),
         ({"role_excerpt": "Own experiments and model decisions."}, False),

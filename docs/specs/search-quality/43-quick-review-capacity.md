@@ -103,3 +103,13 @@ AI archive result. In the final interleaved fifty-case run, mean elapsed time wa
 control and 66.80 ms for the full candidate. The median paired increase was 4.22 ms. Both arms
 made zero network requests and used zero model tokens.
 
+Review reproduced two additional boundaries. When Workable's HTML ends at the error route, try
+the existing vendor API for the exact board and shortcode. A populated API response can verify
+the original posting independently of the HTML. Missing API evidence leaves the result
+unreadable. For identical-evidence deferral, normalize display-title case, accents and
+whitespace and retain parenthetical geography and work-mode wording as well as dashed suffixes.
+
+A second run after review reproduced all fifty candidate rank lists and all fourteen holdout
+results exactly. The final paired mean elapsed was 60.65 ms for control and 64.18 ms for the
+candidate. The median paired increase was 3.59 ms.
+

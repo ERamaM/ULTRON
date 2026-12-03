@@ -26,6 +26,10 @@ POSTING = "https://boards.greenhouse.io/acme/jobs/4012345"
     (POSTING, "ats_posting"),
     ("https://careers.example.org/jobs/1", "employer_page"),
     ("https://remoteok.com/remote-jobs/1", "aggregator"),
+    ("https://hiring.lat/jobs/backend", "rejected"),
+    ("https://www.hiring.lat/jobs/game-developer", "rejected"),
+    ("https://hiring.lat/job/senior-backend-engineer-acme/1234", "aggregator"),
+    ("https://careers.example.org/jobs/backend", "employer_page"),
     ("ftp://example.org/x", "rejected"),
     ("", "rejected"),
 ])

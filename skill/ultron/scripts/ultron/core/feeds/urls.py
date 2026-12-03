@@ -76,6 +76,8 @@ AGGREGATOR_DOMAINS = {
     "www.euremotejobs.com",
     "agenticjobs.com",
     "www.agenticjobs.com",
+    "hiring.lat",
+    "www.hiring.lat",
     # Venture-capital portfolio job boards (jobs.<fund>.com, mostly on Getro): copies of portfolio postings.
     "getro.com",
     "jobs.generalcatalyst.com",

@@ -88,6 +88,75 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
     assert after["status"] == {"closed": 1}
 
 
+def test_greenhouse_gather_keeps_inline_salary_and_workplace_clauses(monkeypatch):
+    board = json.loads(GH_BOARD)
+    board["jobs"][0]["title"] = "Senior Machine Learning Engineer"
+    board["jobs"][0]["content"] = (
+        "<h2>The role</h2><p>Build and evaluate production AI systems.</p>"
+        "<p>Location: <strong>Fully remote</strong> within Spain.</p>"
+        "<p>In Spain, the base compensation range is EUR <span>85,478</span> "
+        "- EUR <span>106,846</span>.</p>"
+        "<script>Unused script content.</script>"
+    )
+    seed = AtsBoardSeed(seed_id="greenhouse:acme", company="Acme", ats="greenhouse", board_identifier="acme")
+    http_factory.set_test_overrides(transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=board)),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: ([seed], 0, 1))
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+
+    result = gather.gather_candidates(SLUG, web_provider="none")
+
+    posting = next(row for row in result["dossiers"] if row["url"] == POSTING)
+    assert posting["salary"] == "EUR 85478-106846 annual"
+    assert "Location: Fully remote within Spain." in posting["geo_excerpt"]
+    assert "Unused script content" not in posting["role_excerpt"]
+
+
+def test_gather_reads_direct_employer_join_posting(monkeypatch):
+    employer_url = "https://join.example.org/senior-ai-engineer"
+    hits = (
+        SearchHit("Senior AI Engineer", employer_url, "Apply for this role", "query", "ddg"),
+        SearchHit("Careers", "https://join.example.org/", "", "query", "ddg"),
+        SearchHit("Company news", "https://join.example.org/news/new-office", "", "query", "ddg"),
+    )
+    requested = []
+
+    def fixture(request):
+        requested.append(str(request.url))
+        job = {
+            "@type": "JobPosting",
+            "title": "Senior AI Engineer",
+            "description": "Build production AI systems. Fully remote from Spain.",
+            "hiringOrganization": {"@type": "Organization", "name": "Example AI"},
+            "jobLocationType": "TELECOMMUTE",
+        }
+        html = (
+            f'<script type="application/ld+json">{json.dumps(job)}</script>'
+            '<main><h1>Senior AI Engineer</h1>'
+            '<p>Build and evaluate production AI systems. We hire fully remotely from Spain.</p>'
+            '<p>Own design, deployment and reliability of customer-facing applications. '
+            'Work with engineers and researchers to improve model quality in production.</p>'
+            '<a href="/senior-ai-engineer/apply">Apply for this role</a></main>'
+        )
+        return httpx.Response(200, text=html, headers={"Content-Type": "text/html"})
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(fixture),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+    monkeypatch.setattr(gather, "search_web",
+                        lambda *_args, **_kwargs: WebSearchResult("ok", "ddg", len(hits), 1, hits))
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: ([], 0, 0))
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+
+    result = gather.gather_candidates(SLUG, web_provider="ddg")
+
+    assert requested == [employer_url]
+    assert [(row["url"], row["status"]) for row in result["dossiers"]] == [(employer_url, "open")]
+
+
 def test_noisy_web_hits_trigger_fallback(monkeypatch):
     hit = SearchHit("Job", "https://en.wikipedia.org/wiki/Job", "", "query", "ddg")
     monkeypatch.setattr(gather, "search_web",

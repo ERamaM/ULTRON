@@ -97,8 +97,11 @@ def _classify(url: str, *, web_result: bool = False) -> str:
     if any(segment in _NOISE_PATHS for segment in segments):
         return "rejected"
     if web_result and kind == "employer_page":
+        host_label = host.partition(".")[0]
+        join_posting = host_label == "join" and len(segments) == 1 and "-" in segments[0]
         career_url = (looks_like_company_jobs_url(url) or has_employer_job_path(url)
-                      or bool(_LOCAL_CAREER_PATHS.intersection(segments)) or host.split(".")[0] in _LOCAL_CAREER_PATHS)
+                      or bool(_LOCAL_CAREER_PATHS.intersection(segments)) or host_label in _LOCAL_CAREER_PATHS
+                      or join_posting)
         posting_key = any(key.casefold() in _POSTING_KEYS and value for key, value in parse_qsl(parts.query))
         index = not segments[0] or segments[-1] in _CAREER_INDEXES
         prefix = _PORTAL_INDEX_PREFIXES.get(host.removeprefix("www."))

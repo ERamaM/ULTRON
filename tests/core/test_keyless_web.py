@@ -17,6 +17,26 @@ def hit(url):
     return SearchHit(" Nurse ", url, "", "nurse", "test")
 
 
+def test_quick_query_budget_searches_specialties_without_exact_seniority():
+    profile = {
+        "criteria": {
+            "target_titles": ["Senior AI Engineer", "Senior Machine Learning Engineer"],
+            "role_focus_terms": ["AI Engineer"],
+            "location_scope": {"preferred": ["Spain", "Remote Europe"]},
+            "remote_policy": {"required": "full_remote"},
+        },
+        "query_templates": {"specialties": ["LLM evaluation", "agents", "retrieval"], "languages": ["es"]},
+    }
+
+    queries = build_queries(profile, 20)
+
+    assert len(queries) == len(set(queries)) == 20
+    assert any('"Senior AI Engineer"' in query for query in queries)
+    assert any("Ingeniero" in query for query in queries)
+    assert any("LLM evaluation" in query and "Spain" in query and "Senior" not in query for query in queries)
+    assert any(query.startswith("site:") and "agents" in query and "Senior" not in query for query in queries)
+
+
 def test_queries_follow_profile():
     profile = {"criteria": {
         "target_titles": ["Nurse Practitioner", "Clinical Nurse", "Paediatric Nurse"],

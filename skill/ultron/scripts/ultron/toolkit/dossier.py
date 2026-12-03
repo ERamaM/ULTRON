@@ -47,18 +47,24 @@ def _slug_name(slug: str) -> str:
 def employer_name(company: str, url: str) -> str:
     """``company`` unless it is empty or the platform's own name; then the employer named by the URL."""
     name = _short(company)
-    if name and name.casefold() not in PLATFORM_NAMES:
+    is_join_label = name.casefold() == "join"
+    if name and name.casefold() not in PLATFORM_NAMES and not is_join_label:
         return name
     parts = urlsplit(url)
-    segments = [s for s in parts.path.split("/") if s]
     host = (parts.hostname or "").lower()
+    labels = host.removeprefix("www.").split(".")
+    join_subdomain = len(labels) > 2 and labels[0] == "join"
+    if is_join_label and not join_subdomain:
+        return name
+    segments = [s for s in parts.path.split("/") if s]
     if (host == "careers-page.com" or host.endswith(".careers-page.com")) and segments:
         return _slug_name(segments[0])  # Manatal: careers-page.com/<employer>/job/<id>
     seed = extract_seed_from_url(url, "")
     if seed is not None:
         return _slug_name(str(seed.board_identifier).split("/")[-1])
-    labels = (parts.hostname or "").removeprefix("www.").split(".")
     generic = {"jobs", "careers", "apply", "boards", "job", "work"}
+    if join_subdomain:
+        labels = labels[1:]
     return _slug_name(next((label for label in labels if label not in generic), "")) or name
 
 

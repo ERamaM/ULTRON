@@ -88,6 +88,49 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
     assert after["status"] == {"closed": 1}
 
 
+def test_gather_reads_direct_employer_join_posting(monkeypatch):
+    employer_url = "https://join.example.org/senior-ai-engineer"
+    hits = (
+        SearchHit("Senior AI Engineer", employer_url, "Apply for this role", "query", "ddg"),
+        SearchHit("Careers", "https://join.example.org/", "", "query", "ddg"),
+        SearchHit("Company news", "https://join.example.org/news/new-office", "", "query", "ddg"),
+    )
+    requested = []
+
+    def fixture(request):
+        requested.append(str(request.url))
+        job = {
+            "@type": "JobPosting",
+            "title": "Senior AI Engineer",
+            "description": "Build production AI systems. Fully remote from Spain.",
+            "hiringOrganization": {"@type": "Organization", "name": "Example AI"},
+            "jobLocationType": "TELECOMMUTE",
+        }
+        html = (
+            f'<script type="application/ld+json">{json.dumps(job)}</script>'
+            '<main><h1>Senior AI Engineer</h1>'
+            '<p>Build and evaluate production AI systems. We hire fully remotely from Spain.</p>'
+            '<p>Own design, deployment and reliability of customer-facing applications. '
+            'Work with engineers and researchers to improve model quality in production.</p>'
+            '<a href="/senior-ai-engineer/apply">Apply for this role</a></main>'
+        )
+        return httpx.Response(200, text=html, headers={"Content-Type": "text/html"})
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(fixture),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+    monkeypatch.setattr(gather, "search_web",
+                        lambda *_args, **_kwargs: WebSearchResult("ok", "ddg", len(hits), 1, hits))
+    monkeypatch.setattr("ultron.toolkit.search.search_seeds", lambda _run: ([], 0, 0))
+    monkeypatch.setattr("ultron.toolkit.search.SOURCES", [])
+    monkeypatch.setattr("ultron.toolkit.search.local_feeds", list)
+
+    result = gather.gather_candidates(SLUG, web_provider="ddg")
+
+    assert requested == [employer_url]
+    assert [(row["url"], row["status"]) for row in result["dossiers"]] == [(employer_url, "open")]
+
+
 def test_noisy_web_hits_trigger_fallback(monkeypatch):
     hit = SearchHit("Job", "https://en.wikipedia.org/wiki/Job", "", "query", "ddg")
     monkeypatch.setattr(gather, "search_web",

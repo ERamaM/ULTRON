@@ -88,8 +88,7 @@ def _review_locations(dossier: dict) -> set[str]:
     return {normalize_title_for_dedup(segment) for segment in segments} - _NON_SPECIFIC_LOCATIONS
 
 
-def _review_title(dossier: dict, locations: set[str]) -> str:
-    title = normalize_title_for_dedup(str(dossier.get("title") or ""))
+def _review_title(title: str, locations: set[str]) -> str:
     boundaries = list(_TITLE_DETAIL.finditer(title))
     if not boundaries:
         return title
@@ -100,14 +99,14 @@ def _review_title(dossier: dict, locations: set[str]) -> str:
 
 
 def _matches_review_copy(
-    dossier: dict, family: tuple[str, str], locations: set[str], evidence_markets: dict[tuple[str, ...], set[str]],
+    dossier: dict, title_key: tuple[str, str], locations: set[str], evidence_markets: dict[tuple[str, ...], set[str]],
 ) -> bool:
     board = str(dossier.get("board") or "")
     excerpt = str(dossier.get("role_excerpt") or "")
     if not board or len(excerpt) < _MIN_COPY_EVIDENCE or not locations:
         return False
     salary = str(dossier.get("salary") or "")
-    reviewed = evidence_markets.setdefault((*family, board, excerpt, salary), set())
+    reviewed = evidence_markets.setdefault((*title_key, board, excerpt, salary), set())
     if not reviewed.isdisjoint(locations):
         return True
     reviewed.update(locations)
@@ -185,9 +184,10 @@ class LexicalRanker:
             for dossier in tier:
                 company = normalize_text(str(dossier.get("company") or ""))
                 locations = _review_locations(dossier)
-                family = (company, _review_title(dossier, locations))
+                title = normalize_title_for_dedup(str(dossier.get("title") or ""))
+                family = (company, _review_title(title, locations))
                 if company and (families[family] >= _MAX_PER_REVIEW_FAMILY
-                                or _matches_review_copy(dossier, family, locations, evidence_markets)):
+                                or _matches_review_copy(dossier, (company, title), locations, evidence_markets)):
                     deferred.append(dossier)
                     continue
                 families[family] += 1

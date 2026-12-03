@@ -142,6 +142,7 @@ def test_review_matches_a_location_variant_to_its_title_with_a_specialty():
     [
         ({}, True),
         ({"board": "ashby:other"}, False),
+        ({"title": "Engineer - Vigo"}, False),
         ({"location": "Bogota, Colombia"}, False),
         ({"salary": "EUR 100000-130000 annual"}, False),
         ({"role_excerpt": "Own experiments and model decisions."}, False),
@@ -158,7 +159,9 @@ def test_review_defers_same_board_copies_with_matching_substantive_evidence(chan
         "salary": "EUR 85000-100000 annual",
     }
     first = dossier("first", "Acme", "Engineer", location="Madrid, Spain", **facts)
-    copy = dossier("copy", "Acme", "Engineer", **({"location": "Vigo, Spain", **facts, **changed}))
+    copy_facts = {"location": "Vigo, Spain", **facts, **changed}
+    copy_title = copy_facts.pop("title", "Engineer")
+    copy = dossier("copy", "Acme", copy_title, **copy_facts)
     distinct = dossier("distinct", "Other", "Engineer")
 
     ranked = ranker.review_order([first, copy, distinct])

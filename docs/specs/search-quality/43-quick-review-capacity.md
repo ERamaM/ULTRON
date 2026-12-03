@@ -89,3 +89,17 @@ the archived Senior AI results moved one additional confirmed match into the con
 and first ten. The candidate's archived first-five and first-ten counts stayed the same. This was
 an offline use of previously gathered results.
 
+A recheck of all fifty original fixtures rejected the first identical-evidence variant. Raw P@5
+fell from 0.924 to 0.916 because it postponed explicit city titles in the finance fixture after
+one city, leaving some low-quality alternatives in the first five. Distinct relevant families
+still increased. Narrow the identical-evidence signature to matching display titles normalized
+for work mode and punctuation noise, with their geographic suffixes intact. Leave explicit city
+variants to the earlier three-per-family rule. The observed Senior AI duplicates have the same
+display title, so they still exercise the narrower hypothesis.
+
+The exact-display-title variant returned the same ordered IDs as family-only deferral in all
+fifty runs. It retained the four improvements in the fourteen holdout cases and the same Senior
+AI archive result. In the final interleaved fifty-case run, mean elapsed time was 61.32 ms for
+control and 66.80 ms for the full candidate. The median paired increase was 4.22 ms. Both arms
+made zero network requests and used zero model tokens.
+

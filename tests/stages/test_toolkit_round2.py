@@ -77,6 +77,9 @@ def test_employer_names_never_name_the_platform():
     assert dossier.employer_name("Manatal", "https://careers-page.com/acme-labs/job/123") == "Acme Labs"
     assert dossier.employer_name("Job Boards", "https://job-boards.greenhouse.io/nebius/jobs/1") == "Nebius"
     assert dossier.employer_name("", "https://apply.workable.com/huggingface/j/ABC123/") == "Huggingface"
+    assert dossier.employer_name("", "https://join.example-ai.org/senior-ai-engineer") == "Example Ai"
+    assert dossier.employer_name("Join", "https://join.example-ai.org/senior-ai-engineer") == "Example Ai"
+    assert dossier.employer_name("Join", "https://join.com/job/123") == "Join"
     assert dossier.employer_name("Real Co", "https://example.org/x") == "Real Co"
 
 

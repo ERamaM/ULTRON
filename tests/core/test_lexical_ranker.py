@@ -172,9 +172,10 @@ def test_review_defers_same_board_copies_with_matching_substantive_evidence(chan
     )
 
 
-def test_review_does_not_defer_distinct_roles_at_the_same_employer():
+@pytest.mark.parametrize("market", ["", ", Spain"])
+def test_review_does_not_defer_distinct_roles_at_the_same_employer(market):
     ranker = LexicalRanker({}, query="Engineer", today=date(2026, 12, 3))
-    roles = [dossier(str(i), "Acme", f"Engineer - {specialty}", location="Spain", posted="2026-12-03")
+    roles = [dossier(str(i), "Acme", f"Engineer - {specialty}{market}", location="Remote", posted="2026-12-03")
              for i, specialty in enumerate(("Security", "Data", "Platform", "Sourcing", "Observability"))]
     lower = dossier("other", "Other", "Engineer")
     rows = ranker.review_order([*roles, lower])

@@ -9,6 +9,7 @@ from math import log1p
 from ultron.core.models import LOCATION_NOT_SHOWN
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.remote_requirement import is_remote_required
+from ultron.core.rules.geo_eu import home_locality_terms
 from ultron.core.rules.geography import (
     COUNTRY_ALIASES,
     COUNTRY_TERMS,
@@ -94,8 +95,16 @@ def _review_title(title: str, locations: set[str]) -> str:
         return title
     boundary = boundaries[-1]
     suffix = title[boundary.end():]
-    market = suffix.rsplit(",", 1)[-1].strip()
-    return title[:boundary.start()] if suffix in locations or market in _REVIEW_MARKETS else title
+    if suffix in locations or suffix in _REVIEW_MARKETS:
+        return title[:boundary.start()]
+    detail, separator, market = suffix.rpartition(",")
+    market = market.strip()
+    if not separator or market not in _REVIEW_MARKETS:
+        return title
+    detail = detail.strip()
+    if detail in locations or detail in home_locality_terms((market,)):
+        return title[:boundary.start()]
+    return title[:boundary.end()] + detail
 
 
 def _matches_review_copy(

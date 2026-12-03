@@ -113,3 +113,10 @@ A second run after review reproduced all fifty candidate rank lists and all four
 results exactly. The final paired mean elapsed was 60.65 ms for control and 64.18 ms for the
 candidate. The median paired increase was 3.59 ms.
 
+A reviewed title may name a specialty and a market in the same suffix, for example
+`Engineer - Platform, Spain`. Preserve the specialty. Drop the whole suffix only when the
+structured location or a recognized country and locality support that reading. Otherwise strip
+the final recognized market and retain the other text. Where the listing supplies only a generic
+work mode as its location, use the existing geography vocabulary to recognize covered locality
+names. Keep ambiguous locality or specialty names available for review.
+

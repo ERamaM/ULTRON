@@ -20,6 +20,9 @@
      employer sites as well as ATS listings. When pay is important to the profile, use it as a search
      signal and verify any advertised range on the employer's posting. Pass new posting URLs to
      `inspect_jobs` or `ultron inspect --detail` in one batch, then judge them by the same criteria.
+     If inspection cannot read a first-party posting, use the employer's full posting when the agent
+     can verify it directly. Save it by URL, title and company with the evidence observed. A search
+     snippet or aggregator copy alone is insufficient to confirm eligibility or pay.
    - If the agent has no web search, use one narrower `gather_candidates` or `ultron gather --query`
      follow-up in the same search. When a host is unavailable, continue with the other sources.
 4. **Save and summarize.** Pass all judged keeps, unsures and discards, best first, to `save_shortlist`

@@ -63,3 +63,23 @@ def test_explicit_home_country_evidence_overrides_foreign_location_penalty():
                    geo_excerpt="Candidates can work remotely from anywhere in Spain.")
     noise = dossier("onsite", "Other", "Office Assistant", location="Spain")
     assert ranker.ordered([noise, role])[0] == role
+
+
+def test_quick_cap_retains_viable_postings_ahead_of_other_countries():
+    profile = {"criteria": {
+        "target_titles": ["Senior AI Engineer"],
+        "specialties": ["production agents", "LLM evaluation", "retrieval", "observability"],
+        "remote_policy": {"required": "full_remote"},
+        "location_scope": {"preferred": ["Spain", "Remote Europe"]},
+    }}
+    role_evidence = "Build production agents, LLM evaluation, retrieval and observability."
+    off_market = dossier("outside", "Other", "Senior AI Engineer", location="Poland", remote="Remote",
+                         role_excerpt=role_evidence)
+    viable = dossier("local", "Local", "Applied Research Engineer", location="Spain", remote="Remote", status="listed")
+    cross_border = dossier("europe", "Distributed", "Applied Research Engineer", location="Poland", remote="Remote",
+                           geo_excerpt="We hire remotely across the EU.")
+    ranker = LexicalRanker(profile)
+
+    result = ranker.shortlist([off_market, viable, cross_border], 2, diversify=False)
+
+    assert [row["id"] for row in result] == ["europe", "local"]

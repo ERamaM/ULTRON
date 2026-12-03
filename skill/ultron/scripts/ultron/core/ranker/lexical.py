@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from math import log1p
 
+from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import location_scope, other_country_restriction
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
@@ -81,6 +82,7 @@ class LexicalRanker:
         self.evidence_phrases = _phrases(evidence)
         self.regions = _phrases(regions)
         self.criteria = criteria
+        self.remote_required = is_remote_required(criteria)
         self.query_phrase = _phrase_text(query) if query.strip() else ""
         self.exclusions = _phrases(_values(criteria, "excluded_titles", "exclude_terms", "exclusion_terms"))
         self.today = today if today is not None else datetime.now(UTC).date()
@@ -104,11 +106,7 @@ class LexicalRanker:
             query_match = _TITLE_PHRASE_BOOST * bool(self.query_phrase and self.query_phrase in title)
             evidence = _ROLE_EVIDENCE_BOOST * min(4, sum(phrase in role_text for phrase in self.evidence_phrases))
             regional_match = _CONTEXT_SCOPE_BOOST * any(phrase in location for phrase in self.regions)
-            outside_home = other_country_restriction(
-                str(dossier.get("location") or ""), str(dossier.get("remote") or ""),
-                self.criteria, str(dossier.get("geo_excerpt") or ""),
-            )
-            if outside_home:
+            if self._other_country(dossier):
                 regional_match -= 5.0
             penalty = 2.0 * sum(term in title for term in self.exclusions)
             boost = (0.3 * (dossier.get("source") == "watch") + 0.2 * (dossier.get("memory") == "new")
@@ -118,9 +116,17 @@ class LexicalRanker:
         pairs = zip(dossiers, weighted, strict=True)
         return [dossier for dossier, _ in sorted(pairs, key=lambda pair: -score(*pair))]
 
+    def _other_country(self, dossier: dict) -> str | None:
+        return other_country_restriction(
+            str(dossier.get("location") or ""), str(dossier.get("remote") or ""),
+            self.criteria, str(dossier.get("geo_excerpt") or ""),
+        )
+
     def shortlist(self, dossiers: list[dict], limit: int, *, diversify: bool = True) -> list[dict]:
-        """Keep open dossiers first and optionally balance the result across employers."""
-        ranked = sorted(self.ordered(dossiers), key=lambda dossier: dossier.get("status") != "open")
+        """Defer other-country restrictions for remote profiles and prefer read postings within each group."""
+        ranked = sorted(self.ordered(dossiers), key=lambda dossier: (
+            self.remote_required and self._other_country(dossier) is not None, dossier.get("status") != "open",
+        ))
         seen_ids: set[str] = set()
         seen_roles: set[tuple[str, str, str]] = set()
         companies: Counter = Counter()

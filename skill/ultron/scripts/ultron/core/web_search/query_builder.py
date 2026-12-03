@@ -64,6 +64,29 @@ def _broad_query(phrase: str, override: str | None) -> str:
     return f"{phrase} {_JOB_INTENT}"
 
 
+def _specialty_queries(
+    profile: dict, regions: tuple[str, ...], mode: str, hosts: tuple[str, ...], limit: int,
+) -> list[str]:
+    templates = profile.get("query_templates") or {}
+    criteria = profile.get("criteria") or {}
+    specialties = _terms(templates.get("specialties"), criteria.get("specialties"))
+    roles = _terms(criteria.get("role_focus_terms"))
+    if not roles:
+        return []
+    # Spread specialty queries across employers and distinct ATS providers.
+    scoped_hosts = tuple(host for host in hosts if host != "job-boards.greenhouse.io" or "boards.greenhouse.io" not in hosts)
+    queries = []
+    for index, specialty in enumerate(specialties[:limit // 5]):
+        region = regions[(index // 2) % len(regions)]
+        phrase = collapse_whitespace(f'"{roles[0]}" "{specialty}" {region} {mode}')
+        if index % 2 and scoped_hosts:
+            host = scoped_hosts[(index // 2) % len(scoped_hosts)]
+            queries.append(_scoped_query(host, phrase))
+        else:
+            queries.append(_broad_query(phrase, None))
+    return queries
+
+
 def build_queries(profile: dict, max_queries: int, *, query: str | None = None) -> list[str]:
     """Build up to 40 queries from role, region and work mode preferences."""
     limit = min(40, max(0, max_queries))
@@ -93,9 +116,11 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
     if override is not None:
         first = job_queries[0]
         plan = [first, *(item for item in plan if item != first)]
-    final = plan[:limit]
     if override is not None:
-        return final
+        return plan[:limit]
+    # Keep the first exact-title searches and give specialties a share of the same budget.
+    specialty_queries = _specialty_queries(profile, regions, mode, hosts, limit)
+    final = list(dict.fromkeys([*plan[:2], *specialty_queries, *plan[2:]]))[:limit]
     # Preserve the Workday role rotation when localization reserves some of the Quick budget.
     return interleave_localized_queries(profile, final, limit, mode=mode, priority_scope=f"site:{_WORKDAY_HOST} ")
 

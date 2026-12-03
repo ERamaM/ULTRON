@@ -11,10 +11,17 @@
    Read the factual excerpts first. When confirmed matches fall short, batch promising postings whose
    evidence is incomplete with `inspect_jobs` and `detail: true` (CLI `ultron inspect --detail`).
    Use recent cached evidence first and judge any newly supported matches before saving.
-3. **Use at most one targeted discovery follow-up.** When the batch yields the requested strong keeps (25
-   by default) and `fallback_to_agent_web_search` is false, go straight to saving. If keeps fall short or the
-   flag is true, either gather once with a narrower `query` or use the agent's web search once and inspect
-   the URLs in a single batch. Choose one route, then stop discovery.
+3. **Run one targeted follow-up when the shortlist falls short.** Use the requested number of strong
+   matches (25 by default). A false `fallback_to_agent_web_search` means the provider contributed some
+   candidates. It gives no evidence that the batch met the target. When the judged batch falls short
+   or the flag is true, use one additional search batch before saving.
+   - If the agent has web search, use it for the follow-up. Search for the profile's specialty and
+     remote hiring region alongside broad role terms, so different titles can surface. Include direct
+     employer sites as well as ATS listings. When pay is important to the profile, use it as a search
+     signal and verify any advertised range on the employer's posting. Pass new posting URLs to
+     `inspect_jobs` or `ultron inspect --detail` in one batch, then judge them by the same criteria.
+   - If the agent has no web search, use one narrower `gather_candidates` or `ultron gather --query`
+     follow-up in the same search. When a host is unavailable, continue with the other sources.
 4. **Save and summarize.** Pass all judged keeps, unsures and discards, best first, to `save_shortlist`
    or `ultron shortlist save --profile <slug> --from <file>`. In the user's language report three blocks.
    - **Results:** ranked links, uncertainties, main discard reasons, and the `results.md` path.

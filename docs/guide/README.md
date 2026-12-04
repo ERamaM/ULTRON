@@ -38,8 +38,8 @@ For scheduled or zero-token terminal usage, see [Unattended Mode & Scheduling](u
 | --- | --- | --- |
 | Create profile from CV | *"Build a search profile from my CV"* | `ultron cv extract <cv_path>` then `ultron profile save --from <file>` |
 | Install bundled example | *"Try ULTRON with the example profile"* | `ultron profile install-example` |
-| Run an interactive search | *"Find roles matching my profile"* | `ultron run new --profile <slug> [--preset balanced]` |
-| Run unattended search | *"Run an unattended search with zero agent tokens"* | `ultron run --unattended --profile <slug> [--preset balanced]` |
+| Run an interactive search | *"Find roles matching my profile"* | `ultron run new --profile <slug> [--preset deep]` |
+| Run unattended search | *"Run an unattended search with zero agent tokens"* | `ultron run --unattended --profile <slug> [--preset deep]` |
 | Inspect new jobs | *"Show me only new openings since last time"* | `ultron jobs new-since <run_id>` |
 | Export shortlist | *"Export my last run to Excel / HTML"* | `ultron export xlsx --run <run_id>` / `ultron export html --run <run_id>` |
 | Benchmark salary | *"What salary range fits my CV?"* | `ultron salary analyze --cv <cv_path>` |

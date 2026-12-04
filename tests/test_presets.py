@@ -3,9 +3,9 @@ import pytest
 from ultron.core import presets
 
 
-def test_default_preset_is_balanced():
-    assert presets.DEFAULT_PRESET == "balanced"
-    assert presets.resolve(presets.DEFAULT_PRESET)["max_pages"] == 400
+def test_default_preset_is_deep():
+    assert presets.DEFAULT_PRESET == "deep"
+    assert presets.resolve(presets.DEFAULT_PRESET)["max_pages"] == 4000
 
 
 def test_unknown_preset_raises():

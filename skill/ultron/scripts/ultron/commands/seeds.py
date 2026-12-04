@@ -6,15 +6,25 @@ import argparse
 import json
 from pathlib import Path
 
+import yaml
+
 from ultron import seeds
 from ultron.commands.output import emit, fail
+from ultron.profiles import store as profile_store
 from ultron.seeds import rounds as seed_rounds
+from ultron.stages.discover import related_profile_slugs
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
 
 def _list(args: argparse.Namespace) -> int:
-    inventory = seeds.load_inventory(args.profile)
+    related: frozenset[str] = frozenset()
+    if args.profile:
+        try:
+            related = related_profile_slugs(args.profile, profile_store.load_profile(args.profile))
+        except (OSError, ValueError, yaml.YAMLError):
+            related = frozenset()
+    inventory = seeds.load_inventory(args.profile, related)
     emit({
         "profile": args.profile,
         "count": len(inventory),
@@ -22,6 +32,8 @@ def _list(args: argparse.Namespace) -> int:
             {"company": s.company, "ats": s.ats, "board": s.board_identifier, "linked": args.profile in s.profiles}
             for s in inventory[:30]
         ],
+        # Every company already in the inventory (related profiles' boards included), so new proposals skip them.
+        "companies": sorted({s.company for s in inventory if s.company}, key=str.casefold),
     })
     return 0
 

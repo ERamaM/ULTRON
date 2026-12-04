@@ -29,15 +29,15 @@ Search presets control **how wide ULTRON casts the net**, **how many requests/pa
 | Preset | Min / Max Roles | Max Pages | Max Seeds | Web Queries | Ambiguity Threshold | New Companies Target | Seed Target (Rounds) | Per-Vendor Request Cap |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `fast` | 3 / 5 | 70 | 120 | 20 | 55 | 10 | 35 (2 rounds) | 120 |
-| `balanced` **(default)** | 15 / 250 | 400 | 180 | 40 | 50 | 25 | 75 (3 rounds) | 400 |
-| `deep` | 15 / 250 | 4000 | 400 | 120 | 45 | 60 | 100 (3 rounds) | 1200 |
+| `balanced` | 15 / 250 | 400 | 180 | 40 | 50 | 25 | 75 (3 rounds) | 400 |
+| `deep` **(default)** | 15 / 250 | 4000 | 400 | 120 | 45 | 60 | 100 (3 rounds) | 1200 |
 | `seed_boost` | 15 / 250 | 4000 | 400 | 220 | 45 | 120 | 130 (4 rounds) | 1200 |
 
 ### When to Choose Each Preset
 
 - **`fast`:** Quick smoke test or daily delta check on an already well-seeded profile. Fetches at most 70 pages, stops once up to 5 top roles are found (`min_roles: 3`, `max_roles: 5`), and only asks for 10 new companies.
-- **`balanced` (default):** Everyday search preset balancing coverage, runtime, and token cost—queries up to 180 seeds, 40 web queries, 400 fetched pages, and targets 75 fitting boards (adding up to 25 new companies if needed).
-- **`deep`:** Thorough search when you want maximum market coverage or haven't searched in weeks. Raises page fetch cap to 4,000, web queries to 120, vendor cap to 1,200, lowers `llm_ambiguity_threshold` from `50` to `45` so more borderline postings reach agent review, and aims for 100 fitting seeds (up to 60 new companies).
+- **`balanced`:** Shorter sweep when time or token cost matters more than coverage—queries up to 180 seeds, 40 web queries, 400 fetched pages, and targets 75 fitting boards (adding up to 25 new companies if needed).
+- **`deep` (default):** The standard Full sweep, for maximum market coverage. A live comparison on 2026-12-04 showed `balanced` leaving most verified boards unqueried, so `deep` became the default. Raises page fetch cap to 4,000, web queries to 120, vendor cap to 1,200, lowers `llm_ambiguity_threshold` from `50` to `45` so more borderline postings reach agent review, and aims for 100 fitting seeds (up to 60 new companies).
 - **`seed_boost`:** Designed for brand-new profiles, underrepresented regions, or niche role families that lack pre-bundled companies. Runs up to 220 web queries and 4 seed-discovery rounds aiming for 130 fitting boards and up to 120 newly verified companies.
 
 ### What Key Preset Columns Mean

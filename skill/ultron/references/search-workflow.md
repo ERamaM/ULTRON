@@ -30,23 +30,23 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 | preset | max roles kept | pages fetched | seeds queried | web queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` (default) | 250 | 400 | 180 | 40 | 25 | 75 (3) |
-| `deep` | 250 | 4000 | 400 | 120 | 60 | 100 (3) |
+| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3) |
+| `deep` (default) | 250 | 4000 | 400 | 120 | 60 | 100 (3) |
 | `seed_boost` | 250 | 4000 | 400 | 220 | 120 | 130 (4) |
 
-Use `balanced` unless the user asks otherwise ("quick" → `fast`, "thorough" → `deep`, "find more
+Use the default `deep` unless the user asks otherwise ("quick" or "shorter" → `balanced` or `fast`, "find more
 companies" → `seed_boost`).
 
 ## 1. Create the run
 
 ```
-ultron run new --profile <slug> [--preset balanced]
+ultron run new --profile <slug> [--preset deep]
 ```
 
 Output:
 
 ```json
-{"run_id": "20261116-101500-a1b2c3", "preset": "balanced", "profile": "ai-ml-remote-eu",
+{"run_id": "20261116-101500-a1b2c3", "preset": "deep", "profile": "ai-ml-remote-eu",
  "query_plan": ["Senior ML Engineer Remote Europe", "..."], "profile_seeds": 12, "new_companies_target": 25,
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
@@ -168,7 +168,7 @@ ultron discover ats --run <run_id>
 
 Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidates": 310, "requests": 50,
 "requests_by_domain": [{"host": "boards-api.greenhouse.io", "requests": 12}, ...],
-"seed_groups": {"agent": {...}, "pack": {...}, "other": {...}, "feed": {...}},
+"seed_groups": {"agent": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
 "seeds_deprioritized": 3, "seeds_exploration_reserved": 1,
 "search_proposals_verified": 2, "search_proposals_added": 2}`
 
@@ -180,12 +180,14 @@ pages for those countries with unfiltered pages within the same budget.
 
 Seeds can be on any of the 22 supported ATS vendors (`references/seeds.md`). Order: companies you
 verified for the profile (and ATS boards discovered via web search) first, then bundled pack seeds in
-the profile's sectors, then other seeds linked to the profile, then seeds found in feeds (feed seeds
+the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
+family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds
 never take more than half of the seed slots while curated seeds are left). Pack seeds for another sector
 or region (a technology pack for a nursing profile, a US pack for a European profile) are never queried,
-not even to fill leftover slots. Each ATS API gets at most
-the preset's per-host limit of boards (e.g. 10 per ATS with `balanced`), filled in that order; boards
-over it show as `host_capped` in `seed_groups` and do not use a seed slot. This is why the companies
+not even to fill leftover slots. Each ATS API host gets at most
+the boards that discover's share of the vendor budget allows (half of `max_requests_per_vendor`: 200 with
+`balanced`, 600 with `deep`), filled in that order; boards over it show as `host_capped` in `seed_groups`
+and do not use a seed slot. This is why the companies
 you verify and find matter: they are queried first. Postings are pre-filtered by the profile's title
 vocabulary and capped per company. A failing board is recorded in `seed_errors.jsonl` and never stops
 the stage (`unparseable_board`: the page loaded but no listings could be read, e.g. a script-rendered Taleo
@@ -343,7 +345,7 @@ Report three concise blocks in the user's language.
 ## Unattended mode (no agent)
 
 ```
-ultron run --unattended --profile <slug> [--preset balanced]
+ultron run --unattended --profile <slug> [--preset deep]
 ```
 
 Chains new → discover feeds → verify the feed company hints (up to `new_companies_per_run`) →

@@ -32,7 +32,7 @@ ultron run --unattended --profile ai-ml-remote-eu
 Pass `--preset` (`fast`, `balanced`, `deep`, or `seed_boost`) to control crawl depth:
 
 ```sh
-ultron run --unattended --profile <slug> --preset balanced
+ultron run --unattended --profile <slug> --preset deep
 ```
 
 Each invocation prints one JSON summary object containing the `run_id`, kept count, and export paths.

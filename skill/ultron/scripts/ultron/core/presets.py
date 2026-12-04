@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-DEFAULT_PRESET = "balanced"
+DEFAULT_PRESET = "deep"
 
 # ``seed_target``: fitting seeds a run should have before discover (``ultron seeds plan`` asks the agent for the
 # rest, in up to ``seed_rounds`` rounds). It is about what a profile covered by the bundled technology pack queries

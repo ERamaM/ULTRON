@@ -8,6 +8,7 @@ its case-sensitive site path). The same pair is the dedup key.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 
 import yaml
@@ -129,17 +130,23 @@ def _read_pack_seeds() -> list[AtsBoardSeed]:
     return seeds
 
 
-def load_inventory(profile_slug: str | None) -> list[AtsBoardSeed]:
-    """Enabled seeds: auto seeds linked to the profile first, then the bundled packs.
+def load_inventory(profile_slug: str | None, related: Iterable[str] = ()) -> list[AtsBoardSeed]:
+    """Enabled seeds: auto seeds linked to the profile first, then the bundled packs, then related seeds.
 
-    Auto seeds linked only to other profiles are left out. With ``profile_slug=None``
-    every auto seed comes first. Dedup key is ``seed_identity`` (first occurrence wins).
+    Related seeds are confirmed auto seeds linked to one of the ``related`` profiles (profiles of the same role
+    family) and not to this one; unconfirmed (guessed) boards of other profiles stay out. Other auto seeds are
+    left out. With ``profile_slug=None`` every auto seed comes first. Dedup key is ``seed_identity`` (first
+    occurrence wins), so a board that is also in a pack keeps its pack row.
     """
     auto = [s for s in read_yaml_seeds(auto_seeds_path()) if s.enabled]
+    shared: list[AtsBoardSeed] = []
     if profile_slug is not None:
+        others = set(related) - {profile_slug}
+        shared = [s for s in auto if profile_slug not in s.profiles and others.intersection(s.profiles)
+                  and not is_unconfirmed(s)]
         auto = [s for s in auto if profile_slug in s.profiles]
     out: dict[tuple[str, str], AtsBoardSeed] = {}
-    for seed in [*auto, *(s for s in _read_pack_seeds() if s.enabled)]:
+    for seed in [*auto, *(s for s in _read_pack_seeds() if s.enabled), *shared]:
         out.setdefault(seed_identity(seed.ats, seed.board_identifier), seed)
     return list(out.values())
 

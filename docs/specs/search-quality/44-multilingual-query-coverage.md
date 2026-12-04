@@ -117,3 +117,7 @@ explicitly said `Este empleo ya no está disponible`. Add the scoped posting phr
 shared closure signal used by extraction and status checks. Preserve open postings that use
 the same unavailability wording for forms or other materials. Confirm the transition in the
 production inspection path against a synthetic rendering of the observed notice.
+
+Review found that a conditional introduced by Spanish `si` can include the same words without
+asserting closure. Extend the existing bounded same-clause conditional check to cover `si`.
+A comma after affirmative `sí` separates it from the explicit notice.

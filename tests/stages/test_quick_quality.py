@@ -88,6 +88,28 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
     assert after["status"] == {"closed": 1}
 
 
+def test_inspection_marks_spanish_archived_posting_closed():
+    url = "https://jobs.smartrecruiters.com/Example/744000012345678-ingeniero-datos"
+    landing = (
+        "<html><head><title>Ingeniero de Datos | SmartRecruiters</title></head>"
+        "<body><h1>Ingeniero de Datos</h1><h2>Este empleo ya no está disponible</h2>"
+        "<p>Lo sentimos, este empleo ya no está disponible.</p>"
+        "<p>Comparte este empleo, copia el enlace y abre la aplicación para compartirlo.</p>"
+        "</body></html>"
+    )
+
+    def fixture(request):
+        return httpx.Response(200, text=landing) if str(request.url) == url else httpx.Response(404)
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(fixture),
+                                    resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _seconds: None, min_interval_per_host=0)
+
+    result = inspect.inspect_jobs(SLUG, [url], show_all=True)
+
+    assert result["status"] == {"closed": 1}
+
+
 def test_greenhouse_gather_keeps_inline_salary_and_workplace_clauses(monkeypatch):
     board = json.loads(GH_BOARD)
     board["jobs"][0]["title"] = "Senior Machine Learning Engineer"

@@ -109,3 +109,11 @@ The frozen URL holdout matched 35 of 35 Quick web labels and 16 of 16 Scout labe
 22 and 8. The 60 original query pairs reproduced unchanged quality results. The Quick
 integration fixture inspected the direct employer vacancy and made no request to the category
 page. This establishes URL handling on fixed inputs.
+
+## Spanish closed-posting notice
+
+Both live mid-level runs marked a SmartRecruiters dossier open while its captured body
+explicitly said `Este empleo ya no está disponible`. Add the scoped posting phrase to the
+shared closure signal used by extraction and status checks. Preserve open postings that use
+the same unavailability wording for forms or other materials. Confirm the transition in the
+production inspection path against a synthetic rendering of the observed notice.

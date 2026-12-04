@@ -131,9 +131,17 @@ def localized_region_and_mode(
     return local_regions, mode if remote_required else "", intent
 
 
-def _queries(titles: Sequence[str], regions: Sequence[str], mode: str, intent: str) -> Iterator[str]:
-    phrases = tuple(collapse_whitespace(f'"{title}" {region} {mode} {intent}')
-                    for title, region in product(titles, regions or ("",)))
+def _localized_pairs(titles: Sequence[str], regions: Sequence[str]) -> Iterator[tuple[str, str]]:
+    markets = regions or ("",)
+    primary = tuple((title, markets[0]) for title in titles)
+    secondary = ((title, region) for region, title in product(markets[1:], titles))
+    # Prefer broad-market role coverage while still reaching a second market under a small quota.
+    for group in zip_longest(primary[::2], primary[1::2], secondary):
+        yield from (pair for pair in group if pair is not None)
+
+
+def _queries(pairs: Iterator[tuple[str, str]], mode: str, intent: str) -> Iterator[str]:
+    phrases = tuple(collapse_whitespace(f'"{title}" {region} {mode} {intent}') for title, region in pairs)
     # Alternate initial broad and ATS-scoped requests, rotating both titles and hosts.
     for index, phrase in enumerate(phrases):
         yield phrase
@@ -149,7 +157,7 @@ def _expand(
     pools = []
     for lang, values in titles.items():
         local, mode, intent = localized_region_and_mode(lang, regions, remote)
-        pools.append(_queries(values, local, mode, intent))
+        pools.append(_queries(_localized_pairs(values, local), mode, intent))
     for group in zip_longest(*pools):
         yield from (query for query in group if query)
 
@@ -169,7 +177,8 @@ def _english_share(
     titles = _unique((*_strings(templates.get("core_titles")), *_strings(criteria.get("target_titles")),
                       *_strings(templates.get("titles"))))
     seen = set(english)
-    extras = (query for query in _queries(titles, regions, mode, SEARCH_TERMS["en"][1]) if query not in seen)
+    pairs = product(titles, regions or ("",))
+    extras = (query for query in _queries(pairs, mode, SEARCH_TERMS["en"][1]) if query not in seen)
     return [*base, *islice(extras, limit - len(base))]
 
 

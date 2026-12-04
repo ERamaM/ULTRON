@@ -72,3 +72,35 @@ interfaces. Change their ordering, not the language inference, locale quota, exi
 explicit query behavior, profile schema or application verification rules. First test the
 limited Quick and Full plans with several requested role families in several cities, and
 the single-title and multilanguage paths.
+
+## First controlled result
+
+The 60 paired Quick fixture runs returned 156 to 177 relevant vacancy observations across the
+five profiles. All 21 gains were Spanish-language postings. No relevant English postings were
+lost against the current multilingual control. Fixed-slot P@5 rose from 52.0% to 58.3%.
+The query count stayed at 1,115 and the off-scope result count stayed at 20. Simulated inspections
+increased from 201 to 223. The Full query-only replay exposed 17 more relevant fixture postings.
+A separate localized-expansion-disabled diagnostic returned 118 observations, including some
+Spanish postings from titles that were already stored in the profile. The fixtures model fixed
+provider responses, so the results measure planning against that corpus.
+
+## Spanish employer paths and job-board categories
+
+The direct application for a verified recruiter vacancy uses
+`/oferta-de-empleo/<vacancy-slug>`. Quick rejects this route on an ordinary recruiter domain.
+A different employer publishes its vacancy under the ambiguous `/ofertas/<slug>` path.
+Recognize the explicit singular employment route as a candidate, while leaving the ambiguous
+generic offers route to existing employer-specific or structured evidence. Exclude the bare
+singular route, which contains no vacancy identifier.
+
+The current Spanish control's indexed hits included InfoJobs category pages admitted as
+employer pages. Classify that domain as an aggregator, reject its `/ofertas-trabajo` category
+routes, and preserve individual listings as leads whose employer destination must verify.
+Use the established aggregator resolver. The observed paths justify the classifier correction;
+an exact URL absent from the provider's recorded hit set does not establish a live loss at
+the classifier.
+
+Compare the exact production gate and Quick fixture output before and after the path change.
+Include first-party and recruiter vacancies, bare indexes, misleading commercial offers,
+individual aggregator pages, and unchanged English and ATS URLs. Gate the second change
+separately. The live budget is reserved for the five matched comparisons of the first change.

@@ -211,7 +211,7 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
     A pack seed fits when the profile declares no sector or the seed has none, or they share one (free-text
     profile sectors outside the vocabulary share none), and when its ``country_scope`` fits the profile. A related
     seed (a board verified for another profile of the same role family, see ``related_profile_slugs``) fits when
-    its ``country_scope`` fits. Seeds that do not fit are excluded.
+    its ``country_scope`` fits; its feed boards rank as ``feed``. Seeds that do not fit are excluded.
     """
     scope = str(getattr(seed, "country_scope", "") or "").strip().upper()
     if profile_slug in seed.profiles:
@@ -221,9 +221,10 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
             return 4, "feed"
         return 3, "other"
     if related.intersection(seed.profiles):
-        if seed_scope_fits(scope, None, geo=geo, region_text=region_text):
-            return 2, "related"
-        return EXCLUDED_RANK, "excluded"
+        if not seed_scope_fits(scope, None, geo=geo, region_text=region_text):
+            return EXCLUDED_RANK, "excluded"
+        # A related profile's feed boards stay feed boards, so the non-feed reserve still protects curated ones.
+        return (4, "feed") if seed.source_type in FEED_SOURCE_TYPES else (2, "related")
     sector_match = not sectors or not seed.sectors or bool(sectors.intersection(seed.sectors))
     if sector_match and seed_scope_fits(scope, None, geo=geo, region_text=region_text):
         return 1, "pack"

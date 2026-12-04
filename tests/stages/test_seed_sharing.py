@@ -124,8 +124,21 @@ def test_rank_puts_related_seeds_after_packs_and_excludes_out_of_scope_ones():
     assert _rank(_seed("own", "me"), "me", set(), "eu", "", related) == (0, "agent")
     assert _rank(_seed("own", "me", "guessed_unconfirmed"), "me", set(), "eu", "", related) == (3, "other")
     assert _rank(_seed("own", "me", "feed_company"), "me", set(), "eu", "", related) == (4, "feed")
+    assert _rank(_seed("shared", SIBLING, "feed_company"), "me", set(), "eu", "", related) == (4, "feed")
     # Without related profiles a sibling's seed is not part of the inventory ranking at all.
     assert _rank(_seed("shared", SIBLING), "me", set(), "eu", "")[1] == "pack"
+
+
+def test_related_feed_seeds_do_not_crowd_out_the_profiles_curated_seeds(pack_dir):
+    own = [_seed(f"own{i:02d}", profiles.EXAMPLE_SLUG, "manual") for i in range(12)]
+    sibling = [_seed(f"feed{i:02d}", SIBLING, "feed_company") for i in range(12)]
+    _home(own, sibling, [])
+    profile = profiles.load_profile(profiles.EXAMPLE_SLUG)
+    picked, groups, _ = discover_stage._select_seeds(profiles.EXAMPLE_SLUG, [], 10, 100, profile=profile)
+    boards = [seed.board_identifier for seed, _group in picked]
+    # The non-feed reserve keeps half the slots for curated boards; sibling feed boards count as feed.
+    assert sum(b.startswith("own") for b in boards) >= 5
+    assert groups["related"]["queried"] == 0
 
 
 def test_discover_queries_related_seeds_and_reports_their_group(pack_dir):

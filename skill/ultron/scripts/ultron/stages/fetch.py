@@ -667,6 +667,11 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return PostingFetch(error={"url": url, "error": f"extract_failed: {exc!r}"})
     job.title, job.company, job.location = clean_text(job.title), clean_text(job.company), clean_text(job.location)
+    board_title = clean_text(candidate.ats_title) if candidate.source_type == "ats_api" else ""
+    if board_title and domain_of(normalize_url(final_url)) != domain_of(url):
+        # A board link that redirected to the company's own site: that site's <title> is often a marketing
+        # line, so the ATS listing's title names the posting.
+        job.title = board_title
     job.apply_url = normalize_url(final_url)
     job.domain = domain_of(job.apply_url)
     job, gh_enriched = _greenhouse_api_enrich(candidate, job, client)

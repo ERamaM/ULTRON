@@ -529,3 +529,26 @@ def test_refetch_requires_filtering_before_finalize(capsys):
         assert main([stage, "--run", run_id]) == 0
         capsys.readouterr()
     assert json.loads((directory / "results.json").read_text(encoding="utf-8"))["rows"] == []
+
+
+def test_fetch_keeps_the_board_title_when_a_posting_redirects_to_a_careers_site():
+    # A board link that redirects to the company's own site: its <title> is a marketing line, not the job.
+    site = ("<html><head><title>Training data for AI agents and LLMs</title></head><body><h1>Training data for AI "
+            "agents and LLMs</h1><p>" + "We are hiring across Europe. Remote. " * 60 + "</p></body></html>")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards.greenhouse.io":
+            return httpx.Response(302, headers={"Location": "https://careers.acme.example/info?gh_jid=7"})
+        if request.url.host == "careers.acme.example":
+            return httpx.Response(200, text=site)
+        return httpx.Response(404)
+
+    run_id = _run(handler)
+    folder = runs.run_dir(run_id)
+    runs.write_jsonl(folder / "candidates.jsonl", [
+        _cand("https://boards.greenhouse.io/acme/jobs/7", ats_title="Principal ML Researcher", ats_company="Acme"),
+    ])
+    runs.mark_stage(run_id, "discover_ats")
+    assert main(["fetch", "--run", run_id]) == 0
+    rows = runs.read_jsonl(folder / "postings.jsonl")
+    assert rows and rows[0]["job"]["title"] == "Principal ML Researcher"

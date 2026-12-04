@@ -18,6 +18,9 @@ criteria:
     - applied scientist
     - research scientist
     - research engineer
+    - ai researcher
+    - ml researcher
+    - machine learning researcher
   target_titles:
     - Senior Machine Learning Engineer
     - Senior ML Engineer

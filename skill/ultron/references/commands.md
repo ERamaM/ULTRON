@@ -62,7 +62,7 @@ the JSON as a short table or list in the user's language; never paste raw JSON u
   then `ultron shortlist save`. If SearXNG is unavailable, ask before retrying with `--allow-fallback`.
   See `references/toolkit.md`.
 - `search planned [profile] [preset]` or an explicit full or deep search uses the Full sweep in SKILL.md.
-  Preset defaults to `balanced`. Use `deep` for a deep search.
+  Preset defaults to `deep`. Use `balanced` or `fast` only for a shorter sweep the user asks for.
 - `search quick [profile] [preset]` and explicit unattended requests use
   `ultron run --unattended --profile <slug> [--preset <p>]`. Summarize it as a heuristic-only run.
 - After either interactive mode report results, coverage and available next steps in the user's language.

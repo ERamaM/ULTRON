@@ -29,14 +29,21 @@ from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
+from ultron.profiles.families import load_profile_families, related_profiles, role_family
 from ultron.seeds import load_inventory
 from ultron.stages.candidates import candidate_identity as _identity
-from ultron.stages.http_factory import DISCOVER_VENDOR_SHARE, HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
+from ultron.stages.http_factory import (
+    DISCOVER_VENDOR_SHARE,
+    HOST_BLOCK_THRESHOLD,
+    VERIFY_VENDOR_SHARE,
+    client_for_run,
+    discover_host_cap,
+)
 from ultron.storage import ledger, runs
 
 # Seed groups, in query order. ``other`` = profile-linked auto seeds that are neither agent nor feed seeds
 # (manual, imported). Pack seeds outside the profile's sectors or regions are never queried.
-GROUPS = ("agent", "pack", "other", "feed")
+GROUPS = ("agent", "pack", "related", "other", "feed")
 FEED_SOURCE_TYPES = {"feed_discovered", "feed_company"}
 NON_FEED_RESERVE = 0.5
 # Share of seed slots kept for seeds without enough history, so new boards still get explored (at least 1 when capped).
@@ -197,20 +204,28 @@ def seed_scope_fits(scope: str, profile: dict | None, *, geo: GeoScope | None = 
     return any(contains_term(text, term) for term in terms)
 
 
-def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", region_text: str = "") -> tuple[int, str]:
-    """``(order, group)``: agent → pack matching sectors & region → other auto → feed; other packs are excluded.
+def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", region_text: str = "",
+          related: frozenset[str] = frozenset()) -> tuple[int, str]:
+    """``(order, group)``: agent → pack matching sectors & region → related → other auto → feed.
 
     A pack seed fits when the profile declares no sector or the seed has none, or they share one (free-text
-    profile sectors outside the vocabulary share none), and when its ``country_scope`` fits the profile.
+    profile sectors outside the vocabulary share none), and when its ``country_scope`` fits the profile. A related
+    seed (a board verified for another profile of the same role family, see ``related_profile_slugs``) fits when
+    its ``country_scope`` fits; its feed boards rank as ``feed``. Seeds that do not fit are excluded.
     """
+    scope = str(getattr(seed, "country_scope", "") or "").strip().upper()
     if profile_slug in seed.profiles:
         if seed.source_type == "agent_generated":
             return 0, "agent"
         if seed.source_type in FEED_SOURCE_TYPES:
-            return 3, "feed"
-        return 2, "other"
+            return 4, "feed"
+        return 3, "other"
+    if related.intersection(seed.profiles):
+        if not seed_scope_fits(scope, None, geo=geo, region_text=region_text):
+            return EXCLUDED_RANK, "excluded"
+        # A related profile's feed boards stay feed boards, so the non-feed reserve still protects curated ones.
+        return (4, "feed") if seed.source_type in FEED_SOURCE_TYPES else (2, "related")
     sector_match = not sectors or not seed.sectors or bool(sectors.intersection(seed.sectors))
-    scope = str(getattr(seed, "country_scope", "") or "").strip().upper()
     if sector_match and seed_scope_fits(scope, None, geo=geo, region_text=region_text):
         return 1, "pack"
     return EXCLUDED_RANK, "excluded"
@@ -221,13 +236,27 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
 COLD_START_SEEDS = 15
 
 
+def related_profile_slugs(profile_slug: str, profile: dict | None) -> frozenset[str]:
+    """Saved profiles of the same role family (same label or a shared vocabulary pack), whose seeds this one reuses.
+
+    Companies verified for one of them hire for this profile's roles too, so ``discover ats`` queries their boards
+    after the packs instead of waiting for this profile's own seed rounds to rediscover them.
+    """
+    if not profile:
+        return frozenset()
+    return frozenset(related_profiles(profile_slug, role_family(profile), load_profile_families()))
+
+
 def eligible_seed_count(profile_slug: str, profile: dict) -> int:
-    """Inventory seeds that fit the profile: its linked auto seeds plus packs matching its sectors and region."""
+    """Inventory seeds that fit the profile: its linked auto seeds, packs matching its sectors and region, and
+    seeds of related profiles whose scope fits."""
     sectors = profile_sector_values((profile.get("criteria") or {}).get("sectors"))
     geo = geo_scope(profile)
     region_text = _profile_region_text(profile)
+    related = related_profile_slugs(profile_slug, profile)
     return sum(
-        1 for seed in load_inventory(profile_slug) if _rank(seed, profile_slug, sectors, geo, region_text)[0] < EXCLUDED_RANK
+        1 for seed in load_inventory(profile_slug, related)
+        if _rank(seed, profile_slug, sectors, geo, region_text, related)[0] < EXCLUDED_RANK
     )
 
 
@@ -270,8 +299,9 @@ def _select_seeds(
         return SeedYield(max(0, int(attempts)), max(0, int(keeps or 0)))
 
     excluded = exclude or set()
-    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text))
-                  for seed in load_inventory(profile_slug) if seed_key(seed) not in excluded)
+    related = related_profile_slugs(profile_slug, profile)
+    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text, related))
+                  for seed in load_inventory(profile_slug, related) if seed_key(seed) not in excluded)
     ranked = sorted(
         (item for item in ranked_all if item[1] < EXCLUDED_RANK),
         key=lambda item: (
@@ -464,10 +494,12 @@ def discover_ats(run_id: str) -> dict:
     search_verified, search_added, prefetched, verify_requests, verify_vendor_requests = _verify_search_proposals(
         run, out_dir, timeout=timeout,
     )
-    client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=DISCOVER_VENDOR_SHARE)
+    per_host = discover_host_cap(settings)
+    client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=DISCOVER_VENDOR_SHARE,
+                            max_requests_per_host=per_host)
     seeds, groups, yield_stats = _select_seeds(
         run["profile_slug"], criteria.get("sectors"),
-        settings["max_seeds_per_run"], settings["max_requests_per_host"], geo=geo,
+        settings["max_seeds_per_run"], per_host, geo=geo,
         yields=load_seed_yields(run["profile_slug"]), profile=profile,
     )
     board_report: list[dict] = []

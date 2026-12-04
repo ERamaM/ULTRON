@@ -115,7 +115,8 @@ def test_host_cap_follows_group_order_and_frees_slots(pack_dir):
                            _pack_row("lever", "packl", 70)])
     auto = [_auto("greenhouse", f"feed{i}", "feed_discovered", priority=1) for i in range(3)]
     log: list = []
-    run_id = _setup(auto, {"max_seeds_per_run": 3, "max_requests_per_host": 2}, log)
+    # The host cap is the vendor share discover may spend (4 * 0.5 = 2 boards), see ``discover_host_cap``.
+    run_id = _setup(auto, {"max_seeds_per_run": 3, "max_requests_per_host": 2, "max_requests_per_vendor": 4}, log)
     out = discover_ats(run_id)
     assert log == [("greenhouse", "packa"), ("greenhouse", "packb"), ("lever", "packl")]
     assert out["seeds_queried"] == 3 and out["seeds_skipped"] == 0
@@ -274,7 +275,7 @@ def test_seeds_dropped_by_feed_cap_do_not_take_host_slots(pack_dir, monkeypatch)
     _deprioritize(monkeypatch, ["offsector"])
     auto = [_auto("lever", f"feed{i}", "feed_discovered", priority=1) for i in range(3)]
     log: list = []
-    run_id = _setup(auto, {"max_seeds_per_run": 2, "max_requests_per_host": 2}, log)
+    run_id = _setup(auto, {"max_seeds_per_run": 2, "max_requests_per_host": 2, "max_requests_per_vendor": 4}, log)
     out = discover_ats(run_id)
     assert [b for _, b in log] == ["feed0", "offsector"]
     assert out["seed_groups"]["pack"]["queried"] == 1 and out["seed_groups"]["pack"]["host_capped"] == 0

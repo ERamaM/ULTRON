@@ -12,6 +12,7 @@ from toolkit_helpers import EMPLOYER_PAGE as EMPLOYER_PAGE_HTML
 
 from ultron import seeds
 from ultron.cli import main
+from ultron.core import presets
 from ultron.exports import web_data
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
@@ -390,7 +391,7 @@ def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
     assert result["saved"] == {"keep": 6, "unsure": 4, "discard": 50}
     assert result["discarded"] == 50 and result["verified_finds"] == 10
     assert result["coverage"] == {
-        "mode": "scout", "preset": "balanced", "web_search": meta["web_search"], "boards": meta["sources"]["boards"],
+        "mode": "scout", "preset": presets.DEFAULT_PRESET, "web_search": meta["web_search"], "boards": meta["sources"]["boards"],
         "feeds_checked": 1, "feeds_matched": 3, "dossiers_opened": 65, "skipped_memory": 9, "judged": 60,
     }
     assert {item["id"] for item in result["next_actions"]} == {

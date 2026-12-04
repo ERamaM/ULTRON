@@ -10,9 +10,10 @@ this profile, so later runs reuse them.
   count: the CLI tells you how many companies to propose in each round.
 - Otherwise propose about `new_companies_target` companies (printed by `run new`). A few extra is fine,
   since some will not resolve. Give `domain` for each so guessed boards can be tied to the company.
-- Run `ultron seeds list --profile <slug>` first. It prints the inventory size and up to 30 seeds
-  (`linked: true` = already verified for this profile). Use them as examples of the kind of company
-  that fits, and do not propose companies that are already there.
+- Run `ultron seeds list --profile <slug>` first. It prints the inventory size, up to 30 sample seeds
+  (`linked: true` = already verified for this profile) and `companies`, every company already in the
+  inventory (boards of related profiles included). Use the samples as examples of the kind of company
+  that fits, and never propose a company listed in `companies`.
 - Pick companies that **hire for this profile's roles in its region and sector**: read the profile's
   `criteria` (target titles, `sectors`, `location_scope.preferred`, `specialties`) and
   `query_templates.technologies`. Mix well-known employers with smaller and mid-size companies;

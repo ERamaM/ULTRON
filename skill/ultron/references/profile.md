@@ -337,7 +337,7 @@ using the same rules as a run: `role_match` (strict role terms and where they co
 `remote`, `geography` (scope and its effect), `title_exclusions` (`effective` lists every term that skips
 matching titles when job boards are listed: the `built_in` defaults plus the profile's `applied` terms;
 `ignored` ones exactly match target titles), `fit_signals`, the Full Sweep `query_plan` for `--preset`
-(default `balanced`), the `quick_query_plan` with the default 20-query budget, `agent_notes` (the
+(default `deep`), the `quick_query_plan` with the default 20-query budget, `agent_notes` (the
 `prompt` field) and `warnings`
 (duplicated terms, several terms in one, long phrases, oversized lists, missing query regions, empty query
 plan, fields the CLI ignores, unknown sectors). Add `--run <run_id>` to replay the filter of an earlier fetched run with this profile, without

@@ -33,6 +33,7 @@ from ultron.stages.discover import (
     seed_key,
     seed_request_host,
 )
+from ultron.stages.http_factory import discover_host_cap
 from ultron.storage import runs
 
 ROUNDS_FILE = "seed_rounds.jsonl"
@@ -129,19 +130,20 @@ def _counts(seed) -> bool:
 
 def fitting_seeds(run: dict) -> tuple[int, list[str]]:
     """Seeds this run would query that count toward the target, measured like ``discover ats`` selects them
-    (the preset's seed and per-host caps), and the request hosts already at their per-host cap."""
+    (the preset's seed cap and ``discover_host_cap``), and the request hosts already at that cap."""
     profile = run.get("profile_snapshot") or {}
     settings = run_settings(run)
+    per_host = discover_host_cap(settings)
     selected, _groups, _stats = _select_seeds(
         run["profile_slug"], (profile.get("criteria") or {}).get("sectors"), settings["max_seeds_per_run"],
-        settings["max_requests_per_host"], geo=geo_scope(profile), yields=load_seed_yields(run["profile_slug"]),
+        per_host, geo=geo_scope(profile), yields=load_seed_yields(run["profile_slug"]),
         profile=profile,
     )
-    per_host: dict[str, int] = {}
+    host_counts: dict[str, int] = {}
     for seed, _group in selected:
         host = seed_request_host(seed)
-        per_host[host] = per_host.get(host, 0) + 1
-    full = sorted(h for h, n in per_host.items() if n >= max(1, settings["max_requests_per_host"]))
+        host_counts[host] = host_counts.get(host, 0) + 1
+    full = sorted(h for h, n in host_counts.items() if n >= per_host)
     return sum(1 for seed, _group in selected if _counts(seed)), full
 
 

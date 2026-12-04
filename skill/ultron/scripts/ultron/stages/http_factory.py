@@ -110,6 +110,21 @@ def load_vendor_budget(run: dict) -> VendorBudget:
     )
 
 
+def discover_host_cap(settings: dict) -> int:
+    """Boards ``discover ats`` may query on one ATS API host: the requests discover may spend on a vendor.
+
+    Listing a board costs about one request on its vendor's API host, and the vendor budget
+    (``max_requests_per_vendor`` times ``DISCOVER_VENDOR_SHARE``, with its spacing and breaker) is what protects a
+    vendor, so the preset's generic ``max_requests_per_host`` no longer cuts boards below it. It stays the floor
+    for settings without a vendor cap.
+    """
+    floor = int(settings.get("max_requests_per_host") or 1)
+    vendor_cap = settings.get("max_requests_per_vendor")
+    if not vendor_cap:
+        return max(1, floor)
+    return max(1, floor, int(int(vendor_cap) * DISCOVER_VENDOR_SHARE))
+
+
 def client_for_run(run: dict, *, vendor_share: float = 1.0, **overrides) -> HttpClient:
     """Budgets come from the run's preset settings; ``overrides`` (transport, resolver, sleep, ...) win."""
     settings = run["settings"]

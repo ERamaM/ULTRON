@@ -72,9 +72,10 @@ Use these estimates when presenting the choice:
   Judge dossiers in one pass. For an explicit quick interactive search or `gather`, use
   `gather_candidates` or `ultron gather --profile <slug> --new-only --new-search` and save with `save_shortlist`
   or `ultron shortlist save`. Follow `references/toolkit.md` for evidence, fallback and output.
-- **Full sweep (~15–25 minutes):** discover and verify companies, mine feeds, search the full query plan
-  and sweep up to 180–350 ATS boards across 22 vendors. For an explicit full or deep search or
-  `search planned`, run the table below. Default to `balanced` and use `deep` when requested.
+- **Full sweep (~20–35 minutes):** discover and verify companies, mine feeds, search the full query plan
+  and sweep up to 400 ATS boards across 22 vendors. For an explicit full or deep search or
+  `search planned`, run the table below. Use the default `deep` preset; use `balanced` or `fast` only
+  when the user asks for a shorter sweep.
 - **Unattended:** an explicit zero-token or unattended search or the `search quick` shortcut uses
   `ultron run --unattended`. See the unattended run below.
 

@@ -104,3 +104,8 @@ Compare the exact production gate and Quick fixture output before and after the 
 Include first-party and recruiter vacancies, bare indexes, misleading commercial offers,
 individual aggregator pages, and unchanged English and ATS URLs. Gate the second change
 separately. The live budget is reserved for the five matched comparisons of the first change.
+
+The frozen URL holdout matched 35 of 35 Quick web labels and 16 of 16 Scout labels, up from
+22 and 8. The 60 original query pairs reproduced unchanged quality results. The Quick
+integration fixture inspected the direct employer vacancy and made no request to the category
+page. This establishes URL handling on fixed inputs.

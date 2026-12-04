@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
@@ -28,6 +28,7 @@ _RECRUITER_RE = re.compile(
     re.IGNORECASE,
 )
 MAX_AGGREGATOR_LINKS = 400
+_AGGREGATOR_CATEGORY_ROOTS = {"hiring.lat": "jobs", "infojobs.net": "ofertas-trabajo"}
 
 
 @dataclass
@@ -64,7 +65,9 @@ def classify_find(url: str) -> Resolution:
     if infer_vendor_from_host(host):
         return Resolution("ats_posting", url=url, source_type="web_search")
     if is_aggregator_host(host):
-        if host.removeprefix("www.") == "hiring.lat" and urlsplit(normalized).path.split("/", 2)[1:2] == ["jobs"]:
+        category = _AGGREGATOR_CATEGORY_ROOTS.get(host.removeprefix("www."))
+        root = unquote(urlsplit(normalized).path).lstrip("/").partition("/")[0].casefold()
+        if category and root == category:
             return Resolution("rejected", reason="aggregator_category_index")
         return Resolution("aggregator", url=url)
     return Resolution(EMPLOYER_PAGE, url=url, source_type=EMPLOYER_PAGE)

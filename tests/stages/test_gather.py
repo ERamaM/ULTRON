@@ -323,6 +323,12 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
     ("https://careers.example.org/jobs/financial-analyst-181", "employer_page"),
     ("https://empleo.example.org/ofertas/analista-financiero", "employer_page"),
     ("https://example.org/empleo/analista-financiero-182", "employer_page"),
+    ("https://example.org/oferta-de-empleo/analista-financiero-182", "employer_page"),
+    ("https://www.example.org/es/oferta-de-empleo/ingenier%C3%ADa-de-datos/", "employer_page"),
+    ("https://careers.example.org/oferta-de-empleo", "rejected"),
+    ("https://example.org/es/ofertas/verano", "rejected"),
+    ("https://www.infojobs.net/ofertas-trabajo/ingenieria?jobId=1", "rejected"),
+    ("https://infojobs.net/madrid/analista-financiero/of-i1234", "aggregator"),
     ("https://jobs.example.org/jobs?jobId=123", "employer_page"),
     ("https://hp.wd5.myworkdayjobs.com/en-US/ExternalCareerSite/job/Madrid/Financial-Analyst_42", "ats_posting"),
     ("https://boards.greenhouse.io/acme", "ats_posting"),
@@ -330,6 +336,28 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
 ])
 def test_web_results_require_vacancy_intent(url, kind):
     assert gather._classify(url, web_result=True) == kind
+
+def test_gather_reads_spanish_employer_posting_without_requesting_portal_categories(monkeypatch):
+    employer = "https://example.org/oferta-de-empleo/ingeniero-datos-33"
+    category = "https://www.infojobs.net/ofertas-trabajo/ingenieria"
+    requested = []
+
+    def fixture(request):
+        requested.append(str(request.url))
+        return httpx.Response(200, text=EMPLOYER_PAGE)
+
+    hits = (hit(employer, "Ingeniero de Datos"), hit(category, "Ofertas de trabajo de ingenieria"))
+    monkeypatch.setattr(gather, "search_web",
+                        lambda *args, **kwargs: WebSearchResult("ok", "ddg_html", len(hits), 1, hits))
+    monkeypatch.setattr(gather, "discover_sources", lambda *args, **kwargs: gather_empty_sources())
+    _setup_transport(monkeypatch, fixture)
+
+    result = gather.gather_candidates(SLUG, web_provider="ddg_html")
+
+    assert requested == [employer]
+    assert [row["url"] for row in result["dossiers"]] == [employer]
+    assert result["web_search"]["usable_candidates"] == 1
+
 
 def test_gather_reads_workday_hit_without_paginating_board(monkeypatch):
     url = "https://demo.wd5.myworkdayjobs.com/en-US/External/job/Madrid/ML-Engineer_R42"

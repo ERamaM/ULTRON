@@ -92,6 +92,8 @@ def test_closed_phrase_inside_another_word_does_not_close_posting():
         "No se admiten más solicitudes",
         "No se admiten mas candidaturas.",
         "Esta oferta ya no está disponible",
+        "Lo sentimos, este empleo ya no está disponible.",
+        "Sí, este empleo ya no está disponible.",
         "Diese Stelle ist bereits besetzt",
         "Die Stelle wurde besetzt.",
         "Diese Stellenanzeige ist nicht mehr verfügbar.",
@@ -110,6 +112,9 @@ def test_explicit_closed_phrases_reject_in_every_language(body):
     [
         "Once the application form has been filled, we reply within a week.",
         "The questionnaire is no longer available offline; apply online below.",
+        "Este formulario ya no está disponible. Envía tu candidatura por la página.",
+        "Si este empleo ya no está disponible, consulta otras oportunidades.",
+        "Si el portal muestra que este empleo ya no está disponible, vuelve al listado.",
         "Die Stelle soll schnellstmöglich besetzt werden.",
         "Wir möchten die Position zum 1. Mai besetzen.",
         "Le poste est à pourvoir dès maintenant.",

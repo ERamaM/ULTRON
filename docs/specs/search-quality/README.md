@@ -29,6 +29,7 @@ Specifications 17, 18 and 20 patch the current pipeline. The [agent-first redesi
 - [41 · Quick search evidence, inspection and fallback](41-quick-search-evidence.md)
 - [42 · Controlled Quick search comparison](42-controlled-quick-search-comparison.md)
 - [43 - Fair review capacity in Quick Search](43-quick-review-capacity.md)
+- [44 - Multilingual query coverage](44-multilingual-query-coverage.md)
 
 ## Baseline comparison of 2026-11-25
 

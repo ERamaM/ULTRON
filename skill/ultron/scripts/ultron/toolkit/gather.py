@@ -68,7 +68,7 @@ _NOISE_PATHS = frozenset({"login", "signin", "sign-in", "privacy", "register", "
 _CAREER_INDEXES = frozenset({
     "career", "careers", "job", "jobs", "search", "job-search", "vacancies", "positions", "openings",
     "opportunities", "all-jobs", "search-results", "apply", "join-us", "emploi", "empleo", "vacantes", "ofertas",
-    "trabaja-con-nosotros",
+    "trabaja-con-nosotros", "oferta-de-empleo",
 })
 # Verified search-result routes on recruiting portals that also publish individual postings.
 _PORTAL_INDEX_PREFIXES = {"michaelpage.es": "/jobs/", "spainjobs.io": "/es/empleos/t/"}

@@ -77,6 +77,7 @@ def _closed_posting_phrases() -> set[str]:
         "no se admiten mas candidaturas",
         "no se aceptan mas solicitudes",
         "no se aceptan mas candidaturas",
+        "este empleo ya no esta disponible",
     }
     for noun in ("position", "role", "job", "vacancy", "posting", "opening", "requisition", "job offer"):
         for state in (

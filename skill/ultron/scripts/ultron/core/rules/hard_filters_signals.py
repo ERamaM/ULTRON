@@ -41,7 +41,7 @@ _CLOSED_STATUS_PHRASES_RE = re.compile(
 # page, we are no longer accepting applications") never exempts the closure that follows. "after" is not a
 # condition word ("After careful review we are not accepting applications" is a closure).
 _CLOSED_STATUS_CONDITION_BEFORE_RE = re.compile(
-    r"\b(?:until|till|once|when|whenever|if|unless|before|hasta que|una vez que|cuando|sobald|bis|wenn"
+    r"\b(?:until|till|once|when|whenever|if|unless|before|hasta que|una vez que|cuando|si|sobald|bis|wenn"
     r"|jusqu'a ce que|des que|lorsque|quand)\b[^.;:!?\n,]{0,40}$"
 )
 # French "pourvu de/d'" means "provided with" ("le poste est pourvu d'un vehicule").

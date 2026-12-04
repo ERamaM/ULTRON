@@ -1,3 +1,5 @@
+import pytest
+
 from ultron.core.discovery.localized_queries import (
     infer_search_languages,
     localized_region_and_mode,
@@ -76,3 +78,24 @@ def test_local_titles_without_a_translatable_english_role():
     data = profile(["Brazil"], ["Chief Trust Wizard"], localized_titles=["Responsável por confiança"])
     assert any("Responsável por confiança" in q for q in build_queries(data, 12))
     assert localized_role_titles(data, ("en", "pt")) == {"pt": ("Responsável por confiança",)}
+
+
+@pytest.mark.parametrize("builder", [build_queries, build_query_plan])
+def test_localized_budget_reaches_multiple_titles_and_secondary_markets(builder):
+    data = profile(
+        ["Spain", "Madrid", "Barcelona", "Valencia", "Galicia"],
+        ["Full Stack Developer", "Python Developer", "Data Engineer"],
+        languages=["es"],
+        localized_titles=["Desarrollador Full Stack", "Desarrollador Python", "Ingeniero de Datos"],
+    )
+
+    queries = builder(data, 20)
+    spanish = [query for query in queries if "vacantes" in query]
+
+    assert len(queries) == len(set(queries)) == 20
+    assert len(spanish) == 7
+    assert spanish[0].startswith('"Desarrollador Full Stack" España ')
+    assert any(query.startswith("site:") for query in spanish)
+    assert any('"Desarrollador Python" España' in query for query in spanish)
+    assert any('"Ingeniero de Datos" España' in query for query in spanish)
+    assert any("Madrid" in query for query in spanish)

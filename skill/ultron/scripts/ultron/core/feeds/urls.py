@@ -78,6 +78,8 @@ AGGREGATOR_DOMAINS = {
     "www.agenticjobs.com",
     "hiring.lat",
     "www.hiring.lat",
+    "infojobs.net",
+    "www.infojobs.net",
     # Venture-capital portfolio job boards (jobs.<fund>.com, mostly on Getro): copies of portfolio postings.
     "getro.com",
     "jobs.generalcatalyst.com",
@@ -107,7 +109,9 @@ SHORTENER_DOMAINS = {
 }
 
 
-_EMPLOYER_JOB_PATH = re.compile(r"/(?:jobs?|careers?|positions?|vacanc(?:y|ies)|openings?|apply|join-us)/[^/?#]{3}")
+_EMPLOYER_JOB_PATH = re.compile(
+    r"/(?:jobs?|careers?|positions?|vacanc(?:y|ies)|openings?|apply|join-us|oferta-de-empleo)/[^/?#]{3}"
+)
 
 
 def has_employer_job_path(url: str) -> bool:

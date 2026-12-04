@@ -6,6 +6,7 @@ from ultron.core.discovery.localized_queries import interleave_localized_queries
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
 
+DEFAULT_QUICK_QUERIES = 20
 _WORKDAY_HOST = "myworkdayjobs.com"
 ATS_HOSTS = (
     "boards.greenhouse.io", _WORKDAY_HOST, "jobs.ashbyhq.com", "jobs.lever.co", "apply.workable.com",
@@ -105,8 +106,9 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
         return []
     broad = [collapse_whitespace(f"{role} {region} {mode}") for region, role in product(regions, roles)]
     broad = list(dict.fromkeys(phrase for phrase in broad if phrase))[:limit]
+    local_specialties = _terms(templates.get("specialties"), criteria.get("specialties"))
     if not broad:
-        return interleave_localized_queries(profile, [], limit, mode=mode) if override is None else []
+        return interleave_localized_queries(profile, [], limit, mode=mode, specialties=local_specialties)
     scopes = _terms(templates.get("site_scopes"), ATS_HOSTS)
     hosts = tuple(dict.fromkeys(scope.removeprefix("site:") for scope in scopes if scope.removeprefix("site:")))
     scoped = [_scoped_query(host, broad[(index + rotation) % len(broad)])
@@ -122,7 +124,9 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
     specialty_queries = _specialty_queries(profile, regions, mode, hosts, limit)
     final = list(dict.fromkeys([*plan[:2], *specialty_queries, *plan[2:]]))[:limit]
     # Preserve the Workday role rotation when localization reserves some of the Quick budget.
-    return interleave_localized_queries(profile, final, limit, mode=mode, priority_scope=f"site:{_WORKDAY_HOST} ")
+    return interleave_localized_queries(
+        profile, final, limit, mode=mode, priority_scope=f"site:{_WORKDAY_HOST} ", specialties=local_specialties,
+    )
 
 
 def relaxed_queries(query: str) -> tuple[str, ...]:

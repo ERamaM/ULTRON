@@ -19,6 +19,7 @@ from ultron.core.rules.geography import geo_scope, location_scope, scoped_eligib
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.sectors import Sector, profile_sector_values
 from ultron.core.vocabulary import active_pack
+from ultron.core.web_search.query_builder import DEFAULT_QUICK_QUERIES, build_queries
 from ultron.profiles.store import unknown_fields
 from ultron.storage import runs
 
@@ -53,12 +54,14 @@ def _warnings(profile: dict, criteria: dict, ignored_exclusions: list[str], plan
             if key in seen:
                 out.append(f"{path}: {term!r} duplicates {seen[key]!r}")
             seen.setdefault(key, term)
-            if any(sep in term for sep in ",;|"):
+            # A comma is normal in a title such as "Senior Software Engineer, Backend".
+            separators = ";|" if path.endswith("titles") else ",;|"
+            if any(sep in term for sep in separators):
                 out.append(f"{path}: {term!r} looks like several terms in one; list them separately")
             elif len(term.split()) > 6:
                 out.append(f"{path}: {term!r} is long; terms match as exact phrases, so short terms match more")
     for term in ignored_exclusions:
-        out.append(f"exclusion {term!r} is ignored for titles because it overlaps the profile's own role terms")
+        out.append(f"exclusion {term!r} is ignored for titles because it exactly matches a target title")
     focus, titles = _list(criteria.get("role_focus_terms")), _list(criteria.get("target_titles"))
     if len(focus) > 12:
         out.append(f"criteria.role_focus_terms has {len(focus)} terms; 5-12 focused terms work best")
@@ -162,6 +165,10 @@ def explain(profile: dict, *, preset: str = presets.DEFAULT_PRESET) -> dict:
                 (profile.get("query_templates") or {}).get("specialties")),
         },
         "query_plan": {"preset": preset, "max_queries": settings["max_search_queries"], "queries": plan},
+        "quick_query_plan": {
+            "max_queries": DEFAULT_QUICK_QUERIES,
+            "queries": build_queries(profile, DEFAULT_QUICK_QUERIES),
+        },
         "expected_salary": profile.get("expected_salary"),
         "agent_notes": profile.get("prompt") if isinstance(profile.get("prompt"), str) else "",
         "warnings": _warnings(profile, criteria, ignored, plan),

@@ -16,7 +16,7 @@ from ultron.core.web_search import searxng
 from ultron.core.web_search.cascade import provider_mode, search_web
 from ultron.core.web_search.dedup import deduplicate_hits
 from ultron.core.web_search.models import WebSearchResult
-from ultron.core.web_search.query_builder import build_queries, relaxed_queries
+from ultron.core.web_search.query_builder import DEFAULT_QUICK_QUERIES, build_queries, relaxed_queries
 from ultron.infra.net import HostGate, VendorBudget
 from ultron.infra.searxng import json_health, prepare_search
 from ultron.stages.candidates import candidate_identity
@@ -46,7 +46,7 @@ from ultron.toolkit.search import (
 )
 
 MAX_LIMIT = 100
-DEFAULT_QUERIES = 20
+DEFAULT_QUERIES = DEFAULT_QUICK_QUERIES
 MAX_QUERIES = 40
 MAX_INSPECTIONS = 120
 MAX_COMPANY_PROBES = 20

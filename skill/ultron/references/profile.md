@@ -103,9 +103,10 @@ When job boards and feeds are listed, titles containing a term from `profile exp
 `title_exclusions.effective` are skipped. That list holds built-in terms (`manager`, `director`, `vp`,
 `head`, `team lead`, `tech lead`; unless `seniority.required` is false, also `intern`, `junior`,
 `graduate`, `entry`, `staff`, `principal`, `lead`) plus the profile's own exclusions. Compare it with the titles the
-user wants: Head Nurse, Staff Nurse, Lead Teacher or Graduate Analyst would be skipped. A term is lifted
-when it shares a word with `role_focus_terms`, `target_titles` or `seniority.preferred_terms`. To keep
-such roles, add the title (`Head Nurse`) or the level (`graduate`), then check `explain` again.
+user wants. Built-in terms yield when the complete phrase matches within `role_focus_terms`,
+`target_titles` or `seniority.preferred_terms`. To keep Head Nurse or Graduate Analyst, add the title
+or preferred level, then check `explain` again. Profile exclusions stay active unless the whole
+exclusion exactly matches one of `criteria.target_titles` (ignoring accents, case and spacing).
 
 ### Vocabulary packs
 
@@ -247,7 +248,12 @@ after the user confirms.
    `query_templates.technologies` from their strongest skills; `location_scope` from where they live
    and can legally work. Keep lists focused: 5-12 role terms, 3-6 target titles. Do not turn every skill
    or past task into a term: sidebar keywords, tasks done once (for example data entry) and spoken
-   languages are not role terms.
+   languages are not role terms. Put the best title variants for each market first in `target_titles`
+   and `query_templates.localized_titles`. Use the names employers actually publish, including
+   common gendered forms or title order, for example `Senior Software Engineer, Backend` and
+   `Ingeniera de Software Backend Senior`. If you set `query_templates.core_titles`, its entries
+   come first in the main query plan. Supply the strongest specialties first in
+   `query_templates.specialties`, using the market's wording (for example `polímeros`). Quick can search a specialty and region without requiring an exact title.
 4. Summarize the draft for the user in a few lines (roles, seniority, work mode, regions, main skills)
    and ask only what the CV cannot tell you: roles they want next, roles they do not want, remote,
    hybrid or onsite, where they can legally work, deal-breakers. Target roles, seniority and location
@@ -255,7 +261,8 @@ after the user confirms.
    them, ask the user directly instead of guessing or leaving it out.
 5. Validate and explain the draft as above. On failure `profile validate` exits 1 with `"valid": false`
    and a list of `errors`; fix them and validate again. Fix every explain `warning`, and check
-   `title_exclusions.effective` against the titles the user wants (see "Title exclusions").
+   `title_exclusions.effective` against the titles the user wants (see "Title exclusions"). Check
+   that the preferred languages, high-priority aliases and regions appear in `quick_query_plan.queries`.
 6. Save it: `ultron profile save --from <file> --source-cv <source_cv>` (use the `source_cv` value
    printed by `cv extract`; the file must exist, otherwise `{"error": "source_cv_not_found"}`; only the
    path is stored, never the CV content). It validates first and refuses to overwrite an existing
@@ -316,7 +323,7 @@ bundled profile saves a user copy, and undo removes that copy again.
 
 | The user says | Operations |
 |---|---|
-| no management roles | add `manager`, `head of`, `director` to `criteria.exclusion_terms` and `query_templates.exclusion_terms`; if `profile explain` lists one under `title_exclusions.ignored`, it overlaps a role term: tell the user |
+| no management roles | add `manager`, `head of`, `director` to `criteria.exclusion_terms` and `query_templates.exclusion_terms`; if `profile explain` lists one under `title_exclusions.ignored`, it exactly matches a target title: tell the user |
 | add a skill (Rust) | add it to `criteria.specialties` and `query_templates.technologies`; to `criteria.role_signal_terms` only if the skill defines the role (a Rust developer search) |
 | based in a city, can work for EU companies | add the country and `Remote EU` to `criteria.location_scope.preferred` and their spellings to `eligibility_terms`; add matching `query_templates.regions`; set `criteria.remote_policy.required` to `any` only if onsite or hybrid roles there are fine |
 | add titles (MLOps roles) | add the titles to `criteria.target_titles` and `query_templates.titles`, and the short family term (`mlops engineer`) to `criteria.role_focus_terms`; role matching is strict, so a title that matches no role term is usually discarded |
@@ -329,8 +336,9 @@ bundled profile saves a user copy, and undo removes that copy again.
 using the same rules as a run: `role_match` (strict role terms and where they come from), `seniority`,
 `remote`, `geography` (scope and its effect), `title_exclusions` (`effective` lists every term that skips
 matching titles when job boards are listed: the `built_in` defaults plus the profile's `applied` terms;
-`ignored` ones overlap the profile's own role terms), `fit_signals`, the
-`query_plan` for `--preset` (default `balanced`), `agent_notes` (the `prompt` field) and `warnings`
+`ignored` ones exactly match target titles), `fit_signals`, the Full Sweep `query_plan` for `--preset`
+(default `balanced`), the `quick_query_plan` with the default 20-query budget, `agent_notes` (the
+`prompt` field) and `warnings`
 (duplicated terms, several terms in one, long phrases, oversized lists, missing query regions, empty query
 plan, fields the CLI ignores, unknown sectors). Add `--run <run_id>` to replay the filter of an earlier fetched run with this profile, without
 writing anything: `replay` gives the new kept, ambiguous (including `rescued_discards`) and discarded counts and, when that run was

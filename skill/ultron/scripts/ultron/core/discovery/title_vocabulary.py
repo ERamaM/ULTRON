@@ -6,7 +6,6 @@ come from the active ``VocabularyPack``; with an empty pack only profile terms c
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -63,9 +62,10 @@ def build_title_vocabulary(
     )
     if seniority_required:
         defaults = (*defaults, *JUNIOR_TITLE_TERMS, "staff", "principal", "lead")
-    negatives = (*defaults, *_terms(criteria.get("exclusion_terms")), *_terms(seniority.get("excluded_terms")))
-    words = set(re.findall(r"\w+", " ".join((*roles, *target_titles, *preferred))))
-    excluded = tuple(sorted(filter_negatives_against_focus(negatives, words)))
+    explicit = (*_terms(criteria.get("exclusion_terms")), *_terms(seniority.get("excluded_terms")))
+    default_exclusions = filter_negatives_against_focus(defaults, (*roles, *target_titles, *preferred))
+    explicit_exclusions = filter_negatives_against_focus(explicit, target_titles, exact=True)
+    excluded = tuple(sorted(default_exclusions | explicit_exclusions))
     return TitleVocabulary(
         tuple(expand_role_terms(roles, extra_groups=vocabulary.title_synonym_groups)) if roles else vocabulary.title_terms,
         tuple(dict.fromkeys(signals)) if roles else vocabulary.extra_title_terms,

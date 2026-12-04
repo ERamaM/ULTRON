@@ -92,13 +92,7 @@ def role_ambiguity_detected(
 
 
 def _role_focus_words(allowed_terms: Iterable[str] | None) -> set[str]:
-    """Return the lowercase word tokens that make up the user's role focus.
-
-    Used to suppress negative-term penalties whose own words overlap with the
-    user's intent. E.g., for `role_focus_terms=["marketing manager"]` we drop
-    "marketing" and "manager" from the AI/ML-centric negative lists so a
-    marketing search isn't sabotaged by its own keywords.
-    """
+    """Return lowercase word tokens for the role-family penalty."""
     if not allowed_terms:
         return set()
     words: set[str] = set()
@@ -109,18 +103,21 @@ def _role_focus_words(allowed_terms: Iterable[str] | None) -> set[str]:
 
 def filter_negatives_against_focus(
     negative_terms: Iterable[str],
-    role_focus_words: set[str],
+    focus_terms: Iterable[str],
+    *,
+    exact: bool = False,
 ) -> set[str]:
-    """Drop negatives that share any word with the user's role focus."""
-    if not role_focus_words:
+    """Keep negatives unless a complete phrase (or, for explicit exclusions, a full title) conflicts."""
+    focus = {" ".join(normalize_text(term).split()) for term in focus_terms}
+    if not focus:
         return set(negative_terms)
-    kept: set[str] = set()
-    for term in negative_terms:
-        term_words = set(re.findall(r"\w+", str(term).lower()))
-        if term_words & role_focus_words:
-            continue
-        kept.add(term)
-    return kept
+    if exact:
+        return {term for term in negative_terms if " ".join(normalize_text(term).split()) not in focus}
+    corpus = "\n".join(focus)
+    return {
+        term for term in negative_terms
+        if not re.search(r"(?<![\w-])" + re.escape(" ".join(normalize_text(term).split())) + r"(?![\w-])", corpus)
+    }
 
 
 _NUMERIC_GRADE = re.compile(r"l?\d+")
@@ -233,9 +230,9 @@ def is_senior_title(
     if not has_level:
         return False
 
-    focus_words = _role_focus_words(allowed_terms)
-    effective_wb_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_WB, focus_words)
-    effective_substr_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus_words)
+    focus = tuple(allowed_terms or ())
+    effective_wb_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_WB, focus)
+    effective_substr_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus)
 
     if effective_wb_disallowed and contains_any_word_boundary(title_low, effective_wb_disallowed):
         return False
@@ -291,15 +288,12 @@ def score_role_family(
         title_exact_hits = [term for term in role_terms if normalize_role_title(term) in normalized_title]
     custom_exact_title_match = custom_role_terms and bool(title_exact_hits)
 
-    # Suppress negative-terms penalties whose own words overlap with the user's
-    # role focus. e.g., for `role_focus_terms=["marketing manager"]` we don't
-    # penalize titles for containing "marketing" or "manager"; for an AI/ML
-    # default profile nothing is suppressed and original behavior holds.
-    focus_words = _role_focus_words(allowed_terms) if custom_role_terms else set()
-    effective_management = filter_negatives_against_focus(rules_data.ROLE_FAMILY_MANAGEMENT_TERMS_WB, focus_words)
-    effective_lead_substr = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus_words)
-    effective_non_tech = filter_negatives_against_focus(negatives.title_terms, focus_words)
-    effective_negative_body = filter_negatives_against_focus(negatives.body_terms, focus_words)
+    # Built-in penalties yield when a complete negative phrase is part of the role focus.
+    focus = tuple(allowed_terms or ()) if custom_role_terms else ()
+    effective_management = filter_negatives_against_focus(rules_data.ROLE_FAMILY_MANAGEMENT_TERMS_WB, focus)
+    effective_lead_substr = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus)
+    effective_non_tech = filter_negatives_against_focus(negatives.title_terms, focus)
+    effective_negative_body = filter_negatives_against_focus(negatives.body_terms, focus)
 
     if (vocabulary.role_terms or not custom_exact_title_match) and contains_any_word_boundary(
         t, rules_data.JUNIOR_TITLE_TERMS_WB

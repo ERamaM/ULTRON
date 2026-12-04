@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from ultron.cli import main
+from ultron.core.web_search.query_builder import build_queries
 from ultron.infra import home
 from ultron.profiles import edit as profile_edit
 from ultron.profiles import store as profiles
@@ -411,21 +412,27 @@ def test_explain_summarizes_the_effective_filters(tmp_path, capsys):
                              "negative_terms": []}
     assert out["title_exclusions"]["applied"] == ["data entry", "intern"]
     assert out["query_plan"]["queries"][0] == "Senior Backend Engineer Remote EU"
+    quick_plan = out["quick_query_plan"]
+    assert quick_plan["max_queries"] == 20
+    assert quick_plan["queries"] == build_queries(_draft(), 20)
     assert out["warnings"] == []
 
 
 def test_explain_flags_risky_terms(tmp_path, capsys):
     criteria = {**_draft()["criteria"], "role_focus_terms": ["product manager", "Product Manager", "pm, po"],
-                "exclusion_terms": ["manager"]}
+                "target_titles": ["Product Manager", "Senior Software Engineer, Backend"],
+                "exclusion_terms": ["Product Manager", "manager"]}
     draft = tmp_path / "draft.yaml"
     draft.write_text(yaml.safe_dump(_draft(criteria=criteria, query_templates={})), encoding="utf-8")
     code, out = _run(capsys, "profile", "explain", "--from", str(draft))
     assert code == 0
     warnings = "\n".join(out["warnings"])
     assert "duplicates" in warnings and "several terms in one" in warnings
-    assert "'manager' is ignored for titles" in warnings
+    assert "Senior Software Engineer, Backend" not in warnings
+    assert "'Product Manager' is ignored for titles" in warnings
     assert "query_templates.regions is empty" in warnings
-    assert out["title_exclusions"]["ignored"] == ["manager"]
+    assert out["title_exclusions"]["ignored"] == ["Product Manager"]
+    assert out["title_exclusions"]["applied"] == ["manager", "intern"]
 
 
 def test_explain_non_european_scope_and_usage_errors(tmp_path, capsys):

@@ -99,3 +99,29 @@ def test_localized_budget_reaches_multiple_titles_and_secondary_markets(builder)
     assert any('"Desarrollador Python" España' in query for query in spanish)
     assert any('"Ingeniero de Datos" España' in query for query in spanish)
     assert any("Madrid" in query for query in spanish)
+
+
+@pytest.mark.parametrize("cap, count", [(4, 0), (12, 1), (20, 2), (40, 2)])
+def test_quick_reserves_local_specialty_queries_without_requiring_the_title(cap, count):
+    data = profile(
+        ["Spain"], ["Product Development Engineer", "Materials Engineer", "Process Engineer"],
+        languages=["es"], specialties=["pol\u00edmeros", "envases"],
+    )
+    queries = build_queries(data, cap)
+    local = [query for query in queries if "vacantes" in query]
+    specialties = [query for query in local if query.startswith(('"pol\u00edmeros"', '"envases"'))]
+
+    assert len(queries) == len(set(queries)) == cap
+    assert len(local) == cap * 35 // 100
+    assert len(specialties) == count
+    assert all("Espa\u00f1a" in query for query in specialties)
+    if count:
+        assert specialties[0].startswith('"pol\u00edmeros"')
+    assert any('"Ingeniero de Desarrollo de Producto"' in query for query in local)
+    assert all("vacantes" not in q for q in build_queries(data, cap, query="explicit query"))
+    assert all('"pol\u00edmeros"' not in q for q in build_query_plan(data, cap) if "vacantes" in q)
+
+
+def test_quick_local_specialties_can_search_without_a_localized_title():
+    data = profile(["Spain"], ["Bespoke Workflow Wizard"], languages=["es"], specialties=["pol\u00edmeros"])
+    assert any(query.startswith('"pol\u00edmeros"') and "Espa\u00f1a" in query for query in build_queries(data, 20))

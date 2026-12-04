@@ -192,8 +192,18 @@ def _interleave(english: list[str], local: list[str]) -> list[str]:
     return result
 
 
+def _localized_specialties(
+    languages: Sequence[str], specialties: Sequence[str], regions: Sequence[str], remote: bool,
+) -> Iterator[str]:
+    for specialty, lang in product(specialties, languages):
+        local, mode, intent = localized_region_and_mode(lang, regions, remote)
+        if local:
+            yield collapse_whitespace(f'"{specialty}" {local[0]} {mode} {intent}')
+
+
 def interleave_localized_queries(
     profile: dict, english: list[str], limit: int, *, mode: str = "", priority_scope: str = "",
+    specialties: Sequence[str] = (),
 ) -> list[str]:
     """Reserve roughly 35% of the existing budget for distinct localized queries."""
     languages = infer_search_languages(profile)
@@ -201,7 +211,7 @@ def interleave_localized_queries(
     if quota <= 0 or len(languages) == 1:
         return english
     titles = localized_role_titles(profile, languages)
-    if not titles:
+    if not titles and not specialties:
         return english
 
     scope = location_scope(profile)
@@ -211,6 +221,18 @@ def interleave_localized_queries(
     remote = mode.casefold() == "remote" or policy.get("required") == "full_remote"
     known = set(english)
     local = list(islice((query for query in _expand(titles, regions, remote) if query not in known), quota))
+    known.update(local)
+    specialist_quota = min(2, quota // 3)
+    specialists = (query for query in _localized_specialties(languages[1:], specialties, regions, remote)
+                   if query not in known)
+    # Use empty slots first, then replace redundant scoped variants while preserving the first ATS query.
+    additions = list(islice(specialists, specialist_quota))
+    scoped = [i for i, query in enumerate(local) if query.startswith("site:") and query.partition(" ")[2] in known]
+    spare = min(quota - len(local), len(additions))
+    replacements = sorted(islice(reversed(scoped[1:]), len(additions) - spare))
+    for index, query in zip(replacements, additions):
+        local[index] = query
+    local.extend(additions[len(replacements):len(replacements) + spare])
     if not local:
         return english
     base = _english_share(profile, english, regions, limit - len(local), mode or ("remote" if remote else ""), priority_scope)

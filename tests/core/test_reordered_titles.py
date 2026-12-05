@@ -43,3 +43,19 @@ def test_terms_with_all_words_needs_every_word_of_a_multi_word_term():
         "backend engineer"]
     assert terms_with_all_words("Engineering Lead, Backend", ["backend engineer"]) == []
     assert terms_with_all_words("Backend", ["backend"]) == []  # single words are left to find_terms
+
+
+
+@pytest.mark.parametrize(("term", "title", "matches"), [
+    ("c++ developer", "Developer, C++", True),
+    ("c++ developer", "C# Developer", False),
+    ("c++ developer", "C Developer", False),
+    ("c++ developer", "Objective-C Developer", False),
+    ("c# developer", "Developer (C#)", True),
+    ("c# developer", "C++ Developer", False),
+])
+def test_language_words_keep_their_symbols(term, title, matches):
+    # Codex review: reducing words to \w+ turned "C++", "C#" and "Objective-C" into "c".
+    from ultron.core.rules.term_matching import terms_with_all_words
+
+    assert bool(terms_with_all_words(title, [term])) is matches

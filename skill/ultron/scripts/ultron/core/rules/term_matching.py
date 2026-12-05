@@ -38,16 +38,20 @@ def find_terms(text: str, terms: Iterable[str]) -> list[str]:
     return found
 
 
+_TITLE_WORD = re.compile(r"[\w+#]+")
+
+
 def terms_with_all_words(text: str, terms: Iterable[str]) -> list[str]:
     """Multi-word ``terms`` whose words all appear as whole words in ``text``, in any order.
 
     Job titles reorder role phrases ("Software Engineer, Backend", "Backend Software Engineer" for "backend
-    engineer"), so an exact-phrase match misses them. Single-word terms are left to ``find_terms``.
+    engineer"), so an exact-phrase match misses them. Single-word terms are left to ``find_terms``. Words keep
+    their ``+`` and ``#`` ("c++", "c#"), so languages stay apart.
     """
-    words = set(re.findall(r"\w+", normalize_text(text)))
+    words = set(_TITLE_WORD.findall(normalize_text(text)))
     found: list[str] = []
     for term in terms:
-        term_words = re.findall(r"\w+", normalize_text(term))
+        term_words = _TITLE_WORD.findall(normalize_text(term))
         if len(term_words) > 1 and term not in found and words.issuperset(term_words):
             found.append(term)
     return found

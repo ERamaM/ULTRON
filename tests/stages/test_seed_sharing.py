@@ -37,10 +37,12 @@ def pack_dir(tmp_path, monkeypatch):
     return path
 
 
-def _profile(slug: str, packs: list[str], label: str) -> None:
+def _profile(slug: str, packs: list[str], label: str, role_terms: list[str] | None = None) -> None:
     data = profiles.load_profile(profiles.EXAMPLE_SLUG)
     data["slug"], data["name"] = slug, slug
     data["criteria"] = {**data["criteria"], "vocabulary_packs": packs, "role_family_label": label}
+    if role_terms is not None:
+        data["criteria"]["role_focus_terms"] = role_terms
     (profiles._user_dir() / f"{slug}.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
@@ -53,7 +55,7 @@ def _seed(board: str, owner: str, source_type: str = "agent_generated", scope: s
 def _home(own: list[AtsBoardSeed], sibling: list[AtsBoardSeed], stranger: list[AtsBoardSeed]) -> None:
     profiles.install_example()
     _profile(SIBLING, ["ai-ml"], "machine learning")
-    _profile(STRANGER, [], "nursing")
+    _profile(STRANGER, [], "nursing", ["registered nurse", "staff nurse"])
     for slug, rows in ((profiles.EXAMPLE_SLUG, own), (SIBLING, sibling), (STRANGER, stranger)):
         if rows:
             seeds.add_seeds(rows, profile_slug=slug)
@@ -194,3 +196,21 @@ def test_seeds_list_with_an_unknown_profile_still_lists(pack_dir, capsys):
     _home([], [], [])
     assert main(["seeds", "list", "--profile", "no-such-profile"]) == 0
     assert json.loads(capsys.readouterr().out)["companies"] == []
+
+
+# Issue #172: free-text family labels never match, so a shared distinctive role word relates two profiles.
+def test_profiles_sharing_a_distinctive_role_word_are_related(pack_dir):
+    _home([], [], [])
+    _profile("data-eng", [], "data engineering / analytics", ["data engineer", "analytics engineer"])
+    _profile("fullstack-data", [], "full-stack & data engineering", ["full stack developer", "data engineer"])
+    _profile("accountant", [], "accounting", ["accountant", "senior accountant"])
+    related = related_profile_slugs("data-eng", profiles.load_profile("data-eng"))
+    assert "fullstack-data" in related
+    assert "accountant" not in related and STRANGER not in related
+
+
+def test_profiles_sharing_only_generic_role_words_are_not_related(pack_dir):
+    _home([], [], [])
+    _profile("sales-eng", [], "sales", ["senior sales engineer"])
+    _profile("chem-eng", [], "chemistry", ["senior chemical engineer"])
+    assert "chem-eng" not in related_profile_slugs("sales-eng", profiles.load_profile("sales-eng"))

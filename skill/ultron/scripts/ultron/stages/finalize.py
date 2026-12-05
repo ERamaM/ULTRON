@@ -72,12 +72,16 @@ def finalize(run_id: str) -> dict:
         if geo_discard:
             record(discard_record(job, geo_discard, "post_eval_geo_conflict"), key, "post_eval_geo")
             continue
-        # Heuristic keeps limited to a country outside the profile's home places need a check: "Remote across
-        # Germany" is not open to someone in Spain. Agent verdicts already answered the eligibility question.
-        limited_to = None if key in agent or evaluation.verdict != "keep" else other_country_restriction(
+        # Rows limited to a country outside the profile's home places need a check: "Remote across Germany" is not
+        # open to someone in Spain. An agent keep already answered the eligibility question; an unsure row (agent or
+        # heuristic) limited that way is dropped, and a heuristic keep becomes unsure.
+        limited_to = None if key in agent and evaluation.verdict == "keep" else other_country_restriction(
             job.location, job.remote_text, criteria, job.body_text,
             remote_job=is_full_remote_only(job.remote_text, job.body_text),
         )
+        if limited_to and evaluation.verdict == "unsure":
+            record(discard_record(job, "location_limited", f"limited to {limited_to}"), key, "post_eval_geo")
+            continue
         if limited_to:
             evaluation = evaluation.model_copy(update={"verdict": "unsure", "keep": False, "eligibility": "unknown"})
             geo_risk_note = f"location limited to {limited_to}"

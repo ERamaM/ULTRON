@@ -13,7 +13,7 @@ from ultron.storage import runs
 ML_BODY = "Build machine learning services, LLM evaluation and model serving. Applications are open."
 
 
-def _run(capsys, postings, profile=PROFILE):
+def _run(capsys, postings, profile=PROFILE, verdicts=None):
     profiles.install_example()
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
     run = runs.load_run(run_id)
@@ -34,10 +34,38 @@ def _run(capsys, postings, profile=PROFILE):
     runs.write_jsonl(runs.run_dir(run_id) / "postings.jsonl", rows)
     runs.mark_stage(run_id, "fetch")
     assert main(["filter", "--run", run_id]) == 0
+    if verdicts:
+        _record_agent(run_id, verdicts)
     assert main(["finalize", "--run", run_id]) == 0
     capsys.readouterr()
     payload = json.loads((runs.run_dir(run_id) / "results.json").read_text(encoding="utf-8"))
     return {row["location"]: row for row in payload["rows"]}
+
+
+def _record_agent(run_id: str, verdicts: dict[str, str]) -> None:
+    """Record an agent verdict (``keep`` or ``unsure``) for every queued posting, by its location."""
+    folder = runs.run_dir(run_id)
+    lines = []
+    for entry in runs.read_jsonl(folder / "ambiguous.jsonl") + runs.read_jsonl(folder / "kept.jsonl"):
+        verdict = verdicts.get(entry["job"]["location"])
+        if verdict:
+            lines.append(json.dumps({"identity_key": entry["identity_key"], "evaluation": {
+                "keep": verdict == "keep", "verdict": verdict, "is_senior": True, "is_allowed_family": True,
+                "is_full_remote": True, "eligibility": "high", "fit_signals": ["agent"]}}))
+    source = folder / "agent_eval.jsonl"
+    source.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    assert main(["evaluate", "record", "--run", run_id, "--from", str(source)]) == 0
+
+
+def test_an_agent_unsure_limited_to_another_country_is_dropped_but_an_agent_keep_stays(capsys):
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Germany", "Remote across Germany", ML_BODY),
+        ("Senior Machine Learning Engineer", "Remote - Netherlands", "Remote", ML_BODY),
+        ("Senior Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY),
+    ], verdicts={"Germany": "unsure", "Remote - Netherlands": "keep", "Spain": "unsure"})
+    assert "Germany" not in rows  # unsure, and open only in Germany: not open to a Spain-based profile
+    assert rows["Remote - Netherlands"]["evaluation_verdict"] == "keep"  # the agent answered eligibility
+    assert rows["Spain"]["evaluation_verdict"] == "unsure"
 
 
 def test_a_remote_posting_limited_to_another_country_needs_review(capsys):

@@ -511,8 +511,11 @@ def _home_terms(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
 
 
 def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any] | None) -> bool:
-    """Whether the structured location fields name one of the profile's home places ("Madrid | ES")."""
-    homes = _home_terms(criteria)
+    """Whether the structured location fields name one of the profile's home places ("Madrid | ES").
+
+    A profile that names only cities ("Dublin") still has those as homes here, although no home country is known.
+    """
+    homes = _home_terms(criteria) or profile_home_places(criteria)
     return bool(homes) and _names_home(f"{location}\n{remote_text}", homes)
 
 

@@ -196,3 +196,30 @@ def test_location_order_and_rescue_group():
     }
     assert len(same) == 1
     assert filter_stage.rescue_group(job(title="Frontend Engineer")) != filter_stage.rescue_group(job())
+
+
+def test_rescue_group_keeps_language_symbols_and_needs_a_known_employer():
+    # Codex review of #185: "C++", "C#" and "C" are different roles; unknown employers are not one company.
+    from ultron.core.models import ExtractedJob
+
+    def group(**fields):
+        return filter_stage.rescue_group(ExtractedJob(**_job(0, **fields)))
+
+    titles = {group(title=t, location="Madrid") for t in ("C++ Developer", "C# Developer", "C Developer")}
+    assert len(titles) == 3
+    assert group(title="C++ Developer, Madrid", location="Madrid") == group(title="C++ Developer", location="Madrid")
+    assert group(company="") is None and group(company="company_not_found") is None
+
+
+def test_unknown_employers_with_equal_titles_each_get_a_rescue_slot(capsys):
+    run_id = _run([_job(0, company=""), _job(1, company="")])
+    out = _filter(capsys, run_id)
+    assert out["rescued_discards"] == 2
+
+
+def test_city_only_profile_names_its_home_city():
+    from ultron.core.rules.geography import names_home_place
+
+    criteria = {"location_scope": {"preferred": ["Dublin"]}}
+    assert names_home_place("Dublin, Ireland", "", criteria)
+    assert not names_home_place("Cork, Ireland", "", criteria)

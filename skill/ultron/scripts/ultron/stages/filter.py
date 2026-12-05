@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from ultron.core.decision.ambiguity import AmbiguityScorer
 from ultron.core.decision.unit import characterize_job, load_allowed_domains
 from ultron.core.feeds.urls import is_aggregator_host
-from ultron.core.models import DiscardRecord, ExtractedJob
+from ultron.core.models import COMPANY_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.geography import (
     geo_scope,
@@ -27,7 +27,8 @@ from ultron.storage import runs
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
 # being final, at most this many per run (highest scores first). Hard evidence is never rescued.
 MAX_RESCUED_DISCARDS = 20
-_WORD_RE = re.compile(r"\w+")
+# A token runs to the next space or list punctuation (",;|/()"), so "c++" and "c#" stay apart from "c".
+_TOKEN_RE = re.compile(r"[^\s,;|/()]+")
 HARD_EVIDENCE_REASONS = frozenset({"expired_or_closed", "location_excluded", "outside_ats_allowlist"})
 
 
@@ -85,17 +86,25 @@ def location_order(job: ExtractedJob, criteria: dict | None) -> int:
     return 2 if limited_to_other_country(job, criteria) else 1
 
 
-def rescue_group(job: ExtractedJob) -> tuple[str, str]:
+def _tokens(text: str) -> list[str]:
+    """Words split at spaces and list punctuation, keeping symbols inside a word ("c++", "c#", ".net")."""
+    return [token for token in _TOKEN_RE.findall(normalize_text(text)) if any(ch.isalnum() for ch in token)]
+
+
+def rescue_group(job: ExtractedJob) -> tuple[str, str] | None:
     """``(company, title)`` shared by the per-city copies of one role: the title without its own location's words.
 
     "Backend QA Engineer, Madrid" in Madrid and "Backend QA Engineer, Berlin" in Berlin share one group, so the
-    copies of one role take one rescue slot (issue #177: C15 spent seven of its 20 slots on two roles).
+    copies of one role take one rescue slot (issue #177: C15 spent seven of its 20 slots on two roles). Without a
+    known employer there is no group (``None``): equal titles of unknown employers are not copies of one role.
     """
+    company = normalize_text(job.company)
+    if not company or company == COMPANY_NOT_FOUND:
+        return None
     head, sep, tail = job.title.rpartition(" - ")
     title = head if sep and names_country(tail) else job.title  # "AI Data - Basel, Switzerland"
-    places = {word for word in _WORD_RE.findall(normalize_text(job.location)) if len(word) > 2}
-    title = " ".join(word for word in _WORD_RE.findall(normalize_text(title)) if word not in places)
-    return normalize_text(job.company), normalize_title_for_dedup(title)
+    places = {token for token in _tokens(job.location) if len(token) > 2}
+    return company, normalize_title_for_dedup(" ".join(token for token in _tokens(title) if token not in places))
 
 
 def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple[list[dict], list[dict]]:
@@ -105,8 +114,9 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
     groups: set[tuple[str, str]] = set()
     for _foreign, _score, order, entry, discard in candidates:
         group = rescue_group(ExtractedJob(**entry["job"]))
-        if len(rescued) < MAX_RESCUED_DISCARDS and group not in groups:
-            groups.add(group)
+        if len(rescued) < MAX_RESCUED_DISCARDS and (group is None or group not in groups):
+            if group is not None:
+                groups.add(group)
             rescued.append(entry)
         else:
             left.append((order, discard))

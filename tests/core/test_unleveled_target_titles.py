@@ -39,3 +39,13 @@ def test_without_target_titles_the_level_is_still_required():
 def test_a_title_naming_another_level_is_not_exempted(title, expected):
     assert is_senior_title(title, ["ml engineer", "nurse"], level_terms=["mid"],
                            target_titles=["ML Engineer", "Staff Nurse"]) is expected
+
+
+# Live (campaign E14): with the role term "software engineer data", every "Software Engineer" posting of Stripe,
+# Roblox, Mozilla... passed the coarse title filter by taking both its qualifier and its noun from that one term.
+def test_a_title_that_only_drops_a_word_of_one_term_does_not_recombine():
+    from ultron.core.rules.role_matching import recombines_role_terms
+
+    terms = ["data engineer", "software engineer data", "analytics engineer"]
+    assert not recombines_role_terms("Senior Software Engineer, Backend", terms)
+    assert recombines_role_terms("Backend Engineer", ["backend developer", "software engineer"])

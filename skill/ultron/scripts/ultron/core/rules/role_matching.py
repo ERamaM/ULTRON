@@ -250,12 +250,18 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
     if not nouns or not _title_has_family_noun(title, nouns):
         return False
     noun_stems = {_noun_stem(noun) for noun in nouns}
+    title_words = re.findall(r"\w+", normalize_text(title))
+    title_noun_stems = {_noun_stem(word) for word in title_words} & noun_stems
+    # The qualifier must come from a term with another noun: "Software Engineer" only drops a word of "software
+    # engineer data" (campaign E14: it admitted every Software Engineer posting of Stripe, Roblox, Mozilla...).
     qualifiers = {
-        word for term in terms for word in re.findall(r"\w+", normalize_text(term))
+        word for term in terms
+        if not title_noun_stems.intersection(_noun_stem(w) for w in re.findall(r"\w+", normalize_text(term)))
+        for word in re.findall(r"\w+", normalize_text(term))
         if len(word) >= 3 and not _is_level_word(word) and word not in rules_data.ROLE_FIELD_PREPOSITIONS
         and _noun_stem(word) not in noun_stems
     }
-    return bool(qualifiers.intersection(re.findall(r"\w+", normalize_text(title))))
+    return bool(qualifiers.intersection(title_words))
 
 
 def _is_unleveled_target(title: str, unleveled_targets: list[str]) -> bool:

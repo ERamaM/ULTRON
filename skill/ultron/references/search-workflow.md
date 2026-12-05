@@ -108,7 +108,9 @@ company lists). No agent input is needed. It does three things:
   Their links are the APIs' own pages, so they mostly give company hints.
 - Recruiter and local job sites are asked the same way, only for a profile whose home country they serve:
   Michael Page (its country sites), Tecnoempleo (Spain) and Amazon Jobs. Their posting pages are fetched
-  and judged like any other posting; a Michael Page row names the recruiter, not the hiring client.
+  and judged like any other posting; a Michael Page row names the recruiter, not the hiring client. For a
+  profile whose required level is early-career (junior, graduate), Michael Page and Tecnoempleo are also
+  asked for that level word alone, because role queries carry no level.
 - Links to ATS boards found in the feeds are added to the inventory as seeds, so step 5 queries them
   (`seeds_added`), when at least one posting of that board passes the profile's title filter (boards of
   company-list feeds always count); boards seen only in other professions' postings are skipped

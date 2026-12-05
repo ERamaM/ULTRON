@@ -163,3 +163,31 @@ def test_search_keeps_recruiter_vacancies_with_the_same_title_apart():
 
     assert len(_rank([dossier(1, True), dossier(2, True)], ["contable"])) == 2
     assert len(_rank([dossier(1, False), dossier(2, False)], ["contable"])) == 1
+
+
+JUNIOR = {"criteria": {"seniority": {"required": True, "preferred_terms": ["junior", "graduate", "entry level"]}}}
+
+
+@pytest.mark.parametrize(("profile", "level"), [
+    (JUNIOR, "junior"),
+    ({"criteria": {"seniority": {"required": True, "preferred_terms": ["graduate"]}}}, "graduate"),
+    ({"criteria": {"seniority": {"required": False, "preferred_terms": ["junior"]}}}, ""),  # only a preference
+    ({"criteria": {"seniority": {"required": True, "preferred_terms": ["senior", "staff"]}}}, ""),
+    ({"criteria": {"seniority": {"required": True, "preferred_terms": ["junior", "senior"]}}}, ""),
+    ({}, ""),
+])
+def test_query_level_names_only_a_required_early_career_level(profile, level):
+    assert role_feeds.query_level(profile) == level
+
+
+def test_a_keyword_listing_is_also_asked_for_the_level_word(monkeypatch, tmp_path):
+    # Campaign C16: three title queries to Tecnoempleo held no junior posting; the site answers "junior" with them.
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
+    monkeypatch.setattr(role_feeds.time, "sleep", lambda seconds: None)
+    for name, asked in (("tecnoempleo", True), ("amazonjobs", False)):
+        source = next(s for s in SOURCES if s.name == name)
+        client = _Client()
+        role_feeds.role_source_rows(source, ["Junior Software Engineer"], client, 10, country="es", level="junior")
+        urls = [url for url, _domains in client.calls]
+        assert len(urls) == (2 if asked else 1), name
+        assert any(url.endswith(("te=junior", "keywords=junior")) for url in urls) is asked

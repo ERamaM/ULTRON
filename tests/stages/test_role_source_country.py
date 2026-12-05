@@ -13,7 +13,7 @@ GERMANY = {"criteria": {"location_scope": {"preferred": ["Germany", "Berlin"]},
 
 
 def _capture(seen):
-    def fake(source, terms, client, timeout, *, country=""):
+    def fake(source, terms, client, timeout, *, country="", level=""):
         seen.append(country)
         return {"ok": True}, []
     return fake

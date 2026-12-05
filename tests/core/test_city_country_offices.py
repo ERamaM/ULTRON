@@ -18,6 +18,7 @@ CRITERIA = {"location_scope": {"preferred": ["Madrid", "Spain"]}}
     ("Baku", "On-site", "azerbaijan"),
     ("CASABLANCA", "Hybrid CASABLANCA", "morocco"),
     ("Taiwan", "In-office expectations", "taiwan"),
+    ("Kuwait City, Kuwait", "On-site", "kuwait"),  # campaign C15
     ("Berlin", "Remote", None),  # a remote posting may hire across a region
     ("Madrid HQ", "On-site", None),  # a home place
     ("London, Ontario", "On-site", None),  # a region the table cannot vouch for

@@ -167,7 +167,7 @@ COUNTRY_TERMS = tuple(sorted({
     "india", "australia", "new zealand", "japan", "singapore", "philippines", "ukraine", "serbia", "costa rica",
     # Campaign E15: on-site rows in these countries reached a Spanish profile's shortlist unlimited.
     "taiwan", "morocco", "azerbaijan", "russia", "china", "united arab emirates", "qatar", "pakistan", "tunisia",
-    "algeria", "kazakhstan", "armenia",
+    "algeria", "kazakhstan", "armenia", "kuwait", "oman", "bahrain", "jordan", "lebanon",
 }))
 
 

@@ -110,20 +110,30 @@ def asks_experienced_level(title: str, body: str) -> bool:
 GRADUATE_INVITE_TERMS = ("new grad", "new graduates", "recent grad", "recent grads", "recently graduated",
                          "final-year", "final year students", "university graduates", "titulados recientes",
                          "recien titulados", "recien graduados", "jeunes diplomes", "berufseinsteiger")
-LOW_EXPERIENCE_TERMS = ("0-1 years", "0-2 years", "0 to 2 years", "0-1 anos", "0-2 anos", "1 year of experience",
-                        "1 ano de experiencia", "un ano de experiencia")
+# A zero-based range ("0-2 years", "0 – 1 años", "0 to 2 years"), which ``max_experience_years`` skips, or a
+# one-year requirement in words.
+_ZERO_BASED_RANGE_RE = re.compile(r"(?<![\d\-–—])0\s?(?:-|–|—|to|a)\s?[12]\s+(?:years?|a[ñn]os)\b")
+LOW_EXPERIENCE_TERMS = ("un ano de experiencia", "one year of experience")
 
 
 def shows_early_career_signal(title: str, body: str) -> bool:
     """Whether a posting shows it may take an early-career applicant: a junior level in its title, wording that
-    invites juniors or graduates, or an experience requirement under two years."""
+    invites juniors or graduates, or an overall experience requirement under two years.
+
+    A posting that asks for an experienced engineer (``asks_experienced_level``) or for two years or more anywhere
+    shows none: "1 year of experience with Kubernetes" next to "5 years of professional experience" is no invitation.
+    """
     if find_terms(title, JUNIOR_LEVEL_TERMS):
         return True
     text = f"{title} {body}"
-    if find_terms(text, (*OPEN_TO_JUNIOR_TERMS, *GRADUATE_INVITE_TERMS, *LOW_EXPERIENCE_TERMS)):
+    if find_terms(text, (*OPEN_TO_JUNIOR_TERMS, *GRADUATE_INVITE_TERMS)):
         return True
+    if asks_experienced_level(title, body):
+        return False
     years = max_experience_years(text.lower())
-    return years is not None and years < 2
+    if years is not None:
+        return years < 2
+    return bool(_ZERO_BASED_RANGE_RE.search(text.lower())) or bool(find_terms(text, LOW_EXPERIENCE_TERMS))
 
 
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:

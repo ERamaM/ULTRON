@@ -104,6 +104,14 @@ def test_asks_experienced_level(title, body, expected):
     ("Software Engineer", "Build and ship features end to end with the team.", False),
     ("Full Stack Engineer", "3+ years of experience with React.", False),
     ("Backend Engineer", "A graduate degree in computer science is a plus.", False),
+    # Codex review of #192: zero-based ranges in any spelling; a short skill requirement is not the overall one.
+    ("Backend Engineer", "0–2 years of experience.", True),
+    ("Backend Engineer", "0 - 2 years of experience.", True),
+    ("Desarrollador Backend", "Entre 0 a 2 años de experiencia.", True),
+    ("Platform Engineer", ("Proven experience leading engineering teams. 5 years of professional experience, "
+     "including 1 year of experience with Kubernetes."), False),
+    ("Platform Engineer", "5 years of professional experience, including 1 year of experience with Kubernetes.",
+     False),
 ])
 def test_shows_early_career_signal(title, body, expected):
     from ultron.core.rules.seniority_levels import shows_early_career_signal

@@ -262,7 +262,9 @@ Output (the geography rules follow the profile's scope, see `references/profile.
 - `discarded`: failed a strict rule (seniority, role family, remote, location, closed...). Final.
 - `ambiguous`: every posting that survived the strict rules (heuristic `keep` or `unsure`). This is
   your evaluation queue. It also holds borderline heuristic discards (`rescued_discards` in the
-  output, at most 20 per run, highest ambiguity first): postings that passed the domain, remote,
+  output, at most 20 per run and one per role, so per-city copies of one role take one slot; postings
+  that name one of the profile's home places come first, postings limited to another country last,
+  then highest ambiguity): postings that passed the domain, remote,
   geography and open-status gates but that the heuristic evaluator rejected (role family, seniority,
   remote policy) with an ambiguity score at or above the preset threshold. Their row has
   `rescued_discard: {"reason", "stage"}` and the heuristic verdict is `discard`; closed, expired,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable
 
@@ -9,15 +10,24 @@ from ultron.core.decision.ambiguity import AmbiguityScorer
 from ultron.core.decision.unit import characterize_job, load_allowed_domains
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import DiscardRecord, ExtractedJob
-from ultron.core.rules.geography import geo_scope, location_scope
-from ultron.core.rules.hard_filters import location_excluded
+from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from ultron.core.rules.geography import (
+    geo_scope,
+    location_scope,
+    names_country,
+    names_home_place,
+    other_country_restriction,
+)
+from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.role_matching import role_negatives_for
+from ultron.core.rules.term_matching import normalize_text
 from ultron.core.vocabulary import active_pack
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
 # being final, at most this many per run (highest scores first). Hard evidence is never rescued.
 MAX_RESCUED_DISCARDS = 20
+_WORD_RE = re.compile(r"\w+")
 HARD_EVIDENCE_REASONS = frozenset({"expired_or_closed", "location_excluded", "outside_ats_allowlist"})
 
 
@@ -55,6 +65,52 @@ def _rescuable(result: dict, job: ExtractedJob, excluded_locations: tuple[str, .
             and location_excluded(f"{job.location}\n{job.remote_text}\n{job.body_text}", excluded_locations)
         )
     )
+
+
+def limited_to_other_country(job: ExtractedJob, criteria: dict | None) -> bool:
+    """Whether the posting is limited to a country that is none of the profile's homes (``other_country_restriction``)."""
+    remote_job = is_full_remote_only(job.remote_text, job.body_text)
+    return other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
+                                     remote_job=remote_job) is not None
+
+
+def location_order(job: ExtractedJob, criteria: dict | None) -> int:
+    """Rescue order by place: 0 names a home place, 1 unknown, 2 limited to another country.
+
+    The heuristic evaluator stops at its first discard reason, so a seniority or role-family discard was never
+    checked for location: E16 and C15 sent their rescue slots to roles in Romania, Ecuador and Brazil.
+    """
+    if names_home_place(job.location, job.remote_text, criteria):
+        return 0
+    return 2 if limited_to_other_country(job, criteria) else 1
+
+
+def rescue_group(job: ExtractedJob) -> tuple[str, str]:
+    """``(company, title)`` shared by the per-city copies of one role: the title without its own location's words.
+
+    "Backend QA Engineer, Madrid" in Madrid and "Backend QA Engineer, Berlin" in Berlin share one group, so the
+    copies of one role take one rescue slot (issue #177: C15 spent seven of its 20 slots on two roles).
+    """
+    head, sep, tail = job.title.rpartition(" - ")
+    title = head if sep and names_country(tail) else job.title  # "AI Data - Basel, Switzerland"
+    places = {word for word in _WORD_RE.findall(normalize_text(job.location)) if len(word) > 2}
+    title = " ".join(word for word in _WORD_RE.findall(normalize_text(title)) if word not in places)
+    return normalize_text(job.company), normalize_title_for_dedup(title)
+
+
+def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple[list[dict], list[dict]]:
+    """``(rescued entries, discards)``: one candidate per ``rescue_group``, best first, at most the cap."""
+    rescued: list[dict] = []
+    left: list[tuple[int, dict]] = []
+    groups: set[tuple[str, str]] = set()
+    for _foreign, _score, order, entry, discard in candidates:
+        group = rescue_group(ExtractedJob(**entry["job"]))
+        if len(rescued) < MAX_RESCUED_DISCARDS and group not in groups:
+            groups.add(group)
+            rescued.append(entry)
+        else:
+            left.append((order, discard))
+    return rescued, [discard for _order, discard in sorted(left, key=lambda item: item[0])]
 
 
 def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize) -> dict | None:
@@ -120,7 +176,7 @@ def classify_postings(
     kept: list[dict] = []
     ambiguous: list[dict] = []
     discarded: list[dict] = []
-    rescue_candidates: list[tuple[int, int, dict, dict]] = []
+    rescue_candidates: list[tuple[int, float, int, dict, dict]] = []
     reasons: Counter[str] = Counter()
 
     for order, row in enumerate(rows):
@@ -147,7 +203,8 @@ def classify_postings(
             if web_entry is not None:
                 web_entry["ambiguity"] = max(threshold, scorer.score(job, evaluation, classification_signals=result["_signals"]))
                 web_entry["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
-                rescue_candidates.append((web_entry["ambiguity"], order, web_entry, discard))
+                rescue_candidates.append((location_order(job, profile.get("criteria")),
+                                          web_entry["ambiguity"], order, web_entry, discard))
                 continue
             if _rescuable(result, job, excluded_locations):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
@@ -159,7 +216,8 @@ def classify_postings(
                         "ambiguity": score,
                         "rescued_discard": {"reason": reason, "stage": decision["stage"]},
                     }
-                    rescue_candidates.append((score, order, entry, discard))
+                    rescue_candidates.append((location_order(job, profile.get("criteria")),
+                                              score, order, entry, discard))
                     continue
             discarded.append(discard)
             reasons[reason] += 1
@@ -178,11 +236,13 @@ def classify_postings(
         else:
             kept.append(entry)
 
-    # Borderline evaluator-stage discards go to the agent, highest ambiguity first, at most
-    # MAX_RESCUED_DISCARDS; the rest stay discarded in their original order.
-    rescue_candidates.sort(key=lambda item: (-item[0], item[1]))
-    ambiguous.extend(entry for _score, _order, entry, _discard in rescue_candidates[:MAX_RESCUED_DISCARDS])
-    for _score, _order, _entry, discard in sorted(rescue_candidates[MAX_RESCUED_DISCARDS:], key=lambda c: c[1]):
+    # Borderline evaluator-stage discards go to the agent, at most MAX_RESCUED_DISCARDS and one per role: rows open
+    # to the profile's homes first (issue #177), then highest ambiguity; the rest stay discarded in their original
+    # order.
+    rescue_candidates.sort(key=lambda item: (item[0], -item[1], item[2]))
+    rescued, left = _take_rescues(rescue_candidates)
+    ambiguous.extend(rescued)
+    for discard in left:
         discarded.append(discard)
         reasons[discard["reason"]] += 1
     return kept, ambiguous, discarded, reasons

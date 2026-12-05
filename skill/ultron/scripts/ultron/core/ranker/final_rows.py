@@ -119,6 +119,7 @@ def _duplicate_quality(row: FinalRow) -> tuple[int, int, int, int, float, bool]:
 
 def dedupe_final_rows(
     rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
+    at_home: Callable[[FinalRow], bool] | None = None,
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
@@ -127,7 +128,8 @@ def dedupe_final_rows(
     The location variants of one posting (same company, title and board, one listing per city or country)
     also collapse into one row that lists every location when they are remote postings (``remote_rows`` holds
     their ``id()``), or for any posting with ``merge_locations`` (remote-only profiles). Otherwise each city of
-    an on-site job stays a row.
+    an on-site job stays a row. Among variants of equal quality, one ``at_home`` (it names a home place of the
+    profile) represents the group, so its own location and link lead the row.
     """
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
@@ -148,7 +150,8 @@ def dedupe_final_rows(
             kept[at] = row
         else:
             duplicates.append(row)
-    kept, merged = _merge_location_variants(kept, lambda row: merge_locations or id(row) in remote_rows)
+    kept, merged = _merge_location_variants(kept, lambda row: merge_locations or id(row) in remote_rows,
+                                            at_home or (lambda _row: False))
     duplicates.extend(merged)
     return kept, duplicates
 
@@ -187,7 +190,7 @@ def _listed_locations(rows: list[FinalRow]) -> str:
 
 
 def _merge_location_variants(
-    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool],
+    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], at_home: Callable[[FinalRow], bool],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
@@ -207,9 +210,11 @@ def _merge_location_variants(
             kept.append(rows[item])
             continue
         members = groups[item]
-        # Ties go to the smallest apply_url, not the first arrival, so the same row represents the posting in
-        # every run whatever order the board lists the cities in (the ledger tracks it as one job).
-        best = min(members, key=lambda member: (_duplicate_quality(member), str(member.apply_url)))
+        # Ties go to a variant at one of the profile's homes, then the smallest apply_url, not the first arrival,
+        # so the same row represents the posting in every run whatever order the board lists the cities in (the
+        # ledger tracks it as one job).
+        best = min(members, key=lambda member: (_duplicate_quality(member), not at_home(member),
+                                                str(member.apply_url)))
         if len(members) > 1:
             # In place: callers track rows by identity (finalize maps each row back to its posting).
             best.location = _listed_locations(members)

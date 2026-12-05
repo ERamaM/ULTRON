@@ -169,6 +169,10 @@ COUNTRY_TERMS = tuple(sorted({
     "taiwan", "morocco", "azerbaijan", "russia", "china", "united arab emirates", "qatar", "pakistan", "tunisia",
     # Not "lebanon", "jordan" or "georgia": US towns and given names share them.
     "algeria", "kazakhstan", "armenia", "kuwait", "oman", "bahrain",
+    # Campaign E16/C15: rescue slots went to on-site rows in Ecuador. Not "panama", "cuba", "bolivia" or
+    # "puerto rico": US towns share the first three, and Puerto Rico is a US territory.
+    "ecuador", "paraguay", "venezuela", "guatemala", "honduras", "el salvador", "nicaragua", "dominican republic",
+    "albania", "moldova", "belarus", "bosnia and herzegovina", "north macedonia",
 }))
 
 
@@ -494,6 +498,29 @@ def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:
     return not _STATE_LICENSING_COUNTRIES & homes and _requires_us_state_licence(body_text)
 
 
+def _home_terms(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """The profile's home places with every spelling of its home countries, or ``()`` without a home country."""
+    places = profile_home_places(criteria)
+    countries = [spelling for place in places if place in _COUNTRY_NAMES for spelling in _country_spellings(place)]
+    if not countries:
+        return ()
+    extra = [normalize_text(term) for term in location_scope({"criteria": criteria or {}})["eligibility_terms"]]
+    # Eligibility terms are read through the alias table too: "us" or "usa" makes "united states" a home.
+    extra_countries = [spelling for term in extra if term in _COUNTRY_NAMES for spelling in _country_spellings(term)]
+    return (*places, *countries, *extra_countries)
+
+
+def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any] | None) -> bool:
+    """Whether the structured location fields name one of the profile's home places ("Madrid | ES")."""
+    homes = _home_terms(criteria)
+    return bool(homes) and _names_home(f"{location}\n{remote_text}", homes)
+
+
+def names_country(text: str) -> bool:
+    """Whether ``text`` names a country a posting may be limited to ("Basel, Switzerland")."""
+    return bool(find_terms(normalize_text(text or ""), COUNTRY_TERMS))
+
+
 def other_country_restriction(
     location: str, remote_text: str, criteria: Mapping[str, Any] | None, body_text: str = "",
     *, remote_job: bool = True,
@@ -512,14 +539,9 @@ def other_country_restriction(
     A US place that names no country ("Austin, TX", "Nebraska (Any City)") or a US state licence in the body of
     any job ("current state licensure") limits the posting to the United States, unless that is a home.
     """
-    places = profile_home_places(criteria)
-    countries = [spelling for place in places if place in _COUNTRY_NAMES for spelling in _country_spellings(place)]
-    if not countries:  # only cities ("Dublin") or regions: the home country is not known, so nothing is limited
+    homes = _home_terms(criteria)
+    if not homes:  # only cities ("Dublin") or regions: the home country is not known, so nothing is limited
         return None
-    extra = [normalize_text(term) for term in location_scope({"criteria": criteria or {}})["eligibility_terms"]]
-    # Eligibility terms are read through the alias table too: "us" or "usa" makes "united states" a home.
-    extra_countries = [spelling for term in extra if term in _COUNTRY_NAMES for spelling in _country_spellings(term)]
-    homes = (*places, *countries, *extra_countries)
     fields = f"{location}\n{remote_text}"
     text = _place_text(fields)
     if names_wide_region(text) or _names_home(fields, homes):

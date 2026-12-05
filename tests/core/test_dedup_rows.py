@@ -222,3 +222,16 @@ def test_web_results_on_tenants_of_one_shared_ats_host_never_merge():
     ]
     kept, dupes = dedupe_final_rows(rows, merge_locations=True)
     assert len(kept) == 2 and dupes == []
+
+def test_location_variant_at_a_home_place_represents_the_merged_row():
+    # Issue #177: the copy in the profile's country is the one whose link and location lead the row.
+    rows = [
+        _row(location="Lisbon, Portugal", apply_url="https://x.com/j/1", source_key="greenhouse:acme",
+             source_type="ats_api"),
+        _row(location="Madrid, Spain", apply_url="https://x.com/j/2", source_key="greenhouse:acme",
+             source_type="ats_api"),
+    ]
+    kept, dupes = dedupe_final_rows(rows, merge_locations=True, at_home=lambda row: "Spain" in row.location)
+    assert [row.apply_url for row in kept] == ["https://x.com/j/2"]
+    assert kept[0].location == "Lisbon, Portugal; Madrid, Spain"
+    assert [row.apply_url for row in dupes] == ["https://x.com/j/1"]

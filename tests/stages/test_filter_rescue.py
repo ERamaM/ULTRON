@@ -159,3 +159,40 @@ def test_profile_explain_replay_reports_rescues_like_the_filter(capsys):
     assert (replay["kept"], replay["ambiguous"], replay["discarded"]) == (out["kept"], out["ambiguous"], out["discarded"])
     assert replay["rescued_discards"] == out["rescued_discards"] == 1
     assert replay["changes"] == {}  # same profile, same outcomes
+
+
+def test_rescue_prefers_home_places_and_gives_one_slot_per_role(capsys, monkeypatch):
+    # Issue #177: rescue slots went to roles abroad (E16, C15) and to per-city copies of one role (C15).
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 2)
+    jobs = [
+        _job(0),  # Remote EU: names no home place
+        _job(1, location="Madrid, Spain", remote_text="Remote Spain"),
+        _job(1, title="Machine Learning Engineer, Barcelona", location="Barcelona, Spain", remote_text="Remote Spain",
+             apply_url="https://boards.greenhouse.io/acme1/jobs/9"),  # a per-city copy of job 1
+    ]
+    run_id = _run(jobs)
+    out = _filter(capsys, run_id)
+    d = runs.run_dir(run_id)
+    assert out["rescued_discards"] == 2
+    assert [row["identity_key"] for row in runs.read_jsonl(d / "ambiguous.jsonl")] == ["id:1", "id:0"]
+    assert [row["identity_key"] for row in runs.read_jsonl(d / "discarded.jsonl")] == ["id:2"]
+
+
+def test_location_order_and_rescue_group():
+    from ultron.core.models import ExtractedJob
+
+    criteria = PROFILE["criteria"]
+
+    def job(**fields) -> ExtractedJob:
+        return ExtractedJob(**_job(0, **fields))
+
+    assert filter_stage.location_order(job(location="Madrid, Spain", remote_text=""), criteria) == 0
+    assert filter_stage.location_order(job(location="Remote EU"), criteria) == 1
+    assert filter_stage.location_order(job(location="Quito, Ecuador", remote_text=""), criteria) == 2
+    same = {
+        filter_stage.rescue_group(job(title="Backend QA Engineer, Madrid", location="Madrid")),
+        filter_stage.rescue_group(job(title="Backend QA Engineer, Berlin", location="Berlin Metropolitan Area")),
+        filter_stage.rescue_group(job(title="Backend QA Engineer - Basel, Switzerland", location="Remote")),
+    }
+    assert len(same) == 1
+    assert filter_stage.rescue_group(job(title="Frontend Engineer")) != filter_stage.rescue_group(job())

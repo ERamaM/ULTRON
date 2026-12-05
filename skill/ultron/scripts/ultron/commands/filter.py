@@ -32,7 +32,9 @@ def _finalize(run_id: str, with_xlsx: bool = False, with_html: bool = False) -> 
     payload = finalize(run_id)
     if with_xlsx:
         try:
-            payload["outputs"]["results_xlsx"] = str(xlsx.export_run_to_excel(run_id))
+            # The run's own results.xlsx follows a re-finalize like results.json (campaign E15: a second
+            # ``finalize --xlsx`` failed with "Workbook already exists").
+            payload["outputs"]["results_xlsx"] = str(xlsx.export_run_to_excel(run_id, force=True))
         except (xlsx.XlsxUnavailable, OSError, ValueError) as exc:
             # finalize already committed; report the export failure without losing its payload.
             payload["xlsx_error"] = str(exc)

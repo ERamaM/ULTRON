@@ -42,9 +42,25 @@ _SPANISH_LEVEL_BEFORE_FIELD_RE = re.compile(
 _GENDER_ENDING_RE = re.compile(r"(?<=[a-z]{3})(?:/(?:as|a|ras|ra|euse|se|e|rice|ice)|\((?:as|a|euse|se|e)\))(?![a-z])")
 
 
+# One spelling for the compounds titles write three ways ("Full-Stack", "FullStack", "Full Stack"; campaign C15
+# discarded "Junior Full-Stack Engineer" for a profile listing "full stack engineer").
+_COMPOUND_SPELLINGS_RE = re.compile(r"\b(full|back|front)(?:-|\s)?(stack|end)\b")
+
+
+def _join_compound(match: re.Match[str]) -> str:
+    first, second = match[1], match[2]
+    return f"{first} {second}" if second == "stack" else f"{first}{second}"
+
+
+def unify_compound_spellings(text: str) -> str:
+    """Write "full-stack"/"fullstack", "back-end"/"back end", "front-end" one way, for titles and bodies alike."""
+    return _COMPOUND_SPELLINGS_RE.sub(_join_compound, text)
+
+
 def normalize_role_title(title: str) -> str:
-    """Normalize dash separators, appended Spanish and French gender alternatives and Spanish level word order."""
+    """Normalize dash separators, compound spellings, Spanish and French gender alternatives and level word order."""
     normalized = re.sub(r"(?<=\w)(o/a|a/o)\b", lambda match: match[0][0], _normalize_term(title))
+    normalized = unify_compound_spellings(normalized)
     normalized = _GENDER_ENDING_RE.sub("", normalized)
     normalized = _SPANISH_LEVEL_BEFORE_FIELD_RE.sub(r"\1 ", normalized)
     return normalize_title_separators(normalized).strip()

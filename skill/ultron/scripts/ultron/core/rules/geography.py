@@ -499,6 +499,21 @@ def other_country_restriction(
 
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
 _US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
+_NORTH_AMERICA_RE = re.compile(r"\bnorth\s+america\b", re.IGNORECASE)
+_WIDE_SCOPE_TERMS = (*EUROPEAN_SCOPE_TOKENS, *EU_COUNTRY_TERMS, *EU_SCOPE_TERMS, "worldwide", "global", "anywhere")
+
+
+def fields_limited_outside_europe(location: str, remote_text: str) -> bool:
+    """True when the location fields name only the United States or North America ("US - Remote").
+
+    Campaign E12: "US - Remote" and "Remote - North America" postings reached a Portugal profile's queue as
+    heuristic keeps. The upper-case code is never the pronoun; a field that also names Europe, an EU country or a
+    worldwide scope is not limited.
+    """
+    fields = f"{location or ''}\n{remote_text or ''}"
+    if not (_US_CODE_IN_FIELDS.search(fields) or _NORTH_AMERICA_RE.search(fields)):
+        return False
+    return not find_terms(normalize_text(fields), _WIDE_SCOPE_TERMS)
 
 
 _PLACE_LIST_SPLIT = re.compile(r"[;|/\n]")
@@ -551,8 +566,10 @@ def assess_geography(
     """European geography assessment (MARK III). Only European-scope callers use it."""
     geo_text = f"{location}\n{remote_text}\n{build_geo_body_excerpt(body_text)}"
     scope = is_european_scope(target_regions)
-    red_flags = has_region_red_flags(geo_text) or bool(
-        location and has_region_red_flags(f"Location: {location}")
+    red_flags = (
+        has_region_red_flags(geo_text)
+        or bool(location and has_region_red_flags(f"Location: {location}"))
+        or fields_limited_outside_europe(location, remote_text)
     )
     remote = classify_eu_remote_policy(geo_text)
     eligibility = classify_eu_eligibility(geo_text)

@@ -133,7 +133,7 @@ ULTRON queries job boards directly through vendor-scoped clients (preventing SSR
 
 `Ashby` · `BambooHR` · `Breezy` · `CandidateManager` · `Comeet` · `Factorial` · `Greenhouse` · `HireHive` · `Homerun` · `iCIMS` · `JazzHR` · `Jobvite` · `Lever` · `Occupop` · `Personio` · `Pinpoint` · `Recruitee` · `SmartRecruiters` · `Taleo` · `Teamtailor` · `Workable` · `Workday`
 
-Interactive `gather` / `search` and `watch` query keyless role APIs (`Remotive`, `Himalayas`, `Jobicy`, `Arbeitnow`, `Hacker News`), plus opt-in `Adzuna` and `Reed` only when the user sets their environment keys. Public structured feed and curated remote-company list endpoints for planned and unattended sweeps live in `skill/ultron/data/feeds.yaml` and are executed by `discover feeds`.
+Interactive `gather` / `search` and `watch` query keyless role APIs (`Remotive`, `Himalayas`, `Jobicy`, `Arbeitnow`, `Hacker News`) and recruiter or local job sites for the profile's home country (`Michael Page`, `Tecnoempleo`, `Amazon Jobs`), plus opt-in `Adzuna` and `Reed` only when the user sets their environment keys. Public structured feed and curated remote-company list endpoints for planned and unattended sweeps live in `skill/ultron/data/feeds.yaml` and are executed by `discover feeds`.
 
 ## Search Presets
 

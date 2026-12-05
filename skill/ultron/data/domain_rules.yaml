@@ -41,6 +41,19 @@ allowed_ats_domains:
   - wellfound.com
   - arbeitsagentur.de
   - nofluffjobs.com
+  # Recruiter and local job sites asked as role sources (issue #174).
+  - michaelpage.es
+  - michaelpage.co.uk
+  - michaelpage.fr
+  - michaelpage.de
+  - michaelpage.it
+  - michaelpage.pt
+  - michaelpage.nl
+  - michaelpage.ie
+  - michaelpage.be
+  - michaelpage.ch
+  - tecnoempleo.com
+  - amazon.jobs
 blocked_final_domains:
   - linkedin.com
   - www.linkedin.com

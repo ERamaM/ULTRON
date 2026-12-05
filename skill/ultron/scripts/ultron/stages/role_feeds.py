@@ -102,6 +102,25 @@ def cached_rows(name: str, key: str, ttl_hours: float, fetch: Callable[[], list[
     return rows, "ok"
 
 
+def _listing_text(client, url: str, timeout: int, host: str) -> str:
+    """A listing page's text; ``""`` when the site answers 404 for a query with no results (Michael Page)."""
+    try:
+        return client.request_text(url, timeout, allowed_domains=(host,))
+    except HttpError as exc:
+        if exc.status_code == 404 and not isinstance(exc, HostBlocked):
+            return ""
+        raise
+
+
+def _space(interval: float, last_sent: list[float]) -> None:
+    """Wait until ``interval`` seconds have passed since this source's previous request, then stamp the send."""
+    if interval > 0 and last_sent:
+        wait = interval - (time.monotonic() - last_sent[-1])
+        if wait > 0:
+            time.sleep(wait)
+    last_sent.append(time.monotonic())
+
+
 def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
     """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
 
@@ -112,8 +131,12 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []
+    last_sent: list[float] = []
     for term, req in requests:
         def fetch(r=req) -> list[dict]:
+            _space(source.min_interval, last_sent)
+            if source.parse_html is not None:
+                return source.parse_html(_listing_text(client, r.url, timeout, r.host), r.host)
             return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,),
                                                     headers=r.headers))
         try:

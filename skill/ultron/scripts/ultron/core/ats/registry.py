@@ -236,7 +236,7 @@ def _simple_company(seed_company: str, board_identifier: str) -> str:
     ):
         return _workday_site_name(board_identifier)  # a Workday host path spells no name before its site
     if not company_hint:
-        return board_identifier.replace("-", " ").replace("_", " ").title()
+        return _board_slug_name(board_identifier)
     company_slug = _slugify_company(company_hint)
     board_slug = _slugify_company(board_identifier.split("/", 1)[0])
     if (
@@ -245,7 +245,18 @@ def _simple_company(seed_company: str, board_identifier: str) -> str:
         and (company_slug == board_slug or company_slug in board_slug or board_slug in company_slug)
     ):
         return company_hint
-    return board_identifier.split("/", 1)[0].replace("-", " ").replace("_", " ").title()
+    return _board_slug_name(board_identifier.split("/", 1)[0])
+
+
+def _board_slug_name(slug: str) -> str:
+    """A display name from a board slug, without the copy number a vendor appends ("nbcuniversal3" -> "Nbcuniversal").
+
+    Only one digit after five or more letters is dropped, so names that end in a number ("Life360") stay whole.
+    """
+    name = slug.replace("-", " ").replace("_", " ")
+    if len(name) >= 6 and name[-1].isdigit() and name[-6:-1].isalpha():
+        name = name[:-1]
+    return name.title()
 
 
 def _greenhouse_seed(url: str, company_hint: str) -> str | None:

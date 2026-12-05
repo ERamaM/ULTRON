@@ -572,14 +572,34 @@ def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str
     "remote" in the fields): "Buenos Aires, remote" may hire across a region. A list naming a city in a home
     country ("Milan; Dublin" for a profile in that country) is not limited either.
     """
-    if remote_job or "remote" in re.findall(r"\w+", normalize_text(fields)):
+    words = set(re.findall(r"\w+", normalize_text(fields)))
+    # A hybrid job is partly done in its city, even when its fields mention remote days ("Hybrid Work: combining
+    # remote work with our Krakow office", campaign E15).
+    if remote_job or ("remote" in words and "hybrid" not in words):
         return None
     home = {normalize_text(place) for place in homes}
     entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
-    countries = [CITY_COUNTRIES[entry] for entry in entries if entry in CITY_COUNTRIES]
+    countries = [CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry))]
     if not countries or home.intersection(countries):
         return None
     return countries[0]
+
+
+# An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",
+# "DE-Berlin-Trion Building") still names only that city (campaign E15).
+_OFFICE_WORDS = frozenset({"hq", "office", "offices", "campus", "headquarters", "hub"})
+_CODE_PREFIXED_CITY_RE = re.compile(r"[a-z]{2}-([a-z]+)-")
+
+
+def _entry_city(entry: str) -> str | None:
+    words = entry.split()
+    while words and words[-1] in _OFFICE_WORDS:
+        words.pop()
+    bare = " ".join(words)
+    if bare in CITY_COUNTRIES:
+        return bare
+    coded = _CODE_PREFIXED_CITY_RE.match(entry)
+    return coded.group(1) if coded and coded.group(1) in CITY_COUNTRIES else None
 
 
 def geo_scope(profile: Mapping[str, Any] | None) -> GeoScope:

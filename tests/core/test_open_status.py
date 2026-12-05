@@ -164,3 +164,30 @@ def test_contextual_closure_respects_conditions_and_clause_boundaries():
     assert is_open_status_ok("Applications remain open until the posting is closed.", True, True)
     assert not is_open_status_ok("This posting is closed.", True, True)
     assert not is_open_status_ok("When you read this, the posting is closed.", True, True)
+
+
+@pytest.mark.parametrize("body", [
+    "Lowongan ini sudah ditutup.",  # Indonesian (issue #178)
+    "Posisi ini sudah tidak tersedia.",
+    "A vaga já foi preenchida.",  # Portuguese
+    "Esta oportunidade não está mais disponível.",
+    "La posizione non è più disponibile.",  # Italian
+    "Questa offerta è scaduta.",
+    "Deze vacature is vervuld.",  # Dutch
+    "Deze functie is niet meer beschikbaar.",
+    "Ogłoszenie wygasło.",  # Polish
+    "Rekrutacja zakończona.",
+])
+def test_closed_notices_in_more_languages_reject(body):
+    assert is_open_status_ok(body, True, True) is False
+
+
+@pytest.mark.parametrize("body", [
+    "De vacature staat open totdat de vacature is vervuld.",
+    "Aceitamos candidaturas até que a vaga foi preenchida.",
+    "Candidature aperte finché la posizione e stata coperta.",
+    "Lowongan dibuka sampai lowongan ini sudah ditutup oleh tim kami.",
+    "Lowongan ini terbuka untuk semua kandidat.",
+])
+def test_open_postings_in_those_languages_stay_open(body):
+    assert is_open_status_ok(body, True, True) is True

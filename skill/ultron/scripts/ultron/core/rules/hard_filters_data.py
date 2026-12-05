@@ -105,6 +105,35 @@ def _closed_posting_phrases() -> set[str]:
             "est deja pourvue", "a ete pourvu", "a ete pourvue",
         ):
             phrases.add(f"{noun} {state}")
+    phrases |= _more_closed_posting_phrases()
+    return phrases
+
+
+def _more_closed_posting_phrases() -> set[str]:
+    """Closed-posting phrases in Portuguese, Italian, Dutch, Polish and Indonesian (issue #178), accent-folded.
+
+    Each names the posting, as above. ``normalize_text`` folds Polish "ń" to "n" but keeps "ł", so the phrases
+    are written that way.
+    """
+    phrases = set()
+    for noun in ("vaga", "oportunidade", "posicao", "oferta de emprego"):  # Portuguese
+        for state in ("foi preenchida", "ja foi preenchida", "nao esta mais disponivel", "ja nao esta disponivel",
+                      "esta encerrada", "foi encerrada"):
+            phrases.add(f"{noun} {state}")
+    for noun in ("posizione", "offerta", "annuncio", "offerta di lavoro"):  # Italian
+        for state in ("non e piu disponibile", "e stata chiusa", "e chiusa", "e stata coperta", "e scaduta"):
+            phrases.add(f"{noun} {state}")
+    for noun in ("vacature", "functie"):  # Dutch
+        for state in ("is vervuld", "is niet meer beschikbaar", "is gesloten", "is verlopen"):
+            phrases.add(f"{noun} {state}")
+    phrases |= {  # Polish
+        "oferta wygasła", "ogłoszenie wygasło", "oferta jest nieaktualna", "ogłoszenie jest nieaktualne",
+        "rekrutacja zakonczona", "rekrutacja została zakonczona",
+    }
+    for noun in ("lowongan", "lowongan ini", "posisi ini", "lowongan pekerjaan ini"):  # Indonesian
+        for state in ("sudah ditutup", "telah ditutup", "sudah tidak tersedia", "tidak lagi tersedia",
+                      "sudah kedaluwarsa", "telah kedaluwarsa", "telah berakhir"):
+            phrases.add(f"{noun} {state}")
     return phrases
 
 

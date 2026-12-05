@@ -19,6 +19,7 @@ from ultron.core.rules.geo_eu import (
     _has_us_state_code_signal,
     has_region_red_flags,
 )
+from ultron.core.rules.role_matching import recombines_role_terms
 from ultron.core.rules.term_matching import find_terms, terms_with_all_words
 from ultron.core.rules.text_patterns import (
     contains_any_term_boundary,
@@ -194,7 +195,9 @@ def passes_coarse_prefilter(
         return True
     context = f"{title} {posting.location} {posting.remote_hint}".strip()
     if not title_vocabulary.ai_profile:
-        return bool(find_terms(context, title_vocabulary.signal_terms))
+        # Without a coarse family signal, a title joining parts of two role terms ("Backend Engineer") counts too.
+        return bool(find_terms(context, title_vocabulary.signal_terms)) or recombines_role_terms(
+            normalized_title, title_vocabulary.role_terms)
     if not contains_coarse_signal(context, vocabulary):
         return False
     return contains_any_word_boundary(title, COARSE_TECH_ROLE_TERMS) or any(term in title for term in SENIOR_TITLE_TERMS)

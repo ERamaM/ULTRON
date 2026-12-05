@@ -13,6 +13,8 @@ EXCLUDED = ("senior", "sr", "staff", "principal", "lead", "intern")
 def test_targets_junior_level():
     assert targets_junior_level(PREFERRED)
     assert not targets_junior_level(("senior", "staff"))
+    # Codex review of #175: a mixed-level profile keeps the experience-based ambiguity.
+    assert not targets_junior_level(("junior", "senior"))
 
 
 @pytest.mark.parametrize(("text", "years"), [

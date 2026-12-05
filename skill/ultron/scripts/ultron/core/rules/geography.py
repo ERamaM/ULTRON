@@ -655,4 +655,12 @@ def location_lists_an_eu_place(location: str) -> bool:
     London is outside the EU. Such a list goes on to review instead of a geography discard.
     """
     parts = [part for part in _LOCATION_LIST_SEPARATOR_RE.split(location or "") if part.strip()]
-    return len(parts) > 1 and any(find_terms(part, _EU_PLACES) for part in parts)
+    return len(parts) > 1 and any(_names_eu_place(part) for part in parts)
+
+
+def _names_eu_place(entry: str) -> bool:
+    """An EU country in the entry, or a bare EU city: "Paris, TX" adds a region the city table cannot vouch for."""
+    pieces = [normalize_text(piece).strip() for piece in entry.split(",") if piece.strip()]
+    if any(find_terms(piece, EU_COUNTRY_TERMS) for piece in pieces):
+        return True
+    return len(pieces) == 1 and bool(find_terms(pieces[0], _EU_PLACES))

@@ -13,6 +13,10 @@ TARGETS = ("Madrid", "Spain", "Remote Spain")
     ("Milan; London; Madrid", True),
     ("London | Berlin", True),
     ("London; New York", False),
+    # Codex review of #175: a city with a non-EU region is not an EU place.
+    ("Paris, TX; Austin, TX", False),
+    ("Berlin, CT; Boston, MA", False),
+    ("London; Lyon, France", True),
     ("Madrid", False),  # one place: not a list
     ("", False),
 ])

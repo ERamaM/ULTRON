@@ -63,8 +63,13 @@ JUNIOR_LEVEL_TERMS = ("junior", "jr", "graduate", "new grad", "entry level", "en
 
 
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
-    """True when the profile's preferred seniority terms name an early-career level."""
-    return bool(find_terms(" | ".join(preferred_terms), JUNIOR_LEVEL_TERMS))
+    """True when the profile's preferred seniority terms name only early-career levels.
+
+    A profile that also wants senior or mid levels ("junior, senior") keeps the experience-based ambiguity.
+    """
+    text = " | ".join(preferred_terms)
+    other_levels = (*SENIOR_REQUIRED_TERMS, *HIGH_SENIORITY_IC_TERMS, *EXPERIENCED_LEVEL_TERMS)
+    return bool(find_terms(text, JUNIOR_LEVEL_TERMS)) and not find_terms(text, other_levels)
 
 
 def junior_level_unsure(title: str, body: str, preferred: Iterable[str], excluded: Iterable[str]) -> bool:

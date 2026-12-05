@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable, Collection
 
 from ultron.core.models import COMPANY_NOT_FOUND, LOCATION_NOT_SHOWN, TITLE_NOT_FOUND, FinalRow
 from ultron.core.rules.geo_eu import EU_COUNTRY_TERMS, SPAIN_LOCALITY_TERMS, US_CITY_TERMS
@@ -117,14 +118,16 @@ def _duplicate_quality(row: FinalRow) -> tuple[int, int, int, int, float, bool]:
 
 
 def dedupe_final_rows(
-    rows: list[FinalRow], *, merge_locations: bool = False
+    rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
     Two verified finds of the agent at different posting URLs are never merged: it opened and judged each.
 
-    With ``merge_locations`` (remote-only profiles), the location variants of one posting (same company,
-    title and board, one listing per city) also collapse into one row that lists every location.
+    The location variants of one posting (same company, title and board, one listing per city or country)
+    also collapse into one row that lists every location when they are remote postings (``remote_rows`` holds
+    their ``id()``), or for any posting with ``merge_locations`` (remote-only profiles). Otherwise each city of
+    an on-site job stays a row.
     """
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
@@ -145,9 +148,8 @@ def dedupe_final_rows(
             kept[at] = row
         else:
             duplicates.append(row)
-    if merge_locations:
-        kept, merged = _merge_location_variants(kept)
-        duplicates.extend(merged)
+    kept, merged = _merge_location_variants(kept, lambda row: merge_locations or id(row) in remote_rows)
+    duplicates.extend(merged)
     return kept, duplicates
 
 
@@ -184,11 +186,13 @@ def _listed_locations(rows: list[FinalRow]) -> str:
     return "; ".join(locations[:_MAX_LISTED_LOCATIONS]) + (f" (+{extra} more)" if extra > 0 else "")
 
 
-def _merge_location_variants(rows: list[FinalRow]) -> tuple[list[FinalRow], list[FinalRow]]:
+def _merge_location_variants(
+    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool],
+) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
     for index, row in enumerate(rows):
-        key = _posting_key(row)
+        key = _posting_key(row) if mergeable(row) else None
         if key is None:
             order.append(index)
         elif key in groups:

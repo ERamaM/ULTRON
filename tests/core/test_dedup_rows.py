@@ -165,13 +165,33 @@ def test_location_variants_of_one_remote_posting_merge_into_one_row():
     assert [row.apply_url for row in dupes] == ["https://x.com/j/2"]
 
 
-def test_location_variants_stay_apart_without_merging():
+def test_on_site_location_variants_stay_apart_without_merging():
     rows = [
-        _row(location="Dublin, Ireland", apply_url="https://x.com/j/1", source_key="greenhouse:hospital", source_type="ats_api"),
-        _row(location="Cork, Ireland", apply_url="https://x.com/j/2", source_key="greenhouse:hospital", source_type="ats_api"),
+        _row(location="Dublin, Ireland", apply_url="https://x.com/j/1", source_key="greenhouse:hospital",
+             source_type="ats_api", remote_policy="onsite"),
+        _row(location="Cork, Ireland", apply_url="https://x.com/j/2", source_key="greenhouse:hospital",
+             source_type="ats_api", remote_policy="onsite"),
     ]
     kept, dupes = dedupe_final_rows(rows)
     assert len(kept) == 2 and dupes == []
+
+
+def test_remote_variants_merge_for_a_profile_that_takes_any_work_mode():
+    # Live (campaign E06): one remote ClickHouse role came back as four rows (Spain, Germany, Netherlands,
+    # Portugal) for a profile open to on-site work too; the kept Spain row now lists the other countries.
+    rows = [
+        _row(location="Germany", apply_url="https://x.com/j/2", source_key="ashby:acme", source_type="ats_api",
+             evaluation_verdict="unsure"),
+        _row(location="Spain", apply_url="https://x.com/j/9", source_key="ashby:acme", source_type="ats_api",
+             remote_policy="remote_spain"),
+        _row(location="Portugal", apply_url="https://x.com/j/3", source_key="ashby:acme", source_type="ats_api",
+             evaluation_verdict="unsure"),
+    ]
+    assert len(dedupe_final_rows([row.model_copy() for row in rows])[0]) == 3  # not known to be remote
+    kept, dupes = dedupe_final_rows(rows, remote_rows={id(row) for row in rows})
+    assert [row.apply_url for row in kept] == ["https://x.com/j/9"]
+    assert kept[0].location == "Germany; Spain; Portugal"
+    assert len(dupes) == 2
 
 def test_the_merged_row_is_the_same_whatever_order_the_cities_arrive_in():
     def rows():

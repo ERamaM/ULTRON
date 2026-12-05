@@ -47,6 +47,7 @@ def finalize(run_id: str) -> dict:
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
+    remote_rows: set[int] = set()  # id() of rows whose posting is fully remote
     stage_discards: list[dict] = []
 
     def record(rec: DiscardRecord, key: str, stage: str) -> None:
@@ -101,10 +102,14 @@ def finalize(run_id: str) -> dict:
         if limited_to:
             row.eligibility = "unknown"
         row_keys[id(row)] = key
+        if is_full_remote_only(job.remote_text, job.body_text):
+            remote_rows.add(id(row))
         raw_rows.append(row)
 
-    # A remote-only profile can work any listed city, so one posting listed once per city is one row.
-    deduped, duplicates = dedupe_final_rows(raw_rows, merge_locations=is_remote_required(criteria))
+    # A remote posting listed once per city or country is one row; so is any such posting for a remote-only
+    # profile, which can work any listed city. An on-site job keeps one row per city.
+    deduped, duplicates = dedupe_final_rows(raw_rows, merge_locations=is_remote_required(criteria),
+                                            remote_rows=remote_rows)
     for row in duplicates:
         record(DiscardRecord(
             apply_url=row.apply_url, reason="duplicate_role",

@@ -222,3 +222,19 @@ def test_careers_page_out_of_host_budget_is_unchecked_not_boardless():
                         sleep=lambda s: None)
     res = verify_proposal(Proposal("Acme", careers_url="https://acme.example/careers"), client=client, timeout=5)
     assert res.reason == "host_budget_exhausted"
+
+
+# Live (campaign E13): Aircall's board is greenhouse "aircallioinc" and Talkdesk's "talkdesk2", slugs no guess
+# reaches; an agent proposal with only the company's domain never opened the careers page that links them.
+def test_a_domain_only_proposal_follows_the_domain_careers_page():
+    client = make_client(site({"https://aircall.example/careers": page("https://job-boards.greenhouse.io/aircallinc")},
+                              boards=("aircallinc",)))
+    res = verify_proposal(Proposal("Aircall", domain="aircall.example"), client=client, timeout=5)
+    assert res.status == "verified" and res.seed.board_identifier == "aircallinc"
+
+
+def test_a_domain_that_is_not_a_public_registrable_domain_opens_no_page():
+    seen: list[str] = []
+    client = make_client(site({}, seen=seen))
+    res = verify_proposal(Proposal("Intranet", domain="localhost"), client=client, timeout=5)
+    assert res.status == "unresolved" and not any(httpx.URL(url).host == "localhost" for url in seen)

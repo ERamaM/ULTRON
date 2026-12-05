@@ -107,7 +107,8 @@ When `ats` + `board` or `careers_url` is given, the CLI checks only that board (
 a `careers_url` that is the company's own careers page is opened once and the ATS boards it links are
 checked) and reports its failure reason if it does not resolve; a given board is verified when its public API
 answers (even with zero open postings). When neither is given, it probes slug guesses built from the
-company name and domain on the probed ATSs (below). A guessed board must have open postings, and it is
+company name and domain on the probed ATSs (below), then opens the `/careers` page of `domain` once and
+checks the ATS boards it links, which finds boards whose identifier differs from the company name. A guessed board must have open postings, and it is
 **verified** for the company only when it provably belongs to it (another company may own the same slug):
 
 - a slug equal to the main label of the proposal's `domain` (`acme` for `careers.acme.com`) is accepted;

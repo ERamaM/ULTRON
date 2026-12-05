@@ -244,11 +244,16 @@ def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | N
     """``(url, registrable domain, kind)`` of the page to follow, kind ``company`` or ``aggregator``.
 
     With an explicit proposal only a ``careers_url`` that is not an ATS URL qualifies; otherwise the
-    ``source_url`` (a feed posting page) does. A page is the company's own when it sits on the proposal's
-    domain or, without a domain, when its domain label is the company key. Aggregator pages, and an agent's
-    careers-looking ``careers_url`` on a domain that does not name the company, are judged as aggregators.
+    ``source_url`` (a feed posting page) does, else the ``/careers`` page of the proposal's own domain. A page is
+    the company's own when it sits on the proposal's domain or, without a domain, when its domain label is the
+    company key. Aggregator pages, and an agent's careers-looking ``careers_url`` on a domain that does not name
+    the company, are judged as aggregators.
     """
     url = (p.careers_url if explicit else p.source_url).strip()
+    if not url and not explicit and (own_domain := registrable_domain(p.domain)):
+        # A company known only by its domain: its careers page links the board, whose slug no guess reaches
+        # (campaign E13: Aircall's is greenhouse "aircallioinc", Talkdesk's "talkdesk2").
+        url = f"https://{own_domain}/careers"
     if not url or urlparse(url).scheme not in {"http", "https"} or extract_seed_from_url(url, "") is not None:
         return None
     reg = registrable_domain(url)

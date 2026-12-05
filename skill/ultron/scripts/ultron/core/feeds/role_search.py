@@ -1,7 +1,7 @@
 """Public job APIs that take a role query: what ``ultron search`` asks beyond the boards ULTRON knows.
 
-Keyless sources (Remotive, Himalayas, Jobicy, and the Bundesagentur für Arbeit for a profile at home in Germany)
-accept a keyword. Keyed sources (Adzuna, Reed) are used only when the
+Keyless sources (Remotive, Himalayas, Jobicy, the Bundesagentur für Arbeit for a profile at home in Germany, and
+the recruiter and local job sites in ``recruiters``) accept a keyword. Keyed sources (Adzuna, Reed) are used only when the
 user sets their keys in the environment (Adzuna also needs ``ADZUNA_COUNTRY``, such as ``es`` or ``gb``). Every row keeps its source's label and its own posting link, as the
 sources' terms ask, and responses are cached by the caller for ``ttl_hours`` so ULTRON stays within each source's
 request guidance. API keys are never put in error records.
@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from ultron.core.discovery.localization_data import COUNTRY_CODES
-from ultron.core.feeds import bundesagentur
+from ultron.core.feeds import bundesagentur, recruiters
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
 
@@ -37,7 +37,13 @@ class SourceRequest:
 
 @dataclass(frozen=True)
 class RoleSource:
-    """A public job API that takes a role query."""
+    """A public job API or listing page that takes a role query.
+
+    A JSON source is read with ``parse(payload)``. An HTML listing (``parse_html`` set) is read with
+    ``parse_html(text, host)``. ``min_interval`` is the least time between two requests to the source, for
+    sites whose robots.txt asks for a crawl delay. ``names_employer`` is false for a recruiter whose rows name the
+    recruiter, not the hiring client: two of its rows with the same title may be different vacancies.
+    """
 
     name: str
     label: str
@@ -45,6 +51,9 @@ class RoleSource:
     keyed: bool
     build: Callable[[str, str], SourceRequest | None]
     parse: Callable[[object], list[dict]]
+    parse_html: Callable[[str, str], list[dict]] | None = None
+    min_interval: float = 0.0
+    names_employer: bool = True
 
 
 def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
@@ -164,6 +173,22 @@ def _bundesagentur_request(query: str, country: str) -> SourceRequest | None:
     return SourceRequest(bundesagentur.search_url(query), bundesagentur.API_HOST, dict(bundesagentur.HEADERS))
 
 
+def _clean_rows(source: str, rows: list[dict]) -> list[dict]:
+    return [r for item in rows if (r := _row(source, item.get("title"), item.get("company_name"), item.get("url"),
+                                             item.get("location"), item.get("description"), item.get("posted")))]
+
+
+def _listing_request(builder: Callable[[str, str], tuple[str, str] | None]) -> Callable[[str, str], SourceRequest | None]:
+    def build(query: str, country: str) -> SourceRequest | None:
+        found = builder(query, country)
+        return SourceRequest(found[0], found[1]) if found else None
+    return build
+
+
+def _no_json(_payload: object) -> list[dict]:
+    return []
+
+
 SOURCES: tuple[RoleSource, ...] = (
     RoleSource("remotive", "Remotive", 6.0, False, _remotive_request, _remotive_rows),
     RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows),
@@ -172,5 +197,14 @@ SOURCES: tuple[RoleSource, ...] = (
     RoleSource("reed", "Reed", 1.0, True, _reed_request, _reed_rows),
     RoleSource("bundesagentur", "Bundesagentur für Arbeit", 6.0, False, _bundesagentur_request,
                bundesagentur.search_rows),
+    # Recruiter and local job sites (issue #174), asked for the profile's home country only.
+    RoleSource("michaelpage", "Michael Page", 6.0, False, _listing_request(recruiters.michael_page_url), _no_json,
+               parse_html=lambda html, host: _clean_rows("michaelpage", recruiters.michael_page_rows(html, host)),
+               min_interval=1.0, names_employer=False),
+    RoleSource("tecnoempleo", "Tecnoempleo", 6.0, False, _listing_request(recruiters.tecnoempleo_url), _no_json,
+               parse_html=lambda html, _host: _clean_rows("tecnoempleo", recruiters.tecnoempleo_rows(html)),
+               min_interval=1.0),
+    RoleSource("amazonjobs", "Amazon Jobs", 6.0, False, _listing_request(recruiters.amazon_jobs_url),
+               lambda payload: _clean_rows("amazonjobs", recruiters.amazon_jobs_rows(payload))),
 )
 

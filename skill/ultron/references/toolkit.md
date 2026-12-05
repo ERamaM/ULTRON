@@ -81,6 +81,8 @@ returned when it returned one. Sources:
 - `watch`: postings `ultron watch` found since the last session. They are served once.
 - a `vendor:board` key: watched boards and matching inventory boards.
 - `Remotive`, `Himalayas`, `Jobicy`: public job APIs searched by role, with no key.
+- `Michael Page`, `Tecnoempleo`, `Amazon Jobs`: recruiter and local job sites searched by role, only for a
+  profile whose home country they serve. Michael Page rows name the recruiter, not the hiring client.
 - `arbeitnow`, `hn_who_is_hiring`: keyless feeds filtered by the profile.
 - `Adzuna`, `Reed`: only when the user sets `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_COUNTRY`, or
   `REED_API_KEY`, in the environment. Never ask the user to paste a key into the conversation.

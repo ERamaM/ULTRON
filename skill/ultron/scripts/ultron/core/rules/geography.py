@@ -509,17 +509,20 @@ _WIDE_SCOPE_TERMS = (*EUROPEAN_SCOPE_TOKENS, *_EUROPEAN_COUNTRIES, *EU_SCOPE_TER
                      "worldwide", "global", "anywhere")
 
 
-def fields_limited_outside_europe(location: str, remote_text: str) -> bool:
+def fields_limited_outside_europe(location: str, remote_text: str, body_text: str = "") -> bool:
     """True when the location fields name only the United States or North America ("US - Remote").
 
     Campaign E12: "US - Remote" and "Remote - North America" postings reached a Portugal profile's queue as
     heuristic keeps. The upper-case code is never the pronoun; a field that also names Europe, a European country
-    or city, or a worldwide scope is not limited.
+    or city, or a worldwide scope is not limited, nor is a posting whose body names a multi-country scope where
+    people work ("This role is remote worldwide"), read as ``other_country_restriction`` reads it.
     """
     fields = f"{location or ''}\n{remote_text or ''}"
     if not (_US_CODE_IN_FIELDS.search(fields) or _NORTH_AMERICA_RE.search(fields)):
         return False
-    return not find_terms(normalize_text(fields), _WIDE_SCOPE_TERMS)
+    if find_terms(normalize_text(fields), _WIDE_SCOPE_TERMS):
+        return False
+    return not _body_names_region(_place_text(_bounded_body(body_text)))
 
 
 _PLACE_LIST_SPLIT = re.compile(r"[;|/\n]")
@@ -575,7 +578,7 @@ def assess_geography(
     red_flags = (
         has_region_red_flags(geo_text)
         or bool(location and has_region_red_flags(f"Location: {location}"))
-        or fields_limited_outside_europe(location, remote_text)
+        or fields_limited_outside_europe(location, remote_text, body_text)
     )
     remote = classify_eu_remote_policy(geo_text)
     eligibility = classify_eu_eligibility(geo_text)

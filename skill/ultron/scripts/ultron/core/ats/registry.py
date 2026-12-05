@@ -230,8 +230,11 @@ def _workday_tenant(board_identifier: str) -> str:
 
 def _simple_company(seed_company: str, board_identifier: str) -> str:
     company_hint = str(seed_company or "").strip()
-    if not company_hint and "/" in board_identifier and "." in board_identifier.split("/", 1)[0]:
-        return _workday_site_name(board_identifier)  # a host path (Workday) spells no name before its site
+    host = board_identifier.split("/", 1)[0].lower()
+    if not company_hint and "/" in board_identifier and (
+        domain_matches(host, "myworkdayjobs.com") or domain_matches(host, "myworkdaysite.com")
+    ):
+        return _workday_site_name(board_identifier)  # a Workday host path spells no name before its site
     if not company_hint:
         return board_identifier.replace("-", " ").replace("_", " ").title()
     company_slug = _slugify_company(company_hint)

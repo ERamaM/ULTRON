@@ -377,9 +377,10 @@ def feed_link_kind(url: str) -> str:
     if is_direct_supported_ats_host(host):
         if not segments or (domain_matches(host, "workable.com") and segments[0] == "company"):
             return "board_root"
-        # A Workday site without a /job/ segment is its search page ("<tenant>.wd3.myworkdayjobs.com/pt-BR/Careers").
+        # A Workday site without a /job/ or /details/ segment is its search page
+        # ("<tenant>.wd3.myworkdayjobs.com/pt-BR/Careers"); a posting has one (".../External/details/1").
         if domain_matches(host, "myworkdayjobs.com") or domain_matches(host, "myworkdaysite.com"):
-            return "unknown" if "job" in segments else "board_root"
+            return "unknown" if {"job", "details"} & set(segments) else "board_root"
         # One segment is the board on path-style hosts (jobs.lever.co/<board>); on tenant subdomains it may be
         # a posting slug (Homerun), so only a careers index word ("/careers", "/jobs") counts there.
         if len(segments) == 1 and (host in _PATH_BOARD_HOSTS or segments[0] in _LANDING_SEGMENTS):

@@ -18,3 +18,10 @@ from ultron.core.ats.registry import extract_seed_from_url
 def test_workday_seed_names(url, company):
     seed = extract_seed_from_url(url, "")
     assert seed is not None and seed.company == company
+
+
+# Codex review (PR #170, round 2): the Workday site fallback never names other host/path boards (Taleo).
+def test_taleo_boards_keep_their_distinct_host_names():
+    from ultron.core.ats.registry import _simple_company
+
+    assert _simple_company("", "acme.taleo.net/careersection/2") != _simple_company("", "globex.taleo.net/careersection/2")

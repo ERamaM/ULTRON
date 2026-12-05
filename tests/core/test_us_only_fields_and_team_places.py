@@ -49,3 +49,12 @@ def test_a_european_city_in_the_fields_is_not_us_only(location):
 def test_an_eu_city_next_to_the_us_code_does_not_conflict(location):
     assert not assess_geography(location=location, remote_text="Remote", body_text="",
                                 target_regions=("Germany", "Berlin")).conflict
+
+
+# Codex review (PR #170, round 2): a body naming a worldwide scope where people work wins over US fields, as in
+# other_country_restriction.
+def test_a_worldwide_body_scope_wins_over_us_fields():
+    assert not fields_limited_outside_europe("US - Remote", "Remote", "This role is remote worldwide.")
+    assert not assess_geography(location="US - Remote", remote_text="Remote", body_text="This role is remote worldwide.",
+                                target_regions=("Germany", "Berlin", "Remote EU")).conflict
+    assert fields_limited_outside_europe("US - Remote", "Remote", "Our global platform serves millions.")

@@ -219,6 +219,20 @@ def _merge_location_variants(
 
 
 _BAND_RANK = {"strong": 0, "good": 1, "borderline": 2, "ineligible": 3, None: 2}
+_ISO_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
+
+def _tie_breaks(row: FinalRow) -> tuple[int, int]:
+    """Rows tied on score: more profile signals first, then the newest posting (campaign E13/E14: most rows score
+    100, so they were ordered by company name)."""
+    newest = 0
+    for value in (row.published_at, row.updated_at, row.first_seen):
+        match = _ISO_DATE_RE.match(str(value or ""))
+        if match:
+            year, month, day = (int(part) for part in match.groups())
+            newest = year * 10000 + month * 100 + day
+            break
+    return -len(row.fit_signals or ()), -newest
 
 
 def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False) -> list[FinalRow]:
@@ -231,6 +245,7 @@ def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False) -> l
                 _ELIGIBILITY_RANK.get(row.eligibility, 4),
                 0 if row.match_score is not None else 1,
                 -(row.match_score or 0),
+                *_tie_breaks(row),
                 row.company.casefold(),
                 row.title.casefold(),
                 row.apply_url,
@@ -242,6 +257,7 @@ def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False) -> l
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
             -(row.match_score if row.match_score is not None else 50),
             _ELIGIBILITY_RANK.get(row.eligibility, 4),
+            *_tie_breaks(row),
             row.company.casefold(),
             row.title.casefold(),
             row.apply_url,

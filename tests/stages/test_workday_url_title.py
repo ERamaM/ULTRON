@@ -48,3 +48,13 @@ def test_bodiless_workday_posting_is_a_fetch_failure():
     assert is_bodiless_workday_posting(ROVI, empty)
     assert not is_bodiless_workday_posting(ROVI, described)
     assert not is_bodiless_workday_posting("https://example.com/jobs/1", other)
+
+
+
+# Codex review of #179: a short closure notice is closure evidence, not an empty page.
+def test_short_workday_closure_notice_stays_a_closed_job():
+    from ultron.stages.fetch import is_bodiless_workday_posting
+
+    closed = ExtractedJob(apply_url=ROVI, domain="rovi.wd3.myworkdayjobs.com", title="Accountant",
+                          body_text="This job is no longer available.")
+    assert not is_bodiless_workday_posting(ROVI, closed)

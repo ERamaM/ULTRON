@@ -753,9 +753,13 @@ def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:
     """True for a Workday posting page with no text: Workday renders postings with scripts.
 
     With no API answer such a row has nothing to judge, and the E16 judge found the ones shown as unsure closed.
-    It becomes a ``js_shell`` fetch failure for the agent to open, like other script-rendered pages.
+    It becomes a ``js_shell`` fetch failure for the agent to open, like other script-rendered pages. A short
+    closure notice ("This job is no longer available.") is evidence, not an empty page: it stays a closed job.
     """
-    return bool(posting_hints_from_url(url)[0]) and len((job.body_text or "").strip()) < _SHELL_MAX_VISIBLE_CHARS
+    body = (job.body_text or "").strip()
+    if not posting_hints_from_url(url)[0] or len(body) >= _SHELL_MAX_VISIBLE_CHARS:
+        return False
+    return is_open_status_ok(body, job.apply_available, job.is_open_hint, expired=job.valid_through_expired)
 
 
 def fetch(run_id: str) -> dict:

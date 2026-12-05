@@ -382,10 +382,14 @@ def _jobvite_seed(url: str, company_hint: str) -> str | None:
 
 
 def _factorial_seed(url: str, company_hint: str) -> str | None:
-    candidate = _path_seed(url, company_hint, host_suffix="factorialhr.com", index=0)
-    if candidate:
-        return candidate
-    return _subdomain_seed(url, company_hint, "factorialhr.com")
+    host = urlparse(url).netloc.lower()
+    if domain_matches(host, "jobs.factorialhr.com"):
+        return _path_seed(url, company_hint, host_suffix="factorialhr.com", index=0)
+    # Careers sites on any Factorial domain: "playtomic.factorial.es" is the board "playtomic".
+    for domain in VENDOR_DATA_BY_NAME["factorial"].domains:
+        if (candidate := _subdomain_seed(url, company_hint, domain)) is not None:
+            return candidate
+    return None
 
 
 def _jazzhr_seed(url: str, company_hint: str) -> str | None:

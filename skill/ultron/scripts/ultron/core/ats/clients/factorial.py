@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import logging
+import re
+from urllib.parse import urlparse
+
+from bs4 import BeautifulSoup
 
 from ultron.core.ats.clients.base import (
     UNCHECKED_ERRORS,
@@ -11,6 +15,7 @@ from ultron.core.ats.clients.base import (
     locator_url,
     parse_card_listings,
 )
+from ultron.core.ats.vendors import VENDOR_DATA_BY_NAME, domain_matches
 from ultron.infra.net import HttpError
 
 logger = logging.getLogger(__name__)
@@ -19,9 +24,11 @@ logger = logging.getLogger(__name__)
 def fetch_factorial_jobs(
     board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient
 ) -> list[AtsPosting]:
-    """Fetch open postings from a Factorial careers page."""
+    """Fetch open postings from a Factorial careers site, then the legacy jobs API and page."""
     fetch_json = client.request_json
     fetch_text = client.request_text
+    if (site := careers_site_url(board_identifier)) and (out := _careers_site_postings(site, fetch_text, timeout)):
+        return out
     api_url = locator_url("jobs.factorialhr.com", board_identifier, "api", "jobs")
     try:
         payload = fetch_json(api_url, timeout=timeout)
@@ -61,4 +68,46 @@ def fetch_factorial_jobs(
                 apply_url=apply_url,
             )
         )
+    return out
+
+
+_SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def careers_site_url(board_identifier: str) -> str:
+    """The company's careers site, ``https://<slug>.factorialhr.com/``: it redirects to the home-country domain."""
+    slug = str(board_identifier or "").strip().lower()
+    return f"https://{slug}.factorialhr.com/" if _SLUG_RE.fullmatch(slug) else ""
+
+
+def _careers_site_postings(url: str, fetch_text, timeout: int) -> list[AtsPosting]:
+    try:
+        html = fetch_text(url, timeout=timeout)
+    except UNCHECKED_ERRORS:
+        raise
+    except Exception as exc:
+        logger.debug("factorial careers site fetch failed url=%s err=%s", url, exc)
+        return []
+    return parse_careers_site(html)
+
+
+def parse_careers_site(html: str) -> list[AtsPosting]:
+    """Postings of a careers site: each ``job-offer-item`` names its posting URL, place and remote flag."""
+    if not html or "job-offer-item" not in html:
+        return []
+    domains = VENDOR_DATA_BY_NAME["factorial"].domains
+    out: list[AtsPosting] = []
+    for item in BeautifulSoup(html, "html.parser").select("li.job-offer-item[data-job-postings-url]"):
+        apply_url = str(item.get("data-job-postings-url") or "").strip()
+        parsed = urlparse(apply_url)
+        if parsed.scheme != "https" or not any(domain_matches(parsed.hostname or "", d) for d in domains):
+            continue  # stay on Factorial's own hosts
+        title_el = item.select_one("span div") or item
+        title = " ".join(title_el.get_text(" ", strip=True).split())
+        if not title:
+            continue
+        place = str(item.get("data-location-key") or "").partition(":")[2].replace("-", " ").title()
+        remote = str(item.get("data-is-remote") or "").lower() == "true"
+        location = ", ".join(part for part in (place, "Remote" if remote else "") if part)
+        out.append(AtsPosting(title=title, apply_url=apply_url, location=location))
     return out

@@ -32,6 +32,41 @@ EXPERIENCE_SIGNAL_PATTERNS = (
     r"\bsystem design\b",
 )
 
+# A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años".
+_YEARS_REQUIREMENT_RE = re.compile(
+    r"(?<![\d\-–—])\b(\d{1,2})\s?(?:(\+)|\s?(?:-|–|—|to|a)\s?(\d{1,2}))?\+?\s+(?:years?|a[ñn]os)\b"
+)
+
+
+def asks_only_mid_level_years(text: str) -> bool:
+    """True when every experience requirement in ``text`` is below senior level and there is at least one.
+
+    Campaign E14: untitled "Data Engineer" and "Analytics Engineer" postings asking "3+ years" or "3-5 years" were
+    shown as seniority-ambiguous to a senior profile because their bodies say "ownership" or "architecture"; 8 of
+    the 18 unsure rows were such mid-level roles. "N years" or "N+ years" is mid-level up to 4, and a range is
+    mid-level when it starts at 3 or less and ends at 6 or less.
+    """
+    found = False
+    for match in _YEARS_REQUIREMENT_RE.finditer(text):
+        low = int(match.group(1))
+        high = int(match.group(3)) if match.group(3) else None
+        if low == 0 or (high is not None and high <= low):
+            continue  # not a requirement ("0 years", a malformed range)
+        if (high is None and low >= 5) or (high is not None and (low > 3 or high > 6)):
+            return False  # any senior-level count keeps the posting ambiguous, even out of context
+        # A mid-level count settles nothing unless it is about experience ("founded 3 years ago" is not).
+        found = found or _is_experience_context(text, match)
+    return found
+
+
+_EXPERIENCE_AFTER_RE = re.compile(r"\b(?:experience|exp|experiencia|professional|hands-on|working)\b")
+_EXPERIENCE_BEFORE_RE = re.compile(r"\b(?:experience|experiencia)\b")
+
+
+def _is_experience_context(text: str, match: re.Match[str]) -> bool:
+    return bool(_EXPERIENCE_AFTER_RE.search(text, match.end(), match.end() + 40)
+                or _EXPERIENCE_BEFORE_RE.search(text, max(0, match.start() - 30), match.start()))
+
 
 def build_classification_signals(
     job: ExtractedJob,
@@ -71,6 +106,7 @@ def build_classification_signals(
         remote_conflict = has_disallowed and not has_strong_positive
 
     exp_signal = any(re.search(pattern, low_role_text, flags=re.IGNORECASE) for pattern in EXPERIENCE_SIGNAL_PATTERNS)
+    exp_signal = exp_signal and not asks_only_mid_level_years(low_role_text)
     seniority_ambiguous = exp_signal and not any(token in (job.title or "").lower() for token in ("senior", "sr."))
     if seniority_preferred_terms:
         seniority_ambiguous = exp_signal and not bool(find_terms(job.title, seniority_preferred_terms))

@@ -15,6 +15,9 @@ CRITERIA = {"location_scope": {"preferred": ["Madrid", "Spain"]}}
     ("PL-Warsaw-Lixa C", "On-site", "poland"),
     ("Sofia", "Hybrid", "bulgaria"),
     ("Krakow", "Hybrid Work: A flexible arrangement combining remote work with our office", "poland"),
+    ("Baku", "On-site", "azerbaijan"),
+    ("CASABLANCA", "Hybrid CASABLANCA", "morocco"),
+    ("Taiwan", "In-office expectations", "taiwan"),
     ("Berlin", "Remote", None),  # a remote posting may hire across a region
     ("Madrid HQ", "On-site", None),  # a home place
     ("London, Ontario", "On-site", None),  # a region the table cannot vouch for

@@ -302,6 +302,9 @@ def _smartrecruiters_api_lookup(
         "body_text": body_text or job.body_text,
         "posting_date": str(payload.get("releasedDate") or job.posting_date or "").strip() or None,
         "posting_date_verified": bool(payload.get("releasedDate")) or job.posting_date_verified,
+        # The vendor's own word that the posting is closed (campaign E15: a Wise row with ``active: false`` was
+        # shown as open); it is read like an expired ``validThrough``.
+        "valid_through_expired": payload.get("active") is False or job.valid_through_expired,
     }), True, bool(body_text)
 
 
@@ -740,8 +743,23 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
                                    "status": status})
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
+    if not enriched and is_bodiless_workday_posting(url, job):
+        return PostingFetch(error={"url": url, "error": "js_shell", "status": status})
     return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or sr_enriched or wd_enriched or bamboo_enriched
                                                       or has_ats_fingerprint(html)))
+
+
+def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:
+    """True for a Workday posting page with no text: Workday renders postings with scripts.
+
+    With no API answer such a row has nothing to judge, and the E16 judge found the ones shown as unsure closed.
+    It becomes a ``js_shell`` fetch failure for the agent to open, like other script-rendered pages. A short
+    closure notice ("This job is no longer available.") is evidence, not an empty page: it stays a closed job.
+    """
+    body = (job.body_text or "").strip()
+    if not posting_hints_from_url(url)[0] or len(body) >= _SHELL_MAX_VISIBLE_CHARS:
+        return False
+    return is_open_status_ok(body, job.apply_available, job.is_open_hint, expired=job.valid_through_expired)
 
 
 def fetch(run_id: str) -> dict:

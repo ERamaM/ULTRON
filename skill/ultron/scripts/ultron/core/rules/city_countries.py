@@ -47,4 +47,10 @@ CITY_COUNTRIES: dict[str, str] = {
     "algiers": "algeria", "cairo": "egypt", "lagos": "nigeria", "nairobi": "kenya", "cape town": "south africa",
     "johannesburg": "south africa", "manila": "philippines", "jakarta": "indonesia", "kuala lumpur": "malaysia",
     "bangkok": "thailand", "ho chi minh city": "vietnam",
+    # Campaign E15: on-site rows in these cities reached a Spanish profile's shortlist.
+    "baku": "azerbaijan", "casablanca": "morocco", "rabat": "morocco", "taipei": "taiwan", "dubai": "united arab emirates",
+    "abu dhabi": "united arab emirates", "istanbul": "turkey", "ankara": "turkey", "tunis": "tunisia",
+    "almaty": "kazakhstan", "yerevan": "armenia", "karachi": "pakistan", "lahore": "pakistan", "shanghai": "china",
+    "beijing": "china", "shenzhen": "china", "vladivostok": "russia", "moscow": "russia",
+    "sao jose dos campos": "brazil",
 }

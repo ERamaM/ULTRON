@@ -6,7 +6,9 @@ request: the deficit, how many proposals to write (over-asked by the observed ve
 Schema for each proposal line and the companies already tried. The agent writes that file and
 ``ultron seeds verify --round`` checks it strictly against the schema, verifies it and records the round in
 ``seed_rounds.jsonl`` (CLI-owned, append-only). Rounds stop when the target is met, after ``seed_rounds``
-rounds, after a round that added no fitting seed, or after a round in which an ATS host blocked us.
+rounds, or after a round that added no fitting seed (a round in which an ATS host blocked us included). A block
+covers one vendor for the rest of the run, so a round that still added seeds is followed by another one whose
+request names the blocked vendors.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from ultron.stages.discover import (
     seed_key,
     seed_request_host,
 )
-from ultron.stages.http_factory import discover_host_cap
+from ultron.stages.http_factory import discover_host_cap, load_vendor_budget
 from ultron.storage import runs
 
 ROUNDS_FILE = "seed_rounds.jsonl"
@@ -219,10 +221,12 @@ def round_status(run: dict, rounds: list[dict], fitting: int) -> str:
         return "max_rounds"
     if rounds:
         last = rounds[-1]
-        if last.get("host_blocked", 0):
+        progress = int(last.get("fitting_after", 0)) > int(last.get("fitting_before", 0))
+        # A block covers one vendor: it only ends the rounds when that round added nothing.
+        if last.get("host_blocked", 0) and not progress:
             return "host_blocked"
         # A round whose proposals were all left unchecked (request budget) says nothing about progress.
-        if int(last.get("checked", 0)) and int(last.get("fitting_after", 0)) <= int(last.get("fitting_before", 0)):
+        if int(last.get("checked", 0)) and not progress:
             return "no_progress"
     return "open"
 
@@ -256,6 +260,7 @@ def plan(run_id: str) -> dict:
             "full_hosts": full_hosts,
             "exclude_companies": names[:MAX_EXCLUDE_SHOWN],
             "exclude_total": len(names),
+            "blocked_vendors": load_vendor_budget(run).blocked_vendors(),
             "schema": PROPOSAL_SCHEMA,
         })
     return out

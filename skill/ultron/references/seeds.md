@@ -58,7 +58,9 @@ gets the rest from you, in rounds:
    `seed_round` to its output: `fitting_seeds`, `seed_deficit`, `status`, `more_rounds` and `next_ask`.
 4. While `more_rounds` is true, go back to 1. Rounds end when the target is met (`target_met`), after
    the preset's `seed_rounds` rounds (`max_rounds`), after a round that added no fitting board
-   (`no_progress`) or after an ATS host blocked the requests (`host_blocked`). Tell the user how many
+   (`no_progress`), or after a round in which an ATS host blocked the requests and no board was added
+   (`host_blocked`). When the plan lists `blocked_vendors`, propose companies whose boards are on other
+   vendors: those vendors are not checked again in this run. Tell the user how many
    fitting boards the profile has and, when the target was not met, the remaining deficit. Verified
    boards stay with the profile, so the next run starts with a smaller deficit.
 

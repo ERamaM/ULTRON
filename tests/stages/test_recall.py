@@ -156,6 +156,9 @@ def _filter_rows(rows):
     runs.mark_stage(run_id, "fetch")
     filter_run(run_id)
     discarded = {r["identity_key"]: r["reason"] for r in runs.read_jsonl(runs.run_dir(run_id) / "discarded.jsonl")}
+    for entry in runs.read_jsonl(runs.run_dir(run_id) / "ambiguous.jsonl"):
+        if "rescued_discard" in entry:  # sent to the agent; without its verdict it stays discarded
+            discarded[entry["identity_key"]] = "rescued:" + entry["rescued_discard"]["reason"]
     return discarded
 
 
@@ -183,9 +186,10 @@ def test_web_search_custom_domain_kept_only_with_fingerprint():
          "ats_fingerprint": True},
         {"candidate": {"source_type": "feed:remotive"}, "job": _job("en-positive-shape-01", url), "identity_key": "feed"},
     ])
-    assert discarded["plain"] == "outside_ats_allowlist"
+    # Campaign E09: a web find on an employer's own site (HSE, Saolta) goes to the agent as a rescued discard.
+    assert discarded["plain"] == "rescued:outside_ats_allowlist"
     assert discarded["feed"] == "outside_ats_allowlist"
-    assert discarded.get("fp") != "outside_ats_allowlist"
+    assert discarded.get("fp") not in {"outside_ats_allowlist", "rescued:outside_ats_allowlist"}
 
 
 def test_fetch_records_ats_fingerprint(pack_dir):

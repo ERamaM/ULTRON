@@ -57,6 +57,26 @@ def _rescuable(result: dict, job: ExtractedJob, excluded_locations: tuple[str, .
     )
 
 
+def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize) -> dict | None:
+    """A web-search posting on a site outside the ATS allowlist that passes every other check, for the agent.
+
+    Employers in some sectors (public hospitals, say) publish on their own sites or local boards, so a web find
+    there is sent to the agent as a rescued discard instead of being dropped. Its heuristic verdict stays
+    ``discard``: without an agent verdict it is still discarded. Aggregator pages are never rescued.
+    """
+    candidate = row.get("candidate") or {}
+    if reason != "outside_ats_allowlist" or candidate.get("source_type") != "web_search" or is_aggregator_host(job.domain):
+        return None
+    second = characterize()
+    if second["pipeline_characterization"]["outcome"] == "discard":
+        return None
+    evaluation = second["_evaluation"].model_copy(update={
+        "keep": False, "verdict": "discard", "discard_reason": reason, "discard_category": "other",
+    })
+    return {"identity_key": row["identity_key"], "job": job.model_dump(mode="json"),
+            "heuristic": evaluation.model_dump(mode="json")}
+
+
 def filter_run(run_id: str) -> dict:
     """Apply deterministic filters and ambiguity scoring to fetched postings."""
     runs.require_stage(run_id, "filter")
@@ -120,6 +140,15 @@ def classify_postings(
                 location=job.location, remote_text=job.remote_text,
             ).model_dump(mode="json")
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
+            web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
+                job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
+                allow_outside_ats_allowlist=True, target_regions=target_regions,
+            ))
+            if web_entry is not None:
+                web_entry["ambiguity"] = max(threshold, scorer.score(job, evaluation, classification_signals=result["_signals"]))
+                web_entry["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
+                rescue_candidates.append((web_entry["ambiguity"], order, web_entry, discard))
+                continue
             if _rescuable(result, job, excluded_locations):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
                 if score >= threshold:

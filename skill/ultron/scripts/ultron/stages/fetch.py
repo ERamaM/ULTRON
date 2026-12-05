@@ -740,8 +740,19 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
                                    "status": status})
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
+    if not enriched and is_bodiless_workday_posting(url, job):
+        return PostingFetch(error={"url": url, "error": "js_shell", "status": status})
     return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or sr_enriched or wd_enriched or bamboo_enriched
                                                       or has_ats_fingerprint(html)))
+
+
+def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:
+    """True for a Workday posting page with no text: Workday renders postings with scripts.
+
+    With no API answer such a row has nothing to judge, and the E16 judge found the ones shown as unsure closed.
+    It becomes a ``js_shell`` fetch failure for the agent to open, like other script-rendered pages.
+    """
+    return bool(posting_hints_from_url(url)[0]) and len((job.body_text or "").strip()) < _SHELL_MAX_VISIBLE_CHARS
 
 
 def fetch(run_id: str) -> dict:

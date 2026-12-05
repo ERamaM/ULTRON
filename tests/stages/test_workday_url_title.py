@@ -35,3 +35,16 @@ def test_a_real_title_is_kept():
     job = ExtractedJob(apply_url=ROVI, domain="rovi.wd3.myworkdayjobs.com", title="Contable", location="Alcobendas")
     _spell_workday_url(job, ROVI)
     assert (job.title, job.location) == ("Contable", "Alcobendas")
+
+
+# Campaign E16 judge: Workday rows with an empty body were shown as unsure, and the postings were closed.
+def test_bodiless_workday_posting_is_a_fetch_failure():
+    from ultron.stages.fetch import is_bodiless_workday_posting
+
+    empty = ExtractedJob(apply_url=ROVI, domain="rovi.wd3.myworkdayjobs.com", title="Accountant", body_text="")
+    described = ExtractedJob(apply_url=ROVI, domain="rovi.wd3.myworkdayjobs.com", title="Accountant",
+                             body_text="Responsibilities: monthly close and reconciliations. " * 5)
+    other = ExtractedJob(apply_url="https://example.com/jobs/1", domain="example.com", title="Accountant", body_text="")
+    assert is_bodiless_workday_posting(ROVI, empty)
+    assert not is_bodiless_workday_posting(ROVI, described)
+    assert not is_bodiless_workday_posting("https://example.com/jobs/1", other)

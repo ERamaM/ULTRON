@@ -45,7 +45,7 @@ Create a new domain helper module `skill/ultron/scripts/ultron/exports/view_mode
 - **Fit-signal tags (`split_fit_signals(value, max_tags=8)`):**
   - Splits lists or comma/pipe-separated strings into clean, deduplicated, sanitized short tags (<= 60 chars each).
 - **Remote label (`remote_label(remote_policy)`):**
-  - Maps `remote_spain` -> `"Remote · Spain"`, `remote_eu` -> `"Remote · EU"`, `remote_europe` -> `"Remote · Europe"`, `remote_emea` -> `"Remote · EMEA"`, `remote_other` -> `"Remote · Other"`, else `""`.
+  - Maps `remote_spain` (remote, open to the profile's home country) -> `"Remote · <home country>"` (`"Remote · Home country"` when the run's profile names none), `remote_eu` -> `"Remote · EU"`, `remote_europe` -> `"Remote · Europe"`, `remote_emea` -> `"Remote · EMEA"`, `remote_other` -> `"Remote · Other"`, else `""`.
 - **Salary helper (`format_salary_disclosure(body_text)` and `parse_salary_midpoint(salary_text)`):**
   - Shared single-line formatter (e.g., `"EUR 80,000–110,000 / year"` or `"EUR 95,000 / year"`) handling single-bound disclosures safely (no `round(None)`).
   - Returns optional numeric `(currency, midpoint_annual)` for sorting and median KPIs when unambiguous.

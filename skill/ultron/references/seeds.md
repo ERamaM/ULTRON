@@ -34,7 +34,8 @@ this profile, so later runs reuse them.
 ## Seed rounds (profiles with a seed deficit)
 
 Bundled packs cover only some sectors and regions (technology in Europe and Latin America, healthcare
-in the US and Ireland), and a pack that does not fit the profile is never queried. A profile with fewer
+in the US and Ireland). A pack of another sector is never queried; a pack of the profile's sector for another
+region only fills leftover slots of a fully remote profile and never counts as fitting. A profile with fewer
 fitting boards than its preset's `seed_target` (35 `fast`, 75 `balanced`, 100 `deep`, 130 `seed_boost`)
 gets the rest from you, in rounds:
 

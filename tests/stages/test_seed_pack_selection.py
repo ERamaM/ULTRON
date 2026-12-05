@@ -221,3 +221,53 @@ def test_seeds_linked_to_the_profile_are_kept_whatever_their_sector(pack_dir, tm
     monkeypatch.setattr(seeds.inventory, "auto_seeds_path", lambda: auto)
     selected, _groups, _stats = _select_seeds("synthetic", ["healthcare"], 50, 50, geo="eu", profile=NURSE_IE)
     assert sorted(seed.board_identifier for seed, _group in selected) == ["agenttech", "manualtech"]
+
+
+def _remote(profile: dict, required: str = "full_remote") -> dict:
+    return {**profile, "criteria": {**profile["criteria"], "remote_policy": {"required": required}}}
+
+
+def test_remote_profile_queries_same_sector_boards_of_another_region_last(pack_dir):
+    # Issue #172 (owner decision 2026-12-05): a pack's stored scope is where the pack searches, not where a remote
+    # employer hires. Coinbase and Twilio were LATAM-scoped and never offered to a US remote data profile.
+    _write_pack(pack_dir, [_row("ustech", "US", "technology"), _row("latamtech", "LATAM", "technology"),
+                           _row("latamhealth", "LATAM", "pharma_health")])
+    us_remote = _remote(_profile(["United States", "Remote US"], ["technology"]))
+    selected, _groups, _stats = _select_seeds("synthetic", ["technology"], 50, 50, geo="other", profile=us_remote)
+    assert [(seed.board_identifier, group) for seed, group in selected] == [("ustech", "pack"), ("latamtech", "pack")]
+    # Wide-scope boards only fill leftover capacity, and never hide a cold start.
+    selected, _groups, _stats = _select_seeds("synthetic", ["technology"], 1, 50, geo="other", profile=us_remote)
+    assert [seed.board_identifier for seed, _group in selected] == ["ustech"]
+    assert eligible_seed_count("synthetic", us_remote) == 1
+
+
+def test_profile_accepting_onsite_work_keeps_other_regions_out(pack_dir):
+    _write_pack(pack_dir, [_row("iehealth", "IE", "pharma_health"), _row("ushealth", "US", "pharma_health")])
+    for required in ("any", "onsite", "hybrid"):
+        nurse = _remote(NURSE_IE, required)
+        selected, _groups, _stats = _select_seeds("synthetic", ["healthcare"], 50, 50, geo="eu", profile=nurse)
+        assert [seed.board_identifier for seed, _group in selected] == ["iehealth"]
+
+
+def test_wide_scope_board_never_displaces_a_fitting_board(pack_dir):
+    # Codex review of #183: with a one-board limit, the exploration reserve picked an unmeasured LATAM board over a
+    # measured US board with a keep. Wide-scope boards get only the capacity fitting boards leave.
+    _write_pack(pack_dir, [_row("ustech", "US", "technology"), _row("latamtech", "LATAM", "technology")])
+    us_remote = _remote(_profile(["United States", "Remote US"], ["technology"]))
+    yields = {"greenhouse:ustech": (3, 1)}
+    selected, groups, stats = _select_seeds("synthetic", ["technology"], 1, 50, geo="other", profile=us_remote,
+                                            yields=yields)
+    assert [seed.board_identifier for seed, _group in selected] == ["ustech"]
+    assert stats["exploration_reserved"] == 0 and groups["pack"]["capped"] == 1
+
+
+def test_wide_scope_board_takes_no_host_slot_a_fitting_board_needs(pack_dir):
+    _write_pack(pack_dir, [_row("latamtech", "LATAM", "technology"), _row("ustech", "US", "technology")])
+    us_remote = _remote(_profile(["United States", "Remote US"], ["technology"]))
+    selected, _groups, _stats = _select_seeds("synthetic", ["technology"], 5, 1, geo="other", profile=us_remote)
+    assert [seed.board_identifier for seed, _group in selected] == ["ustech"]
+    selected, _groups, _stats = _select_seeds("synthetic", ["technology"], 5, 2, geo="other", profile=us_remote)
+    assert [seed.board_identifier for seed, _group in selected] == ["ustech", "latamtech"]
+    selected, _groups, _stats = _select_seeds("synthetic", ["technology"], 5, 2, geo="other", profile=us_remote,
+                                              wide_scope=False)
+    assert [seed.board_identifier for seed, _group in selected] == ["ustech"]

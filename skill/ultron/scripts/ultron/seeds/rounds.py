@@ -26,8 +26,8 @@ from ultron.core.ats.vendors import AtsVendorName
 from ultron.core.rules.geography import geo_scope
 from ultron.core.sectors import profile_sector_values
 from ultron.stages.discover import (
-    EXCLUDED_RANK,
     FEED_SOURCE_TYPES,
+    WIDE_SCOPE_RANK,
     _profile_region_text,
     _rank,
     _select_seeds,
@@ -139,7 +139,7 @@ def fitting_seeds(run: dict) -> tuple[int, list[str]]:
     selected, _groups, _stats = _select_seeds(
         run["profile_slug"], (profile.get("criteria") or {}).get("sectors"), settings["max_seeds_per_run"],
         per_host, geo=geo_scope(profile), yields=load_seed_yields(run["profile_slug"]),
-        profile=profile,
+        profile=profile, wide_scope=False,  # boards stored for another region never count toward the target
     )
     host_counts: dict[str, int] = {}
     for seed, _group in selected:
@@ -193,7 +193,8 @@ def tried(run: dict, rounds: list[dict]) -> tuple[set[str], set[str], list[str]]
     names: list[str] = []
     shown: set[str] = set()
     for seed in seeds.load_inventory(run["profile_slug"]):
-        if _rank(seed, run["profile_slug"], sectors, geo, region_text)[0] >= EXCLUDED_RANK:
+        # A board stored for another region is not held: the agent may propose it for this profile's own region.
+        if _rank(seed, run["profile_slug"], sectors, geo, region_text)[0] >= WIDE_SCOPE_RANK:
             continue
         if not seeds.is_unconfirmed(seed):
             boards.add(seed_key(seed))

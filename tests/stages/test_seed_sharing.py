@@ -222,3 +222,43 @@ def test_profiles_sharing_only_a_level_suffix_are_not_related(pack_dir):
     _profile("analyst-ii", [], "data analysis", ["data analyst ii", "analyst 2"])
     _profile("nurse-ii", [], "nursing", ["registered nurse ii", "nurse 2"])
     assert "nurse-ii" not in related_profile_slugs("analyst-ii", profiles.load_profile("analyst-ii"))
+
+
+def test_related_board_of_another_region_ranks_last_only_for_a_remote_profile_of_its_sector():
+    # Issue #172: a related profile's board keeps that profile's region; a fully remote profile of the same sector
+    # may still query it with leftover capacity, an on-site one never.
+    seed = _seed("latamco", SIBLING, scope="LATAM")
+    related = frozenset({SIBLING})
+    owners = {SIBLING: frozenset({"technology"})}
+    args = ("me", {"technology"}, "eu", "", related, owners)
+    assert _rank(seed, *args, wide_scope=True) == (discover_stage.WIDE_SCOPE_RANK, "related")
+    assert _rank(seed, *args, wide_scope=False) == (discover_stage.EXCLUDED_RANK, "excluded")
+    other_sector = ("me", {"pharma_health"}, "eu", "", related, owners)
+    assert _rank(seed, *other_sector, wide_scope=True) == (discover_stage.EXCLUDED_RANK, "excluded")
+    feed = _seed("latamfeed", SIBLING, source_type="feed_discovered", scope="LATAM")
+    assert _rank(feed, *args, wide_scope=True) == (discover_stage.WIDE_SCOPE_RANK, "feed")
+
+
+def test_states_remote_only_needs_an_explicit_remote_policy():
+    from ultron.core.remote_requirement import states_remote_only
+
+    assert states_remote_only({"remote_policy": {"required": "full_remote"}})
+    assert not states_remote_only({"remote_policy": {"required": "any"}})
+    assert not states_remote_only({}) and not states_remote_only(None)
+
+
+def test_fitting_seeds_leave_out_boards_stored_for_another_region(pack_dir):
+    # Codex review of #183: wide-scope boards are queried with leftover capacity but must not shrink the deficit.
+    (pack_dir / "t.yaml").write_text(yaml.safe_dump({"pack": {"id": "t", "usage": "active"}, "seeds": [
+        {"company": "Latamco", "ats": "greenhouse", "board_identifier": "latamco", "country_scope": "LATAM",
+         "sectors": ["technology"]},
+    ]}), encoding="utf-8")
+    _home([_seed("own", profiles.EXAMPLE_SLUG)], [], [])
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {}))
+    criteria = run["profile_snapshot"]["criteria"]
+    assert criteria.get("remote_policy", {}).get("required") == "full_remote"
+    assert "technology" in criteria.get("sectors", [])
+    selected, _groups, _stats = discover_stage._select_seeds(
+        profiles.EXAMPLE_SLUG, criteria.get("sectors"), 50, 50, geo="eu", profile=run["profile_snapshot"])
+    assert {seed.board_identifier for seed, _group in selected} == {"own", "latamco"}
+    assert rounds.fitting_seeds(run)[0] == 1

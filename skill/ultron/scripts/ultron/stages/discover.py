@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import deque
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, replace
 from math import ceil
@@ -22,7 +23,7 @@ from ultron.core.discovery.prefilter import (
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.models import CandidateUrl, GeoScope
-from ultron.core.remote_requirement import is_remote_required
+from ultron.core.remote_requirement import is_remote_required, states_remote_only
 from ultron.core.rules.geography import geo_scope, location_scope
 from ultron.core.rules.term_matching import contains_term, normalize_text
 from ultron.core.sectors import profile_sector_values
@@ -172,7 +173,15 @@ GLOBAL_SCOPES = frozenset({"GLOBAL", "WORLDWIDE"})
 # ``_rank`` order of a pack seed that does not fit the profile (another sector or another region): it is left
 # out of the selection entirely, never queried as filler. A profile without a matching pack relies on the seeds
 # the agent generates for it (``ultron seeds plan``).
-EXCLUDED_RANK = 5
+EXCLUDED_RANK = 6
+# ``_rank`` order of a board stored for another region that shares a sector with a profile that states it wants
+# remote-only work: a pack board, or a related profile's board (its sectors are those of the profiles that verified
+# it). A stored scope is where the pack or profile that found the board searches, not where a remote employer
+# hires: Coinbase and Twilio were stored as LATAM and never offered to a US remote profile (issue #172, owner
+# decision 2026-12-05). Such a board is queried only with the capacity left after every other group, and does not
+# count toward a cold start. A profile that accepts on-site work, and a board of another sector, still never get
+# it (session 2: US hospital boards, and EU technology boards, filled an Irish nursing profile's slots).
+WIDE_SCOPE_RANK = 5
 
 
 def _profile_region_text(profile: dict | None) -> str:
@@ -224,13 +233,17 @@ def profile_seed_scope(profile: dict | None) -> str:
 
 
 def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", region_text: str = "",
-          related: frozenset[str] = frozenset()) -> tuple[int, str]:
+          related: frozenset[str] = frozenset(),
+          related_sectors: Mapping[str, frozenset[str]] | None = None, wide_scope: bool = False) -> tuple[int, str]:
     """``(order, group)``: agent → pack matching sectors & region → related → other auto → feed.
 
     A pack seed fits when the profile declares no sector or the seed has none, or they share one (free-text
     profile sectors outside the vocabulary share none), and when its ``country_scope`` fits the profile. A related
     seed (a board verified for another profile of the same role family, see ``related_profile_slugs``) fits when
-    its ``country_scope`` fits; its feed boards rank as ``feed``. Seeds that do not fit are excluded.
+    its ``country_scope`` fits; its feed boards rank as ``feed``. A pack or related seed stored for another region
+    ranks last (``WIDE_SCOPE_RANK``) when ``wide_scope`` (the profile states it wants remote-only work) and it shares
+    a sector with the profile; ``related_sectors`` maps each related profile to its sectors. Other seeds that do not
+    fit are excluded.
     """
     scope = str(getattr(seed, "country_scope", "") or "").strip().upper()
     if profile_slug in seed.profiles:
@@ -239,15 +252,19 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
         if seed.source_type in FEED_SOURCE_TYPES:
             return 4, "feed"
         return 3, "other"
+    group = "feed" if seed.source_type in FEED_SOURCE_TYPES else "related"
     if related.intersection(seed.profiles):
         if not seed_scope_fits(scope, None, geo=geo, region_text=region_text):
-            return EXCLUDED_RANK, "excluded"
+            owners = {s for slug in seed.profiles for s in (related_sectors or {}).get(slug, ())}
+            shares = wide_scope and sectors.intersection({*(seed.sectors or ()), *owners})
+            return (WIDE_SCOPE_RANK, group) if shares else (EXCLUDED_RANK, "excluded")
         # A related profile's feed boards stay feed boards, so the non-feed reserve still protects curated ones.
-        return (4, "feed") if seed.source_type in FEED_SOURCE_TYPES else (2, "related")
-    sector_match = not sectors or not seed.sectors or bool(sectors.intersection(seed.sectors))
+        return (4, "feed") if group == "feed" else (2, "related")
+    shared_sector = bool(sectors.intersection(seed.sectors or ()))
+    sector_match = not sectors or not seed.sectors or shared_sector
     if sector_match and seed_scope_fits(scope, None, geo=geo, region_text=region_text):
         return 1, "pack"
-    return EXCLUDED_RANK, "excluded"
+    return (WIDE_SCOPE_RANK, "pack") if wide_scope and shared_sector else (EXCLUDED_RANK, "excluded")
 
 
 # Fewer seeds than this that fit the profile make a run a cold start: the skill then proposes more companies
@@ -264,31 +281,40 @@ def _defer_paused(client, vendor: str, seed, deferred: set[str]) -> bool:
     return True
 
 
-def related_profile_slugs(profile_slug: str, profile: dict | None) -> frozenset[str]:
-    """Saved profiles of the same role family, whose seeds this one reuses: the same label, a shared vocabulary
-    pack, or a shared distinctive role word (``related_profiles_by_role_word``). Saved profiles are read once.
+def related_profile_sectors(profile_slug: str, profile: dict | None) -> dict[str, frozenset[str]]:
+    """Saved profiles of the same role family, whose seeds this one reuses, mapped to their sectors.
 
-    Companies verified for one of them hire for this profile's roles too, so ``discover ats`` queries their boards
-    after the packs instead of waiting for this profile's own seed rounds to rediscover them.
+    Related means the same label, a shared vocabulary pack, or a shared distinctive role word
+    (``related_profiles_by_role_word``). Saved profiles are read once. Companies verified for one of them hire for
+    this profile's roles too, so ``discover ats`` queries their boards after the packs instead of waiting for this
+    profile's own seed rounds to rediscover them.
     """
     if not profile:
-        return frozenset()
+        return {}
     saved = load_saved_profiles()
     families = {slug: role_family(other) for slug, other in saved.items()}
-    by_family = related_profiles(profile_slug, role_family(profile), families)
-    return frozenset((*by_family, *related_profiles_by_role_word(profile_slug, profile, saved)))
+    slugs = (*related_profiles(profile_slug, role_family(profile), families),
+             *related_profiles_by_role_word(profile_slug, profile, saved))
+    return {slug: frozenset(profile_sector_values((saved[slug].get("criteria") or {}).get("sectors")))
+            for slug in slugs if slug in saved}
+
+
+def related_profile_slugs(profile_slug: str, profile: dict | None) -> frozenset[str]:
+    """The slugs of ``related_profile_sectors``."""
+    return frozenset(related_profile_sectors(profile_slug, profile))
 
 
 def eligible_seed_count(profile_slug: str, profile: dict) -> int:
     """Inventory seeds that fit the profile: its linked auto seeds, packs matching its sectors and region, and
-    seeds of related profiles whose scope fits."""
+    seeds of related profiles whose scope fits. Boards stored for another region (``WIDE_SCOPE_RANK``) do not count:
+    they only fill leftover capacity, so they must not hide a cold start."""
     sectors = profile_sector_values((profile.get("criteria") or {}).get("sectors"))
     geo = geo_scope(profile)
     region_text = _profile_region_text(profile)
     related = related_profile_slugs(profile_slug, profile)
     return sum(
         1 for seed in load_inventory(profile_slug, related)
-        if _rank(seed, profile_slug, sectors, geo, region_text, related)[0] < EXCLUDED_RANK
+        if _rank(seed, profile_slug, sectors, geo, region_text, related)[0] < WIDE_SCOPE_RANK
     )
 
 
@@ -305,7 +331,7 @@ def profile_seeds(profile_slug: str, profile: dict, limit: int, per_host: int, *
 def _select_seeds(
     profile_slug: str, profile_sectors, limit: int, per_host: int, *, geo: GeoScope = "eu",
     yields: dict[str, tuple[int, int]] | None = None, profile: dict | None = None,
-    exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None,
+    exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None, wide_scope: bool = True,
 ) -> tuple[list[tuple[object, str]], dict[str, dict[str, int]], dict[str, int]]:
     """Curated seeds first, then ``limit`` with a non-feed reserve, then the MARK III per-host cap.
 
@@ -318,9 +344,11 @@ def _select_seeds(
     feed slots before the rest). Feed seeds may take at most ``limit`` minus the reserved share
     (``NON_FEED_RESERVE`` of ``limit``, or fewer when fewer non-feed seeds fit under the host cap). Host slots
     are counted only for seeds actually selected, so a seed dropped by the feed cap leaves its host slot to a
-    later seed, and a host-capped seed does not use a seed slot. Returns the selected ``(seed, group)`` pairs
-    in query order, per-group counts (``host_capped``, ``capped``) and yield stats
-    (``deprioritized``, ``exploration_reserved``).
+    later seed, and a host-capped seed does not use a seed slot. Boards stored for another region
+    (``WIDE_SCOPE_RANK``) are picked in a second pass with only the seed and host capacity the fitting boards
+    left; ``wide_scope=False`` leaves them out (seed-round coverage counts fitting boards only). Returns the
+    selected ``(seed, group)`` pairs in query order, per-group counts (``host_capped``, ``capped``) and yield
+    stats (``deprioritized``, ``exploration_reserved``).
     """
     sectors = profile_sector_values(profile_sectors)
     region_text = _profile_region_text(profile)
@@ -331,8 +359,10 @@ def _select_seeds(
         return SeedYield(max(0, int(attempts)), max(0, int(keeps or 0)))
 
     excluded = exclude or set()
-    related = related_profile_slugs(profile_slug, profile)
-    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text, related))
+    related_sectors = related_profile_sectors(profile_slug, profile)
+    related = frozenset(related_sectors)
+    remote_only = wide_scope and states_remote_only((profile or {}).get("criteria"))
+    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only))
                   for seed in load_inventory(profile_slug, related) if seed_key(seed) not in excluded)
     ranked = sorted(
         (item for item in ranked_all if item[1] < EXCLUDED_RANK),
@@ -344,10 +374,29 @@ def _select_seeds(
             item[0].priority,
         ),
     )
-    per_host = max(1, per_host)
     counts = {g: {"queried": 0, "failed": 0, "skipped": 0, "host_capped": 0, "capped": 0} for g in GROUPS}
-    # Non-feed seeds that would fit under the host cap on their own: the size of the reserve.
     hosts = dict(occupied_hosts or {})
+    fitting = [item for item in ranked if item[1] < WIDE_SCOPE_RANK]
+    selected, reserved = _pick(fitting, limit, max(1, per_host), hosts, stat, counts)
+    wide = [item for item in ranked if item[1] == WIDE_SCOPE_RANK]
+    if wide:
+        for seed, _group in selected:
+            host = seed_request_host(seed)
+            hosts[host] = hosts.get(host, 0) + 1
+        more, more_reserved = _pick(wide, limit - len(selected), max(1, per_host), hosts, stat, counts)
+        selected, reserved = [*selected, *more], reserved + more_reserved
+    stats = {
+        "deprioritized": sum(1 for seed, _order, _group in ranked if stat(seed).deprioritized),
+        "exploration_reserved": reserved,
+    }
+    return selected, counts, stats
+
+
+def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int], stat,
+          counts: dict[str, dict[str, int]]) -> tuple[list[tuple[object, str]], int]:
+    """One selection pass of ``_select_seeds`` over ``ranked``; adds capped counts, returns pairs and reserved."""
+    # Non-feed seeds that would fit under the host cap on their own: the size of the reserve.
+    hosts = dict(occupied_hosts)
     non_feed = 0
     for seed, _order, group in ranked:
         host = seed_request_host(seed)
@@ -360,7 +409,7 @@ def _select_seeds(
 
     def fill(explore: list[int], wanted: int) -> tuple[list[int], dict[int, str]]:
         """Pick up to ``wanted`` of ``explore`` first, then fill the remaining slots in ranked order."""
-        hosts = dict(occupied_hosts or {})
+        hosts = dict(occupied_hosts)
         chosen: list[int] = []
         reason: dict[int, str] = {}
         feeds = 0
@@ -403,12 +452,7 @@ def _select_seeds(
         counts[ranked[i][2]][why] += 1
     # Query in pick order: reserved exploration seeds first, so a higher-ranked board on the same host cannot
     # spend the shared host request budget before them; without a reserve this is the ranked order.
-    selected = [(ranked[i][0], ranked[i][2]) for i in chosen]
-    stats = {
-        "deprioritized": sum(1 for seed, _order, _group in ranked if stat(seed).deprioritized),
-        "exploration_reserved": reserved,
-    }
-    return selected, counts, stats
+    return [(ranked[i][0], ranked[i][2]) for i in chosen], reserved
 
 
 def clean_posting(posting):

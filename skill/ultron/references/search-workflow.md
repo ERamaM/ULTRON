@@ -191,8 +191,9 @@ verified for the profile (and ATS boards discovered via web search) first, then 
 the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
 family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds
 never take more than half of the seed slots while curated seeds are left). Pack seeds for another sector
-or region (a technology pack for a nursing profile, a US pack for a European profile) are never queried,
-not even to fill leftover slots. Each ATS API host gets at most
+(a technology pack for a nursing profile) are never queried. Pack and related seeds of the profile's sector
+stored for another region are queried last, with the leftover slots, only when the profile sets
+`remote_policy.required: full_remote`; otherwise they are never queried. Each ATS API host gets at most
 the boards that discover's share of the vendor budget allows (half of `max_requests_per_vendor`: 200 with
 `balanced`, 600 with `deep`), filled in that order; boards over it show as `host_capped` in `seed_groups`
 and do not use a seed slot. This is why the companies

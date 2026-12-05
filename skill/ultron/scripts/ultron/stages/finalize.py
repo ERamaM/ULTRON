@@ -11,7 +11,7 @@ from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluat
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
-from ultron.core.rules.geography import geo_scope, open_region_includes, other_country_restriction
+from ultron.core.rules.geography import geo_scope, names_home_place, open_region_includes, other_country_restriction
 from ultron.core.rules.hard_filters import is_full_remote_only
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
@@ -108,8 +108,10 @@ def finalize(run_id: str) -> dict:
 
     # A remote posting listed once per city or country is one row; so is any such posting for a remote-only
     # profile, which can work any listed city. An on-site job keeps one row per city.
-    deduped, duplicates = dedupe_final_rows(raw_rows, merge_locations=is_remote_required(criteria),
-                                            remote_rows=remote_rows)
+    deduped, duplicates = dedupe_final_rows(
+        raw_rows, merge_locations=is_remote_required(criteria), remote_rows=remote_rows,
+        at_home=lambda row: names_home_place(row.location, "", criteria),
+    )
     for row in duplicates:
         record(DiscardRecord(
             apply_url=row.apply_url, reason="duplicate_role",

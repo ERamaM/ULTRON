@@ -279,6 +279,10 @@ ONSITE_BODY_CONFLICT_PATTERNS = (
     r"\b\d+\s+days?\s*(?:/|per)\s*week\b",
     r"\b\d+\s+days?\s+in\s+office\b",
     r"\boffice\s+\d+\s+days?\b",
+    # Part-time home working is a hybrid job: "the freedom to work from home two days a week".
+    r"\b(?:work(?:ing)?\s+from\s+home|wfh)\s+(?:\d|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
+    r"\b(?:\d|one|two|three|four)\s+days?\s+(?:a|per)\s+week\s+(?:from\s+home|remotely|in\s+(?:the\s+)?office)\b",
+    r"\bin\s+(?:the\s+)?office\s+(?:\d|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
 )
 HYBRID_WORK_CONTEXT_TERMS = {
     "work arrangement",

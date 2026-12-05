@@ -1,0 +1,27 @@
+"""Part-time home working ("work from home two days a week") is a hybrid job, not a fully remote one."""
+
+from __future__ import annotations
+
+import pytest
+
+from ultron.core.rules.hard_filters import is_full_remote_only
+
+
+# Live (campaign E08, unattended): Delivery Hero's Barcelona finance roles offer "the freedom to work from home two
+# days a week" and were kept as fully remote for a remote-only profile.
+@pytest.mark.parametrize("body", [
+    "Benefits: the freedom to work from home two days a week, and work from anywhere for up to three weeks a year.",
+    "You will be in the office three days a week in Barcelona; this role is remote-friendly.",
+    "Remote-friendly team: two days a week in the office, the rest from home.",
+    "Hybrid-flexible: WFH 2 days per week.",
+])
+def test_part_time_home_working_is_not_full_remote(body):
+    assert not is_full_remote_only("", body)
+
+
+@pytest.mark.parametrize("body", [
+    "Fully remote role. Work from anywhere in the EU.",
+    "This is a remote position; the team meets in person two days a year.",
+])
+def test_fully_remote_postings_still_pass(body):
+    assert is_full_remote_only("", body)

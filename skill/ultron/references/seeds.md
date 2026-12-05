@@ -131,11 +131,12 @@ stored under `stored_as`. Giving `domain` gets the company's own board verified 
 22 ATS vendors are supported. Two groups:
 
 - **Probed by slug** (the CLI guesses boards from the company name/domain, in this order):
-  greenhouse, lever, ashby, workable, recruitee, teamtailor, smartrecruiters, personio, pinpoint,
+  greenhouse, lever, ashby, recruitee, teamtailor, smartrecruiters, personio, pinpoint,
   homerun, breezy, jobvite, bamboohr, jazzhr, factorial.
 - **Only via `careers_url` or an explicit `ats` + `board`** (the board needs a host or a vendor-specific
   locator that cannot be guessed, or guessing would cost too many requests): comeet, workday, icims, taleo,
-  hirehive, occupop, candidatemanager. A HireHive board is the tenant's own subdomain
+  hirehive, occupop, candidatemanager, and workable (guessed Workable accounts make it rate-limit every
+  account for the rest of the run, so give `ats: workable` + `board` when you know the board). A HireHive board is the tenant's own subdomain
   (`https://<board>.hirehive.com/`), often linked from a small employer's careers page; propose it as
   `{"company": "...", "ats": "hirehive", "board": "<board>"}`. Occupop and CandidateManager boards are opaque
   tokens: propose the board's URL as `careers_url`, exactly as the careers page links or embeds it
@@ -155,7 +156,7 @@ still contribute postings through web search in step 4.
 Put all of this run's proposals in one file and call `seeds verify` once. Each call has an overall
 request budget (`max_pages` + 2 x `max_seeds_per_run` of the preset; about 300 requests with `fast`).
 A proposal with a known `ats` + `board` (or a `careers_url` on the ATS) costs about 1 request; one
-without costs up to 5 guesses on each of the 15 probed ATSs (about 22 requests per guess). If the budget runs out, the remaining companies
+without costs up to 5 guesses on each of the 14 probed ATSs (about 22 requests per guess). If the budget runs out, the remaining companies
 come back as `budget_exhausted`; verify those again in a new call, which starts with a fresh budget.
 
 Give `ats` + `board` or `careers_url` whenever you know them; it is cheaper and more reliable.

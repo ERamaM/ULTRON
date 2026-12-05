@@ -302,6 +302,9 @@ def _smartrecruiters_api_lookup(
         "body_text": body_text or job.body_text,
         "posting_date": str(payload.get("releasedDate") or job.posting_date or "").strip() or None,
         "posting_date_verified": bool(payload.get("releasedDate")) or job.posting_date_verified,
+        # The vendor's own word that the posting is closed (campaign E15: a Wise row with ``active: false`` was
+        # shown as open); it is read like an expired ``validThrough``.
+        "valid_through_expired": payload.get("active") is False or job.valid_through_expired,
     }), True, bool(body_text)
 
 

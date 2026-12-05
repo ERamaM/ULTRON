@@ -55,10 +55,14 @@ def _has_contextual_hybrid_conflict(body_text: str) -> bool:
 _FULLY_REMOTE_IN_CLAUSE_RE = re.compile(r"\bfully[\s-]remote(?:ly)?\b")
 _NOT_BEFORE_RE = re.compile(r"\b(?:not|isn't|isnt|never)\s+$")
 _ARRANGEMENT_CLAUSE_BREAK_RE = re.compile(r"[.;!?\n]")
+# The two arrangements must be alternatives ("on-site ... or fully remote", "from fully remote to in-office"), not a
+# contrast ("on-site every Monday, although other teams are fully remote").
+_ARRANGEMENT_ALTERNATIVE_RE = re.compile(r"\b(?:or|to)\b")
+_ARRANGEMENT_CONTRAST_RE = re.compile(r"\b(?:although|though|but|while|whereas|unlike|except|however|other)\b")
 
 
 def lists_every_arrangement(text: str, match: re.Match[str]) -> bool:
-    """True when the clause of an on-site or hybrid term also offers fully remote work, not negated (see above)."""
+    """True when the clause of an on-site or hybrid term offers fully remote work as an alternative (see above)."""
     start = max(0, match.start() - 160)
     end = min(len(text), match.end() + 160)
     breaks_before = [m.end() for m in _ARRANGEMENT_CLAUSE_BREAK_RE.finditer(text, start, match.start())]
@@ -66,7 +70,10 @@ def lists_every_arrangement(text: str, match: re.Match[str]) -> bool:
     after = _ARRANGEMENT_CLAUSE_BREAK_RE.search(text, match.end(), end)
     clause_end = after.start() if after else end
     for found in _FULLY_REMOTE_IN_CLAUSE_RE.finditer(text, clause_start, clause_end):
-        if not _NOT_BEFORE_RE.search(text, max(clause_start, found.start() - 12), found.start()):
+        if _NOT_BEFORE_RE.search(text, max(clause_start, found.start() - 12), found.start()):
+            continue
+        between = text[min(match.end(), found.end()):max(match.start(), found.start())]
+        if _ARRANGEMENT_ALTERNATIVE_RE.search(between) and not _ARRANGEMENT_CONTRAST_RE.search(between):
             return True
     return False
 

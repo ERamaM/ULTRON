@@ -90,9 +90,9 @@ def _title_languages(title: str) -> set[str]:
 
 
 # Campaign E13: "Especialista en Atención al Cliente" (a head shared by Spanish and Portuguese) was paired with
-# Portuguese search words. "remoto" is shared by the Romance languages, so it marks each of them.
+# Portuguese search words. Shared words ("remoto", "en") mark each language that uses them.
 _TITLE_MARKERS = {
-    "es": frozenset({"del", "desarrollo", "procesos", "datos", "financiero", "al", "el", "con", "atencion",
+    "es": frozenset({"del", "desarrollo", "procesos", "datos", "financiero", "al", "el", "con", "en", "atencion",
                      "cuentas", "exito", "ventas", "remoto"}),
     "pt": frozenset({"do", "da", "desenvolvimento", "dados", "financeiro", "ao", "em", "com", "atendimento",
                      "contas", "sucesso", "vendas", "remoto"}),
@@ -118,7 +118,9 @@ def localized_role_titles(profile: dict, languages: Sequence[str]) -> dict[str, 
 
     result = {}
     for lang in locales:
-        titles = [title for title, matched in explicit if lang in matched or (len(locales) == 1 and not matched)]
+        # With one search language, an explicit title whose detected languages are not searched still goes to it.
+        titles = [title for title, matched in explicit
+                  if lang in matched or (len(locales) == 1 and not matched.intersection(locales))]
         titles.extend(title for title, matched in options if matched == {lang})
         titles.extend(value for title in targets if (value := _translate(title, lang)))
         if titles:

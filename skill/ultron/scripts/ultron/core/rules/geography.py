@@ -445,6 +445,8 @@ def _requires_us_state_licence(body_text: str) -> bool:
 _US_BENEFIT = re.compile(r"\b401\s?\(?k\)?|\bHSA\b|\bFSA\b")
 _DOLLAR_RANGE = re.compile(r"\$\s?\d{2,3},\d{3}(?:\.\d{2})?\s?(?:-|–|to)\s?\$?\s?\d{2,3},\d{3}(?:\.\d{2})?(?![\w$])")
 _OTHER_DOLLAR = re.compile(r"\s?(?:CAD|AUD|NZD|SGD|HKD|C\$|A\$)\b")
+# The same currency marks before the range: "CAD $100,000 - $120,000", "C$100,000 - $120,000".
+_OTHER_DOLLAR_BEFORE = re.compile(r"(?:\b(?:CAD|AUD|NZD|SGD|HKD)\s?|\b(?:C|A|NZ|S|HK))$")
 # Homes whose own dollar or benefit words read like these: their postings are never read as US payroll.
 _DOLLAR_HOMES = frozenset({"united states", "canada", "australia", "new zealand", "singapore", "hong kong"})
 
@@ -453,7 +455,11 @@ def _has_us_payroll_signal(body_text: str) -> bool:
     """True when the body offers US payroll benefits or a US-dollar salary range (see above)."""
     if _US_BENEFIT.search(body_text):
         return True
-    return any(not _OTHER_DOLLAR.match(body_text, match.end()) for match in _DOLLAR_RANGE.finditer(body_text))
+    return any(
+        not _OTHER_DOLLAR.match(body_text, match.end())
+        and not _OTHER_DOLLAR_BEFORE.search(body_text, max(0, match.start() - 5), match.start())
+        for match in _DOLLAR_RANGE.finditer(body_text)
+    )
 
 
 def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:

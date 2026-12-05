@@ -29,3 +29,13 @@ def test_us_payroll_limits_a_remote_posting_to_the_united_states(body):
 ])
 def test_other_dollars_dollar_homes_regions_and_amounts_are_not_us_payroll(body, criteria):
     assert other_country_restriction("Remote", "Remote", criteria, body) is None
+
+
+# Codex review of #171: a currency mark before the range ("CAD $100,000 - $120,000") is not US payroll.
+def test_a_currency_mark_before_the_range_is_not_us_payroll():
+    from ultron.core.rules.geography import _has_us_payroll_signal
+
+    assert not _has_us_payroll_signal("Salary: CAD $100,000 - $120,000.")
+    assert not _has_us_payroll_signal("Salary: AUD $100,000 - $120,000.")
+    assert not _has_us_payroll_signal("Salary: C$100,000 - $120,000.")
+    assert _has_us_payroll_signal("Salary: $100,000 - $120,000.")

@@ -23,6 +23,9 @@ def test_arrangement_lists_and_onsite_perks_are_not_the_work_mode(body):
     ("you may work on-site, hybrid or fully remote", "on-site", True),
     ("this role is on-site, not fully remote", "on-site", False),  # negated
     ("this role is on-site. other teams are fully remote", "on-site", False),  # another sentence
+    # Codex review of #171: a contrast keeps the job's own on-site requirement.
+    ("you must work on-site every monday, although other teams are fully remote", "on-site", False),
+    ("we work on-site and fully remote teams join quarterly", "on-site", False),  # no alternative
 ])
 def test_lists_every_arrangement(text, term, expected):
     match = re.search(re.escape(term), text)
@@ -31,3 +34,7 @@ def test_lists_every_arrangement(text, term, expected):
 
 def test_on_site_days_stay_on_site():
     assert not is_full_remote_only("Remote", "You will work on-site three days a week.")
+
+
+def test_a_contrasted_on_site_day_stays_on_site():
+    assert not is_full_remote_only("Remote", "You must work on-site every Monday, although other teams are fully remote.")

@@ -260,3 +260,64 @@ def test_vendor_spacing_counts_from_the_actual_send_after_a_host_wait():
     assert times[1] - times[0] >= 5.0
     assert times[2] - times[1] >= 1.0
     assert clock.slept == [5.0, 1.0]  # one combined wait per request
+
+
+class _WallClock:
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_vendor_with_a_cooldown_is_paused_then_gets_a_fresh_breaker():
+    wall = _WallClock()
+    budget = VendorBudget(max_requests=100, cooldowns={"workable": 60.0}, clock=wall)
+    budget.record("workable", 429)
+    budget.record("workable", 429)
+    assert budget.is_blocked("workable") and budget.blocked_vendors() == ["workable"]
+    assert "workable" not in budget.blocked  # paused, not blocked for the run
+    wall.now += 59
+    assert budget.is_blocked("workable")
+    wall.now += 2
+    assert not budget.is_blocked("workable")
+    assert budget.strikes("workable") == 0 and budget.blocked_vendors() == []
+
+
+def test_a_paused_vendor_is_blocked_for_the_run_after_max_cooldowns():
+    wall = _WallClock()
+    budget = VendorBudget(max_requests=100, cooldowns={"workable": 10.0}, max_cooldowns=2, clock=wall)
+    for _ in range(2):
+        budget.record("workable", 429)
+        budget.record("workable", 429)
+        wall.now += 11
+        assert not budget.is_blocked("workable")
+    budget.record("workable", 429)
+    budget.record("workable", 429)
+    wall.now += 1_000
+    assert budget.is_blocked("workable") and "workable" in budget.blocked
+
+
+def test_vendors_without_a_cooldown_stay_blocked_for_the_run():
+    wall = _WallClock()
+    budget = VendorBudget(max_requests=100, cooldowns={"workable": 60.0}, clock=wall)
+    budget.record("workday", 429)
+    budget.record("workday", 429)
+    wall.now += 10_000
+    assert budget.is_blocked("workday")
+
+
+def test_a_pause_survives_the_state_round_trip_between_stage_processes():
+    wall = _WallClock()
+    first = VendorBudget(max_requests=100, cooldowns={"workable": 60.0}, clock=wall)
+    first.record("workable", 429)
+    first.record("workable", 429)
+    state = json.loads(json.dumps(first.to_dict()))
+    second = VendorBudget(max_requests=100, cooldowns={"workable": 60.0}, clock=wall, state=state)
+    assert second.is_blocked("workable") and second.pauses == {"workable": 1}
+    wall.now += 61
+    assert not second.is_blocked("workable")
+
+
+def test_the_run_vendor_budget_pauses_workable():
+    assert http_factory.VENDOR_COOLDOWNS["workable"] > 30

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import deque
 from contextlib import closing
 from dataclasses import dataclass, replace
 from math import ceil
@@ -234,6 +235,15 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
 # Fewer seeds than this that fit the profile make a run a cold start: the skill then proposes more companies
 # and runs more ATS ``site:`` searches (MARK II cold-start mode).
 COLD_START_SEEDS = 15
+
+
+def _defer_paused(client, vendor: str, seed, deferred: set[str]) -> bool:
+    """Whether to retry ``seed`` after the other boards: its vendor is paused (not blocked) and it was not deferred."""
+    budget = client.vendor_budget
+    if budget is None or vendor in budget.blocked or vendor not in budget.paused_until or seed.seed_id in deferred:
+        return False
+    deferred.add(seed.seed_id)
+    return True
 
 
 def related_profile_slugs(profile_slug: str, profile: dict | None) -> frozenset[str]:
@@ -512,7 +522,11 @@ def discover_ats(run_id: str) -> dict:
     # Workday boards paginate: each one gets an equal share of what the vendor budget leaves for this stage.
     workday_left = sum(1 for seed, _group in seeds if seed.ats == "workday" and seed.seed_id not in prefetched)
 
-    for seed, _group in seeds:
+    # Boards of a vendor whose breaker only paused it are retried once, after the other boards.
+    queue = deque(seeds)
+    deferred: set[str] = set()
+    while queue:
+        seed, _group = queue.popleft()
         if seed.seed_id in prefetched:
             queried += 1
             postings = prefetched[seed.seed_id]
@@ -549,6 +563,10 @@ def discover_ats(run_id: str) -> dict:
                 errors.append({"seed_id": seed.seed_id, "error": str(exc)})
                 continue
             except VendorBlocked as exc:
+                if _defer_paused(client, exc.vendor, seed, deferred):
+                    queried -= 1
+                    queue.append((seed, _group))
+                    continue
                 # Hosts of this vendor (any tenant) answered 429/403 too often in this run: no request was sent.
                 errors.append({"seed_id": seed.seed_id, "error": "vendor_blocked", "vendor": exc.vendor,
                                "host": exc.host, "skipped": True})

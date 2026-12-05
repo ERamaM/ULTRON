@@ -138,3 +138,28 @@ def test_a_listing_404_is_an_empty_answer_not_an_error(monkeypatch, tmp_path):
 def test_michael_page_query_slug_is_folded():
     assert recruiters.michael_page_url("Técnico de Administración", "es")[0] == \
         "https://www.michaelpage.es/jobs/tecnico-de-administracion"
+
+
+@pytest.mark.parametrize(("name", "code"), [
+    ("Portugal", "pt"), ("Ireland", "ie"), ("Deutschland", "de"), ("Sweden", "se"), ("Japan", "jp"), ("Spain", "es"),
+])
+def test_country_names_resolve_for_every_supported_country(name, code):
+    assert recruiters.country_code(name) == code
+
+
+def test_portugal_and_ireland_reach_their_sources():
+    assert recruiters.michael_page_url("contabilista", "Portugal")[1] == "www.michaelpage.pt"
+    assert recruiters.michael_page_url("accountant", "Ireland")[1] == "www.michaelpage.ie"
+    assert "normalized_country_code%5B%5D=SWE" in recruiters.amazon_jobs_url("engineer", "Sweden")[0]
+    assert recruiters.country_code("Atlantis") == "" and recruiters.country_code("e1") == ""
+
+
+def test_search_keeps_recruiter_vacancies_with_the_same_title_apart():
+    from ultron.toolkit.search import _rank
+
+    def dossier(n, recruiter):
+        return {"id": f"id{n}", "company": "Michael Page", "title": "Contable", "source": "Michael Page",
+                "status": "open", **({"via_recruiter": True} if recruiter else {})}
+
+    assert len(_rank([dossier(1, True), dossier(2, True)], ["contable"])) == 2
+    assert len(_rank([dossier(1, False), dossier(2, False)], ["contable"])) == 1

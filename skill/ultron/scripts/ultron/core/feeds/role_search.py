@@ -41,7 +41,8 @@ class RoleSource:
 
     A JSON source is read with ``parse(payload)``. An HTML listing (``parse_html`` set) is read with
     ``parse_html(text, host)``. ``min_interval`` is the least time between two requests to the source, for
-    sites whose robots.txt asks for a crawl delay.
+    sites whose robots.txt asks for a crawl delay. ``names_employer`` is false for a recruiter whose rows name the
+    recruiter, not the hiring client: two of its rows with the same title may be different vacancies.
     """
 
     name: str
@@ -52,6 +53,7 @@ class RoleSource:
     parse: Callable[[object], list[dict]]
     parse_html: Callable[[str, str], list[dict]] | None = None
     min_interval: float = 0.0
+    names_employer: bool = True
 
 
 def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
@@ -198,7 +200,7 @@ SOURCES: tuple[RoleSource, ...] = (
     # Recruiter and local job sites (issue #174), asked for the profile's home country only.
     RoleSource("michaelpage", "Michael Page", 6.0, False, _listing_request(recruiters.michael_page_url), _no_json,
                parse_html=lambda html, host: _clean_rows("michaelpage", recruiters.michael_page_rows(html, host)),
-               min_interval=1.0),
+               min_interval=1.0, names_employer=False),
     RoleSource("tecnoempleo", "Tecnoempleo", 6.0, False, _listing_request(recruiters.tecnoempleo_url), _no_json,
                parse_html=lambda html, _host: _clean_rows("tecnoempleo", recruiters.tecnoempleo_rows(html)),
                min_interval=1.0),

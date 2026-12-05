@@ -40,11 +40,22 @@ _MICHAEL_PAGE_POSTING_RE = re.compile(r"^/job-detail/[\w%-]{1,200}/ref/[\w-]{1,6
 _DMY_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 
 
+# Names (English and local) of the countries these sources serve that ``COUNTRY_CODES`` does not list.
+_COUNTRY_NAMES = {
+    "uk": "gb", "great britain": "gb", "england": "gb", "france": "fr",
+    "deutschland": "de", "italia": "it", "portugal": "pt", "ireland": "ie", "éire": "ie", "nederland": "nl",
+    "the netherlands": "nl", "belgique": "be", "belgië": "be", "schweiz": "ch", "suisse": "ch", "polska": "pl",
+    "österreich": "at", "sweden": "se", "sverige": "se", "denmark": "dk", "danmark": "dk", "finland": "fi",
+    "suomi": "fi", "czech republic": "cz", "czechia": "cz", "romania": "ro", "luxembourg": "lu", "usa": "us",
+    "united states of america": "us", "méxico": "mx", "brasil": "br", "japan": "jp",
+}
+
+
 def country_code(country: str) -> str:
     """The ISO alpha-2 code of the profile's home country (a name or a code), else ``""``."""
     value = (country or "").strip().lower()
-    code = COUNTRY_CODES.get(value, value)
-    return code if len(code) == 2 else ""
+    code = COUNTRY_CODES.get(value) or _COUNTRY_NAMES.get(value) or value
+    return code if len(code) == 2 and code.isalpha() else ""
 
 
 def michael_page_url(query: str, country: str) -> tuple[str, str] | None:

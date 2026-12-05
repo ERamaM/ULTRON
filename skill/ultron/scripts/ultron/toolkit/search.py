@@ -105,6 +105,9 @@ class _Searcher:
             country = profile_home_country(self.profile.get("criteria")) or ""
             status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country)
         found = matching_rows(rows, self.profile, source.label)
+        if not source.names_employer:
+            for dossier in found:
+                dossier["via_recruiter"] = True
         return source.name, {**status, "results": len(found)} if rows else status, found, []
 
     def local_feed(self, source: dict) -> tuple[str, dict, list[dict], list[dict]]:
@@ -237,7 +240,8 @@ def _rank(dossiers: list[dict], terms: list[str]) -> list[dict]:
     seen_roles: set[tuple[str, str]] = set()
     out = []
     for dossier in ordered:
-        role = (dossier["company"].casefold(), dossier["title"].casefold())
+        # A recruiter row names the recruiter, not the client: the same title may be another vacancy.
+        role = ("" if dossier.get("via_recruiter") else dossier["company"].casefold(), dossier["title"].casefold())
         if dossier["id"] in seen_ids or (role[0] and role in seen_roles):
             continue
         seen_ids.add(dossier["id"])

@@ -286,3 +286,42 @@ def test_every_client_with_a_fallback_propagates_a_blocked_vendor(vendor):
     with pytest.raises(VendorBlocked):
         fetch_vendor_jobs(vendor, board, client=Blocked(), timeout=5)
     assert calls["n"] == 1  # no fallback request (EU host, HTML page) after the block
+
+
+def test_fetch_retries_the_pages_of_a_paused_vendor_after_the_pause(pack_dir):
+    # Campaign C16: a Workable pause made fetch skip a valid employer's posting pages for good.
+    from ultron.infra import net
+
+    hosts = _workday_pack(pack_dir, 1)
+    clock = {"now": 1_000_000.0}
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=PAGE)
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        clock["now"] += seconds
+
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+        sleep=sleep, min_interval_per_host=0.0,
+    )
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    runs.mark_stage(run_id, "discover_ats")
+    budget = net.VendorBudget(max_requests=100, cooldowns={"workday": 60.0}, clock=lambda: clock["now"])
+    budget.record("workday", 429)
+    budget.record("workday", 429)  # paused for 60 s
+    original = http_factory.load_vendor_budget
+    http_factory.load_vendor_budget = lambda run: budget
+    try:
+        url = f"https://{hosts[0]}/External/job/Remote-EU/ML_R-1"
+        runs.write_jsonl(runs.run_dir(run_id) / "candidates.jsonl", [CandidateUrl(
+            query_id="ats:x", query="", source_url=url, normalized_url=url, domain=hosts[0],
+            source_type="ats_api", source_key="ats:workday:x").model_dump(mode="json")])
+        fetch_stage.fetch(run_id)
+    finally:
+        http_factory.load_vendor_budget = original
+    errors = runs.read_jsonl(runs.run_dir(run_id) / "fetch_errors.jsonl")
+    assert not any(e.get("error") == "vendor_blocked" for e in errors)
+    assert waits and 60 <= sum(waits) <= fetch_stage.MAX_PAUSE_WAIT + 1

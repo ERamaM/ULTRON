@@ -201,14 +201,17 @@ class VendorBudget:
     called after every change (persistence).
 
     A vendor listed in ``cooldowns`` (vendor -> seconds) is blocked only for that long: its rate limit lifts by
-    itself, so the next request after the pause clears its strikes. After ``max_cooldowns`` pauses in one run the
-    block becomes permanent. Pause deadlines use the wall clock (``clock``), so they hold across stage processes.
+    itself, so the next request after the pause clears its strikes. Each further pause in the run lasts twice as long
+    as the one before, up to ``max_pause`` seconds, so a vendor that keeps rate-limiting gets two requests per ever
+    longer pause instead of a block that also costs the later stages (campaign C16: Workable was blocked for the
+    rest of the run after its third pause, and fetch lost the posting pages of a valid employer). Pause deadlines use
+    the wall clock (``clock``), so they hold across stage processes.
     """
 
     def __init__(
         self, *, max_requests: int | None, block_threshold: int = 2, state: Mapping[str, Any] | None = None,
         on_change: Callable[[VendorBudget], None] | None = None, max_requests_per_host: int | None = None,
-        cooldowns: Mapping[str, float] | None = None, max_cooldowns: int = 3, clock: Callable[[], float] = time.time,
+        cooldowns: Mapping[str, float] | None = None, max_pause: float = 1800.0, clock: Callable[[], float] = time.time,
     ) -> None:
         self.max_requests = max_requests
         self.block_threshold = block_threshold
@@ -226,7 +229,7 @@ class VendorBudget:
         blocked = state.get("blocked")
         self.blocked: set[str] = {v for v in blocked if isinstance(v, str)} if isinstance(blocked, list) else set()
         self.cooldowns = dict(cooldowns or {})
-        self.max_cooldowns = max_cooldowns
+        self.max_pause = max_pause
         self._clock = clock
         paused = state.get("paused_until")
         self.paused_until: dict[str, float] = {
@@ -294,6 +297,14 @@ class VendorBudget:
             self._changed()
             return False
 
+    def pause_remaining(self, vendor: str) -> float | None:
+        """Seconds left of ``vendor``'s current pause, or ``None`` when it is not paused or blocked for the run."""
+        with self._lock:
+            until = self.paused_until.get(vendor)
+            if vendor in self.blocked or until is None:
+                return None
+            return max(0.0, until - self._clock())
+
     def blocked_vendors(self) -> list[str]:
         """Vendors blocked for the rest of the run or paused right now."""
         with self._lock:
@@ -334,9 +345,11 @@ class VendorBudget:
         if not changed:
             return
         if self.strikes(vendor) >= self.block_threshold and vendor not in self.paused_until:
-            if vendor in self.cooldowns and self.pauses.get(vendor, 0) < self.max_cooldowns:
-                self.pauses[vendor] = self.pauses.get(vendor, 0) + 1
-                self.paused_until[vendor] = self._clock() + float(self.cooldowns[vendor])
+            if vendor in self.cooldowns:
+                done = self.pauses.get(vendor, 0)
+                self.pauses[vendor] = done + 1
+                length = min(self.max_pause, float(self.cooldowns[vendor]) * 2 ** min(done, 16))
+                self.paused_until[vendor] = self._clock() + length
             else:
                 self.blocked.add(vendor)
         self._changed()
@@ -557,6 +570,10 @@ class HttpClient:
         if remaining <= 0:
             raise RequestBudgetExceeded("request time budget exhausted")
         return min(remaining, maximum)
+
+    def wait(self, seconds: float) -> None:
+        """Sleep ``seconds`` with this client's sleep function (tests replace it), e.g. until a vendor pause ends."""
+        self._sleep(seconds)
 
     def _budget_sleep(self, seconds: float) -> None:
         if self._remaining(seconds) < seconds:

@@ -285,18 +285,27 @@ def test_a_vendor_with_a_cooldown_is_paused_then_gets_a_fresh_breaker():
     assert budget.strikes("workable") == 0 and budget.blocked_vendors() == []
 
 
-def test_a_paused_vendor_is_blocked_for_the_run_after_max_cooldowns():
+def test_each_further_pause_doubles_up_to_the_cap_and_never_blocks_for_the_run():
+    # Campaign C16: Workable was blocked for the rest of the run after its third pause, and fetch lost a valid
+    # employer's pages. Pauses now double (10, 20, 40, then the 50 s cap) and always lift.
     wall = _WallClock()
-    budget = VendorBudget(max_requests=100, cooldowns={"workable": 10.0}, max_cooldowns=2, clock=wall)
-    for _ in range(2):
+    budget = VendorBudget(max_requests=100, cooldowns={"workable": 10.0}, max_pause=50.0, clock=wall)
+    for length in (10, 20, 40, 50, 50):
         budget.record("workable", 429)
         budget.record("workable", 429)
-        wall.now += 11
-        assert not budget.is_blocked("workable")
-    budget.record("workable", 429)
-    budget.record("workable", 429)
-    wall.now += 1_000
-    assert budget.is_blocked("workable") and "workable" in budget.blocked
+        assert budget.pause_remaining("workable") == length
+        wall.now += length - 1
+        assert budget.is_blocked("workable")
+        wall.now += 2
+        assert not budget.is_blocked("workable") and budget.pause_remaining("workable") is None
+    assert "workable" not in budget.blocked and budget.pauses == {"workable": 5}
+
+
+def test_pause_remaining_is_none_for_a_vendor_blocked_for_the_run():
+    budget = VendorBudget(max_requests=100, cooldowns={"workable": 60.0}, clock=_WallClock())
+    budget.record("workday", 429)
+    budget.record("workday", 429)
+    assert budget.is_blocked("workday") and budget.pause_remaining("workday") is None
 
 
 def test_vendors_without_a_cooldown_stay_blocked_for_the_run():
@@ -341,7 +350,7 @@ def test_the_host_breaker_does_not_outlast_a_vendor_pause():
         assert budget.is_blocked("workday")
         with pytest.raises(VendorBlocked):
             client.get_text(url, retry_rate_limited=False)
-        wall.now += 91
+        wall.now += budget.pause_remaining("workday") + 1  # 90 s, then twice as long each time
     assert len(sent) == 6 and client.block_streak("acme.wd5.myworkdayjobs.com") == 0
 
 

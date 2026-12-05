@@ -6,6 +6,7 @@ import functools
 import html as html_lib
 import json
 import re
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -52,6 +53,9 @@ _SPA_BODY_MIN_CHARS = 400
 HOST_BLOCK_THRESHOLD = http_factory.HOST_BLOCK_THRESHOLD
 # Global stop: once at least this many URLs failed to load at all (DNS failures, connection errors, timeouts)
 # and they are at least half of the URLs attempted, the network or proxy is assumed down and the rest is skipped.
+# Pages of a vendor that is only paused (not blocked) are retried once after the other pages; fetch waits at most this
+# many seconds for the pause to end first (campaign C16 lost a valid employer's Workable pages to a pause).
+MAX_PAUSE_WAIT = 150.0
 NAV_FAILURE_STOP_THRESHOLD = 50
 NAV_FAILURE_STOP_RATIO = 0.5
 
@@ -762,6 +766,17 @@ def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:
     return is_open_status_ok(body, job.apply_available, job.is_open_hint, expired=job.valid_through_expired)
 
 
+def _pause_remaining(client, vendor: str | None) -> float | None:
+    budget = getattr(client, "vendor_budget", None)
+    return budget.pause_remaining(vendor) if budget is not None and vendor else None
+
+
+def _wait_out_pause(client, vendor: str | None) -> None:
+    left = _pause_remaining(client, vendor)
+    if left:
+        client.wait(min(left, MAX_PAUSE_WAIT) + 0.5)
+
+
 def fetch(run_id: str) -> dict:
     """Fetch candidate job pages for ``run_id``, parse postings, and record outcomes."""
     runs.require_stage(run_id, "fetch")
@@ -784,7 +799,8 @@ def fetch(run_id: str) -> dict:
         seen.add(identity)
         unique.append((candidate, identity))
 
-    ordered = _round_robin(unique)
+    queue = deque(_round_robin(unique))
+    deferred: set[str] = set()
     capped: list[tuple[CandidateUrl, str]] = []
     # Page slots: every candidate takes one, except those skipped without a request because their ATS vendor is
     # blocked or out of budget for this run; their slot goes to the next candidate instead of being wasted.
@@ -795,8 +811,11 @@ def fetch(run_id: str) -> dict:
     skipped_vendors: set[str] = set()
     budget_spent = nav_stopped = False
     attempted = nav_failures = 0
-    for candidate, identity in ordered:
+    while queue:
+        candidate, identity = queue.popleft()
         url = candidate.normalized_url
+        if identity in deferred:
+            _wait_out_pause(client, client.vendor_for(candidate.domain))
         if slots >= max_pages:
             capped.append((candidate, identity))
             continue
@@ -819,9 +838,13 @@ def fetch(run_id: str) -> dict:
             result = fetch_posting(candidate, client, allowed_domains)
         except VendorBlocked as exc:
             # Any tenant of this vendor answered 429/403 too often in this run: no request was sent.
-            errors.append({"url": url, "error": "vendor_blocked", "vendor": exc.vendor})
             slots -= 1
             attempted -= 1  # no request was sent: not an attempt for the navigation-failure stop
+            if identity not in deferred and _pause_remaining(client, exc.vendor) is not None:
+                deferred.add(identity)  # only paused: retried after the other pages
+                queue.append((candidate, identity))
+                continue
+            errors.append({"url": url, "error": "vendor_blocked", "vendor": exc.vendor})
             continue
         except RequestBudgetExceeded as exc:
             attempted -= 1  # refused before sending

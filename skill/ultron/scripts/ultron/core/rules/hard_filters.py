@@ -109,6 +109,12 @@ _ONSITE_BENEFIT_BEFORE_RE = re.compile(r"\b(?:" + _ONSITE_BENEFIT_TERMS_RE + r")
 _ONSITE_BENEFIT_PRECEDES_RE = re.compile(
     r"\b(?:" + _ONSITE_BENEFIT_TERMS_RE + r")(?:\s+(?:is|are))?(?:\s+(?:provided|available|offered|included))?\s+$"
 )
+# An event held both on-site and online ("meetups and hackathons, both on-site and online"): campaign E12, a
+# "Fully Remote" FYUL role was discarded as hybrid for it. The event noun must lead the same clause.
+_ONSITE_EVENT_BEFORE_RE = re.compile(
+    r"\b(?:meetups?|hackathons?|workshops?|conferences?|events?|trainings?|offsites?|retreats?)\b[^.;:!?\n]{0,40}$"
+)
+_ONSITE_OR_ONLINE_AFTER_RE = re.compile(r"\s+(?:and|or)\s+(?:online|virtual(?:ly)?|remote(?:ly)?)\b")
 
 
 def _is_onsite_benefit(text: str, match: re.Match[str]) -> bool:
@@ -120,7 +126,8 @@ def _is_onsite_benefit(text: str, match: re.Match[str]) -> bool:
     - the perk noun right before the term, optionally with "is/are" plus provided/available/offered/included:
       "gym on-site", "meals are provided on-site", "parking is available on-site";
     - the term as the next item of a perk list in the same clause, after a comma/"and"/"or": "counseling,
-      therapy placement, on-site support".
+      therapy placement, on-site support";
+    - an event held on-site and online, the event noun leading the clause: "hackathons, both on-site and online".
     Not recognized, so still onsite: a perk in another clause ("The position is onsite; gym membership
     included", "The role is on-site and meals are provided", "You will work on-site with gym access").
     """
@@ -128,6 +135,10 @@ def _is_onsite_benefit(text: str, match: re.Match[str]) -> bool:
         return True
     window_start = max(0, match.start() - 60)
     if _ONSITE_BENEFIT_PRECEDES_RE.search(text, window_start, match.start()):
+        return True
+    if _ONSITE_OR_ONLINE_AFTER_RE.match(text, match.end()) and _ONSITE_EVENT_BEFORE_RE.search(
+        text, window_start, match.start()
+    ):
         return True
     return _ONSITE_BENEFIT_BEFORE_RE.search(text, window_start, match.start()) is not None
 

@@ -30,7 +30,7 @@ from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
-from ultron.profiles.families import load_profile_families, related_profiles, role_family
+from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
 from ultron.seeds import load_inventory
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
@@ -265,14 +265,18 @@ def _defer_paused(client, vendor: str, seed, deferred: set[str]) -> bool:
 
 
 def related_profile_slugs(profile_slug: str, profile: dict | None) -> frozenset[str]:
-    """Saved profiles of the same role family (same label or a shared vocabulary pack), whose seeds this one reuses.
+    """Saved profiles of the same role family, whose seeds this one reuses: the same label, a shared vocabulary
+    pack, or a shared distinctive role word (``related_profiles_by_role_word``). Saved profiles are read once.
 
     Companies verified for one of them hire for this profile's roles too, so ``discover ats`` queries their boards
     after the packs instead of waiting for this profile's own seed rounds to rediscover them.
     """
     if not profile:
         return frozenset()
-    return frozenset(related_profiles(profile_slug, role_family(profile), load_profile_families()))
+    saved = load_saved_profiles()
+    families = {slug: role_family(other) for slug, other in saved.items()}
+    by_family = related_profiles(profile_slug, role_family(profile), families)
+    return frozenset((*by_family, *related_profiles_by_role_word(profile_slug, profile, saved)))
 
 
 def eligible_seed_count(profile_slug: str, profile: dict) -> int:

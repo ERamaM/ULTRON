@@ -65,3 +65,21 @@ def test_heuristic_reviews_an_unleveled_title_for_a_junior_profile():
 def test_heuristic_discards_an_excluded_level_title_for_a_junior_profile():
     body = "6+ years of experience. You own the architecture and mentor others."
     assert _evaluate("Senior Python Developer", body, preferred=PREFERRED, excluded=EXCLUDED) == "discard"
+
+
+# Campaign C16: unleveled postings whose wording asks for an experienced engineer were shown to a junior profile.
+@pytest.mark.parametrize(("title", "body", "expected"), [
+    ("Python Developer", "Buscamos un perfil con experiencia sólida en el ecosistema Python.", True),
+    ("Payments Backend Engineer", "As a Senior Backend Engineer in the Payments team you will own payouts.", True),
+    ("Software Engineer - Pipelines", "Lead architecture and cross-team initiatives, mentor engineers.", True),
+    ("Software Engineer", "Proven experience modernising large legacy codebases.", True),
+    # Open to juniors despite the wording.
+    ("Software Engineer (Ad Tech)", ("Not a senior engineer yet? Apply anyway! Engineers at all levels, from junior "
+     "upwards. Proven experience with Unity is a plus."), False),
+    ("Backend Developer", "You will receive mentorship and grow with the team.", False),
+])
+def test_asks_experienced_level(title, body, expected):
+    from ultron.core.rules.seniority_levels import asks_experienced_level
+
+    assert asks_experienced_level(title, body) is expected
+    assert junior_level_unsure(title, body, PREFERRED, EXCLUDED) is not expected

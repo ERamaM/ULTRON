@@ -217,6 +217,9 @@ or by asking the user:
   internships or working-student jobs.
 - **Location scope** (`location_scope.preferred`). Name the country (or city) the user lives in, then
   any regions they can work for: `[Spain, Remote EU]`, `[Ireland, Dublin]`, `[Remote LATAM, Brazil]`.
+  When the user takes on-site or hybrid work in one city only and remote work across their country, name
+  the city and the remote country, not the bare country: `[Madrid, Remote Spain]`. A bare `Spain` tells the
+  evaluation that an on-site job in any Spanish city fits.
   When `preferred` names a country or city, a posting whose location or remote field is limited to
   another country ("Remote across Germany" for someone in Spain, an onsite job in Madrid for someone in
   Ireland) is shown as `unsure` with eligibility `unknown` and the note "location limited to <country>"

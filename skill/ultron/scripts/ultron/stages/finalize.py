@@ -13,6 +13,8 @@ from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
 from ultron.core.rules.geography import geo_scope, names_home_place, open_region_includes, other_country_restriction
 from ultron.core.rules.hard_filters import is_full_remote_only
+from ultron.core.rules.seniority_levels import JUNIOR_LEVEL_TERMS, asks_experienced_level, targets_junior_level
+from ultron.core.rules.term_matching import find_terms
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
 from ultron.stages.feeds import FEED_PREFIX
@@ -44,6 +46,7 @@ def finalize(run_id: str) -> dict:
 
     finalizer = DecisionFinalizer(HeuristicConfig(recall_mode_active=False, geo=geo), is_llama_cpp=lambda: False)
     fallback = fallback_fit_signals(criteria)
+    junior_profile = targets_junior_level((criteria.get("seniority") or {}).get("preferred_terms") or ())
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
@@ -68,6 +71,9 @@ def finalize(run_id: str) -> dict:
             evaluation = finalizer.finalize(heuristic, from_llm=False)
         if not (evaluation.keep or evaluation.verdict == "unsure"):
             record(discard_record(job, evaluation.discard_reason or "llm_rejected"), key, "evaluator")
+            continue
+        if junior_profile and evaluation.verdict == "unsure" and too_senior_for_junior(job):
+            record(discard_record(job, "seniority_too_high", "asks for an experienced engineer"), key, "post_eval_level")
             continue
         geography, geo_risk_note, geo_discard = prepare_geography(job, criteria, geo=geo)
         if geo_discard:
@@ -188,3 +194,14 @@ def finalize(run_id: str) -> dict:
             for r in ranked[:TOP_N]
         ],
     }
+
+
+def too_senior_for_junior(job: ExtractedJob) -> bool:
+    """Whether an unsure row cannot fit an early-career profile: its title names no junior level and its wording asks
+    for an experienced engineer.
+
+    The agent often leaves such postings ``unsure`` ("unleveled, no years asked"), and in campaign C16 none of the 24
+    unsure rows shown to a junior profile was valid; 11 of the 15 invalid ones asked for an experienced engineer.
+    """
+    return not find_terms(job.title or "", JUNIOR_LEVEL_TERMS) and asks_experienced_level(job.title or "",
+                                                                                          job.body_text or "")

@@ -231,10 +231,12 @@ def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False) -> l
                 row.title.casefold(),
                 row.apply_url,
             )
+        # Within a band, a keep comes before an unsure: scores saturate at 100, so a row the agent left unsure
+        # (eligibility unknown) would otherwise outrank confirmed keeps of the same band.
         return (
             _BAND_RANK.get(row.match_band, 2),
-            -(row.match_score if row.match_score is not None else 50),
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
+            -(row.match_score if row.match_score is not None else 50),
             _ELIGIBILITY_RANK.get(row.eligibility, 4),
             row.company.casefold(),
             row.title.casefold(),

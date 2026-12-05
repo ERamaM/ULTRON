@@ -85,11 +85,12 @@ def _closed_posting_phrases() -> set[str]:
             "is closed", "is now closed", "has expired",
         ):
             phrases.add(f"{noun} {state}")
-    for noun in ("oferta", "vacante", "plaza", "puesto", "posicion"):
+    for noun in ("oferta", "oferta de empleo", "vacante", "plaza", "puesto", "posicion"):
         for ending in ("a", "o"):
             phrases.update({
                 f"{noun} esta cerrad{ending}", f"{noun} ha sido cubiert{ending}",
                 f"{noun} ya ha sido cubiert{ending}", f"{noun} ya esta cubiert{ending}",
+                f"{noun} ya no esta activ{ending}",  # Teamtailor: "La oferta de empleo ya no está activa"
             })
         phrases.add(f"{noun} ya no esta disponible")
     for noun in ("stelle", "position", "stellenanzeige", "stellenangebot", "anzeige"):

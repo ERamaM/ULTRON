@@ -39,6 +39,11 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
      scope is explicit.
    - A scope in `location_scope.excluded_terms` (e.g. "US only") → discard, `eligibility_scope`.
      For a Spain/EU profile, UK-only is outside scope.
+   - A role tied to one place outside `location_scope.preferred` → discard, `eligibility_scope`, naming the
+     place in `eligibility_evidence`. Examples: an on-site or hybrid office in another city or country
+     (Baku, Stockholm for a Madrid profile), or remote work only from one other country (Poland for a Spain
+     profile). Keep it when the profile's preferred places include a region that holds that place (Germany
+     for a profile open to Europe).
    - Nothing said → `"unknown"`.
    - **Non-European profiles** (`preferred` has no European region, e.g. Remote LATAM): the CLI
      applies no EU rules and sends you every posting whose eligibility it cannot settle, so this
@@ -58,8 +63,8 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
 check clearly fails (put the first failing check in `discard_category`). `unsure` when a deciding
 fact is missing (typically the remote policy or eligibility); unsure roles stay in the results flagged
 for the user, so prefer it over guessing. A stated fact that fails a check is a discard, not unsure: an
-office-based role for a remote-only profile, another role family, an excluded level, or remote work
-limited to a country the user cannot work from.
+office-based role for a remote-only profile, another role family, an excluded level, an office the user
+cannot work from, or remote work limited to a country the user cannot work from.
 
 **Rescued discards.** An item whose `heuristic.verdict` is `"discard"` (with its `discard_reason`) is a
 borderline rejection the CLI sent you instead of dropping it: it already passed the remote, geography

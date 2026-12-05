@@ -18,7 +18,7 @@ from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
-from ultron.stages.feeds import load_sources
+from ultron.stages import feeds as feed_stage  # a module reference: stages.feeds imports this module too
 
 LOCAL_FEEDS = ("arbeitnow", "hn_who_is_hiring")
 FEED_TTL_HOURS = 6.0
@@ -102,12 +102,13 @@ def cached_rows(name: str, key: str, ttl_hours: float, fetch: Callable[[], list[
     return rows, "ok"
 
 
-def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int) -> tuple[dict, list]:
+def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
     """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
 
-    A term that fails does not cost the others: their rows are kept and the source reports ``partial``.
+    ``country`` narrows the sources that filter by country (Himalayas). A term that fails does not cost the
+    others: their rows are kept and the source reports ``partial``.
     """
-    requests = [(term, req) for term in api_terms(terms) if (req := source.build(term, "")) is not None]
+    requests = [(term, req) for term in api_terms(terms) if (req := source.build(term, country)) is not None]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []
@@ -189,7 +190,7 @@ def remember_resolutions(found: dict[str, str]) -> None:
 
 def local_feeds() -> list[dict]:
     """The bundled keyless feeds ``search`` and the watch filter locally."""
-    return [source for source in load_sources() if source["id"] in LOCAL_FEEDS]
+    return [source for source in feed_stage.load_sources() if source["id"] in LOCAL_FEEDS]
 
 
 def keyless_sources() -> list[RoleSource]:

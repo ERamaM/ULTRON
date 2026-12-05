@@ -264,6 +264,11 @@ def profile_home_places(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*places, *home_locality_terms(places))))
 
 
+def profile_home_country(criteria: Mapping[str, Any] | None) -> str | None:
+    """The first single country among the profile's home places, else ``None`` (a profile naming only cities or regions)."""
+    return next((place for place in profile_home_places(criteria) if place in _COUNTRY_NAMES), None)
+
+
 _ANYWHERE_IN_PLACE = re.compile(r"\banywhere\s+in\s+(?:the\s+)?\w+")
 # A standalone upper-case "US" names the United States ("US Remote", "US-SF"); lower-case "us" is a pronoun.
 _US_CODE = re.compile(r"(?<![\w.])US(?![\w.])")

@@ -22,6 +22,7 @@ from ultron.core.discovery.prefilter import (
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.collectors import COLLECTORS
+from ultron.core.feeds.role_search import SOURCES as ROLE_SOURCES
 from ultron.core.feeds.urls import (
     SHORTENER_DOMAINS,
     candidate_urls_from_row,
@@ -32,7 +33,7 @@ from ultron.core.feeds.urls import (
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed, CandidateUrl
 from ultron.core.remote_requirement import is_remote_required
-from ultron.core.rules.geography import geo_scope, location_scope, scoped_eligibility_terms
+from ultron.core.rules.geography import geo_scope, location_scope, profile_home_country, scoped_eligibility_terms
 from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
 from ultron.infra import home
@@ -47,6 +48,7 @@ from ultron.seeds import (
     add_seeds,
     load_inventory,
 )
+from ultron.stages import role_feeds  # a module reference: stages.role_feeds imports this module too
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
@@ -287,6 +289,32 @@ def _collect(client, source: dict, timeout: int, errors: list[dict]) -> tuple[li
     return rows, "failed" if failed else "ok"
 
 
+ROLE_SOURCE_PREFIX = "role_"
+
+
+def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]):
+    """``(source, rows, status)`` for each keyless role-search API, asked for the profile's target titles.
+
+    Feeds read without a query return the newest jobs of every profession; these APIs answer the profile's own
+    role, narrowed to its home country where the API filters by country (Himalayas).
+    """
+    terms = role_feeds.query_terms(profile)
+    country = profile_home_country(profile.get("criteria")) or ""
+    for role_source in ROLE_SOURCES:
+        if role_source.keyed:
+            continue
+        source = {"id": f"{ROLE_SOURCE_PREFIX}{role_source.name}"}
+        try:
+            status, rows = role_feeds.role_source_rows(role_source, terms, client, timeout, country=country)
+        except RequestBudgetExceeded:
+            errors.append(_error(source, "request_budget_exhausted", skipped=True))
+            yield source, [], "skipped"
+            continue
+        if status.get("error"):
+            errors.append(_error(source, str(status["error"]), partial=bool(rows)))
+        yield source, rows, "failed" if status["status"] == "failed" else "ok"
+
+
 def discover_feeds(run_id: str) -> dict:
     """Collect candidate URLs and company hints from configured job feeds."""
     run = runs.load_run(run_id)
@@ -315,16 +343,22 @@ def discover_feeds(run_id: str) -> dict:
     proposals: dict[str, Proposal] = {}
     relevant_boards: set[tuple[str, str]] = set()  # new boards with at least one row that counts
     mentions: dict[str, int] = {}  # qualifying rows per proposed company (lowercased name)
+    role_mentions: dict[str, int] = {}  # of those, rows a role-search API answered for this profile's role
     counts = {"ok": 0, "failed": 0, "skipped": 0}
     non_postings = 0  # board roots and company pages routed to seeds and hints instead of fetch
     budget_spent = False
 
-    for source in load_sources():
-        if budget_spent:
-            errors.append(_error(source, "request_budget_exhausted", skipped=True))
-            counts["skipped"] += 1
-            continue
-        rows, status = _collect(client, source, timeout, errors)
+    def batches():
+        for feed in load_sources():
+            if budget_spent:
+                errors.append(_error(feed, "request_budget_exhausted", skipped=True))
+                yield feed, [], "skipped"
+                continue
+            yield feed, *_collect(client, feed, timeout, errors)
+        if not budget_spent:
+            yield from _role_search_batches(client, profile, timeout, errors)
+
+    for source, rows, status in batches():
         if status == "budget_spent":
             budget_spent = True
             counts["skipped"] += 1
@@ -389,6 +423,8 @@ def discover_feeds(run_id: str) -> dict:
                 low = company.lower()
                 if low not in known_companies:
                     mentions[low] = mentions.get(low, 0) + 1
+                    if source["id"].startswith(ROLE_SOURCE_PREFIX):
+                        role_mentions[low] = role_mentions.get(low, 0) + 1
                     url = str(row.get("url") or "").strip()
                     domain = _company_domain_from_url(url, company)
                     if low not in proposals:
@@ -420,9 +456,10 @@ def discover_feeds(run_id: str) -> dict:
         candidates.append(candidate)
 
     runs.write_jsonl(out_dir / "candidates.jsonl", [*kept_rows, *candidates])
-    # Most-mentioned companies first: `seeds verify` and the unattended mode verify only the first
+    # Companies a role search answered first (their postings match the profile's role, in its home country),
+    # then the most mentioned: `seeds verify` and the unattended mode verify only the first
     # new_companies_per_run lines (stable sort keeps feed order among ties).
-    ranked = sorted(proposals.items(), key=lambda item: -mentions.get(item[0], 0))
+    ranked = sorted(proposals.items(), key=lambda item: (-role_mentions.get(item[0], 0), -mentions.get(item[0], 0)))
     runs.write_jsonl(out_dir / PROPOSALS_FILE, (asdict(p) for _low, p in ranked))
     runs.write_jsonl(out_dir / ERRORS_FILE, errors)
     runs.mark_stage(run_id, "discover_feeds")

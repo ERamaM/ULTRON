@@ -68,8 +68,10 @@ def _remotive_rows(payload: object) -> list[dict]:
         item.get("candidate_required_location"), item.get("description"), item.get("publication_date")))]
 
 
-def _himalayas_request(query: str, _country: str) -> SourceRequest:
-    return SourceRequest(f"https://himalayas.app/jobs/api/search?{urlencode({'q': query, 'page': 1})}", "himalayas.app")
+def _himalayas_request(query: str, country: str) -> SourceRequest:
+    # Himalayas filters by the country a remote job is open to, by name ("spain", "united kingdom").
+    params = {"q": query, "page": 1, **({"country": country} if country else {})}
+    return SourceRequest(f"https://himalayas.app/jobs/api/search?{urlencode(params)}", "himalayas.app")
 
 
 def _himalayas_rows(payload: object) -> list[dict]:

@@ -8,8 +8,6 @@ from dataclasses import asdict
 from types import SimpleNamespace
 from urllib.parse import urlparse
 
-import yaml
-
 from ultron.core.ats.clients import AtsClientError
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
@@ -36,7 +34,6 @@ from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import geo_scope, location_scope, profile_home_country, scoped_eligibility_terms
 from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
-from ultron.infra import home
 from ultron.infra.net import HttpError, RequestBudgetExceeded, URLRejected, top_hosts
 from ultron.seeds import (
     COUNTRY_SLDS,
@@ -48,25 +45,15 @@ from ultron.seeds import (
     add_seeds,
     load_inventory,
 )
-from ultron.stages import role_feeds  # a module reference: stages.role_feeds imports this module too
+from ultron.stages import role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
+from ultron.stages.feed_sources import load_sources
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
 FEED_PREFIX = "feed:"
 PROPOSALS_FILE = FEED_PROPOSALS_FILE
 ERRORS_FILE = "feed_errors.jsonl"
-
-
-def load_sources() -> list[dict]:
-    """Enabled sources of the bundled ``feeds.yaml`` that have a known parser."""
-    path = home.data_dir() / "feeds.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    rows = data.get("sources", []) if isinstance(data, dict) else []
-    return [
-        s for s in rows
-        if isinstance(s, dict) and s.get("enabled", True) and s.get("id") and s.get("parser") in COLLECTORS
-    ]
 
 
 def _posting_like(row: dict) -> SimpleNamespace:

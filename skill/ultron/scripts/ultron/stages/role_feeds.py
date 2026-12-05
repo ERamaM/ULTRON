@@ -18,7 +18,7 @@ from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
-from ultron.stages import feeds as feed_stage  # a module reference: stages.feeds imports this module too
+from ultron.stages.feed_sources import load_sources
 
 LOCAL_FEEDS = ("arbeitnow", "hn_who_is_hiring")
 FEED_TTL_HOURS = 6.0
@@ -190,7 +190,7 @@ def remember_resolutions(found: dict[str, str]) -> None:
 
 def local_feeds() -> list[dict]:
     """The bundled keyless feeds ``search`` and the watch filter locally."""
-    return [source for source in feed_stage.load_sources() if source["id"] in LOCAL_FEEDS]
+    return [source for source in load_sources() if source["id"] in LOCAL_FEEDS]
 
 
 def keyless_sources() -> list[RoleSource]:

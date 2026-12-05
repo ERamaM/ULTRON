@@ -200,6 +200,30 @@ def test_personio_transport_failure_raises():
         fetch("personio", "acme", FakeClient(text_value=RuntimeError("down")))
 
 
+def test_personio_falls_back_to_search_json_when_xml_is_disabled():
+    # Issue #176: hakuna answered 404 on /xml while its careers page listed jobs through search.json.
+    jobs = [{"id": 602632, "name": "Partner Acquisition Manager", "office": "Berlin"}, {"id": "x", "name": "Bad"},
+            {"id": 9, "name": ""}, "junk"]
+    client = FakeClient(json_value=jobs, text_value=RuntimeError("HTTP 404"))
+    out = fetch("personio", "hakuna", client)
+    assert _fields(out) == [("Partner Acquisition Manager", "https://hakuna.jobs.personio.de/job/602632", "Berlin", None)]
+    assert client.urls[-1] == "https://hakuna.jobs.personio.de/search.json"
+
+
+def test_personio_search_json_with_no_jobs_is_an_empty_board():
+    assert fetch("personio", "hakuna", FakeClient(json_value=[], text_value=RuntimeError("HTTP 404"))) == []
+
+
+def test_personio_removed_board_still_raises_the_feed_error():
+    class Gone(FakeClient):
+        def request_json(self, url, method="GET", json_body=None, timeout=None):
+            self.urls.append(url)
+            raise RuntimeError("HTTP 404 search")
+
+    with pytest.raises(AtsClientError, match="HTTP 404 feed"):
+        fetch("personio", "clidrive", Gone(text_value=RuntimeError("HTTP 404 feed")))
+
+
 def test_jobvite_parses_html():
     html = 'x jv-job-list <a href="https://jobs.jobvite.com/acme/job/1" data-title="Dev" data-location="Madrid">'
     out = fetch("jobvite", "acme", FakeClient(text_value=html))
@@ -264,6 +288,23 @@ def test_factorial_json_api():
 def test_pinpoint_json_api():
     payload = {"jobs": [{"title": "Dev", "url": "https://acme.pinpointhq.com/postings/1", "location": "Remote"}]}
     assert _fields(fetch("pinpoint", "acme", FakeClient(payload)))[0][0] == "Dev"
+
+
+def test_pinpoint_reads_postings_json_data():
+    # Issue #176: /api/jobs answers 404 on every board; postings.json serves {"data": [...]} with object locations.
+    payload = {"data": [
+        {"title": "Solutions Engineer", "url": "https://carto.pinpointhq.com/en/postings/0f0c",
+         "workplace_type_text": "Fully remote", "location": {"city": "New York", "name": "USA"}},
+        {"title": "Analyst", "path": "/en/postings/abc", "location": {"city": "", "name": "Spain"}},
+        {"title": "", "url": "https://carto.pinpointhq.com/en/postings/x"}, "junk",
+    ]}
+    client = FakeClient(payload)
+    out = fetch("pinpoint", "carto", client)
+    assert client.urls[0] == "https://carto.pinpointhq.com/postings.json"
+    assert [(p.title, p.apply_url, p.location, p.remote_hint) for p in out] == [
+        ("Solutions Engineer", "https://carto.pinpointhq.com/en/postings/0f0c", "New York, USA", "Fully remote"),
+        ("Analyst", "https://carto.pinpointhq.com/en/postings/abc", "Spain", ""),
+    ]
 
 
 def test_comeet_parses_positions():

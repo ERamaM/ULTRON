@@ -99,6 +99,8 @@ _ONSITE_BENEFIT_TERMS_RE = "|".join(re.escape(term) for term in sorted(rules_dat
 _ONSITE_BENEFIT_AFTER_RE = re.compile(
     r"[\s-]*(?:(?!(?:and|or|but|with|is|are|was|were|be|to|for)\b)[\w-]+\s+){0,2}?"
     r"(?:" + _ONSITE_BENEFIT_TERMS_RE + r")\b"
+    # Team socials, alone or joined to one more kind: "in-office and after-hours activities", "on-site events".
+    r"|[\s-]*(?:and\s+[\w-]+\s+)?(?:team\s+)?(?:activities|events|socials|gatherings)\b"
 )
 _ONSITE_BENEFIT_BEFORE_RE = re.compile(r"\b(?:" + _ONSITE_BENEFIT_TERMS_RE + r")\b[^.;:!?\n]*(?:,|\band|\bor)\s+$")
 # The perk noun right before the term ("gym on-site"), optionally with "is/are" and one participle

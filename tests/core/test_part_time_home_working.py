@@ -26,3 +26,17 @@ def test_part_time_home_working_is_not_full_remote(body):
 ])
 def test_fully_remote_postings_still_pass(body):
     assert is_full_remote_only("", body)
+
+
+# Live (campaign E08): PVcase's remote FP&A roles ("unlimited remote work") were discarded as not remote because
+# their perks list "frequent in-office and after-hours activities".
+@pytest.mark.parametrize("body", [
+    "Enjoy unlimited remote work. Frequent in-office and after-hours activities with team members.",
+    "Fully remote. Regular on-site team events in Berlin.",
+])
+def test_office_socials_are_a_perk_not_the_work_mode(body):
+    assert is_full_remote_only("Remote", body)
+
+
+def test_an_on_site_clause_before_events_still_counts():
+    assert not is_full_remote_only("", "Remote-friendly culture. The position is in-office and events are optional.")

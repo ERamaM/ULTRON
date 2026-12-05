@@ -29,6 +29,7 @@ def test_max_experience_years(text, years):
     ("Python Developer (Madrid)", "You will build APIs with Django.", True),
     ("Java Developer - Sector textil (Remoto)", "1+ years of experience with Java.", True),
     ("Java Developer", "4+ years of professional experience.", False),
+    ("Java Developer", "2+ years of experience with Spring.", False),
     ("Senior Java Developer", "", False),
     ("Développeur Java confirmé H/F", "", False),
     ("Intermediate Backend Engineer", "", False),

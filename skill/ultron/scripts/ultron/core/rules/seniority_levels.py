@@ -68,13 +68,14 @@ def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
 
 
 def junior_level_unsure(title: str, body: str, preferred: Iterable[str], excluded: Iterable[str]) -> bool:
-    """For a junior profile, a title that names no level and a body that asks under 3 years leaves the level open.
+    """For a junior profile, a title that names no level and a body that asks under 2 years leaves the level open.
 
     Campaign E15: "Python Developer (Madrid)" and "Java Developer (Remoto)" were discarded as not junior because
-    their titles carry no level word, although nothing in them asks for experience.
+    their titles carry no level word, although nothing in them asks for experience. The judge rated postings that
+    ask 2 years or more as not junior.
     """
     level_words = (*preferred, *excluded, *SENIOR_REQUIRED_TERMS, *HIGH_SENIORITY_IC_TERMS, *EXPERIENCED_LEVEL_TERMS)
     if find_terms(title, level_words):
         return False
     years = max_experience_years(f"{title} {body}".lower())
-    return years is None or years < 3
+    return years is None or years < 2

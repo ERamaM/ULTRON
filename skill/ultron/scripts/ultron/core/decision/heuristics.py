@@ -308,7 +308,7 @@ class HeuristicEvaluator:
         """Whether a title without the wanted level may still have it, so the posting goes to review.
 
         A senior profile keeps the experience-signal ambiguity, unless the title names an excluded level. A junior
-        profile reads an unleveled title with no 3+ years requirement as open (campaign E15), and an excluded level
+        profile reads an unleveled title with no 2+ years requirement as open (campaign E15), and an excluded level
         ("Senior", "Lead") as closed: 5+ years in such a posting used to make it ambiguous.
         """
         profile = getattr(self.cfg, "evaluation_profile", None)

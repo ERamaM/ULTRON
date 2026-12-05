@@ -28,6 +28,7 @@ allowed_ats_domains:
   - occupop.com
   - candidatemanager.net
   - wellfound.com
+  - arbeitsagentur.de
   - nofluffjobs.com
 blocked_final_domains:
   - linkedin.com

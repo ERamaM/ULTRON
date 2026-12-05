@@ -29,6 +29,7 @@ from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint
+from ultron.core.feeds import bundesagentur
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
@@ -377,6 +378,22 @@ def _workday_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> t
     }), True
 
 
+def _bundesagentur_api_enrich(job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:
+    """A Bundesagentur posting page is a single-page app: its title, employer and text come from the detail API."""
+    reference = bundesagentur.posting_reference(job.apply_url)
+    if not reference:
+        return job, False
+    try:
+        payload = client.request_json(bundesagentur.detail_url(reference), allowed_domains=(bundesagentur.API_HOST,),
+                                      headers=dict(bundesagentur.HEADERS))
+    except (RequestBudgetExceeded, HttpError, URLRejected, ValueError, TypeError):
+        return job, False
+    api_job = bundesagentur.job_from_detail(payload, bundesagentur.posting_url(reference))
+    if api_job is None:
+        return job, False
+    return api_job.model_copy(update={"remote_text": job.remote_text}), True
+
+
 def _bamboohr_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:
     body = (job.body_text or "").strip()
     if len(body) >= _SPA_BODY_MIN_CHARS:
@@ -692,7 +709,8 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     job, sr_enriched, sr_described = _smartrecruiters_api_lookup(candidate, job, client)
     job, wd_enriched = _workday_api_enrich(candidate, job, client)
     job, bamboo_enriched = _bamboohr_api_enrich(candidate, job, client)
-    enriched = gh_enriched or workable_enriched or sr_described or wd_enriched or bamboo_enriched
+    job, ba_enriched = _bundesagentur_api_enrich(job, client)
+    enriched = gh_enriched or workable_enriched or sr_described or wd_enriched or bamboo_enriched or ba_enriched
     if job.apply_url == normalize_url(final_url):  # an enricher's posting URL is kept as is
         job.apply_url = resolve_apply_url(candidate, final_url, page.canonical_url, allowed_domains)
         job.domain = domain_of(job.apply_url)

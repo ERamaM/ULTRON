@@ -1,6 +1,7 @@
 """Public job APIs that take a role query: what ``ultron search`` asks beyond the boards ULTRON knows.
 
-Keyless sources (Remotive, Himalayas, Jobicy) accept a keyword. Keyed sources (Adzuna, Reed) are used only when the
+Keyless sources (Remotive, Himalayas, Jobicy, and the Bundesagentur für Arbeit for a profile at home in Germany)
+accept a keyword. Keyed sources (Adzuna, Reed) are used only when the
 user sets their keys in the environment (Adzuna also needs ``ADZUNA_COUNTRY``, such as ``es`` or ``gb``). Every row keeps its source's label and its own posting link, as the
 sources' terms ask, and responses are cached by the caller for ``ttl_hours`` so ULTRON stays within each source's
 request guidance. API keys are never put in error records.
@@ -15,6 +16,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
+from ultron.core.feeds import bundesagentur
+from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
 
 ADZUNA_COUNTRIES = frozenset({"gb", "us", "at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "in", "it", "mx",
@@ -144,11 +147,20 @@ def _reed_rows(payload: object) -> list[dict]:
     return rows
 
 
+def _bundesagentur_request(query: str, country: str) -> SourceRequest | None:
+    # Postings in Germany only: asked for a profile whose home country is Germany.
+    if normalize_text(country) not in bundesagentur.GERMANY_NAMES:
+        return None
+    return SourceRequest(bundesagentur.search_url(query), bundesagentur.API_HOST, dict(bundesagentur.HEADERS))
+
+
 SOURCES: tuple[RoleSource, ...] = (
     RoleSource("remotive", "Remotive", 6.0, False, _remotive_request, _remotive_rows),
     RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows),
     RoleSource("jobicy", "Jobicy", 1.0, False, _jobicy_request, _jobicy_rows),
     RoleSource("adzuna", "Adzuna", 1.0, True, _adzuna_request, _adzuna_rows),
     RoleSource("reed", "Reed", 1.0, True, _reed_request, _reed_rows),
+    RoleSource("bundesagentur", "Bundesagentur für Arbeit", 6.0, False, _bundesagentur_request,
+               bundesagentur.search_rows),
 )
 

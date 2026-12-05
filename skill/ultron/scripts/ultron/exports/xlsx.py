@@ -76,7 +76,7 @@ def _role_columns(rows: list[dict]) -> list[Column]:
     return columns
 
 
-def _roles(rows: list[dict]) -> list[dict]:
+def _roles(rows: list[dict], home_country: str = "") -> list[dict]:
     result = []
     for rank, row in enumerate(rows, start=1):
         priority = view_model.normalize_priority(row.get("priority"))
@@ -84,7 +84,7 @@ def _roles(rows: list[dict]) -> list[dict]:
         title = sanitize.clean_text(row.get("title")) or "Untitled posting"
         result.append({
             **row, "rank": rank, "title": title, "new": "New" if row.get("is_new") is True else None,
-            "remote": view_model.remote_label(row.get("remote_policy")),
+            "remote": view_model.remote_label(row.get("remote_policy"), home_country),
             "priority": f"P{priority}" if priority else None,
             "posted": date.fromisoformat(vacancy["iso"]) if vacancy else row.get("published_at"),
             "signals": " \u2022 ".join(view_model.split_fit_signals(row.get("fit_signals"))),
@@ -148,7 +148,7 @@ def _role_rules(ws, positions: dict[str, str], *, last: int, end: str) -> None:
     )
 
 
-def _companies(rows: list[dict], mode: str) -> list[dict]:
+def _companies(rows: list[dict], mode: str, home_country: str = "") -> list[dict]:
     employers = defaultdict(list)
     names = {}
     for row in rows:
@@ -156,17 +156,17 @@ def _companies(rows: list[dict], mode: str) -> list[dict]:
         key = company.casefold()
         names.setdefault(key, company)
         employers[key].append(row)
-    records = [_company_rollup(names[key], group) for key, group in employers.items()]
+    records = [_company_rollup(names[key], group, home_country) for key, group in employers.items()]
     return sorted(records, key=lambda row: (
         -row["open_roles"], -(row["score"] or 0) if mode == "scored" else row["priority_rank"],
         row["company"].casefold(),
     ))
 
 
-def _company_rollup(company: str, group: list[dict]) -> dict:
+def _company_rollup(company: str, group: list[dict], home_country: str = "") -> dict:
     priorities = [p for job in group if (p := view_model.normalize_priority(job.get("priority"))) is not None]
     scores = [s for job in group if (s := sanitize.clamp_score(job.get("match_score"))) is not None]
-    remote = sorted({view_model.remote_label(job.get("remote_policy")) for job in group} - {""})
+    remote = sorted({view_model.remote_label(job.get("remote_policy"), home_country) for job in group} - {""})
     locations = list(dict.fromkeys(location for job in group if (location := sanitize.clean_text(job.get("location")))))
     url = next((link for job in group if (link := sanitize.safe_http_url(job.get("apply_url")))), None)
     return {
@@ -205,13 +205,13 @@ def export_run_to_excel(run_id: str, out_path: Path | str | None = None, *, forc
     discards = [*runs.read_jsonl(out_dir / "discarded.jsonl"), *runs.read_jsonl(out_dir / "finalize_discards.jsonl")]
     styles = workbook_styles()
     mode = view_model.detect_export_mode(rows)
-    companies = _companies(rows, mode)
+    companies = _companies(rows, mode, view_model.run_home_country(run))
     wb = Workbook(iso_dates=True)
     try:
         summary_ws = wb.active
         summary_ws.title = "Summary"
         roles_ws = wb.create_sheet(f"Roles ({len(rows)})")
-        roles = _roles(rows)
+        roles = _roles(rows, view_model.run_home_country(run))
         positions = _roles_sheet(roles_ws, roles, _role_columns(roles), styles)
         _companies_sheet(wb.create_sheet(f"Companies ({len(companies)})"), companies, mode, styles)
         write_table(wb.create_sheet(f"Discards ({len(discards)})"), _DISCARD_COLUMNS, discards, styles,

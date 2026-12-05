@@ -89,3 +89,11 @@ DOMAIN_ALIASES = {
     "process r&d": "research and development process", "financial": "finance",
     "ai": "artificial intelligence", "ml": "machine learning", "full stack": "full-stack",
 }
+
+# ISO 3166 codes of country names, for APIs that take the code (Adzuna's path takes "es").
+COUNTRY_CODES = {
+    "united kingdom": "gb", "united states": "us", "austria": "at", "australia": "au", "belgium": "be",
+    "brazil": "br", "canada": "ca", "switzerland": "ch", "germany": "de", "spain": "es", "france": "fr",
+    "india": "in", "italy": "it", "mexico": "mx", "netherlands": "nl", "new zealand": "nz", "poland": "pl",
+    "singapore": "sg", "south africa": "za",
+}

@@ -180,6 +180,17 @@ INCIDENTAL_GEO_TERMS = {
     "hubs across",
     "story began in",
     "founded in",
+    # Where the team already works is a company fact, not who may apply (campaign E12: "we're fully remote and
+    # have teammates across the U.S. & France" made a US-only posting remote_eu with high eligibility). Only
+    # wordings about existing staff: "recruiting remote team members in Germany" is a hiring location.
+    "teammates across",
+    "team members across",
+    "employees across",
+    "colleagues across",
+    "our teammates in",
+    "our team members in",
+    "our employees in",
+    "our colleagues in",
 }
 GEO_BODY_CONTEXT_TERMS = {
     "location",

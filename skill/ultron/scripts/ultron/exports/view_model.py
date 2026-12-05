@@ -11,6 +11,7 @@ from statistics import median
 from typing import Any
 
 from ultron.core.extractors.posting_date import iso_vacancy_date
+from ultron.core.rules.geography import profile_home_country
 from ultron.exports import sanitize
 from ultron.salary.display import format_salary_disclosure
 
@@ -96,9 +97,24 @@ def split_fit_signals(value: object, max_tags: int = 8) -> list[str]:
     return list(tags.values())
 
 
-def remote_label(remote_policy: object) -> str:
-    """Return the label of a recognized remote policy."""
-    return _REMOTE_LABELS.get(sanitize.clean_text(remote_policy).lower(), "")
+def remote_label(remote_policy: object, home_country: object = "") -> str:
+    """Return the label of a recognized remote policy.
+
+    ``remote_spain`` is the code of a remote job open to the profile's home country, whatever that country is:
+    its label names ``home_country`` ("Remote · Germany"), or says "Home country" when it is not known.
+    """
+    policy = sanitize.clean_text(remote_policy).lower()
+    if policy == "remote_spain":
+        home = sanitize.clean_text(home_country).title()
+        return f"Remote · {home or 'Home country'}"
+    return _REMOTE_LABELS.get(policy, "")
+
+
+def run_home_country(run: Mapping[str, Any]) -> str:
+    """The home country of the run's profile ("germany"), or ``""`` when its profile names none."""
+    profile = run.get("profile_snapshot") if isinstance(run, Mapping) else None
+    criteria = profile.get("criteria") if isinstance(profile, Mapping) else None
+    return profile_home_country(criteria) or ""
 
 
 def parse_salary_midpoint(salary_text: object) -> tuple[str, float] | None:

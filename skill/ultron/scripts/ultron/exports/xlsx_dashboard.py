@@ -94,7 +94,7 @@ def _point_style(color: str):
     return GraphicalProperties(solidFill=color)
 
 
-def _breakdowns(ws, rows: list[dict], companies: list[dict], mode: str, styles: dict) -> None:
+def _breakdowns(ws, rows: list[dict], companies: list[dict], mode: str, styles: dict, home: str = "") -> None:
     if mode == "scored":
         counts = Counter(sanitize.normalize_token(row.get("match_band"), view_model.MATCH_BANDS, default="unscored")
                          for row in rows)
@@ -104,8 +104,9 @@ def _breakdowns(ws, rows: list[dict], companies: list[dict], mode: str, styles: 
         counts = Counter(view_model.normalize_priority(row.get("priority")) for row in rows)
         labels = [(f"P{level}", counts[level]) for level in (1, 2, 3)]
         ranking = "Roles by Priority"
-    remote = Counter(view_model.remote_label(row.get("remote_policy")) or "Unspecified" for row in rows)
-    remote_labels = [view_model.remote_label(f"remote_{scope}") for scope in ("spain", "eu", "europe", "emea", "other")]
+    remote = Counter(view_model.remote_label(row.get("remote_policy"), home) or "Unspecified" for row in rows)
+    remote_labels = [view_model.remote_label(f"remote_{scope}", home)
+                     for scope in ("spain", "eu", "europe", "emea", "other")]
     _chart(ws, title=ranking, fields=labels, data_row=8, anchor="G8", doughnut=True, styles=styles)
     _chart(ws, title="Roles by Remote Policy",
            fields=[(label, remote[label]) for label in (*remote_labels, "Unspecified")],
@@ -147,6 +148,6 @@ def build_dashboard(ws, run: dict, summary: dict, rows: list[dict], companies: l
     _write_kpis(ws, _kpi_formulas(roles_sheet, columns, len(rows), mode), styles)
     _run_facts(ws, run, summary, discard_count, styles)
     if rows:
-        _breakdowns(ws, rows, companies, mode, styles)
+        _breakdowns(ws, rows, companies, mode, styles, view_model.run_home_country(run))
     ws.freeze_panes = "A7"
     print_setup(ws)

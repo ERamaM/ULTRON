@@ -28,6 +28,7 @@ from typing import Any
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.feeds.role_search import SOURCES, RoleSource
+from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
 from ultron.infra.net import HostGate, VendorBudget
 from ultron.stages.candidates import candidate_identity
@@ -101,7 +102,8 @@ class _Searcher:
     def role_source(self, source: RoleSource) -> tuple[str, dict, list[dict], list[dict]]:
         """One role API; ``(name, status, dossiers)``."""
         with self._client() as client:
-            status, rows = role_source_rows(source, self.terms, client, self.timeout)
+            country = profile_home_country(self.profile.get("criteria")) or ""
+            status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country)
         found = matching_rows(rows, self.profile, source.label)
         return source.name, {**status, "results": len(found)} if rows else status, found, []
 

@@ -92,7 +92,7 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
         {"url": "not a url"},
     ]), encoding="utf-8")
     res = add_candidates(run_id, src)
-    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "seed_proposals": 1}
+    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "seed_proposals": 1}
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
     assert proposals[0]["careers_url"] == "https://jobs.ashbyhq.com/newco/123" and proposals[0]["ats"] == "ashby"
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
@@ -400,3 +400,24 @@ def test_discover_queries_past_workday_verification_sample(tmp_path):
     assert offsets == [0, 20, 0, 20, 40]
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
     assert any(row["source_url"] == f"{board}/job/ML-Engineer_R-41" for row in rows)
+
+
+def test_a_board_root_hit_is_proposed_but_not_fetched_and_workday_sites_are_neither(tmp_path):
+    # Live (campaign E12): site: searches returned Workday search pages of Samsung, Santander, 3M...: they were
+    # fetched as postings and became seeds that cost 259 Workday requests on boards with nothing relevant.
+    from ultron.stages.candidates import add_candidates
+
+    run_id = _setup(_handler, [_seed("greenhouse", "acme")])
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://jobs.lever.co/smallco", "title": "Jobs at SmallCo", "company": "SmallCo"},
+        {"url": "https://sec.wd3.myworkdayjobs.com/pt-BR/Samsung_Careers", "title": "Samsung Careers"},
+        {"url": "https://sec.wd3.myworkdayjobs.com/pt-BR/Samsung_Careers/job/Lisbon/Designer_R1", "title": "Designer"},
+    ]), encoding="utf-8")
+    res = add_candidates(run_id, src)
+    assert res["added"] == 1 and res["listings"] == 2
+    proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
+    assert {(p["ats"], p["company"]) for p in proposals} == {("lever", "SmallCo"), ("workday", "Samsung")}
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert [r["normalized_url"] for r in rows if r["source_type"] == "web_search"] == [
+        "https://sec.wd3.myworkdayjobs.com/pt-BR/Samsung_Careers/job/Lisbon/Designer_R1"]

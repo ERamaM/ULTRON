@@ -94,7 +94,7 @@ def _identity(row: dict, url: str | None) -> str:
     return _clean(identity.identity_key)
 
 
-def _display_job(row: dict, rank: int) -> dict:
+def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
     url = sanitize.safe_http_url(row.get("apply_url"))
     priority = view_model.normalize_priority(row.get("priority"))
     salary = _clean(row.get("salary"))
@@ -103,7 +103,7 @@ def _display_job(row: dict, rank: int) -> dict:
     title = _clean(row.get("title")) or "Untitled role"
     company = _clean(row.get("company")) or "Unknown company"
     signals = view_model.split_fit_signals(row.get("fit_signals"))
-    remote_label = view_model.remote_label(row.get("remote_policy"))
+    remote_label = view_model.remote_label(row.get("remote_policy"), home_country)
     location = _clean(row.get("location"))
     return {
         "rank": rank, "id": _identity(row, url), "title": title, "company": company, "location": location,
@@ -272,12 +272,13 @@ def _hero(jobs: list[dict], mode: str, discards: int) -> str:
     return '<dl class="kpis">' + "".join(values) + "</dl>"
 
 
-def _toolbar(jobs: list[dict], run_id: str, mode: str) -> str:
+def _toolbar(jobs: list[dict], run_id: str, mode: str, home_country: str = "") -> str:
     ranking = ("Strong", "band", "strong") if mode == "scored" else ("P1", "priority", "p1")
     policies = Counter(job["remote"] for job in jobs if job["remote"])
     chips = [("All", "all", ""), ("New only", "new", "1"), ranking,
              ("With salary", "salary", "1"), ("Shortlisted", "state", "shortlisted")]
-    chips.extend((view_model.remote_label(policy), "remote", policy) for policy, _ in policies.most_common(3))
+    chips.extend((view_model.remote_label(policy, home_country), "remote", policy)
+                 for policy, _ in policies.most_common(3))
     sort = [('rank', 'Rank')]
     if mode in {"toolkit", "mixed"}:
         sort.append(("priority", "Priority"))
@@ -316,7 +317,8 @@ _SYNC = (
 def render_html(run: dict, results: dict, discards: list[dict]) -> str:
     """Return the complete offline report for one run."""
     rows = [row for row in (results.get("rows") or []) if isinstance(row, dict)]
-    jobs = [_display_job(row, rank) for rank, row in enumerate(rows, start=1)]
+    home = view_model.run_home_country(run)
+    jobs = [_display_job(row, rank, home) for rank, row in enumerate(rows, start=1)]
     mode = view_model.detect_export_mode(rows)
     summary = results.get("summary") if isinstance(results.get("summary"), dict) else {}
     run_id = _clean(results.get("run_id") or run.get("run_id"))
@@ -325,7 +327,7 @@ def render_html(run: dict, results: dict, discards: list[dict]) -> str:
     discard_counts = summary.get("discard_counts")
     count = sum(v for v in discard_counts.values() if type(v) is int) if isinstance(discard_counts, dict) else 0
     content = [
-        _toolbar(jobs, run_id, mode), f'<ol class="jobs" id="jobs">{"".join(map(_job_card, jobs))}</ol>',
+        _toolbar(jobs, run_id, mode, home), f'<ol class="jobs" id="jobs">{"".join(map(_job_card, jobs))}</ol>',
         _table(jobs, mode), '<p class="empty" id="no-matches" hidden>No roles match these filters.</p>',
         _SYNC,
     ] if jobs else ['<p class="empty">No roles made the shortlist in this run.</p>']

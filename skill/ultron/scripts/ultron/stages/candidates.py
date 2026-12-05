@@ -8,6 +8,7 @@ from pathlib import Path
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
+from ultron.core.feeds.urls import feed_link_kind
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
@@ -39,7 +40,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
     proposed = {(r.get("ats"), r.get("board")) for r in runs.read_jsonl(out_dir / "seed_proposals_from_search.jsonl")}
 
     added: list[CandidateUrl] = []
-    duplicates = rejected = 0
+    duplicates = rejected = listings = 0
     new_proposals: list[dict] = []
     for row in rows:
         url = str(row.get("url") or "").strip() if isinstance(row, dict) else ""
@@ -70,10 +71,17 @@ def add_candidates(run_id: str, path: Path) -> dict:
             duplicates += 1
             continue
         seen.add(identity)
-        added.append(candidate)
+        # A board root or careers index is not a posting: its board is proposed below, the page is not fetched.
+        listing = feed_link_kind(url) in {"board_root", "company_page"}
+        if listing:
+            listings += 1
+        else:
+            added.append(candidate)
         if infer_vendor_from_host(candidate.domain):
             seed = extract_seed_from_url(url, company)
-            if seed is None:
+            if seed is None or (listing and seed.ats == "workday"):
+                # A Workday site's search page names a large employer, not a board with the profile's roles
+                # (campaign E12: 259 Workday requests on Samsung, Santander, 3M... boards with nothing relevant).
                 continue
             key = (seed.ats, seed.board_identifier)
             if key not in proposed and seed_identity(*key) not in known_seeds:
@@ -85,4 +93,5 @@ def add_candidates(run_id: str, path: Path) -> dict:
     if new_proposals:
         runs.append_jsonl(out_dir / "seed_proposals_from_search.jsonl", new_proposals)
     runs.mark_stage(run_id, "candidates")
-    return {"added": len(added), "duplicates": duplicates, "rejected": rejected, "seed_proposals": len(new_proposals)}
+    return {"added": len(added), "duplicates": duplicates, "rejected": rejected, "listings": listings,
+            "seed_proposals": len(new_proposals)}

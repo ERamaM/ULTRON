@@ -109,6 +109,29 @@ _ONSITE_BENEFIT_BEFORE_RE = re.compile(r"\b(?:" + _ONSITE_BENEFIT_TERMS_RE + r")
 _ONSITE_BENEFIT_PRECEDES_RE = re.compile(
     r"\b(?:" + _ONSITE_BENEFIT_TERMS_RE + r")(?:\s+(?:is|are))?(?:\s+(?:provided|available|offered|included))?\s+$"
 )
+# An event held both on-site and online ("meetups and hackathons, both on-site and online"): campaign E12, a
+# "Fully Remote" FYUL role was discarded as hybrid for it. The event noun must lead the same clause.
+_ONSITE_EVENT_BEFORE_RE = re.compile(
+    r"\b(?:meetups?|hackathons?|workshops?|conferences?|events?|trainings?|offsites?|retreats?)\b[^.;:!?\n]{0,40}$"
+)
+_ONSITE_OR_ONLINE_AFTER_RE = re.compile(r"\s+(?:and|or)\s+(?:online|virtual(?:ly)?|remote(?:ly)?)\b")
+# A duty in the same clause keeps the event a requirement: "You must attend training on-site and online",
+# "deliver workshops on-site or remotely".
+_EVENT_DUTY_RE = re.compile(
+    r"\b(?:must|required?|requires|need|needs|expected|will|shall|attend|attending|deliver|delivering|lead|leading"
+    r"|run|running|facilitate|facilitating|conduct|conducting|host|hosting|organi[sz]e|organi[sz]ing|present"
+    r"|presenting|travel|responsible)\b"
+)
+
+
+def _is_onsite_event_perk(text: str, match: re.Match[str], window_start: int) -> bool:
+    """True for an event held on-site and online whose clause names no duty ("hackathons, both on-site and online")."""
+    if not _ONSITE_OR_ONLINE_AFTER_RE.match(text, match.end()):
+        return False
+    if not _ONSITE_EVENT_BEFORE_RE.search(text, window_start, match.start()):
+        return False
+    clause = re.split(r"[.;:!?\n]", text[window_start:match.start()])[-1]
+    return _EVENT_DUTY_RE.search(clause) is None
 
 
 def _is_onsite_benefit(text: str, match: re.Match[str]) -> bool:
@@ -120,7 +143,9 @@ def _is_onsite_benefit(text: str, match: re.Match[str]) -> bool:
     - the perk noun right before the term, optionally with "is/are" plus provided/available/offered/included:
       "gym on-site", "meals are provided on-site", "parking is available on-site";
     - the term as the next item of a perk list in the same clause, after a comma/"and"/"or": "counseling,
-      therapy placement, on-site support".
+      therapy placement, on-site support";
+    - an event held on-site and online, the event noun leading a clause with no duty: "hackathons, both on-site
+      and online" (but not "You must attend training on-site and online").
     Not recognized, so still onsite: a perk in another clause ("The position is onsite; gym membership
     included", "The role is on-site and meals are provided", "You will work on-site with gym access").
     """
@@ -128,6 +153,8 @@ def _is_onsite_benefit(text: str, match: re.Match[str]) -> bool:
         return True
     window_start = max(0, match.start() - 60)
     if _ONSITE_BENEFIT_PRECEDES_RE.search(text, window_start, match.start()):
+        return True
+    if _is_onsite_event_perk(text, match, window_start):
         return True
     return _ONSITE_BENEFIT_BEFORE_RE.search(text, window_start, match.start()) is not None
 

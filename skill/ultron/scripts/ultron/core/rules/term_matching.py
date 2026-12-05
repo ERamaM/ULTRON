@@ -38,6 +38,21 @@ def find_terms(text: str, terms: Iterable[str]) -> list[str]:
     return found
 
 
+def terms_with_all_words(text: str, terms: Iterable[str]) -> list[str]:
+    """Multi-word ``terms`` whose words all appear as whole words in ``text``, in any order.
+
+    Job titles reorder role phrases ("Software Engineer, Backend", "Backend Software Engineer" for "backend
+    engineer"), so an exact-phrase match misses them. Single-word terms are left to ``find_terms``.
+    """
+    words = set(re.findall(r"\w+", normalize_text(text)))
+    found: list[str] = []
+    for term in terms:
+        term_words = re.findall(r"\w+", normalize_text(term))
+        if len(term_words) > 1 and term not in found and words.issuperset(term_words):
+            found.append(term)
+    return found
+
+
 def matching_term_span(text: str, terms: Iterable[str], *, max_length: int) -> tuple[int, int] | None:
     """Return the first matching term's span in the original, unnormalized text."""
     folded = []

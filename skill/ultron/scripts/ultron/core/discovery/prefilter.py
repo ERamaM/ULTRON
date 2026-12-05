@@ -19,7 +19,7 @@ from ultron.core.rules.geo_eu import (
     _has_us_state_code_signal,
     has_region_red_flags,
 )
-from ultron.core.rules.term_matching import find_terms
+from ultron.core.rules.term_matching import find_terms, terms_with_all_words
 from ultron.core.rules.text_patterns import (
     contains_any_term_boundary,
     contains_any_word_boundary,
@@ -187,7 +187,10 @@ def passes_coarse_prefilter(
     title = (posting.title or "").lower()
     if not title or find_terms(title, title_vocabulary.excluded_terms):
         return False
-    if find_terms(normalize_role_title(title), title_vocabulary.role_terms):
+    normalized_title = normalize_role_title(title)
+    if find_terms(normalized_title, title_vocabulary.role_terms) or terms_with_all_words(
+        normalized_title, title_vocabulary.role_terms
+    ):
         return True
     context = f"{title} {posting.location} {posting.remote_hint}".strip()
     if not title_vocabulary.ai_profile:

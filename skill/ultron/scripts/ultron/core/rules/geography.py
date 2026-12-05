@@ -618,5 +618,21 @@ def assess_geography(
     )
     remote = classify_eu_remote_policy(geo_text)
     eligibility = classify_eu_eligibility(geo_text)
-    positive = remote is not None or eligibility is not None or eligibility_hint is not None
+    positive = (remote is not None or eligibility is not None or eligibility_hint is not None
+                or location_lists_an_eu_place(location))
     return GeoAssessment(scope, red_flags, remote, eligibility, scope and red_flags and not positive)
+
+
+_EU_PLACES = (*EU_COUNTRY_TERMS, *(city for city, country in CITY_COUNTRIES.items() if country in EU_COUNTRY_TERMS),
+              *SPAIN_LOCALITY_TERMS)
+_LOCATION_LIST_SEPARATOR_RE = re.compile(r"[;|]|\s/\s")
+
+
+def location_lists_an_eu_place(location: str) -> bool:
+    """True when the location field lists several places and one of them is in the EU.
+
+    Campaign E15 (issue #156): "Milan; London; Madrid" with "Remote" was discarded as a non-EU remote role because
+    London is outside the EU. Such a list goes on to review instead of a geography discard.
+    """
+    parts = [part for part in _LOCATION_LIST_SEPARATOR_RE.split(location or "") if part.strip()]
+    return len(parts) > 1 and any(find_terms(part, _EU_PLACES) for part in parts)

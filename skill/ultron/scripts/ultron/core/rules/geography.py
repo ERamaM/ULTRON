@@ -469,9 +469,13 @@ def other_country_restriction(
     named = find_terms(text, COUNTRY_TERMS)
     if named:
         return named[0]
-    if "united states" not in homes and _names_us_place(fields, body_text, homes):
+    if "united states" not in homes and (_US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes)):
         return "united states"
     return _city_country(text, homes)
+
+
+# "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
+_US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
 
 
 _CITY_NAMES = tuple(CITY_COUNTRIES)

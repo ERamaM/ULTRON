@@ -323,7 +323,7 @@ seeds:
   sectors:
   - technology
 - company: GetYourGuide
-  ats: greenhouse
+  ats: ashby
   board_identifier: getyourguide
   enabled: true
   priority: 110
@@ -360,19 +360,6 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Revolut
-  ats: greenhouse
-  board_identifier: revolut
-  enabled: true
-  priority: 114
-  tags:
-  - ml
-  - ai
-  - fintech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Wise
   ats: greenhouse
   board_identifier: wise
@@ -387,22 +374,10 @@ seeds:
   sectors:
   - technology
 - company: Spotify
-  ats: greenhouse
+  ats: lever
   board_identifier: spotify
   enabled: true
   priority: 116
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Booking.com
-  ats: greenhouse
-  board_identifier: bookingcom
-  enabled: true
-  priority: 117
   tags:
   - ml
   - ai
@@ -424,7 +399,7 @@ seeds:
   sectors:
   - technology
 - company: Mollie
-  ats: greenhouse
+  ats: ashby
   board_identifier: mollie
   enabled: true
   priority: 119
@@ -504,7 +479,7 @@ seeds:
   sectors:
   - technology
 - company: Canva
-  ats: greenhouse
+  ats: smartrecruiters
   board_identifier: canva
   enabled: true
   priority: 126
@@ -515,7 +490,7 @@ seeds:
   sectors:
   - technology
 - company: Notion
-  ats: greenhouse
+  ats: ashby
   board_identifier: notion
   enabled: true
   priority: 127
@@ -526,7 +501,7 @@ seeds:
   sectors:
   - technology
 - company: Linear
-  ats: greenhouse
+  ats: ashby
   board_identifier: linear
   enabled: true
   priority: 128
@@ -536,30 +511,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Shopify
-  ats: greenhouse
-  board_identifier: shopify
-  enabled: true
-  priority: 129
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Automattic
-  ats: greenhouse
-  board_identifier: automattic
-  enabled: true
-  priority: 130
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
 - company: Zapier
-  ats: greenhouse
+  ats: ashby
   board_identifier: zapier
   enabled: true
   priority: 131
@@ -581,44 +534,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Hotjar
-  ats: greenhouse
-  board_identifier: hotjar
-  enabled: true
-  priority: 133
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Vinted
-  ats: greenhouse
-  board_identifier: vinted
-  enabled: true
-  priority: 134
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Bolt
-  ats: greenhouse
-  board_identifier: bolt
-  enabled: true
-  priority: 135
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Doctolib
-  ats: greenhouse
+  ats: ashby
   board_identifier: doctolib
   enabled: true
   priority: 136
@@ -630,7 +547,7 @@ seeds:
   sectors:
   - technology
 - company: BlaBlaCar
-  ats: greenhouse
+  ats: lever
   board_identifier: blablacar
   enabled: true
   priority: 137
@@ -641,20 +558,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Darktrace
-  ats: greenhouse
-  board_identifier: darktrace
-  enabled: true
-  priority: 138
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Wayve
-  ats: greenhouse
+  ats: ashby
   board_identifier: wayve
   enabled: true
   priority: 139
@@ -677,7 +582,7 @@ seeds:
   sectors:
   - technology
 - company: Miro
-  ats: greenhouse
+  ats: ashby
   board_identifier: miro
   enabled: true
   priority: 141
@@ -688,21 +593,10 @@ seeds:
   sectors:
   - technology
 - company: Snyk
-  ats: greenhouse
+  ats: ashby
   board_identifier: snyk
   enabled: true
   priority: 142
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Weights and Biases
-  ats: greenhouse
-  board_identifier: weightsandbiases
-  enabled: true
-  priority: 143
   tags:
   - ml
   - ai
@@ -720,19 +614,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Fly.io
-  ats: greenhouse
-  board_identifier: flyio
-  enabled: true
-  priority: 145
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
 - company: Plaid
-  ats: greenhouse
+  ats: ashby
   board_identifier: plaid
   enabled: true
   priority: 146
@@ -742,47 +625,11 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Rippling
-  ats: greenhouse
-  board_identifier: rippling
-  enabled: true
-  priority: 147
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Personio
-  ats: greenhouse
-  board_identifier: personio
-  enabled: true
-  priority: 148
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Pleo
-  ats: greenhouse
+  ats: ashby
   board_identifier: pleo
   enabled: true
   priority: 149
-  tags:
-  - ml
-  - ai
-  - fintech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Klarna
-  ats: greenhouse
-  board_identifier: klarna
-  enabled: true
-  priority: 150
   tags:
   - ml
   - ai
@@ -803,56 +650,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Checkout.com
-  ats: greenhouse
-  board_identifier: checkoutcom
-  enabled: true
-  priority: 152
-  tags:
-  - ml
-  - ai
-  - fintech
-  country_scope: EU
-  sectors:
-  - technology
-- company: Ocado Technology
-  ats: greenhouse
-  board_identifier: ocadotechnology
-  enabled: true
-  priority: 153
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Skyscanner
-  ats: greenhouse
-  board_identifier: skyscanner
-  enabled: true
-  priority: 154
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: King
-  ats: greenhouse
-  board_identifier: king
-  enabled: true
-  priority: 155
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: DeepL
-  ats: greenhouse
+  ats: ashby
   board_identifier: deepl
   enabled: true
   priority: 156
@@ -863,31 +662,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Aiven
-  ats: greenhouse
-  board_identifier: aiven
-  enabled: true
-  priority: 157
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Confluent
-  ats: greenhouse
-  board_identifier: confluent
-  enabled: true
-  priority: 158
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
 - company: Snowflake
-  ats: greenhouse
+  ats: ashby
   board_identifier: snowflake
   enabled: true
   priority: 159
@@ -898,32 +674,10 @@ seeds:
   sectors:
   - technology
 - company: Airbyte
-  ats: greenhouse
+  ats: ashby
   board_identifier: airbyte
   enabled: true
   priority: 160
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: DataRobot
-  ats: greenhouse
-  board_identifier: datarobot
-  enabled: true
-  priority: 161
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Glean
-  ats: greenhouse
-  board_identifier: glean
-  enabled: true
-  priority: 162
   tags:
   - ml
   - ai
@@ -942,7 +696,7 @@ seeds:
   sectors:
   - technology
 - company: Perplexity
-  ats: greenhouse
+  ats: ashby
   board_identifier: perplexity
   enabled: true
   priority: 164
@@ -964,7 +718,7 @@ seeds:
   sectors:
   - technology
 - company: OpenAI
-  ats: greenhouse
+  ats: ashby
   board_identifier: openai
   enabled: true
   priority: 166
@@ -975,21 +729,10 @@ seeds:
   sectors:
   - technology
 - company: Cohere
-  ats: greenhouse
+  ats: ashby
   board_identifier: cohere
   enabled: true
   priority: 167
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: GitGuardian
-  ats: greenhouse
-  board_identifier: gitguardian
-  enabled: true
-  priority: 168
   tags:
   - ml
   - ai
@@ -1007,33 +750,11 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: HashiCorp
-  ats: greenhouse
-  board_identifier: hashicorp
-  enabled: true
-  priority: 170
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
 - company: Reddit
   ats: greenhouse
   board_identifier: reddit
   enabled: true
   priority: 171
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: DoorDash
-  ats: greenhouse
-  board_identifier: doordash
-  enabled: true
-  priority: 172
   tags:
   - ml
   - ai
@@ -1085,7 +806,7 @@ seeds:
   sectors:
   - technology
 - company: Sentry
-  ats: greenhouse
+  ats: ashby
   board_identifier: sentry
   enabled: true
   priority: 177
@@ -1100,51 +821,6 @@ seeds:
   board_identifier: newrelic
   enabled: true
   priority: 178
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Expedia Group
-  ats: greenhouse
-  board_identifier: expediagroup
-  enabled: true
-  priority: 179
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Deel
-  ats: lever
-  board_identifier: deel
-  enabled: false
-  priority: 181
-  tags:
-  - ml
-  - ai
-  - remote
-  country_scope: EU
-  sectors:
-  - technology
-- company: Chainalysis
-  ats: lever
-  board_identifier: chainalysis
-  enabled: false
-  priority: 182
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Postman
-  ats: lever
-  board_identifier: postman
-  enabled: false
-  priority: 183
   tags:
   - ml
   - ai
@@ -1276,33 +952,11 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: dbt Labs
-  ats: lever
-  board_identifier: dbtlabs
-  enabled: false
-  priority: 195
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
 - company: Temporal
   ats: ashby
   board_identifier: temporal
   enabled: true
   priority: 196
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
-- company: Retool
-  ats: lever
-  board_identifier: retool
-  enabled: false
-  priority: 197
   tags:
   - ml
   - ai
@@ -1707,45 +1361,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Typeform Ops
-  ats: workable
-  board_identifier: typeformops
-  enabled: false
-  priority: 260
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: DeepL
-  ats: personio
-  board_identifier: deepl
-  enabled: false
-  priority: 261
-  tags:
-  - ml
-  - ai
-  - nlp
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Celonis
-  ats: personio
-  board_identifier: celonis
-  enabled: false
-  priority: 263
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Adjust
-  ats: personio
+  ats: recruitee
   board_identifier: adjust
   enabled: false
   priority: 264
@@ -1753,58 +1370,6 @@ seeds:
   - ml
   - ai
   - adtech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Klarna
-  ats: teamtailor
-  board_identifier: klarna
-  enabled: false
-  priority: 265
-  tags:
-  - ml
-  - ai
-  - fintech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: King
-  ats: teamtailor
-  board_identifier: king
-  enabled: false
-  priority: 266
-  tags:
-  - ml
-  - ai
-  - gaming
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Voi Technology
-  ats: teamtailor
-  board_identifier: voi-technology
-  enabled: false
-  priority: 267
-  tags:
-  - ml
-  - ai
-  - mobility
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Peltarion
-  ats: teamtailor
-  board_identifier: peltarion
-  enabled: false
-  priority: 268
-  tags:
-  - ml
-  - ai
-  - mlops
   - eu
   country_scope: EU
   sectors:
@@ -1822,45 +1387,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Visa
-  ats: smartrecruiters
-  board_identifier: Visa
-  enabled: true
-  priority: 271
-  tags:
-  - ml
-  - ai
-  - fintech
-  country_scope: EU
-  sectors:
-  - technology
-- company: Sanofi
-  ats: smartrecruiters
-  board_identifier: Sanofi
-  enabled: true
-  priority: 272
-  tags:
-  - ml
-  - ai
-  - healthtech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Merantix
-  ats: recruitee
-  board_identifier: merantix
-  enabled: false
-  priority: 273
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Luminovo
-  ats: recruitee
+  ats: ashby
   board_identifier: luminovo
   enabled: false
   priority: 274
@@ -1872,21 +1400,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Wandelbots
-  ats: recruitee
-  board_identifier: wandelbots
-  enabled: false
-  priority: 275
-  tags:
-  - ml
-  - ai
-  - robotics
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Plumerai
-  ats: homerun
+  ats: ashby
   board_identifier: plumerai
   enabled: false
   priority: 276
@@ -1894,31 +1409,6 @@ seeds:
   - ml
   - ai
   - edge-ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Aidence
-  ats: homerun
-  board_identifier: aidence
-  enabled: false
-  priority: 277
-  tags:
-  - ml
-  - ai
-  - healthtech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Ellogon
-  ats: homerun
-  board_identifier: ellogon-ai
-  enabled: false
-  priority: 278
-  tags:
-  - ml
-  - ai
   - eu
   country_scope: EU
   sectors:
@@ -1949,72 +1439,8 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Speech Graphics
-  ats: breezy
-  board_identifier: speechgraphics
-  enabled: false
-  priority: 285
-  tags:
-  - ml
-  - ai
-  - nlp
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Neurolabs
-  ats: breezy
-  board_identifier: neurolabs
-  enabled: false
-  priority: 286
-  tags:
-  - ml
-  - ai
-  - computer-vision
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: QuantPi
-  ats: breezy
-  board_identifier: quantpi
-  enabled: false
-  priority: 287
-  tags:
-  - ml
-  - ai
-  - mlops
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Typeform
-  ats: factorial
-  board_identifier: typeform
-  enabled: false
-  priority: 291
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Glovo
-  ats: factorial
-  board_identifier: glovo
-  enabled: false
-  priority: 292
-  tags:
-  - ml
-  - ai
-  - logistics
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Wallapop
-  ats: factorial
+  ats: greenhouse
   board_identifier: wallapop
   enabled: false
   priority: 293
@@ -2027,7 +1453,7 @@ seeds:
   sectors:
   - technology
 - company: PolyAI
-  ats: pinpoint
+  ats: greenhouse
   board_identifier: polyai
   enabled: false
   priority: 294
@@ -2035,201 +1461,6 @@ seeds:
   - ml
   - ai
   - nlp
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Faculty AI
-  ats: pinpoint
-  board_identifier: faculty
-  enabled: false
-  priority: 295
-  tags:
-  - ml
-  - ai
-  - consulting
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Vortexa
-  ats: pinpoint
-  board_identifier: vortexa
-  enabled: false
-  priority: 296
-  tags:
-  - ml
-  - ai
-  - energy
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Hailo
-  ats: comeet
-  board_identifier: hailo
-  enabled: false
-  priority: 297
-  tags:
-  - ml
-  - ai
-  - edge-ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Run:ai
-  ats: comeet
-  board_identifier: runai
-  enabled: false
-  priority: 298
-  tags:
-  - ml
-  - ai
-  - mlops
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Orca AI
-  ats: comeet
-  board_identifier: orcaai
-  enabled: false
-  priority: 299
-  tags:
-  - ml
-  - ai
-  - autonomous
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: SAP
-  ats: workday
-  board_identifier: sap
-  enabled: false
-  priority: 300
-  tags:
-  - ml
-  - ai
-  - enterprise
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Siemens
-  ats: workday
-  board_identifier: siemens
-  enabled: false
-  priority: 301
-  tags:
-  - ml
-  - ai
-  - industrial
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: BMW Group
-  ats: workday
-  board_identifier: bmw
-  enabled: false
-  priority: 302
-  tags:
-  - ml
-  - ai
-  - autonomous
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Philips
-  ats: workday
-  board_identifier: philips
-  enabled: false
-  priority: 303
-  tags:
-  - ml
-  - ai
-  - healthtech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Booking.com
-  ats: icims
-  board_identifier: booking
-  enabled: false
-  priority: 304
-  tags:
-  - ml
-  - ai
-  - travel
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: ING
-  ats: icims
-  board_identifier: ing
-  enabled: false
-  priority: 305
-  tags:
-  - ml
-  - ai
-  - fintech
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: NXP Semiconductors
-  ats: icims
-  board_identifier: nxp
-  enabled: false
-  priority: 306
-  tags:
-  - ml
-  - ai
-  - semiconductor
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Airbus
-  ats: taleo
-  board_identifier: airbus
-  enabled: false
-  priority: 307
-  tags:
-  - ml
-  - ai
-  - aerospace
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Nokia
-  ats: taleo
-  board_identifier: nokia
-  enabled: false
-  priority: 308
-  tags:
-  - ml
-  - ai
-  - telecom
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: Ericsson
-  ats: taleo
-  board_identifier: ericsson
-  enabled: false
-  priority: 309
-  tags:
-  - ml
-  - ai
-  - telecom
   - eu
   country_scope: EU
   sectors:

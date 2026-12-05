@@ -12,9 +12,9 @@ from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.geography import (
+    COUNTRY_TERMS,
     geo_scope,
     location_scope,
-    names_country,
     names_home_place,
     other_country_restriction,
 )
@@ -29,6 +29,10 @@ from ultron.storage import runs
 MAX_RESCUED_DISCARDS = 20
 # A token runs to the next space or list punctuation (",;|/()"), so "c++" and "c#" stay apart from "c".
 _TOKEN_RE = re.compile(r"[^\s,;|/()]+")
+# A rescue group reads at most this much of the title and location: page fields are not capped at extraction,
+# and one crafted page must not stall the filter (Codex security review of #185).
+_GROUP_FIELD_CHARS = 300
+_COUNTRY_WORDS = frozenset(term for term in COUNTRY_TERMS if " " not in term)
 HARD_EVIDENCE_REASONS = frozenset({"expired_or_closed", "location_excluded", "outside_ats_allowlist"})
 
 
@@ -104,8 +108,9 @@ def rescue_group(job: ExtractedJob) -> tuple[str, str] | None:
         return None
     # Only place words go: those of the posting's own location and country names ("Engineer - Switzerland");
     # "Engineer - UK Payroll" keeps "payroll", so it stays apart from "Engineer - UK Payments".
-    places = {token for token in _tokens(job.location) if len(token) > 2}
-    words = [token for token in _tokens(job.title) if token not in places and not names_country(token)]
+    places = {token for token in _tokens(job.location[:_GROUP_FIELD_CHARS]) if len(token) > 2}
+    words = [token for token in _tokens(job.title[:_GROUP_FIELD_CHARS])
+             if token not in places and token not in _COUNTRY_WORDS]
     title = normalize_title_for_dedup(" ".join(words))
     if not title or title == TITLE_NOT_FOUND:
         return None

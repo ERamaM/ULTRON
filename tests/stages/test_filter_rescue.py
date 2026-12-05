@@ -234,3 +234,16 @@ def test_rescue_group_keeps_specialty_words_and_needs_a_title():
 
     assert group(title="Software Engineer - UK Payroll") != group(title="Software Engineer - UK Payments")
     assert group(title="") is None and group(title="title_not_found") is None
+
+
+def test_rescue_group_is_bounded_on_a_huge_title():
+    # Codex security review of #185: a crafted page title of hundreds of KB must not stall the filter.
+    import time
+
+    from ultron.core.models import ExtractedJob
+
+    job = ExtractedJob(**_job(0, title="Engineer " + "spain switzerland payroll " * 20000))
+    start = time.perf_counter()
+    group = filter_stage.rescue_group(job)
+    assert time.perf_counter() - start < 1.0
+    assert group is not None and "spain" not in group[1]

@@ -519,11 +519,6 @@ def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any
     return bool(homes) and _names_home(f"{location}\n{remote_text}", homes)
 
 
-def names_country(text: str) -> bool:
-    """Whether ``text`` names a country a posting may be limited to ("Basel, Switzerland")."""
-    return bool(find_terms(normalize_text(text or ""), COUNTRY_TERMS))
-
-
 def other_country_restriction(
     location: str, remote_text: str, criteria: Mapping[str, Any] | None, body_text: str = "",
     *, remote_job: bool = True,

@@ -93,7 +93,10 @@ pack's companies when the pack fits the profile:
   another place are not matched: write `Georgia, USA` or `Atlanta` rather than `Georgia`, and `Washington DC`
   or `Seattle` rather than `Washington`. A profile without preferred regions fits every pack.
 
-A pack that does not fit is never queried, not even to fill leftover seed slots.
+A pack of another sector is never queried. A pack of the profile's sector but another region is queried
+only for a profile whose `remote_policy.required` is `full_remote`, after every other board and only with
+the slots left over: a remote employer often hires outside the region its pack was written for. It never
+counts toward the profile's seed target.
 
 `ultron run new` prints how many boards fit (`eligible_seeds`).
 

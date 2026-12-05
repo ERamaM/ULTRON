@@ -304,7 +304,7 @@ def test_is_aggregator_host_edges(host, expected):
     assert is_aggregator_host(host) is expected
 
 
-def test_eu_pack_seeds_are_left_out_for_non_eu_profile(pack_dir):
+def test_eu_pack_seeds_only_fill_leftover_capacity_for_a_remote_non_eu_profile(pack_dir):
     latam = yaml.safe_load((FIX / "profiles" / "backend-latam.yaml").read_text(encoding="utf-8"))
     slug = latam["slug"]
     _write_pack(
@@ -336,8 +336,11 @@ def test_eu_pack_seeds_are_left_out_for_non_eu_profile(pack_dir):
     run_id = runs.new_run(slug, "balanced", {"max_seeds_per_run": 6, "max_requests_per_host": 3})
     out = discover_ats(run_id)
     boards = [b for _, b in log]
-    # EU-scoped pack seeds do not fit a geo="other" profile: never queried, not even as filler (session 3).
-    assert boards == ["feed0", "feed1", "feed2"]
+    # Issue #172 (owner decision 2026-12-05): EU-scoped pack seeds of the same sector are queried for a remote-only
+    # geo="other" profile, but only after its own boards, with the capacity left over.
+    assert latam["criteria"]["remote_policy"]["required"] == "full_remote"
+    assert boards[:3] == ["feed0", "feed1", "feed2"]
+    assert sorted(boards[3:]) == ["eupack0", "eupack1", "eupack2"]
     assert out["seed_groups"]["feed"]["queried"] == 3
     assert out["seed_groups"]["other"]["host_capped"] == out["seed_groups"]["other"]["queried"] == 0
-    assert out["seed_groups"]["pack"]["queried"] == 0
+    assert out["seed_groups"]["pack"]["queried"] == 3

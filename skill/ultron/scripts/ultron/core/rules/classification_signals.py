@@ -53,9 +53,19 @@ def asks_only_mid_level_years(text: str) -> bool:
         if low == 0 or (high is not None and high <= low):
             continue  # not a requirement ("0 years", a malformed range)
         if (high is None and low >= 5) or (high is not None and (low > 3 or high > 6)):
-            return False
-        found = True
+            return False  # any senior-level count keeps the posting ambiguous, even out of context
+        # A mid-level count settles nothing unless it is about experience ("founded 3 years ago" is not).
+        found = found or _is_experience_context(text, match)
     return found
+
+
+_EXPERIENCE_AFTER_RE = re.compile(r"\b(?:experience|exp|experiencia|professional|hands-on|working)\b")
+_EXPERIENCE_BEFORE_RE = re.compile(r"\b(?:experience|experiencia)\b")
+
+
+def _is_experience_context(text: str, match: re.Match[str]) -> bool:
+    return bool(_EXPERIENCE_AFTER_RE.search(text, match.end(), match.end() + 40)
+                or _EXPERIENCE_BEFORE_RE.search(text, max(0, match.start() - 30), match.start()))
 
 
 def build_classification_signals(

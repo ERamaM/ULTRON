@@ -11,8 +11,12 @@ from ultron.core.rules.classification_signals import asks_only_mid_level_years, 
 @pytest.mark.parametrize(("text", "expected"), [
     ("3+ years of experience", True),
     ("3-5 years of experience", True),
-    ("3–6 years", True),
+    ("3–6 years of hands-on work", True),
     ("2 to 4 años de experiencia", True),
+    ("experience: 4+ years", True),
+    # Codex review of #173: a year count that is not about experience settles nothing.
+    ("our company was founded 3 years ago", False),
+    ("founded 12 years ago; 3+ years of experience", False),
     ("5+ years of experience", False),
     ("3+ years required; 7+ years preferred", False),
     ("10 years", False),

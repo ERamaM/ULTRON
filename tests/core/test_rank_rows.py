@@ -68,6 +68,17 @@ def test_shadow_mode_keeps_legacy_verdict_before_score():
     assert rank_final_rows(rows, use_match_score=True)[0].evaluation_verdict == "unsure"
 
 
+def test_within_a_band_a_keep_ranks_before_a_higher_scored_unsure():
+    # Live runs: unsure rows saturated at 100 ranked above every keep of the same band scoring below 100.
+    rows = [
+        _row(evaluation_verdict="unsure", match_score=100, match_band="strong", apply_url="https://x.com/1"),
+        _row(evaluation_verdict="keep", match_score=88, match_band="strong", apply_url="https://x.com/2"),
+        _row(evaluation_verdict="keep", match_score=95, match_band="strong", apply_url="https://x.com/3"),
+    ]
+    ranked = rank_final_rows(rows, use_match_score=True)
+    assert [(row.evaluation_verdict, row.match_score) for row in ranked] == [("keep", 95), ("keep", 88), ("unsure", 100)]
+
+
 def test_shadow_score_precedes_company_and_unscored_rows():
     rows = [
         _row(company="Aardvark", match_score=None),

@@ -17,6 +17,12 @@ from ultron.stages.discover import discover_ats
 from ultron.stages.unattended import run_unattended, verify_feed_companies
 from ultron.storage import runs
 
+
+@pytest.fixture(autouse=True)
+def _no_role_search(monkeypatch):
+    # These tests count the configured feeds; the role-search APIs are covered in test_feed_role_search.py.
+    monkeypatch.setattr(feeds_stage, "_role_search_batches", lambda *args, **kwargs: iter(()))
+
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
 FEEDS = FIX / "feeds"
 

@@ -94,6 +94,7 @@ def test_discover_feeds_summary_reports_requests_by_domain(monkeypatch):
 
     monkeypatch.setattr(feeds_stage, "load_sources", lambda: [{"id": "synthetic", "parser": "synthetic"}])
     monkeypatch.setitem(feeds_stage.COLLECTORS, "synthetic", collector)
+    monkeypatch.setattr(feeds_stage, "_role_search_batches", lambda *args, **kwargs: iter(()))  # only this feed
     _install(lambda r: httpx.Response(200, text="{}"))
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
     summary = feeds_stage.discover_feeds(run_id)

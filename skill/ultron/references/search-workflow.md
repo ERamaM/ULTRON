@@ -102,12 +102,17 @@ company lists). No agent input is needed. It does three things:
   still picked up as a seed. A link to a whole ATS board or to a company home page or careers index is
   not fetched as a posting either (`feed_links_not_postings`): its board becomes a seed and its company
   a hint. Feed rows are ranked by title fit and geography scope.
+- Besides the configured feeds, the keyless role-search APIs (Remotive, Himalayas, Jobicy) are asked for
+  the profile's first target titles, without seniority words; Himalayas is narrowed to the profile's home
+  country when it names one. Their rows go through the same steps (`source_type` `feed:role_<api>`).
+  Their links are the APIs' own pages, so they mostly give company hints.
 - Links to ATS boards found in the feeds are added to the inventory as seeds, so step 5 queries them
   (`seeds_added`), when at least one posting of that board passes the profile's title filter (boards of
   company-list feeds always count); boards seen only in other professions' postings are skipped
   (`feed_boards_irrelevant`).
 - Company names whose ATS is unknown are written to `seed_proposals_from_feeds.jsonl` (`company_hints`,
-  proposal format of `references/seeds.md`), most-mentioned companies first. Optionally verify them by passing that file directly with
+  proposal format of `references/seeds.md`): companies a role-search API answered first, then the most
+  mentioned. Optionally verify them by passing that file directly with
   `--limit` instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` when the
   input file is `seed_proposals_from_feeds.jsonl`):
   `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`.

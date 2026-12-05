@@ -12,6 +12,12 @@ from ultron.stages import http_factory
 from ultron.storage import runs
 
 
+@pytest.fixture(autouse=True)
+def _no_role_search(monkeypatch):
+    # These tests count the configured feeds; the role-search APIs are covered in test_feed_role_search.py.
+    monkeypatch.setattr(feeds_stage, "_role_search_batches", lambda *args, **kwargs: iter(()))
+
+
 @pytest.mark.parametrize(
     ("url", "kind"),
     [

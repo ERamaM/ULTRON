@@ -771,10 +771,14 @@ def _pause_remaining(client, vendor: str | None) -> float | None:
     return budget.pause_remaining(vendor) if budget is not None and vendor else None
 
 
-def _wait_out_pause(client, vendor: str | None) -> None:
+def _wait_out_pause(client, vendor: str | None, waited: dict[str, float]) -> None:
+    """Wait for ``vendor``'s pause to end, sharing ``MAX_PAUSE_WAIT`` between all its deferred pages."""
     left = _pause_remaining(client, vendor)
-    if left:
-        client.wait(min(left, MAX_PAUSE_WAIT) + 0.5)
+    allowance = MAX_PAUSE_WAIT - waited.get(vendor or "", 0.0)
+    if left and allowance > 0:
+        seconds = min(left + 0.5, allowance)
+        waited[vendor or ""] = waited.get(vendor or "", 0.0) + seconds
+        client.wait(seconds)
 
 
 def fetch(run_id: str) -> dict:
@@ -801,6 +805,7 @@ def fetch(run_id: str) -> dict:
 
     queue = deque(_round_robin(unique))
     deferred: set[str] = set()
+    waited: dict[str, float] = {}  # seconds fetch already waited for each vendor's pause
     capped: list[tuple[CandidateUrl, str]] = []
     # Page slots: every candidate takes one, except those skipped without a request because their ATS vendor is
     # blocked or out of budget for this run; their slot goes to the next candidate instead of being wasted.
@@ -814,8 +819,6 @@ def fetch(run_id: str) -> dict:
     while queue:
         candidate, identity = queue.popleft()
         url = candidate.normalized_url
-        if identity in deferred:
-            _wait_out_pause(client, client.vendor_for(candidate.domain))
         if slots >= max_pages:
             capped.append((candidate, identity))
             continue
@@ -833,6 +836,8 @@ def fetch(run_id: str) -> dict:
             errors.append({"url": url, "error": "skipped_vendor_budget_exhausted", "vendor": vendor})
             slots -= 1
             continue
+        if identity in deferred:
+            _wait_out_pause(client, vendor, waited)
         attempted += 1
         try:
             result = fetch_posting(candidate, client, allowed_domains)

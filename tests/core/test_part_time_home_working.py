@@ -38,5 +38,13 @@ def test_office_socials_are_a_perk_not_the_work_mode(body):
     assert is_full_remote_only("Remote", body)
 
 
+@pytest.mark.parametrize("body", [
+    "Remote work is available. You must perform on-site activities at our Berlin facility.",  # Codex review
+    "Remote work is available. You will run on-site events for our customers in Madrid.",
+])
+def test_on_site_duties_named_activities_or_events_still_count(body):
+    assert not is_full_remote_only("", body)
+
+
 def test_an_on_site_clause_before_events_still_counts():
     assert not is_full_remote_only("", "Remote-friendly culture. The position is in-office and events are optional.")

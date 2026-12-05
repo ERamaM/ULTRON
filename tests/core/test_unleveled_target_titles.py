@@ -26,3 +26,16 @@ def test_unleveled_target_titles(title, expected):
 
 def test_without_target_titles_the_level_is_still_required():
     assert not is_senior_title("Finance Business Partner", ["fp&a"], level_terms=LEVELS)
+
+
+# Codex review: a posting that names a level of its own keeps the configured level check.
+@pytest.mark.parametrize(("title", "expected"), [
+    ("ML Engineer", True),
+    ("Mid ML Engineer", True),
+    ("Senior ML Engineer", False),
+    ("ML Engineer II", False),
+    ("Staff Nurse", True),  # "staff" belongs to the target title here, not a level of the posting
+])
+def test_a_title_naming_another_level_is_not_exempted(title, expected):
+    assert is_senior_title(title, ["ml engineer", "nurse"], level_terms=["mid"],
+                           target_titles=["ML Engineer", "Staff Nurse"]) is expected

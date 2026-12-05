@@ -229,6 +229,17 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
     return bool(qualifiers.intersection(re.findall(r"\w+", normalize_text(title))))
 
 
+def _is_unleveled_target(title: str, unleveled_targets: list[str]) -> bool:
+    """The title holds an unleveled target title and names no other level ("Senior ML Engineer" does)."""
+    matched = find_terms(title, unleveled_targets)
+    if not matched:
+        return False
+    target_words = {word for term in matched for word in re.findall(r"\w+", normalize_text(term))}
+    return not any(
+        _is_level_word(word) for word in re.findall(r"\w+", normalize_text(title)) if word not in target_words
+    )
+
+
 def is_senior_title(
     title: str,
     allowed_terms: Iterable[str] | None = None,
@@ -253,7 +264,7 @@ def is_senior_title(
             low, rules_data.HIGH_SENIORITY_IC_TERMS)
 
     unleveled_targets = [target for target in target_titles if target and not names_level(target)]
-    if not names_level(title) and not find_terms(title, unleveled_targets):
+    if not names_level(title) and not _is_unleveled_target(title, unleveled_targets):
         return False
 
     focus = tuple(allowed_terms or ())

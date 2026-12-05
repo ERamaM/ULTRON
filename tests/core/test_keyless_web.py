@@ -46,7 +46,7 @@ def test_queries_follow_profile():
     queries = build_queries(profile, 10)
     assert len(queries) == 10
     assert sum(query.startswith("site:") for query in queries) == 6
-    assert all("(jobs OR careers OR apply OR empleo)" in query for query in queries if not query.startswith("site:"))
+    assert all("(jobs OR careers OR apply)" in query for query in queries if not query.startswith("site:"))
     assert any(query.startswith("site:myworkdayjobs.com ") for query in queries)
     assert all("onsite" in query and "Remote" not in query for query in queries)
     assert all(any(region in query for region in ("Queensland", "Brisbane", "Australia")) for query in queries)
@@ -73,7 +73,7 @@ def test_role_override_keeps_profile_scope():
     profile = {"criteria": {"target_titles": ["Teacher"], "work_mode": "onsite",
                             "location_scope": {"preferred": ["Ireland"]}}}
     broad, scoped = build_queries(profile, 2, query="clinical nurse")
-    assert broad == "clinical nurse (jobs OR careers OR apply OR empleo) Ireland onsite"
+    assert broad == "clinical nurse (jobs OR careers OR apply) Ireland onsite"
     assert scoped.startswith("site:")
     assert "clinical nurse Ireland onsite" in scoped and "Teacher" not in scoped
 
@@ -308,3 +308,10 @@ def test_searxng_runs_initial_queries_before_relaxing(monkeypatch):
     assert searxng.search(queries) == ([], len(queries))
     assert set(calls[:len(queries)]) == set(queries)
     assert len(calls) == 2 * len(queries)
+
+
+# Live (campaign E14): the Spanish word "empleo" was added to every web query of a US data-engineer profile.
+def test_english_queries_carry_no_spanish_intent_word():
+    from ultron.core.web_search.query_builder import _JOB_INTENT
+
+    assert "empleo" not in _JOB_INTENT

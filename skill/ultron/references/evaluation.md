@@ -25,6 +25,10 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
    (e.g. senior, staff, principal, lead). Without a matching title, require explicit evidence of
    equivalent experience and ownership (years, scope, leading projects). `seniority.excluded_terms`
    (intern, junior, graduate...) mean discard with `seniority`.
+   For an early-career profile (`preferred_terms` name only levels such as junior, graduate or entry level),
+   read it the other way round: a posting that names a mid or experienced level ("Intermediate", "II",
+   "Expert") or asks for more years than the profile accepts (the profile prompt says how many; 2 or more
+   when it does not) is a discard with `seniority`. An unleveled title with no years asked is `unsure`.
 3. **Remote policy** (when `criteria.remote_policy.required` is `full_remote`):
    - "Remote" without mandatory office attendance = fully remote.
    - Remote-first, remote-friendly, or optional office = fully remote.

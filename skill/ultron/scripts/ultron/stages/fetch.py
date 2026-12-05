@@ -23,6 +23,7 @@ from ultron.core.ats.clients.occupop import (
 )
 from ultron.core.ats.clients.smartrecruiters import smartrecruiters_location, smartrecruiters_workplace
 from ultron.core.ats.clients.workable import workable_locations
+from ultron.core.ats.registry import board_company_hint
 from ultron.core.data_paths import data_dir
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
@@ -666,7 +667,9 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     # Same hint keys and sources as MARK III's verification_fetch.
     ats_hints = {
         "title": candidate.ats_title,
-        "company": candidate.ats_company,
+        # A web find on a vendor host ("job-boards.greenhouse.io/offerup/...") has no company hint; the board slug
+        # names the company better than the host label ("Job Boards").
+        "company": candidate.ats_company or board_company_hint(url),
         "location": candidate.ats_location,
         "remote_hint": candidate.ats_remote_hint,
     }

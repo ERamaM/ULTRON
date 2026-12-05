@@ -37,9 +37,15 @@ _SPANISH_LEVEL_BEFORE_FIELD_RE = re.compile(
 )
 
 
+# Appended feminine endings after a consonant: "desarrollador/a", "programador(a)", "développeur/se",
+# "développeur/euse", "développeur(se)" (campaign E15: "Desarrollador/a Backend Java Junior" failed the role match).
+_GENDER_ENDING_RE = re.compile(r"(?<=[a-z]{3})(?:/(?:as|a|ras|ra|euse|se|e|rice|ice)|\((?:as|a|euse|se|e)\))(?![a-z])")
+
+
 def normalize_role_title(title: str) -> str:
-    """Normalize dash separators, appended Spanish gender alternatives and Spanish level word order."""
+    """Normalize dash separators, appended Spanish and French gender alternatives and Spanish level word order."""
     normalized = re.sub(r"(?<=\w)(o/a|a/o)\b", lambda match: match[0][0], _normalize_term(title))
+    normalized = _GENDER_ENDING_RE.sub("", normalized)
     normalized = _SPANISH_LEVEL_BEFORE_FIELD_RE.sub(r"\1 ", normalized)
     return normalize_title_separators(normalized).strip()
 

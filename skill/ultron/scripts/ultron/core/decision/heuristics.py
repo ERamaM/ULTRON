@@ -40,6 +40,7 @@ from ultron.core.rules.role_matching import (
     is_allowed_family,
     is_senior_title,
 )
+from ultron.core.rules.seniority_levels import junior_level_unsure, targets_junior_level
 from ultron.core.rules.term_matching import extract_matching_evidence, find_terms, normalize_text
 from ultron.core.vocabulary import EMPTY_PACK, VocabularyPack
 
@@ -139,7 +140,7 @@ class HeuristicEvaluator:
         eligibility = self._eligibility(job, classification_signals)
         fit_signals = self._fit_signals(text)
         verdict, reason, category = self._decision(
-            allowed_family, is_senior, full_remote, open_status, classification_signals
+            allowed_family, is_senior, full_remote, open_status, self._level_open(job, classification_signals)
         )
         if verdict != "discard" and (self._excluded_optional_level(job) or self._excluded_student_level(job)):
             verdict, reason, category = "discard", "seniority_not_senior", "seniority"
@@ -303,8 +304,24 @@ class HeuristicEvaluator:
         regions = tuple(getattr(profile, "target_regions", ()) or ())
         return [str(region).casefold().removeprefix("remote ").strip() for region in regions if str(region).strip()]
 
+    def _level_open(self, job: ExtractedJob, signals: ClassificationSignals | None) -> bool:
+        """Whether a title without the wanted level may still have it, so the posting goes to review.
+
+        A senior profile keeps the experience-signal ambiguity, unless the title names an excluded level. A junior
+        profile reads an unleveled title with no 2+ years requirement as open (campaign E15), and an excluded level
+        ("Senior", "Lead") as closed: 5+ years in such a posting used to make it ambiguous.
+        """
+        profile = getattr(self.cfg, "evaluation_profile", None)
+        preferred = tuple(getattr(profile, "seniority_preferred_terms", ()) or ())
+        excluded = tuple(getattr(profile, "seniority_excluded_terms", ()) or ())
+        if excluded and find_terms(job.title or "", excluded):
+            return False
+        if targets_junior_level(preferred):
+            return junior_level_unsure(job.title or "", job.body_text or "", preferred, excluded)
+        return bool(signals and signals.seniority_ambiguous)
+
     def _decision(
-        self, allowed: bool, senior: bool, remote: bool, open_status: bool, signals: ClassificationSignals | None
+        self, allowed: bool, senior: bool, remote: bool, open_status: bool, level_open: bool
     ) -> tuple[str, str | None, str | None]:
         profile = getattr(self.cfg, "evaluation_profile", None)
         senior_required = getattr(profile, "seniority", "senior") != "any"
@@ -323,7 +340,7 @@ class HeuristicEvaluator:
             if not open_status
             else ("rule_violation", "other")
         )
-        if signals and not senior_ok and signals.seniority_ambiguous and allowed and remote_ok and open_status:
+        if not senior_ok and level_open and allowed and remote_ok and open_status:
             return "unsure", None, None
         return ("keep", None, None) if keep else ("discard", *reason_category)
 

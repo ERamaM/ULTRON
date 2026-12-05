@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from ultron.core.models import ExtractedJob
-from ultron.core.rules.classification_signals import asks_only_mid_level_years, build_classification_signals
+from ultron.core.rules.classification_signals import build_classification_signals
+from ultron.core.rules.seniority_levels import asks_only_mid_level_years
 
 
 @pytest.mark.parametrize(("text", "expected"), [

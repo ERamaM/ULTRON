@@ -257,3 +257,34 @@ def fetch_workday_jobs(
         raise initial_cxs_error
     # No postings extracted: an empty board, not an error.
     return out
+
+
+_JOB_SEGMENT = "job"
+_REQUISITION_SUFFIX_CHARS = frozenset(string.ascii_uppercase + string.digits + "-")
+
+
+def posting_hints_from_url(url: str) -> tuple[str, str]:
+    """The title and place a Workday posting URL spells: ``/job/Madrid/Senior-Accountant--Reporting_R0040054`` gives
+    ``("Senior Accountant - Reporting", "Madrid")``; ``("", "")`` for any other URL.
+
+    Campaign E16: with the Workday API blocked, Madrid accountant postings at Rovi, Weir and Pluxee kept their
+    page title ("Careers - rovi.wd3.myworkdayjobs.com") and were discarded as another role family.
+    """
+    parsed = urlparse(str(url or ""))
+    host = (parsed.hostname or "").lower()
+    if not host.endswith((".myworkdayjobs.com", ".myworkdaysite.com")):
+        return "", ""
+    parts = [part for part in parsed.path.split("/") if part]
+    if _JOB_SEGMENT not in parts or len(parts) < parts.index(_JOB_SEGMENT) + 3:
+        return "", ""
+    place, slug = parts[parts.index(_JOB_SEGMENT) + 1], parts[parts.index(_JOB_SEGMENT) + 2]
+    name, sep, requisition = slug.rpartition("_")
+    if not sep or not requisition or not set(requisition.upper()) <= _REQUISITION_SUFFIX_CHARS:
+        name = slug
+    return _spell(name), _spell(place)
+
+
+def _spell(segment: str) -> str:
+    # Workday writes a space as "-" and a separator (" - ", ", ") as a run of two or three.
+    words = (" ".join(chunk.replace("-", " ").split()) for chunk in segment.replace("---", "--").split("--"))
+    return " - ".join(word for word in words if word)

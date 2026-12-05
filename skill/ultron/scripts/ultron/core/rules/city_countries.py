@@ -33,6 +33,11 @@ CITY_COUNTRIES: dict[str, str] = {
     "gdansk": "poland", "budapest": "hungary", "bucharest": "romania", "cluj-napoca": "romania",
     "copenhagen": "denmark", "stockholm": "sweden", "gothenburg": "sweden", "oslo": "norway",
     "helsinki": "finland", "tallinn": "estonia", "riga": "latvia", "vilnius": "lithuania",
+    # Campaign E15: on-site rows in these cities reached a Spanish profile's shortlist.
+    "malmo": "sweden", "uppsala": "sweden", "aarhus": "denmark", "heidelberg": "germany", "leipzig": "germany",
+    "dresden": "germany", "nuremberg": "germany", "karlsruhe": "germany", "sofia": "bulgaria", "plovdiv": "bulgaria",
+    "belgrade": "serbia", "zagreb": "croatia", "bratislava": "slovakia", "ljubljana": "slovenia",
+    "thessaloniki": "greece", "limassol": "cyprus", "nicosia": "cyprus",
     # Elsewhere
     "bangalore": "india", "bengaluru": "india", "hyderabad": "india", "pune": "india", "mumbai": "india",
     "new delhi": "india", "gurgaon": "india", "gurugram": "india", "noida": "india", "chennai": "india",

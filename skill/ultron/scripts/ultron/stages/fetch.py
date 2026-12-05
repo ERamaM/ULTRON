@@ -23,6 +23,7 @@ from ultron.core.ats.clients.occupop import (
 )
 from ultron.core.ats.clients.smartrecruiters import smartrecruiters_location, smartrecruiters_workplace
 from ultron.core.ats.clients.workable import workable_locations
+from ultron.core.ats.clients.workday import posting_hints_from_url
 from ultron.core.ats.registry import board_company_hint
 from ultron.core.data_paths import data_dir
 from ultron.core.decision.unit import load_allowed_domains
@@ -675,6 +676,22 @@ def redirected_to_home_page(url: str, final_url: str) -> bool:
     return start.path.strip("/") != "" and end.path.strip("/") == "" and not end.query
 
 
+_PLACEHOLDER_TITLES = frozenset({"careers", "jobs", "workday", "job details"})
+
+
+def _spell_workday_url(job: ExtractedJob, url: str) -> None:
+    """A Workday page the API did not describe keeps a placeholder title ("Careers - acme.wd3.myworkdayjobs.com"):
+    the posting URL spells the real title and place (see ``posting_hints_from_url``)."""
+    title, place = posting_hints_from_url(url)
+    if not title:
+        return
+    current = (job.title or "").strip().lower()
+    if not current or "myworkday" in current or current in _PLACEHOLDER_TITLES:
+        job.title = title
+    if not (job.location or "").strip() and place:
+        job.location = place
+
+
 def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], page_data: tuple) -> PostingFetch:
     """Parse a fetched posting page, enrich it from the vendor API and settle its apply URL."""
     url = candidate.normalized_url
@@ -708,6 +725,8 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     # SmartRecruiters metadata without a description keeps the page text, which still needs classifying.
     job, sr_enriched, sr_described = _smartrecruiters_api_lookup(candidate, job, client)
     job, wd_enriched = _workday_api_enrich(candidate, job, client)
+    if not wd_enriched:
+        _spell_workday_url(job, url)
     job, bamboo_enriched = _bamboohr_api_enrich(candidate, job, client)
     job, ba_enriched = _bundesagentur_api_enrich(job, client)
     enriched = gh_enriched or workable_enriched or sr_described or wd_enriched or bamboo_enriched or ba_enriched

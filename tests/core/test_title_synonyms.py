@@ -77,3 +77,14 @@ def test_spanish_titles_with_level_or_gender_forms_match_the_role_family(title):
 def test_spanish_level_reordering_does_not_widen_the_family(title):
     _score, signals = score_role_family(title, "Desarrollar sistemas.", allowed_terms=ML_FOCUS, vocabulary=AI)
     assert not any(signal.startswith("title:") for signal in signals)
+
+
+# Live (campaign E15): "Desarrollador/a Backend Java Junior" failed the role match of a Spanish junior profile.
+def test_consonant_gender_endings_are_dropped():
+    from ultron.core.rules.title_synonyms import normalize_role_title
+
+    assert normalize_role_title("Desarrollador/a Backend Java Junior") == "desarrollador backend java junior"
+    assert normalize_role_title("Programador(a) Cobol") == "programador cobol"
+    assert normalize_role_title("Développeur/euse Expérimenté/e - Java") == "developpeur experimente java"
+    assert normalize_role_title("Stage - Développeur(se) Java") == "stage developpeur java"
+    assert normalize_role_title("I/O Engineer") == "i/o engineer"

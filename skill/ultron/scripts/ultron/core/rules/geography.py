@@ -572,14 +572,34 @@ def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str
     "remote" in the fields): "Buenos Aires, remote" may hire across a region. A list naming a city in a home
     country ("Milan; Dublin" for a profile in that country) is not limited either.
     """
-    if remote_job or "remote" in re.findall(r"\w+", normalize_text(fields)):
+    words = set(re.findall(r"\w+", normalize_text(fields)))
+    # A hybrid job is partly done in its city, even when its fields mention remote days ("Hybrid Work: combining
+    # remote work with our Krakow office", campaign E15).
+    if remote_job or ("remote" in words and "hybrid" not in words):
         return None
     home = {normalize_text(place) for place in homes}
     entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
-    countries = [CITY_COUNTRIES[entry] for entry in entries if entry in CITY_COUNTRIES]
+    countries = [CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry))]
     if not countries or home.intersection(countries):
         return None
     return countries[0]
+
+
+# An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",
+# "DE-Berlin-Trion Building") still names only that city (campaign E15).
+_OFFICE_WORDS = frozenset({"hq", "office", "offices", "campus", "headquarters", "hub"})
+_CODE_PREFIXED_CITY_RE = re.compile(r"[a-z]{2}-([a-z]+)-")
+
+
+def _entry_city(entry: str) -> str | None:
+    words = entry.split()
+    while words and words[-1] in _OFFICE_WORDS:
+        words.pop()
+    bare = " ".join(words)
+    if bare in CITY_COUNTRIES:
+        return bare
+    coded = _CODE_PREFIXED_CITY_RE.match(entry)
+    return coded.group(1) if coded and coded.group(1) in CITY_COUNTRIES else None
 
 
 def geo_scope(profile: Mapping[str, Any] | None) -> GeoScope:
@@ -618,5 +638,29 @@ def assess_geography(
     )
     remote = classify_eu_remote_policy(geo_text)
     eligibility = classify_eu_eligibility(geo_text)
-    positive = remote is not None or eligibility is not None or eligibility_hint is not None
+    positive = (remote is not None or eligibility is not None or eligibility_hint is not None
+                or location_lists_an_eu_place(location))
     return GeoAssessment(scope, red_flags, remote, eligibility, scope and red_flags and not positive)
+
+
+_EU_PLACES = (*EU_COUNTRY_TERMS, *(city for city, country in CITY_COUNTRIES.items() if country in EU_COUNTRY_TERMS),
+              *SPAIN_LOCALITY_TERMS)
+_LOCATION_LIST_SEPARATOR_RE = re.compile(r"[;|]|\s/\s")
+
+
+def location_lists_an_eu_place(location: str) -> bool:
+    """True when the location field lists several places and one of them is in the EU.
+
+    Campaign E15 (issue #156): "Milan; London; Madrid" with "Remote" was discarded as a non-EU remote role because
+    London is outside the EU. Such a list goes on to review instead of a geography discard.
+    """
+    parts = [part for part in _LOCATION_LIST_SEPARATOR_RE.split(location or "") if part.strip()]
+    return len(parts) > 1 and any(_names_eu_place(part) for part in parts)
+
+
+def _names_eu_place(entry: str) -> bool:
+    """An EU country in the entry, or a bare EU city: "Paris, TX" adds a region the city table cannot vouch for."""
+    pieces = [normalize_text(piece).strip() for piece in entry.split(",") if piece.strip()]
+    if any(find_terms(piece, EU_COUNTRY_TERMS) for piece in pieces):
+        return True
+    return len(pieces) == 1 and bool(find_terms(pieces[0], _EU_PLACES))

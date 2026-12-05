@@ -354,7 +354,7 @@ def score_role_family(
     role_terms = _normalized_role_terms(allowed_terms, vocabulary)
     custom_role_terms = bool(allowed_terms) and role_terms != set(vocabulary.role_terms)
     if custom_role_terms and not vocabulary.role_terms:
-        title_exact_hits = find_terms(normalize_role_title(t), sorted(role_terms))
+        title_exact_hits = find_terms(normalize_role_title(t), sorted({normalize_role_title(term) for term in role_terms}))
     else:
         normalized_title = normalize_role_title(t)
         title_exact_hits = [term for term in role_terms if normalize_role_title(term) in normalized_title]

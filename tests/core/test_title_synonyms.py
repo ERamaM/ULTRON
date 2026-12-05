@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from ultron.core.rules.role_matching import score_role_family
-from ultron.core.rules.title_synonyms import expand_role_terms
+from ultron.core.rules.title_synonyms import expand_role_terms, normalize_role_title
 from ultron.core.vocabulary import load_packs
 
 AI = load_packs(["ai-ml"])
@@ -88,3 +88,23 @@ def test_consonant_gender_endings_are_dropped():
     assert normalize_role_title("Développeur/euse Expérimenté/e - Java") == "developpeur experimente java"
     assert normalize_role_title("Stage - Développeur(se) Java") == "stage developpeur java"
     assert normalize_role_title("I/O Engineer") == "i/o engineer"
+
+
+# Campaign C15: "Junior Full-Stack Engineer" and "FullStack Developer Junior" failed a "full stack" role match.
+@pytest.mark.parametrize(("title", "normalized"), [
+    ("Junior Full-Stack Engineer", "junior full stack engineer"),
+    ("FullStack Developer", "full stack developer"),
+    ("Back-End Developer", "backend developer"),
+    ("Front End Engineer", "frontend engineer"),
+    ("Full-time Backend Developer", "full-time backend developer"),
+    ("Backstage Producer", "backstage producer"),
+])
+def test_compound_spellings_are_unified(title, normalized):
+    assert normalize_role_title(title) == normalized
+
+
+def test_hyphenated_full_stack_title_matches_the_role_family():
+
+    terms = ["full stack engineer", "back end developer"]
+    assert score_role_family("Junior Full-Stack Engineer (Python / React)", "", allowed_terms=terms)[0] >= 4
+    assert score_role_family("Backend Developer", "", allowed_terms=terms)[0] >= 4

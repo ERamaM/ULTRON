@@ -58,3 +58,11 @@ def test_a_worldwide_body_scope_wins_over_us_fields():
     assert not assess_geography(location="US - Remote", remote_text="Remote", body_text="This role is remote worldwide.",
                                 target_regions=("Germany", "Berlin", "Remote EU")).conflict
     assert fields_limited_outside_europe("US - Remote", "Remote", "Our global platform serves millions.")
+
+
+# Codex review (PR #170, round 3): a recruiting statement about team members is a hiring location, not staff.
+def test_recruiting_team_members_in_a_country_is_still_eligibility():
+    for body in ("We are recruiting remote team members in Germany.", "We are looking for remote employees in France."):
+        assert not assess_geography(location="US - Remote", remote_text="Remote", body_text=body,
+                                    target_regions=("Germany", "Berlin", "Remote EU")).conflict
+    assert classify_eu_eligibility("our employees in france and the u.s. enjoy remote work") is None

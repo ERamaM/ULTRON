@@ -48,6 +48,7 @@ from ultron.seeds import (
 )
 from ultron.stages import role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
+from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_sources import load_sources
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
@@ -444,7 +445,7 @@ def discover_feeds(run_id: str) -> dict:
     seeds_added = 0
     if to_save:
         try:
-            seeds_added = add_seeds(to_save, profile_slug=profile_slug)
+            seeds_added = add_seeds(to_save, profile_slug=profile_slug, country_scope=profile_seed_scope(profile))
         except SeedFileError as exc:
             errors.append({"source": "seeds", "error": f"seed_file_corrupt: {exc}"})
 

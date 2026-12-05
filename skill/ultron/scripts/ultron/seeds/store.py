@@ -93,8 +93,11 @@ def _seed_file_lock(path: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def add_seeds(seeds: list[AtsBoardSeed], *, profile_slug: str) -> int:
+def add_seeds(seeds: list[AtsBoardSeed], *, profile_slug: str, country_scope: str | None = None) -> int:
     """Persist seeds to ``auto_seeds.yaml`` atomically; return how many are new.
+
+    ``country_scope`` (the profile's region, see ``stages.discover.profile_seed_scope``) is set on the seeds this
+    call adds; a seed already stored keeps its own.
 
     The read-modify-write runs under a lock file, so concurrent writers (two runs of different profiles)
     never drop each other's rows. Raises ``SeedFileError`` (file untouched, backup copied) if the existing
@@ -103,7 +106,7 @@ def add_seeds(seeds: list[AtsBoardSeed], *, profile_slug: str) -> int:
     """
     path = auto_seeds_path()
     with _seed_file_lock(path):
-        return _add_seeds_locked(path, seeds, profile_slug)
+        return _add_seeds_locked(path, seeds, profile_slug, country_scope)
 
 
 def _observed_at(seed: AtsBoardSeed) -> datetime:
@@ -114,7 +117,7 @@ def _observed_at(seed: AtsBoardSeed) -> datetime:
     return observed if observed.tzinfo is not None else observed.replace(tzinfo=UTC)
 
 
-def _add_seeds_locked(path: Path, seeds: list[AtsBoardSeed], profile_slug: str) -> int:
+def _add_seeds_locked(path: Path, seeds: list[AtsBoardSeed], profile_slug: str, country_scope: str | None) -> int:
     out_rows: list = []
     index: dict[tuple[str, str], AtsBoardSeed] = {}
     for raw in _read_raw_rows(path):
@@ -132,6 +135,7 @@ def _add_seeds_locked(path: Path, seeds: list[AtsBoardSeed], profile_slug: str) 
             fresh = seed.model_copy(update={
                 "seed_id": make_seed_id(seed.ats, seed.board_identifier),
                 "profiles": list(dict.fromkeys([*seed.profiles, profile_slug])),
+                **({"country_scope": country_scope} if country_scope else {}),
             })
             index[key] = fresh
             out_rows.append(fresh)

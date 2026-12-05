@@ -12,7 +12,7 @@ from ultron import seeds
 from ultron.commands.output import emit, fail
 from ultron.profiles import store as profile_store
 from ultron.seeds import rounds as seed_rounds
-from ultron.stages.discover import related_profile_slugs
+from ultron.stages.discover import profile_seed_scope, related_profile_slugs
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
@@ -146,6 +146,7 @@ def _verify(args: argparse.Namespace) -> int:
     try:
         new_added = seeds.add_seeds(
             [*(r.seed for r in verified if r.seed), *unconfirmed], profile_slug=run["profile_slug"],
+            country_scope=profile_seed_scope(run.get("profile_snapshot")),
         )
     except seeds.SeedFileError as exc:
         return fail("seed_file_corrupt", str(exc))

@@ -458,8 +458,19 @@ def _has_us_payroll_signal(body_text: str) -> bool:
     return any(
         not _OTHER_DOLLAR.match(body_text, match.end())
         and not _OTHER_DOLLAR_BEFORE.search(body_text, max(0, match.start() - 5), match.start())
+        and _is_pay_range(body_text, match)
         for match in _DOLLAR_RANGE.finditer(body_text)
     )
+
+
+# A dollar range is pay only with pay words around it: "annual contract values of $100,000 - $200,000" is not.
+_PAY_CONTEXT_BEFORE = re.compile(r"\b(?:salary|compensation|pay|base|wages?|earnings|OTE)\b", re.IGNORECASE)
+_PAY_CONTEXT_AFTER = re.compile(r"\s?(?:USD\b|OTE\b|\+\s?(?:bonus|equity)|(?:base|salary)\b)", re.IGNORECASE)
+
+
+def _is_pay_range(body_text: str, match: re.Match[str]) -> bool:
+    return bool(_PAY_CONTEXT_BEFORE.search(body_text, max(0, match.start() - 60), match.start())
+                or _PAY_CONTEXT_AFTER.match(body_text, match.end()))
 
 
 def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:

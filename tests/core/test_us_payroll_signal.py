@@ -39,3 +39,12 @@ def test_a_currency_mark_before_the_range_is_not_us_payroll():
     assert not _has_us_payroll_signal("Salary: AUD $100,000 - $120,000.")
     assert not _has_us_payroll_signal("Salary: C$100,000 - $120,000.")
     assert _has_us_payroll_signal("Salary: $100,000 - $120,000.")
+
+
+# Codex review of #171: a dollar range that is not pay ("annual contract values of ...") is no payroll evidence.
+def test_a_dollar_range_without_pay_words_is_not_us_payroll():
+    from ultron.core.rules.geography import _has_us_payroll_signal
+
+    assert not _has_us_payroll_signal("Manage accounts with annual contract values of $100,000 - $200,000.")
+    assert _has_us_payroll_signal("The base pay range is $100,000 - $120,000.")
+    assert _has_us_payroll_signal("Range: $150,000 - $190,000 OTE")

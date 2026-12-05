@@ -192,7 +192,7 @@ def test_location_order_and_rescue_group():
     same = {
         filter_stage.rescue_group(job(title="Backend QA Engineer, Madrid", location="Madrid")),
         filter_stage.rescue_group(job(title="Backend QA Engineer, Berlin", location="Berlin Metropolitan Area")),
-        filter_stage.rescue_group(job(title="Backend QA Engineer - Basel, Switzerland", location="Remote")),
+        filter_stage.rescue_group(job(title="Backend QA Engineer - Switzerland", location="Remote")),
     }
     assert len(same) == 1
     assert filter_stage.rescue_group(job(title="Frontend Engineer")) != filter_stage.rescue_group(job())
@@ -223,3 +223,14 @@ def test_city_only_profile_names_its_home_city():
     criteria = {"location_scope": {"preferred": ["Dublin"]}}
     assert names_home_place("Dublin, Ireland", "", criteria)
     assert not names_home_place("Cork, Ireland", "", criteria)
+
+
+def test_rescue_group_keeps_specialty_words_and_needs_a_title():
+    # Codex review of #185: a suffix with a country and a specialty is not a location; no title, no group.
+    from ultron.core.models import ExtractedJob
+
+    def group(**fields):
+        return filter_stage.rescue_group(ExtractedJob(**_job(0, **fields)))
+
+    assert group(title="Software Engineer - UK Payroll") != group(title="Software Engineer - UK Payments")
+    assert group(title="") is None and group(title="title_not_found") is None

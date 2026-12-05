@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from ultron.core.decision.ambiguity import AmbiguityScorer
 from ultron.core.decision.unit import characterize_job, load_allowed_domains
 from ultron.core.feeds.urls import is_aggregator_host
-from ultron.core.models import COMPANY_NOT_FOUND, DiscardRecord, ExtractedJob
+from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.geography import (
     geo_scope,
@@ -96,15 +96,20 @@ def rescue_group(job: ExtractedJob) -> tuple[str, str] | None:
 
     "Backend QA Engineer, Madrid" in Madrid and "Backend QA Engineer, Berlin" in Berlin share one group, so the
     copies of one role take one rescue slot (issue #177: C15 spent seven of its 20 slots on two roles). Without a
-    known employer there is no group (``None``): equal titles of unknown employers are not copies of one role.
+    known employer and title there is no group (``None``): equal titles of unknown employers, or untitled rows of
+    one employer, are not copies of one role.
     """
     company = normalize_text(job.company)
     if not company or company == COMPANY_NOT_FOUND:
         return None
-    head, sep, tail = job.title.rpartition(" - ")
-    title = head if sep and names_country(tail) else job.title  # "AI Data - Basel, Switzerland"
+    # Only place words go: those of the posting's own location and country names ("Engineer - Switzerland");
+    # "Engineer - UK Payroll" keeps "payroll", so it stays apart from "Engineer - UK Payments".
     places = {token for token in _tokens(job.location) if len(token) > 2}
-    return company, normalize_title_for_dedup(" ".join(token for token in _tokens(title) if token not in places))
+    words = [token for token in _tokens(job.title) if token not in places and not names_country(token)]
+    title = normalize_title_for_dedup(" ".join(words))
+    if not title or title == TITLE_NOT_FOUND:
+        return None
+    return company, title
 
 
 def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple[list[dict], list[dict]]:

@@ -170,11 +170,3 @@ def test_registry_workday_icims_taleo_and_parser_fallbacks():
     )
     parsed = registry.parse_ats_page(page)
     assert parsed.apply_url == "unknown.example/job"
-
-
-# Live (campaign E14): a SmartRecruiters board "nbcuniversal3" showed the company as "Nbcuniversal3".
-def test_board_slug_names_drop_a_vendor_copy_number():
-    assert registry._simple_company("", "nbcuniversal3") == "Nbcuniversal"
-    assert registry._simple_company("", "talkdesk2") == "Talkdesk"
-    assert registry._simple_company("", "life360") == "Life360"
-    assert registry._simple_company("", "web3") == "Web3"

@@ -42,7 +42,9 @@ def _no_role_search(monkeypatch):
         ("https://examplecorp.test/careers?gh_jid=4012345", "unknown"),  # a query is never a careers index
         # Unknown shapes are still fetched as today.
         ("https://examplecorp.test/careers/senior-data-engineer", "unknown"),
-        ("https://examplecorp.wd3.myworkdayjobs.com/en-US/External", "unknown"),
+        # A Workday site without /job/ is its search page (campaign E12), a posting has /job/.
+        ("https://examplecorp.wd3.myworkdayjobs.com/en-US/External", "board_root"),
+        ("https://examplecorp.wd3.myworkdayjobs.com/en-US/External/job/Berlin/SRE_R1", "posting"),
     ],
 )
 def test_feed_link_kind(url, kind):

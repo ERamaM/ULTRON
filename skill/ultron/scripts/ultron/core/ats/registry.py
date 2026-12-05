@@ -206,8 +206,23 @@ def _slugify_company(value: str) -> str:
     return "-".join(parts)
 
 
+_WORKDAY_SITE_WORDS = frozenset({"careers", "career", "jobs", "job", "external", "site", "search", "en", "us"})
+
+
+def _workday_site_name(board_identifier: str) -> str:
+    """"Samsung" from "sec.wd3.myworkdayjobs.com/pt-BR/Samsung_Careers": the site name without careers words."""
+    site = board_identifier.rstrip("/").rsplit("/", 1)[-1]
+    words = [word for word in re.split(r"[-_\s]+|(?<=[a-z])(?=careers$)", site) if word]
+    kept = [word for word in words if word.lower() not in _WORKDAY_SITE_WORDS]
+    if not kept:  # a generic site ("External"): the tenant, the host's first label, names the employer
+        kept = [board_identifier.split(".", 1)[0]]
+    return " ".join(kept).title()
+
+
 def _simple_company(seed_company: str, board_identifier: str) -> str:
     company_hint = str(seed_company or "").strip()
+    if not company_hint and "/" in board_identifier and "." in board_identifier.split("/", 1)[0]:
+        return _workday_site_name(board_identifier)  # a host path (Workday) spells no name before its site
     if not company_hint:
         return board_identifier.replace("-", " ").replace("_", " ").title()
     company_slug = _slugify_company(company_hint)

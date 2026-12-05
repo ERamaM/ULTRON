@@ -24,11 +24,11 @@ from ultron.core.feeds.role_search import SOURCES as ROLE_SOURCES
 from ultron.core.feeds.urls import (
     SHORTENER_DOMAINS,
     candidate_urls_from_row,
+    feed_link_kind,
     is_aggregator_host,
     parse_feed_url,
     redirect_targets,
 )
-from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed, CandidateUrl
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import geo_scope, location_scope, profile_home_country, scoped_eligibility_terms
@@ -151,49 +151,6 @@ def _company_domain_from_url(url: str, company: str = "") -> str:
     if not _label_matches_company(reg_labels[0], company):
         return ""
     return registrable
-
-
-# Path segments of a company's careers index ("/careers", "/company/careers", "/en/jobs"), never of a posting.
-_LANDING_SEGMENTS = frozenset({
-    "about", "career", "careers", "company", "hiring", "job", "jobs", "join", "join-us", "joinus", "openings",
-    "open-positions", "team", "vacancies", "work-with-us",
-})
-_LOCALE_SEGMENT_RE = re.compile(r"[a-z]{2}(?:[-_][a-z]{2})?")
-# ATS hosts whose first path segment is the board (a posting always adds more segments).
-_PATH_BOARD_HOSTS = frozenset({
-    "apply.workable.com", "boards.greenhouse.io", "careers.smartrecruiters.com", "job-boards.greenhouse.io",
-    "jobs.ashbyhq.com", "jobs.eu.jobvite.com", "jobs.eu.lever.co", "jobs.jobvite.com", "jobs.lever.co",
-    "jobs.smartrecruiters.com",
-})
-
-
-def feed_link_kind(url: str) -> str:
-    """``posting``, ``board_root`` (a whole ATS board), ``company_page`` (home page or careers index) or ``unknown``.
-
-    Only ``posting`` and ``unknown`` links are fetched as postings. A posting has a vendor job identity
-    (``canonical_job_identity``); a board root is an ATS URL with no path, only the board segment, only a
-    careers index word, or a Workable company page; a company page is a bare host or a path made only of careers words and locales.
-    """
-    parsed = urlparse(str(url or "").strip())
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme not in {"http", "https"} or not host:
-        return "unknown"
-    if not canonical_job_identity(url).identity_key.startswith("url:"):
-        return "posting"
-    segments = [segment.lower() for segment in parsed.path.split("/") if segment]
-    if is_direct_supported_ats_host(host):
-        if not segments or (domain_matches(host, "workable.com") and segments[0] == "company"):
-            return "board_root"
-        # One segment is the board on path-style hosts (jobs.lever.co/<board>); on tenant subdomains it may be
-        # a posting slug (Homerun), so only a careers index word ("/careers", "/jobs") counts there.
-        if len(segments) == 1 and (host in _PATH_BOARD_HOSTS or segments[0] in _LANDING_SEGMENTS):
-            return "board_root"
-        return "unknown"
-    if parsed.query:
-        return "unknown"
-    if all(segment in _LANDING_SEGMENTS or _LOCALE_SEGMENT_RE.fullmatch(segment) for segment in segments):
-        return "company_page"
-    return "unknown"
 
 
 def _is_listing_link(url: str) -> bool:

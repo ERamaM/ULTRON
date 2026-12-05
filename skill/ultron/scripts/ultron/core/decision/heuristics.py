@@ -185,6 +185,7 @@ class HeuristicEvaluator:
             allowed_terms=self.cfg.role_focus_terms,
             level_terms=getattr(profile, "seniority_preferred_terms", ()) or None,
             excluded_level_terms=getattr(profile, "seniority_excluded_terms", ()) or None,
+            target_titles=getattr(profile, "target_titles", ()),
         )
         allowed = is_allowed_family(
             job.title,

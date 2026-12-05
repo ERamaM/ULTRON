@@ -235,19 +235,25 @@ def is_senior_title(
     *,
     level_terms: Iterable[str] | None = None,
     excluded_level_terms: Iterable[str] | None = None,
+    target_titles: Iterable[str] = (),
 ) -> bool:
     """Match configured levels, retaining senior defaults when unspecified.
 
-    Role focus exempts explicitly targeted management titles from disallowed terms.
+    Role focus exempts explicitly targeted management titles from disallowed terms. A title holding one of the
+    profile's ``target_titles`` that names no level ("Finance Business Partner") has the level the user asked
+    for; excluded and junior levels still fail.
     """
     title_low = title.lower()
-    has_level = (
-        bool(find_terms(title, level_terms))
-        if level_terms is not None
-        else contains_any_substring(title_low, rules_data.SENIOR_REQUIRED_TERMS)
-        or contains_any_word_boundary(title_low, rules_data.HIGH_SENIORITY_IC_TERMS)
-    )
-    if not has_level:
+
+    def names_level(text: str) -> bool:
+        if level_terms is not None:
+            return bool(find_terms(text, level_terms))
+        low = text.lower()
+        return contains_any_substring(low, rules_data.SENIOR_REQUIRED_TERMS) or contains_any_word_boundary(
+            low, rules_data.HIGH_SENIORITY_IC_TERMS)
+
+    unleveled_targets = [target for target in target_titles if target and not names_level(target)]
+    if not names_level(title) and not find_terms(title, unleveled_targets):
         return False
 
     focus = tuple(allowed_terms or ())

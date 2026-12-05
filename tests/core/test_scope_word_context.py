@@ -18,6 +18,7 @@ COLOMBIA = {"location_scope": {"preferred": ["Colombia", "Bogota", "Remote LATAM
     ("Remote - US", "This role is remote worldwide.", None),
     ("Remote - US", "We are hiring international candidates for this role.", None),
     ("Remote - US", "We accept international applications.", None),
+    ("Remote - US", "This position is available worldwide.", None),  # Codex review
 ])
 def test_scope_words_need_a_work_place_context(location, body, expected):
     assert other_country_restriction(location, "", COLOMBIA, body, remote_job=True) == expected

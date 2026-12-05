@@ -146,6 +146,7 @@ def _add_seeds_locked(path: Path, seeds: list[AtsBoardSeed], profile_slug: str, 
             promoted = seed.model_copy(update={
                 "seed_id": make_seed_id(seed.ats, seed.board_identifier),
                 "profiles": list(dict.fromkeys([*current.profiles, *seed.profiles, profile_slug])),
+                "country_scope": current.country_scope,  # the region it was first stored with
             })
             index[key] = promoted
             out_rows[out_rows.index(current)] = promoted

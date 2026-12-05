@@ -238,6 +238,7 @@ _WORK_PLACE_WORDS = frozenset({
     "remote", "remotely", "anywhere", "hire", "hires", "hiring", "candidate", "candidates", "applicant",
     "applicants", "location", "locations", "located", "based", "reside", "residing", "work", "working", "eligible",
     "relocation", "timezone", "timezones", "countries", "country", "application", "applications", "accept", "open",
+    "position", "positions", "role", "roles", "job", "jobs", "available", "availability", "opening", "openings",
 })
 _CONTEXT_WORDS = 5
 

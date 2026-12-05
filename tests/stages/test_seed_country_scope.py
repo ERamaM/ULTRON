@@ -6,6 +6,7 @@ import yaml
 
 from ultron import seeds
 from ultron.core.models import AtsBoardSeed
+from ultron.seeds.inventory import UNCONFIRMED_SOURCE_TYPE
 from ultron.stages.discover import profile_seed_scope, seed_scope_fits
 
 
@@ -41,3 +42,13 @@ def test_add_seeds_sets_the_scope_on_new_seeds_only():
     rows = yaml.safe_load(seeds.auto_seeds_path().read_text(encoding="utf-8"))["seeds"]
     scopes = {row["board_identifier"]: row["country_scope"] for row in rows}
     assert scopes == {"oldco": "EU", "newco": "LATAM"}
+
+
+def test_a_promoted_seed_keeps_the_region_it_was_stored_with():
+    # Codex review: an unconfirmed board stored for a LATAM profile, verified later, must not fall back to EU.
+    guessed = _seed("guessco").model_copy(update={"source_type": UNCONFIRMED_SOURCE_TYPE})
+    seeds.add_seeds([guessed], profile_slug="latam-profile", country_scope="LATAM")
+    seeds.add_seeds([_seed("guessco")], profile_slug="latam-profile")
+    rows = yaml.safe_load(seeds.auto_seeds_path().read_text(encoding="utf-8"))["seeds"]
+    row = next(r for r in rows if r["board_identifier"] == "guessco")
+    assert row["country_scope"] == "LATAM" and row["source_type"] != UNCONFIRMED_SOURCE_TYPE

@@ -13,6 +13,7 @@ from typing import Any
 
 from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
+from ultron.core.rules.city_countries import CITY_COUNTRIES
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -468,9 +469,35 @@ def other_country_restriction(
     named = find_terms(text, COUNTRY_TERMS)
     if named:
         return named[0]
-    if "united states" not in homes and _names_us_place(fields, body_text, homes):
-        return "united states"
-    return None
+    if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
+        # A US place ("Paris, TX") is never read as the foreign city of the same name.
+        return None if "united states" in homes else "united states"
+    return _city_country(fields, homes, remote_job=remote_job)
+
+
+# "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
+_US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
+
+
+_PLACE_LIST_SPLIT = re.compile(r"[;|/\n]")
+
+
+def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str | None:
+    """The country of the major cities the location fields name ("Milan" -> its country), unless one is in a home.
+
+    Only a list entry that is the bare city name counts: "London, Ontario" or "Paris, TX" add a region the
+    table cannot vouch for, so they are left alone. A remote posting is left alone too (``remote_job``, or
+    "remote" in the fields): "Buenos Aires, remote" may hire across a region. A list naming a city in a home
+    country ("Milan; Dublin" for a profile in that country) is not limited either.
+    """
+    if remote_job or "remote" in re.findall(r"\w+", normalize_text(fields)):
+        return None
+    home = {normalize_text(place) for place in homes}
+    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
+    countries = [CITY_COUNTRIES[entry] for entry in entries if entry in CITY_COUNTRIES]
+    if not countries or home.intersection(countries):
+        return None
+    return countries[0]
 
 
 def geo_scope(profile: Mapping[str, Any] | None) -> GeoScope:

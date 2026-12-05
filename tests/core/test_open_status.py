@@ -94,6 +94,7 @@ def test_closed_phrase_inside_another_word_does_not_close_posting():
         "Esta oferta ya no está disponible",
         "Lo sentimos, este empleo ya no está disponible.",
         "Sí, este empleo ya no está disponible.",
+        "La oferta de empleo ya no está activa",  # Teamtailor (campaign E06: four closed postings kept)
         "Diese Stelle ist bereits besetzt",
         "Die Stelle wurde besetzt.",
         "Diese Stellenanzeige ist nicht mehr verfügbar.",

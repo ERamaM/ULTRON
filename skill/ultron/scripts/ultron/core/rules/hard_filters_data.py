@@ -85,11 +85,12 @@ def _closed_posting_phrases() -> set[str]:
             "is closed", "is now closed", "has expired",
         ):
             phrases.add(f"{noun} {state}")
-    for noun in ("oferta", "vacante", "plaza", "puesto", "posicion"):
+    for noun in ("oferta", "oferta de empleo", "vacante", "plaza", "puesto", "posicion"):
         for ending in ("a", "o"):
             phrases.update({
                 f"{noun} esta cerrad{ending}", f"{noun} ha sido cubiert{ending}",
                 f"{noun} ya ha sido cubiert{ending}", f"{noun} ya esta cubiert{ending}",
+                f"{noun} ya no esta activ{ending}",  # Teamtailor: "La oferta de empleo ya no está activa"
             })
         phrases.add(f"{noun} ya no esta disponible")
     for noun in ("stelle", "position", "stellenanzeige", "stellenangebot", "anzeige"):
@@ -278,6 +279,10 @@ ONSITE_BODY_CONFLICT_PATTERNS = (
     r"\b\d+\s+days?\s*(?:/|per)\s*week\b",
     r"\b\d+\s+days?\s+in\s+office\b",
     r"\boffice\s+\d+\s+days?\b",
+    # Part-time home working (one to four days) is a hybrid job: "the freedom to work from home two days a week".
+    r"\b(?:work(?:ing)?\s+from\s+home|wfh)\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
+    r"\b(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\s+(?:from\s+home|remotely|in\s+(?:the\s+)?office)\b",
+    r"\bin\s+(?:the\s+)?office\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
 )
 HYBRID_WORK_CONTEXT_TERMS = {
     "work arrangement",

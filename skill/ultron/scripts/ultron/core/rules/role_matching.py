@@ -209,6 +209,26 @@ def _title_has_family_noun(title_low: str, nouns: set[str]) -> bool:
     return False
 
 
+def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
+    """Whether ``title`` joins a qualifier of one role term to the family noun of another.
+
+    "Backend Engineer" for the terms "backend developer" and "software engineer": "backend" qualifies one term
+    and "engineer" heads another. A title with only the noun ("Sales Engineer") or only a qualifier
+    ("Backend Lead") does not count. Level words and short words are never qualifiers.
+    """
+    terms = [str(term or "").lower() for term in role_terms]
+    nouns = role_family_nouns(terms)
+    if not nouns or not _title_has_family_noun(title, nouns):
+        return False
+    noun_stems = {_noun_stem(noun) for noun in nouns}
+    qualifiers = {
+        word for term in terms for word in re.findall(r"\w+", normalize_text(term))
+        if len(word) >= 3 and not _is_level_word(word) and word not in rules_data.ROLE_FIELD_PREPOSITIONS
+        and _noun_stem(word) not in noun_stems
+    }
+    return bool(qualifiers.intersection(re.findall(r"\w+", normalize_text(title))))
+
+
 def is_senior_title(
     title: str,
     allowed_terms: Iterable[str] | None = None,

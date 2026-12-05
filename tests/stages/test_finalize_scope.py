@@ -133,6 +133,18 @@ def test_an_onsite_profile_keeps_one_row_per_city(capsys):
     ], profile)
     assert sorted(rows) == ["Barcelona, Spain", "Madrid, Spain"]
 
+def test_a_profile_open_to_any_work_mode_gets_one_row_for_a_remote_posting_listed_per_city(capsys):
+    # Live (campaign E06): one remote role listed per city took most of the slots cut by the result cap.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    title = "Senior Machine Learning Engineer"
+    rows = _run(capsys, [
+        (title, "Madrid, Spain", "Remote", ML_BODY, "Synthetic Employer"),
+        (title, "Barcelona, Spain", "Remote", ML_BODY, "Synthetic Employer"),
+    ], profile)
+    assert list(rows) == ["Madrid, Spain; Barcelona, Spain"]
+
+
 def test_a_bare_remote_posting_lever_places_in_the_us_is_not_shown_to_a_european_profile(capsys):
     # Live: Teamshares' US-only Lever posting, location "Remote" with country US, was shown as unsure. The
     # Lever client now names the country ("Remote, United States").

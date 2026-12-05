@@ -142,10 +142,12 @@ EU_ONLY = {"location_scope": {"preferred": ["Remote EU", "Remote Europe"]}}
         (IRELAND, "Madrid, Spain", "On-site", "spain"),
         (LATAM, "Toronto, Canada", "Remote (Canada)", "canada"),
         (LATAM, "Spain", "Remote - Spain", "spain"),
+        # Campaign E06: an on-site job in a major foreign city that names no country is limited to that country.
+        (SPAIN_EU, "Paris", "On-site", "france"),
     ],
 )
 def test_a_posting_limited_to_another_country_is_flagged(criteria, location, remote, country):
-    assert other_country_restriction(location, remote, criteria) == country
+    assert other_country_restriction(location, remote, criteria, remote_job="remote" in remote.lower()) == country
 
 
 @pytest.mark.parametrize(
@@ -157,7 +159,6 @@ def test_a_posting_limited_to_another_country_is_flagged(criteria, location, rem
         (SPAIN_EU, "Worldwide", "Remote worldwide"),
         (IRELAND, "Dublin, Ireland", "On-site"),
         (LATAM, "Lima, Peru", "Fully remote within Latin America"),
-        (SPAIN_EU, "Paris", "On-site"),
         (EU_ONLY, "Germany", "Remote across Germany"),
     ],
 )

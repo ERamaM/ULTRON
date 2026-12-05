@@ -53,3 +53,10 @@ def test_a_us_place_named_after_a_foreign_city_is_domestic_for_a_us_profile(loca
     us_home = {"location_scope": {"preferred": ["United States"]}}
     assert other_country_restriction(location, "On-site", us_home, "", remote_job=False) is None
     assert other_country_restriction(location, "On-site", HOME, "", remote_job=False) == "united states"
+
+
+@pytest.mark.parametrize("location", ["London, Ontario", "London, ON"])
+def test_a_city_with_a_region_the_table_cannot_vouch_for_is_left_alone(location):
+    # Codex review: "London, Ontario" is domestic for a profile in Canada; only a bare city name is mapped.
+    canada = {"location_scope": {"preferred": ["Canada"]}}
+    assert other_country_restriction(location, "On-site", canada, "", remote_job=False) is None

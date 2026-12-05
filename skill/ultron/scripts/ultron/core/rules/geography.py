@@ -472,27 +472,29 @@ def other_country_restriction(
     if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
         # A US place ("Paris, TX") is never read as the foreign city of the same name.
         return None if "united states" in homes else "united states"
-    return _city_country(text, homes, remote_job=remote_job)
+    return _city_country(fields, homes, remote_job=remote_job)
 
 
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
 _US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
 
 
-_CITY_NAMES = tuple(CITY_COUNTRIES)
+_PLACE_LIST_SPLIT = re.compile(r"[;|/\n]")
 
 
-def _city_country(text: str, homes: Iterable[str], *, remote_job: bool) -> str | None:
-    """The country of the major cities ``text`` names ("Milan" -> its country), unless one of them is in a home.
+def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str | None:
+    """The country of the major cities the location fields name ("Milan" -> its country), unless one is in a home.
 
-    A remote posting is left alone (``remote_job``, or "remote" in the location fields): "Buenos Aires, remote"
-    may hire across a region, so only a job done in the city counts. A list naming a city in a home country
-    ("Milan; Dublin" for a profile in that country) is not limited either.
+    Only a list entry that is the bare city name counts: "London, Ontario" or "Paris, TX" add a region the
+    table cannot vouch for, so they are left alone. A remote posting is left alone too (``remote_job``, or
+    "remote" in the fields): "Buenos Aires, remote" may hire across a region. A list naming a city in a home
+    country ("Milan; Dublin" for a profile in that country) is not limited either.
     """
-    if remote_job or "remote" in re.findall(r"\w+", normalize_text(text)):
+    if remote_job or "remote" in re.findall(r"\w+", normalize_text(fields)):
         return None
     home = {normalize_text(place) for place in homes}
-    countries = [CITY_COUNTRIES[city] for city in find_terms(text, _CITY_NAMES)]
+    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
+    countries = [CITY_COUNTRIES[entry] for entry in entries if entry in CITY_COUNTRIES]
     if not countries or home.intersection(countries):
         return None
     return countries[0]

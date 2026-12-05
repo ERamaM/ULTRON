@@ -1,0 +1,38 @@
+"""A location naming only a major foreign city ("Milan") is limited to that city's country."""
+
+from __future__ import annotations
+
+import pytest
+
+from ultron.core.rules.city_countries import CITY_COUNTRIES
+from ultron.core.rules.geography import other_country_restriction
+from ultron.core.rules.term_matching import normalize_text
+
+HOME = {"location_scope": {"preferred": ["Spain", "Madrid", "Remote EU"]}}
+
+
+# Live (campaign E06): seven Milan-only roles survived finalize as unsure for a profile based in Spain.
+@pytest.mark.parametrize(("location", "expected"), [
+    ("Milan", "italy"),
+    ("Lisbon", "portugal"),
+    ("London", "united kingdom"),
+    ("Doha", "qatar"),
+    ("Milan; Madrid", None),  # also names a home place
+    ("Madrid", None),
+    ("Remote", None),
+])
+def test_city_only_locations_name_their_country(location, expected):
+    assert other_country_restriction(location, "", HOME, "", remote_job=False) == expected
+
+
+def test_a_remote_posting_in_a_foreign_city_is_not_limited():
+    assert other_country_restriction("Milan", "Remote", HOME, "", remote_job=False) is None
+
+
+def test_a_city_in_a_home_country_is_not_limited():
+    assert other_country_restriction("Milano", "", {"location_scope": {"preferred": ["Italy"]}}, "") is None
+
+
+def test_city_table_keys_and_values_are_folded():
+    for city, country in CITY_COUNTRIES.items():
+        assert normalize_text(city) == city and normalize_text(country) == country

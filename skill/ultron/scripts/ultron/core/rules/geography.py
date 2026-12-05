@@ -13,6 +13,7 @@ from typing import Any
 
 from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
+from ultron.core.rules.city_countries import CITY_COUNTRIES
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -470,6 +471,26 @@ def other_country_restriction(
         return named[0]
     if "united states" not in homes and _names_us_place(fields, body_text, homes):
         return "united states"
+    return _city_country(text, homes)
+
+
+_CITY_NAMES = tuple(CITY_COUNTRIES)
+
+
+def _city_country(text: str, homes: Iterable[str]) -> str | None:
+    """The country of the first major city ``text`` names ("Milan" → its country), unless that country is a home.
+
+    A remote posting is left alone: "Buenos Aires, remote" may hire across a region, so only a job done in
+    the city counts.
+    """
+    if "remote" in re.findall(r"\w+", normalize_text(text)):
+        return None
+    home = {normalize_text(place) for place in homes}
+    for city in find_terms(text, _CITY_NAMES):
+        country = CITY_COUNTRIES[city]
+        if country in home:
+            return None
+        return country
     return None
 
 

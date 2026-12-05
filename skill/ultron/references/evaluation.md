@@ -28,7 +28,10 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
    For an early-career profile (`preferred_terms` name only levels such as junior, graduate or entry level),
    read it the other way round: a posting that names a mid or experienced level ("Intermediate", "II",
    "Expert") or asks for more years than the profile accepts (the profile prompt says how many; 2 or more
-   when it does not) is a discard with `seniority`. An unleveled title with no years asked is `unsure`.
+   when it does not) is a discard with `seniority`, and so is a body that asks for an experienced engineer
+   ("proven experience", "solid experience", "As a Senior Engineer", mentoring or leading engineers) without
+   opening the role to juniors ("all levels", "no experience required"). An unleveled title with no years
+   asked and no such wording is `unsure`.
 3. **Remote policy** (when `criteria.remote_policy.required` is `full_remote`):
    - "Remote" without mandatory office attendance = fully remote.
    - Remote-first, remote-friendly, or optional office = fully remote.
@@ -48,6 +51,10 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
      (Baku, Stockholm for a Madrid profile), or remote work only from one other country (Poland for a Spain
      profile). Keep it when the profile's preferred places include a region that holds that place (Germany
      for a profile open to Europe).
+   - The profile prompt can narrow a country: when it takes on-site or hybrid work in one city only ("Madrid
+     on-site or hybrid, or remote within Spain"), an on-site or hybrid role in another city of that country
+     (Barcelona hybrid) is a discard with `eligibility_scope`, even when `preferred` names the whole country.
+     A hybrid or on-site role is never `is_full_remote`.
    - Nothing said → `"unknown"`.
    - **Non-European profiles** (`preferred` has no European region, e.g. Remote LATAM): the CLI
      applies no EU rules and sends you every posting whose eligibility it cannot settle, so this

@@ -179,3 +179,29 @@ def test_open_region_includes(preferred, country, expected):
     from ultron.core.rules.geography import open_region_includes
 
     assert open_region_includes({"location_scope": {"preferred": preferred}}, country) is expected
+
+
+JUNIOR_PROFILE = {**PROFILE, "criteria": {**PROFILE["criteria"], "seniority": {
+    "required": True, "preferred_terms": ["junior", "graduate", "entry level"], "excluded_terms": ["senior", "lead"]}}}
+
+
+def test_a_junior_profile_drops_unsure_rows_that_ask_for_an_experienced_engineer(capsys):
+    # Campaign C16: the agent left these "unsure" (unleveled, no years asked); none fit a junior profile.
+    rows = _run(capsys, [
+        ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Proven experience as a backend engineer."),
+        ("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " We hire engineers at all levels. Proven experience helps."),
+        ("Graduate Machine Learning Engineer", "Spain - Remote", "Remote", ML_BODY + " Solid experience with Python."),
+    ], profile=JUNIOR_PROFILE, verdicts={"Spain": "unsure", "Remote - Spain": "unsure", "Spain - Remote": "unsure"})
+    assert "Spain" not in rows
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "unsure"  # open to all levels
+    assert rows["Spain - Remote"]["evaluation_verdict"] == "unsure"  # the title names a junior level
+
+
+def test_an_optional_junior_level_does_not_discard_unsure_rows(capsys):
+    # Codex review of #188: with seniority.required false the level is only a preference.
+    optional = {**JUNIOR_PROFILE, "criteria": {**JUNIOR_PROFILE["criteria"], "seniority": {
+        **JUNIOR_PROFILE["criteria"]["seniority"], "required": False}}}
+    rows = _run(capsys, [
+        ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Proven experience as a backend engineer."),
+    ], profile=optional, verdicts={"Spain": "unsure"})
+    assert rows["Spain"]["evaluation_verdict"] == "unsure"

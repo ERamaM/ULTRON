@@ -62,6 +62,49 @@ EXPERIENCED_LEVEL_TERMS = ("expert", "experto", "experta", "esperto", "confirme"
 JUNIOR_LEVEL_TERMS = ("junior", "jr", "graduate", "new grad", "entry level", "entry-level", "early career", "trainee")
 
 
+# Body wording that asks for an experienced engineer, in several languages: a junior profile does not fit it even when
+# the title names no level (campaign C16: 11 of 16 invalid rows for a junior profile said "experiencia sólida",
+# "Proven experience", "As a Senior Backend Engineer" or "mentor engineers" in a title-less posting).
+EXPERIENCED_BODY_PHRASES = (
+    "proven experience", "proven track record", "extensive experience", "solid experience", "strong experience",
+    "you are an experienced", "you're an experienced", "looking for an experienced", "seeking an experienced",
+    "as a senior", "mentor engineers", "mentoring engineers", "managing or mentoring", "mentor junior", "mentoring junior",
+    "mentoring other", "leadership experience", "lead experience", "lead architecture", "set technical direction",
+    "experiencia solida", "solida experiencia", "amplia experiencia", "experiencia demostrable",
+    "experiencia demostrada", "experiencia contrastada", "experiencia comprovada", "solide experience",
+    "experience significative", "fundierte erfahrung", "mehrjahrige erfahrung", "esperienza consolidata",
+    "comprovada experiencia",
+)
+
+# Wording that opens a posting to early-career applicants, whatever else its body says ("all levels, from junior
+# upwards", "Not a senior engineer yet? Apply anyway"). A bare "junior" is not enough: "you will mentor junior
+# engineers" asks for an experienced applicant.
+OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "all experience levels",
+                        "all levels of experience", "any experience level", "junior upwards", "from junior",
+                        "not a senior engineer yet", "no experience required", "recent graduates", "new grads",
+                        "graduates welcome", "graduate program", "graduate programme", "entry level", "entry-level",
+                        "early career", "todos los niveles", "sin experiencia", "recien titulado", "recien titulada",
+                        "recien graduado", "recien graduada")
+
+
+# A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").
+OPTIONAL_TERMS = ("nice to have", "nice-to-have", "a plus", "bonus", "preferred", "not a requirement", "not required",
+                  "valorable", "deseable", "se valorara", "un plus", "von vorteil", "wunschenswert", "un atout")
+_SENTENCE_RE = re.compile(r"[^.!?;\n]{1,2000}")
+
+
+def asks_experienced_level(title: str, body: str) -> bool:
+    """Whether a posting asks for an experienced engineer in its wording and never opens itself to juniors.
+
+    Only a required qualification counts: a sentence that marks it optional ("a nice-to-have") is skipped.
+    """
+    text = f"{title} {body}"
+    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
+        return False
+    return any(find_terms(sentence, EXPERIENCED_BODY_PHRASES) and not find_terms(sentence, OPTIONAL_TERMS)
+               for sentence in _SENTENCE_RE.findall(text))
+
+
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
     """True when the profile's preferred seniority terms name only early-career levels.
 
@@ -75,12 +118,14 @@ def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
 def junior_level_unsure(title: str, body: str, preferred: Iterable[str], excluded: Iterable[str]) -> bool:
     """For a junior profile, a title that names no level and a body that asks under 2 years leaves the level open.
 
+    A body that asks for an experienced engineer (``asks_experienced_level``) closes it.
+
     Campaign E15: "Python Developer (Madrid)" and "Java Developer (Remoto)" were discarded as not junior because
     their titles carry no level word, although nothing in them asks for experience. The judge rated postings that
     ask 2 years or more as not junior.
     """
     level_words = (*preferred, *excluded, *SENIOR_REQUIRED_TERMS, *HIGH_SENIORITY_IC_TERMS, *EXPERIENCED_LEVEL_TERMS)
-    if find_terms(title, level_words):
+    if find_terms(title, level_words) or asks_experienced_level(title, body):
         return False
     years = max_experience_years(f"{title} {body}".lower())
     return years is None or years < 2

@@ -1,0 +1,64 @@
+"""A junior profile reviews unleveled titles and discards titles that name an excluded level."""
+
+from __future__ import annotations
+
+import pytest
+
+from ultron.core.rules.seniority_levels import junior_level_unsure, max_experience_years, targets_junior_level
+
+PREFERRED = ("junior", "jr", "graduate", "entry level")
+EXCLUDED = ("senior", "sr", "staff", "principal", "lead", "intern")
+
+
+def test_targets_junior_level():
+    assert targets_junior_level(PREFERRED)
+    assert not targets_junior_level(("senior", "staff"))
+
+
+@pytest.mark.parametrize(("text", "years"), [
+    ("3-5 years of experience", 3),
+    ("1+ years of experience; 4+ years of experience preferred", 4),
+    ("founded 3 years ago", None),
+])
+def test_max_experience_years(text, years):
+    assert max_experience_years(text) == years
+
+
+# Live (campaign E15): untitled Madrid roles were discarded as "not senior" for a junior profile.
+@pytest.mark.parametrize(("title", "body", "expected"), [
+    ("Python Developer (Madrid)", "You will build APIs with Django.", True),
+    ("Java Developer - Sector textil (Remoto)", "1+ years of experience with Java.", True),
+    ("Java Developer", "4+ years of professional experience.", False),
+    ("Senior Java Developer", "", False),
+    ("Développeur Java confirmé H/F", "", False),
+    ("Intermediate Backend Engineer", "", False),
+    ("Software Engineer II", "", False),
+])
+def test_junior_level_unsure(title, body, expected):
+    assert junior_level_unsure(title, body, PREFERRED, EXCLUDED) is expected
+
+
+def _evaluate(title, body, *, preferred, excluded):
+    from ultron.core.decision.unit import characterize_job, load_allowed_domains
+    from ultron.core.models import ExtractedJob
+
+    profile = {"criteria": {
+        "role_focus_terms": ["java developer", "python developer", "software engineer"],
+        "seniority": {"required": True, "preferred_terms": list(preferred), "excluded_terms": list(excluded)},
+        "remote_policy": {"required": "any"}, "location_scope": {"preferred": ["Madrid", "Spain"]},
+    }}
+    job = ExtractedJob(url="https://example.com/j/1", apply_url="https://example.com/j/1", domain="example.com",
+                       title=title, company="Acme", location="Madrid, Spain", body_text=body, remote_text="Hybrid")
+    result = characterize_job(job, profile, load_allowed_domains(), allow_outside_ats_allowlist=True,
+                              target_regions=("Madrid", "Spain"))
+    return result["heuristic_evaluator"]["verdict"]
+
+
+def test_heuristic_reviews_an_unleveled_title_for_a_junior_profile():
+    assert _evaluate("Python Developer", "Build APIs in Madrid.", preferred=PREFERRED, excluded=EXCLUDED) == "unsure"
+
+
+# Live (campaign E15): "Senior" titles asking 5+ years reached a junior profile's queue as unsure.
+def test_heuristic_discards_an_excluded_level_title_for_a_junior_profile():
+    body = "6+ years of experience. You own the architecture and mentor others."
+    assert _evaluate("Senior Python Developer", body, preferred=PREFERRED, excluded=EXCLUDED) == "discard"

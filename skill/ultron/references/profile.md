@@ -203,7 +203,10 @@ or by asking the user:
   role word of a Spanish, Portuguese or French term (`analista` for "analista de datos"). Body terms
   such as `sql` or `patient care` confirm a title with that noun; they never pass a title without it, so
   "Senior Fullstack Engineer" is discarded for a data-analyst profile. List every family noun the user
-  accepts (`analyst`, `scientist`), in the languages postings use.
+  accepts (`analyst`, `scientist`), in the languages postings use. Employers often name the same work
+  with a neighbouring noun: R&D centres post "Especialista I+D" for an `ingeniero de I+D` profile, and
+  finance teams post "Senior Accountant" next to "Accounting Manager". Add those nouns (`especialista`,
+  `accountant`) when the user would take such roles.
 - **Seniority** (`seniority.required`, `preferred_terms`, `excluded_terms`). When `excluded_terms`
   names an intern or student level (`intern`, `internship`, `student`, `trainee`), titles with a student
   or internship level in English, German, Dutch, French, Spanish or Portuguese ("Working Student",

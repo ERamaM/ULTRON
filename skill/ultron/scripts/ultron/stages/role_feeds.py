@@ -16,6 +16,8 @@ from collections.abc import Callable
 from ultron.core.ats.clients import AtsClientError
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES, RoleSource
+from ultron.core.rules.seniority_levels import JUNIOR_LEVEL_TERMS, targets_junior_level
+from ultron.core.rules.term_matching import find_terms
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.stages.feed_sources import load_sources
@@ -37,6 +39,20 @@ def query_terms(profile: dict, query: str = "") -> list[str]:
     titles = [str(t).strip() for t in (criteria.get("target_titles") or []) if str(t).strip()]
     focus = [str(t).strip() for t in (criteria.get("role_focus_terms") or []) if str(t).strip()]
     return list(dict.fromkeys(titles or focus))[:MAX_TERMS]
+
+
+def query_level(profile: dict) -> str:
+    """The early-career level word to ask keyword listings for ("junior"), or ``""`` for other profiles.
+
+    Role queries leave level words out, so a junior profile only got the newest postings of every level from a
+    recruiter listing: in campaign C16 three Tecnoempleo queries of about 30 rows held no junior posting, while the
+    site answers "junior" with junior roles only (live check, 2026-12-05). Only a required level counts.
+    """
+    seniority = (profile.get("criteria") or {}).get("seniority") or {}
+    preferred = [str(term).strip() for term in seniority.get("preferred_terms") or [] if str(term).strip()]
+    if seniority.get("required") is False or not targets_junior_level(preferred):
+        return ""
+    return next((term for term in preferred if find_terms(term, JUNIOR_LEVEL_TERMS)), "")
 
 
 # Seniority and filler words: role APIs match a query literally, so they are left out of what is sent.
@@ -121,13 +137,17 @@ def _space(interval: float, last_sent: list[float]) -> None:
     last_sent.append(time.monotonic())
 
 
-def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
+def role_source_rows(
+    source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "", level: str = "",
+) -> tuple[dict, list]:
     """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
 
-    ``country`` narrows the sources that filter by country (Himalayas). A term that fails does not cost the
-    others: their rows are kept and the source reports ``partial``.
+    ``country`` narrows the sources that filter by country (Himalayas). ``level`` (``query_level``) is sent as one
+    more query to a source with ``level_query``. A term that fails does not cost the others: their rows are kept and
+    the source reports ``partial``.
     """
-    requests = [(term, req) for term in api_terms(terms) if (req := source.build(term, country)) is not None]
+    sent = [*api_terms(terms), *([level] if level and source.level_query else [])]
+    requests = [(term, req) for term in dict.fromkeys(sent) if (req := source.build(term, country)) is not None]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []

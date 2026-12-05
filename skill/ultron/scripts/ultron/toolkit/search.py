@@ -38,6 +38,7 @@ from ultron.stages.role_feeds import (
     known_resolutions,
     local_feed_rows,
     local_feeds,
+    query_level,
     query_terms,
     relevance,
     role_source_rows,
@@ -103,7 +104,8 @@ class _Searcher:
         """One role API; ``(name, status, dossiers)``."""
         with self._client() as client:
             country = profile_home_country(self.profile.get("criteria")) or ""
-            status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country)
+            status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country,
+                                            level=query_level(self.profile))
         found = matching_rows(rows, self.profile, source.label)
         if not source.names_employer:
             for dossier in found:

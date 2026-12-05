@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import httpx
 import pytest
 
@@ -66,7 +68,7 @@ def _no_packs(tmp_path, monkeypatch):
     monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: empty)
 
 
-def _fetch_single(html: str) -> tuple[list[dict], list[dict]]:
+def _fetch_single(html: str, url: str = "https://careers.example.org/jobs/42") -> tuple[list[dict], list[dict]]:
     profiles.install_example()
     http_factory.set_test_overrides(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, text=html)),
@@ -74,9 +76,8 @@ def _fetch_single(html: str) -> tuple[list[dict], list[dict]]:
     )
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
     d = runs.run_dir(run_id)
-    url = "https://careers.example.org/jobs/42"
     runs.write_jsonl(d / "candidates.jsonl", [
-        CandidateUrl(query_id="web:1", query="", source_url=url, normalized_url=url, domain="careers.example.org",
+        CandidateUrl(query_id="web:1", query="", source_url=url, normalized_url=url, domain=urlsplit(url).hostname,
                      source_type="web_search", source_key="web_search"),
     ])
     runs.mark_stage(run_id, "discover_ats")
@@ -139,3 +140,13 @@ def test_smartrecruiters_description_skips_classification_even_if_unchanged(monk
     monkeypatch.setattr(fetch_stage, "_smartrecruiters_api_lookup", described)
     postings, errors = _fetch_single(CAPTCHA_PAGE)
     assert errors == [] and len(postings) == 1
+
+
+# Campaign E16: with the Workday API blocked, an empty Workday posting page was shown as unsure (it was closed).
+def test_bodiless_workday_page_is_a_js_shell_failure():
+    url = "https://rovi.wd3.myworkdayjobs.com/es/ROVI_Careers/job/Madrid/Accountant_JR-0000001196"
+    page = ("<html><head><title>Careers - rovi.wd3.myworkdayjobs.com</title></head>"
+            "<body><div id='root'></div><script src='/wday/assets/app.js'></script></body></html>")
+    postings, errors = _fetch_single(page, url)
+    assert postings == []
+    assert [error["error"] for error in errors] == ["js_shell"]

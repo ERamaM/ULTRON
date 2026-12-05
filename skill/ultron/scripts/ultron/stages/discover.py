@@ -331,7 +331,7 @@ def profile_seeds(profile_slug: str, profile: dict, limit: int, per_host: int, *
 def _select_seeds(
     profile_slug: str, profile_sectors, limit: int, per_host: int, *, geo: GeoScope = "eu",
     yields: dict[str, tuple[int, int]] | None = None, profile: dict | None = None,
-    exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None,
+    exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None, wide_scope: bool = True,
 ) -> tuple[list[tuple[object, str]], dict[str, dict[str, int]], dict[str, int]]:
     """Curated seeds first, then ``limit`` with a non-feed reserve, then the MARK III per-host cap.
 
@@ -344,9 +344,11 @@ def _select_seeds(
     feed slots before the rest). Feed seeds may take at most ``limit`` minus the reserved share
     (``NON_FEED_RESERVE`` of ``limit``, or fewer when fewer non-feed seeds fit under the host cap). Host slots
     are counted only for seeds actually selected, so a seed dropped by the feed cap leaves its host slot to a
-    later seed, and a host-capped seed does not use a seed slot. Returns the selected ``(seed, group)`` pairs
-    in query order, per-group counts (``host_capped``, ``capped``) and yield stats
-    (``deprioritized``, ``exploration_reserved``).
+    later seed, and a host-capped seed does not use a seed slot. Boards stored for another region
+    (``WIDE_SCOPE_RANK``) are picked in a second pass with only the seed and host capacity the fitting boards
+    left; ``wide_scope=False`` leaves them out (seed-round coverage counts fitting boards only). Returns the
+    selected ``(seed, group)`` pairs in query order, per-group counts (``host_capped``, ``capped``) and yield
+    stats (``deprioritized``, ``exploration_reserved``).
     """
     sectors = profile_sector_values(profile_sectors)
     region_text = _profile_region_text(profile)
@@ -359,8 +361,8 @@ def _select_seeds(
     excluded = exclude or set()
     related_sectors = related_profile_sectors(profile_slug, profile)
     related = frozenset(related_sectors)
-    wide_scope = states_remote_only((profile or {}).get("criteria"))
-    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, wide_scope))
+    remote_only = wide_scope and states_remote_only((profile or {}).get("criteria"))
+    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only))
                   for seed in load_inventory(profile_slug, related) if seed_key(seed) not in excluded)
     ranked = sorted(
         (item for item in ranked_all if item[1] < EXCLUDED_RANK),
@@ -372,10 +374,29 @@ def _select_seeds(
             item[0].priority,
         ),
     )
-    per_host = max(1, per_host)
     counts = {g: {"queried": 0, "failed": 0, "skipped": 0, "host_capped": 0, "capped": 0} for g in GROUPS}
-    # Non-feed seeds that would fit under the host cap on their own: the size of the reserve.
     hosts = dict(occupied_hosts or {})
+    fitting = [item for item in ranked if item[1] < WIDE_SCOPE_RANK]
+    selected, reserved = _pick(fitting, limit, max(1, per_host), hosts, stat, counts)
+    wide = [item for item in ranked if item[1] == WIDE_SCOPE_RANK]
+    if wide:
+        for seed, _group in selected:
+            host = seed_request_host(seed)
+            hosts[host] = hosts.get(host, 0) + 1
+        more, more_reserved = _pick(wide, limit - len(selected), max(1, per_host), hosts, stat, counts)
+        selected, reserved = [*selected, *more], reserved + more_reserved
+    stats = {
+        "deprioritized": sum(1 for seed, _order, _group in ranked if stat(seed).deprioritized),
+        "exploration_reserved": reserved,
+    }
+    return selected, counts, stats
+
+
+def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int], stat,
+          counts: dict[str, dict[str, int]]) -> tuple[list[tuple[object, str]], int]:
+    """One selection pass of ``_select_seeds`` over ``ranked``; adds capped counts, returns pairs and reserved."""
+    # Non-feed seeds that would fit under the host cap on their own: the size of the reserve.
+    hosts = dict(occupied_hosts)
     non_feed = 0
     for seed, _order, group in ranked:
         host = seed_request_host(seed)
@@ -388,7 +409,7 @@ def _select_seeds(
 
     def fill(explore: list[int], wanted: int) -> tuple[list[int], dict[int, str]]:
         """Pick up to ``wanted`` of ``explore`` first, then fill the remaining slots in ranked order."""
-        hosts = dict(occupied_hosts or {})
+        hosts = dict(occupied_hosts)
         chosen: list[int] = []
         reason: dict[int, str] = {}
         feeds = 0
@@ -431,12 +452,7 @@ def _select_seeds(
         counts[ranked[i][2]][why] += 1
     # Query in pick order: reserved exploration seeds first, so a higher-ranked board on the same host cannot
     # spend the shared host request budget before them; without a reserve this is the ranked order.
-    selected = [(ranked[i][0], ranked[i][2]) for i in chosen]
-    stats = {
-        "deprioritized": sum(1 for seed, _order, _group in ranked if stat(seed).deprioritized),
-        "exploration_reserved": reserved,
-    }
-    return selected, counts, stats
+    return [(ranked[i][0], ranked[i][2]) for i in chosen], reserved
 
 
 def clean_posting(posting):

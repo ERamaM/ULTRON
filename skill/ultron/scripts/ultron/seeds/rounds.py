@@ -139,7 +139,7 @@ def fitting_seeds(run: dict) -> tuple[int, list[str]]:
     selected, _groups, _stats = _select_seeds(
         run["profile_slug"], (profile.get("criteria") or {}).get("sectors"), settings["max_seeds_per_run"],
         per_host, geo=geo_scope(profile), yields=load_seed_yields(run["profile_slug"]),
-        profile=profile,
+        profile=profile, wide_scope=False,  # boards stored for another region never count toward the target
     )
     host_counts: dict[str, int] = {}
     for seed, _group in selected:

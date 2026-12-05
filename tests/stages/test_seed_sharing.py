@@ -245,3 +245,20 @@ def test_states_remote_only_needs_an_explicit_remote_policy():
     assert states_remote_only({"remote_policy": {"required": "full_remote"}})
     assert not states_remote_only({"remote_policy": {"required": "any"}})
     assert not states_remote_only({}) and not states_remote_only(None)
+
+
+def test_fitting_seeds_leave_out_boards_stored_for_another_region(pack_dir):
+    # Codex review of #183: wide-scope boards are queried with leftover capacity but must not shrink the deficit.
+    (pack_dir / "t.yaml").write_text(yaml.safe_dump({"pack": {"id": "t", "usage": "active"}, "seeds": [
+        {"company": "Latamco", "ats": "greenhouse", "board_identifier": "latamco", "country_scope": "LATAM",
+         "sectors": ["technology"]},
+    ]}), encoding="utf-8")
+    _home([_seed("own", profiles.EXAMPLE_SLUG)], [], [])
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {}))
+    criteria = run["profile_snapshot"]["criteria"]
+    assert criteria.get("remote_policy", {}).get("required") == "full_remote"
+    assert "technology" in criteria.get("sectors", [])
+    selected, _groups, _stats = discover_stage._select_seeds(
+        profiles.EXAMPLE_SLUG, criteria.get("sectors"), 50, 50, geo="eu", profile=run["profile_snapshot"])
+    assert {seed.board_identifier for seed, _group in selected} == {"own", "latamco"}
+    assert rounds.fitting_seeds(run)[0] == 1

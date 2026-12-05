@@ -27,6 +27,15 @@ def test_city_only_locations_name_their_country(location, expected):
 
 def test_a_remote_posting_in_a_foreign_city_is_not_limited():
     assert other_country_restriction("Milan", "Remote", HOME, "", remote_job=False) is None
+    # Codex review: remote work stated only in the body, known to the caller, leaves the city alone too.
+    assert other_country_restriction("Milan", "", HOME, "This is a fully remote role.", remote_job=True) is None
+
+
+def test_a_list_naming_a_city_in_a_home_country_is_not_limited():
+    # Codex review: "Milan; Dublin" for a profile in Ireland lists an eligible city.
+    ireland = {"location_scope": {"preferred": ["Ireland"]}}
+    assert other_country_restriction("Milan; Dublin", "On-site", ireland, "", remote_job=False) is None
+    assert other_country_restriction("Milan; Paris", "On-site", ireland, "", remote_job=False) == "italy"
 
 
 def test_a_city_in_a_home_country_is_not_limited():

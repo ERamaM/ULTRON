@@ -22,6 +22,7 @@ def test_part_time_home_working_is_not_full_remote(body):
 @pytest.mark.parametrize("body", [
     "Fully remote role. Work from anywhere in the EU.",
     "This is a remote position; the team meets in person two days a year.",
+    "Fully remote role. Work from home 5 days a week.",  # Codex review: a full week at home is remote
 ])
 def test_fully_remote_postings_still_pass(body):
     assert is_full_remote_only("", body)

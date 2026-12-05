@@ -147,7 +147,7 @@ EU_ONLY = {"location_scope": {"preferred": ["Remote EU", "Remote Europe"]}}
     ],
 )
 def test_a_posting_limited_to_another_country_is_flagged(criteria, location, remote, country):
-    assert other_country_restriction(location, remote, criteria) == country
+    assert other_country_restriction(location, remote, criteria, remote_job="remote" in remote.lower()) == country
 
 
 @pytest.mark.parametrize(

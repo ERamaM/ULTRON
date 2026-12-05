@@ -471,7 +471,7 @@ def other_country_restriction(
         return named[0]
     if "united states" not in homes and (_US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes)):
         return "united states"
-    return _city_country(text, homes)
+    return _city_country(text, homes, remote_job=remote_job)
 
 
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
@@ -481,14 +481,20 @@ _US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
 _CITY_NAMES = tuple(CITY_COUNTRIES)
 
 
-def _city_country(text: str, homes: Iterable[str]) -> str | None:
-    """The country of the first major city ``text`` names ("Milan" → its country), unless that country is a home.
+def _city_country(text: str, homes: Iterable[str], *, remote_job: bool) -> str | None:
+    """The country of the major cities ``text`` names ("Milan" -> its country), unless one of them is in a home.
 
-    A remote posting is left alone: "Buenos Aires, remote" may hire across a region, so only a job done in
-    the city counts.
+    A remote posting is left alone (``remote_job``, or "remote" in the location fields): "Buenos Aires, remote"
+    may hire across a region, so only a job done in the city counts. A list naming a city in a home country
+    ("Milan; Dublin" for a profile in that country) is not limited either.
     """
-    if "remote" in re.findall(r"\w+", normalize_text(text)):
+    if remote_job or "remote" in re.findall(r"\w+", normalize_text(text)):
         return None
+    home = {normalize_text(place) for place in homes}
+    countries = [CITY_COUNTRIES[city] for city in find_terms(text, _CITY_NAMES)]
+    if not countries or home.intersection(countries):
+        return None
+    return countries[0]
     home = {normalize_text(place) for place in homes}
     for city in find_terms(text, _CITY_NAMES):
         country = CITY_COUNTRIES[city]

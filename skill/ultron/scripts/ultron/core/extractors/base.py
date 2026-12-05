@@ -22,7 +22,8 @@ from ultron.core.extractors.text import (
 )
 from ultron.core.models import ExtractedJob, JobRawPage
 from ultron.core.rules.geo_eu import EXTRACTOR_COMPENSATION_OVERRIDE_TERMS, EXTRACTOR_LOCATION_MARKERS
-from ultron.core.rules.hard_filters_signals import has_closed_status_phrase
+from ultron.core.rules.hard_filters_signals import has_closed_status_phrase, has_remote_work_hint
+from ultron.core.rules.term_matching import normalize_text
 
 _LOCATION_MARKER_RE = re.compile(r"\b(?:location|based in|located in|" + "|".join(EXTRACTOR_LOCATION_MARKERS) + r")\b")
 APPLY_HINT_TERMS = ("apply", "submit application", "apply now", "send application", "accepting applications")
@@ -235,6 +236,18 @@ def _meta_content(soup: BeautifulSoup, *, property_name: str | None = None, name
         return ""
     return clean_text(str(node.get("content") or ""))
 
+
+
+def location_names_remote_work(location: str, remote_text: str) -> bool:
+    """True when the location field names remote work and the chosen remote text does not.
+
+    Campaign E13: Lokalise's location read "Remote role Latvia; Remote role United Kingdom" while the remote text came from
+    the board header ("Current job openings (we're hiring remotely)"), which the rules do not read as remote work,
+    so the posting was discarded as hybrid. The explicit location then leads the remote text.
+    """
+    if not location or not looks_remote_workplace(location):
+        return False
+    return not has_remote_work_hint(normalize_text(remote_text))
 
 
 def extract_text_lines(text: str) -> list[str]:
@@ -486,8 +499,8 @@ def _parse_generic_with_provenance(
     remote_text, remote_source = _pick_best_candidate_with_source(
         remote_candidates, page_url=page.final_url, field="remote"
     )
-    if not remote_text and looks_remote_workplace(location):
-        remote_text = location
+    if location_names_remote_work(location, remote_text):
+        remote_text = dedupe_join([location, remote_text], limit=4)
         remote_source = location_source
 
     text_low = text.lower()
@@ -598,8 +611,8 @@ def parse_with_overrides(
         field="remote",
     )
     remote_text = dedupe_join([remote_candidate, base.remote_text], limit=4)
-    if not remote_text and looks_remote_workplace(chosen_location or base.location):
-        remote_text = clean_text(chosen_location or base.location)
+    if location_names_remote_work(chosen_location or base.location, remote_text):
+        remote_text = dedupe_join([clean_text(chosen_location or base.location), remote_text], limit=4)
     if remote_text:
         updates["remote_text"] = remote_text
 

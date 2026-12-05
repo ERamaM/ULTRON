@@ -2,6 +2,7 @@
 
 from itertools import product
 
+from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
@@ -13,7 +14,9 @@ ATS_HOSTS = (
     "jobs.smartrecruiters.com", "recruitee.com", "teamtailor.com", "jobs.personio.de",
     "job-boards.greenhouse.io",
 )
-_JOB_INTENT = "(jobs OR careers OR apply OR empleo)"
+# The English job intent; local-language queries carry their own (campaign E14: "empleo" was added to every
+# query of a US profile).
+_JOB_INTENT = SEARCH_TERMS["en"][1]
 _ALIASES = {
     "boards.greenhouse.io": "job-boards.greenhouse.io",
     "job-boards.greenhouse.io": "boards.greenhouse.io",

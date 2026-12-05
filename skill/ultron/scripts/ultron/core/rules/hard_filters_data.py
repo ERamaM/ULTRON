@@ -248,6 +248,7 @@ ONSITE_BENEFIT_CONTEXT_TERMS = {
     "lunch",
     "massage",
     "parking",
+    "perks",  # campaign E14: "onsite perks, including catered lunches" (Upstart)
 }
 ONSITE_NEGATION_TERMS = {
     "no on-site",

@@ -105,6 +105,27 @@ def asks_experienced_level(title: str, body: str) -> bool:
                for sentence in _SENTENCE_RE.findall(text))
 
 
+# A stated requirement of under two years, which a junior profile takes even without a level word.
+# Body wording addressed to graduates ("new grads", "final-year students"); a bare "graduate" may be a degree.
+GRADUATE_INVITE_TERMS = ("new grad", "new graduates", "recent grad", "recent grads", "recently graduated",
+                         "final-year", "final year students", "university graduates", "titulados recientes",
+                         "recien titulados", "recien graduados", "jeunes diplomes", "berufseinsteiger")
+LOW_EXPERIENCE_TERMS = ("0-1 years", "0-2 years", "0 to 2 years", "0-1 anos", "0-2 anos", "1 year of experience",
+                        "1 ano de experiencia", "un ano de experiencia")
+
+
+def shows_early_career_signal(title: str, body: str) -> bool:
+    """Whether a posting shows it may take an early-career applicant: a junior level in its title, wording that
+    invites juniors or graduates, or an experience requirement under two years."""
+    if find_terms(title, JUNIOR_LEVEL_TERMS):
+        return True
+    text = f"{title} {body}"
+    if find_terms(text, (*OPEN_TO_JUNIOR_TERMS, *GRADUATE_INVITE_TERMS, *LOW_EXPERIENCE_TERMS)):
+        return True
+    years = max_experience_years(text.lower())
+    return years is not None and years < 2
+
+
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
     """True when the profile's preferred seniority terms name only early-career levels.
 

@@ -90,3 +90,22 @@ def test_asks_experienced_level(title, body, expected):
 
     assert asks_experienced_level(title, body) is expected
     assert junior_level_unsure(title, body, PREFERRED, EXCLUDED) is not expected
+
+
+# Campaigns C15-C17: no unsure row without an early-career signal fitted a junior profile.
+@pytest.mark.parametrize(("title", "body", "expected"), [
+    ("Graduate Software Engineer", "Build services.", True),
+    ("Product Engineer, New Grad", "", True),
+    ("Software Engineer", "We hire engineers at all levels.", True),
+    ("Desarrollador Python", "Buscamos perfiles sin experiencia.", True),
+    ("Backend Developer", "1 year of experience with Java.", True),
+    ("Backend Engineer", "0-2 years of experience, internships count.", True),
+    ("Software Engineer 2027", "Open to new grads finishing a CS degree.", True),
+    ("Software Engineer", "Build and ship features end to end with the team.", False),
+    ("Full Stack Engineer", "3+ years of experience with React.", False),
+    ("Backend Engineer", "A graduate degree in computer science is a plus.", False),
+])
+def test_shows_early_career_signal(title, body, expected):
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    assert shows_early_career_signal(title, body) is expected

@@ -196,11 +196,15 @@ def test_a_round_without_a_new_fitting_seed_ends_the_rounds(requests_log, capsys
     assert code == 0 and out["seed_round"]["status"] == "no_progress" and out["seed_round"]["more_rounds"] is False
 
 
-def test_a_blocked_host_ends_the_rounds():
+def test_a_blocked_host_ends_the_rounds_only_when_the_round_added_nothing():
     run = {"preset": "fast", "settings": {}}
-    record = {"fitting_before": 0, "fitting_after": 4, "host_blocked": 2}
-    assert seed_rounds.round_status(run, [record], fitting=4) == "host_blocked"
-    assert seed_rounds.round_status(run, [{**record, "host_blocked": 0}], fitting=4) == "open"
+    stalled = {"checked": 6, "fitting_before": 4, "fitting_after": 4, "host_blocked": 2}
+    assert seed_rounds.round_status(run, [stalled], fitting=4) == "host_blocked"
+    # Live (campaign E10): Workable blocked us in round 1, which still added 19 boards; the rounds stopped at 64
+    # of 100 although the other vendors answered. A productive round is followed by another one.
+    productive = {"checked": 37, "fitting_before": 0, "fitting_after": 4, "host_blocked": 7}
+    assert seed_rounds.round_status(run, [productive], fitting=4) == "open"
+    assert seed_rounds.round_status(run, [{**productive, "host_blocked": 0}], fitting=4) == "open"
     assert seed_rounds.round_status(run, [], fitting=35) == "target_met"
 
 

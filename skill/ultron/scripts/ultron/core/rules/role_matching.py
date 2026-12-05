@@ -209,6 +209,35 @@ def _title_has_family_noun(title_low: str, nouns: set[str]) -> bool:
     return False
 
 
+def title_names_role_family(title: str, terms: Iterable[str]) -> bool:
+    """True when the title holds a family noun of the profile's role terms (see ``role_family_nouns``).
+
+    When one noun is shared by two or more terms (the profile's family: "analyst" in a data-analyst profile), a
+    noun that only one term gives ("engineer" of "analytics engineer") counts only with one of that term's
+    qualifiers ("Analytics Engineer", not "Customer Engineer"). Without a shared noun every noun counts alone.
+    """
+    distinct = list(dict.fromkeys(" ".join(normalize_text(term).split()) for term in terms if str(term or "").strip()))
+    sources: dict[str, list[str]] = {}
+    for term in distinct:
+        for noun in role_family_nouns([term]):
+            sources.setdefault(noun, []).append(term)
+    has_family = any(len(found) >= 2 for found in sources.values())
+    title_words = set(re.findall(r"\w+", normalize_text(title)))
+
+    def counts_alone(noun: str) -> bool:
+        if not has_family or len(sources[noun]) >= 2:
+            return True
+        qualifiers = {
+            word for word in re.findall(r"\w+", sources[noun][0])
+            if word != noun and len(word) >= 3 and not _is_level_word(word)
+            and word not in rules_data.ROLE_FIELD_PREPOSITIONS
+        }
+        return not qualifiers or bool(qualifiers & title_words)
+
+    nouns = {noun for noun in sources if counts_alone(noun)}
+    return bool(nouns) and _title_has_family_noun(title, nouns)
+
+
 def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
     """Whether ``title`` joins a qualifier of one role term to the family noun of another.
 
@@ -368,7 +397,7 @@ def score_role_family(
     # (a bridge title or any role word of four letters or more) is kept.
     family_nouns = role_family_nouns((*raw_terms, *(allowed_terms or ())))
     if family_nouns:
-        title_names_family = _title_has_family_noun(normalize_role_title(t), family_nouns)
+        title_names_family = title_names_role_family(normalize_role_title(t), (*raw_terms, *(allowed_terms or ())))
     else:
         focus_tokens = _role_focus_words(allowed_terms)
         title_names_family = any(term in t for term in rules_data.ROLE_BRIDGE_TITLE_TERMS) or any(

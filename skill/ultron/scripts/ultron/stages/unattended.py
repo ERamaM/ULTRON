@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ultron import seeds
 from ultron.seeds import rounds as seed_rounds
-from ultron.stages.discover import discover_ats
+from ultron.stages.discover import discover_ats, profile_seed_scope
 from ultron.stages.feeds import PROPOSALS_FILE, discover_feeds
 from ultron.stages.fetch import fetch
 from ultron.stages.filter import filter_run
@@ -47,7 +47,8 @@ def verify_feed_companies(run_id: str) -> dict:
     added = 0
     if verified or unconfirmed_seeds:
         try:
-            added = seeds.add_seeds([*verified, *unconfirmed_seeds], profile_slug=run["profile_slug"])
+            added = seeds.add_seeds([*verified, *unconfirmed_seeds], profile_slug=run["profile_slug"],
+                                    country_scope=profile_seed_scope(run.get("profile_snapshot")))
         except seeds.SeedFileError:
             added = 0
     return {"tried": tried, "verified": len(verified), "unconfirmed": len(unconfirmed_seeds), "seeds_added": added}

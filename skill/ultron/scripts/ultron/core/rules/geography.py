@@ -185,13 +185,12 @@ def _country_spellings(place: str) -> tuple[str, ...]:
     return next((group for group in COUNTRY_ALIASES if place in group), (place,))
 
 
-# "global", "international" and "worldwide" in a body name a region, as any wide-region word does, unless they
-# directly modify a company noun: "the global economy", "our global support organization", "a global leader",
-# "international clients", "Global Candidate Privacy Notice". The list
-# is closed on purpose: anything else ("a global remote role", "international applicants may apply") still opens
-# the posting, because ambiguous text must never demote a keep. A negated statement ("we are not hiring
-# internationally") also still opens it: a known limit of this conservative reading. In a location field these
-# words always name a region ("Remote, Global").
+# "global", "international" and "worldwide" in a body name a region only in a sentence about where people work or
+# are hired from (``_WORK_PLACE_WORDS`` below: "a global remote role", "international applicants may apply"), and
+# never when they directly modify a company noun: "the global economy", "our global support organization", "a
+# global leader", "international clients", "Global Candidate Privacy Notice". A negated statement ("we are not
+# hiring internationally") still opens the posting: a known limit. In a location field these words always name a
+# region ("Remote, Global").
 COMPANY_SCOPE_WORDS = frozenset({"global", "international"})
 _SCOPE_WORD = re.compile(r"\b(?:global|international|worldwide)\b")
 _WORD = re.compile(r"[a-z]+")
@@ -231,14 +230,37 @@ def _modifies_company_noun(following: list[str]) -> bool:
     return len(following) > 1 and following[0] not in _NOUN_PHRASE_BREAKERS and following[1] in _COMPANY_NOUNS
 
 
+# A scope word in a body opens the posting only next to a word about where people work or are hired from ("remote
+# worldwide", "hiring international candidates", "work from anywhere, global"). Company blurbs use them for
+# everything else ("global B2C customers", "global inclusion", "international paid marketing budget", "global
+# benefits"), which the closed noun list above could never cover (campaign E10: 13 single-country rows kept).
+_WORK_PLACE_WORDS = frozenset({
+    "remote", "remotely", "anywhere", "hire", "hires", "hiring", "candidate", "candidates", "applicant",
+    "applicants", "location", "locations", "located", "based", "reside", "residing", "work", "working", "eligible",
+    "relocation", "timezone", "timezones", "countries", "country", "application", "applications", "accept", "open",
+    "position", "positions", "role", "roles", "job", "jobs", "available", "availability", "opening", "openings",
+})
+_CONTEXT_WORDS = 5
+
+
+def _scope_word_opens(low: str, match: re.Match[str]) -> bool:
+    """A scope word that does not describe the company and sits in a sentence about where people work."""
+    window_end = match.end() + 80
+    clause_end = _CLAUSE_BREAK.search(low, match.end(), window_end)  # the window stops at its sentence
+    after = _WORD.findall(low, match.end(), clause_end.start() if clause_end else window_end)
+    if _modifies_company_noun(after[:2]):
+        return False
+    window_start = max(0, match.start() - 80)
+    clause_starts = [m.end() for m in _CLAUSE_BREAK.finditer(low, window_start, match.start())]
+    before = _WORD.findall(low, clause_starts[-1] if clause_starts else window_start, match.start())
+    return bool(_WORK_PLACE_WORDS.intersection(before[-_CONTEXT_WORDS:] + after[:_CONTEXT_WORDS]))
+
+
 def _body_names_region(text: str) -> bool:
     """True when a body names a multi-country scope, not counting company descriptions (see above)."""
     low = normalize_text(text)
     for match in _SCOPE_WORD.finditer(low):
-        window_end = match.end() + 80
-        clause_end = _CLAUSE_BREAK.search(low, match.end(), window_end)  # the window stops at its sentence
-        following = _WORD.findall(low, match.end(), clause_end.start() if clause_end else window_end)[:2]
-        if not _modifies_company_noun(following):
+        if _scope_word_opens(low, match):
             return True
     if find_terms(low, _OPEN_SCOPE_PHRASES):
         return True

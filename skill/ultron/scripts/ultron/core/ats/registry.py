@@ -627,6 +627,15 @@ def extract_seed_from_url(url: str, company_hint: str) -> AtsBoardSeed | None:
     )
 
 
+def board_company_hint(url: str) -> str:
+    """A company name spelled from the board slug of an ATS posting URL ("job-boards.greenhouse.io/offerup/..."
+    gives "Offerup"), or ``""`` when the board is an opaque token or a host path (Workday) that spells no name."""
+    seed = extract_seed_from_url(url, "")
+    if seed is None or seed.ats in _OPAQUE_BOARD_VENDORS or any(ch in seed.board_identifier for ch in "./"):
+        return ""
+    return seed.company
+
+
 def is_direct_supported_ats_host(host: str) -> bool:
     """Return True if ``host`` matches a registered ATS vendor domain."""
     return match_vendor_by_domain(host) is not None

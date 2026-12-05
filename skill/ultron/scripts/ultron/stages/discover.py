@@ -205,6 +205,24 @@ def seed_scope_fits(scope: str, profile: dict | None, *, geo: GeoScope | None = 
     return any(contains_term(text, term) for term in terms)
 
 
+def profile_seed_scope(profile: dict | None) -> str:
+    """The ``country_scope`` a board newly verified for ``profile`` is stored with.
+
+    ``EU`` for a European profile (as before), the first ``SCOPE_REGION_TERMS`` region the profile names (a
+    Colombian profile gives ``LATAM``), and ``GLOBAL`` otherwise, so ``seed_scope_fits`` offers the board to
+    related profiles of the same region instead of to European ones.
+    """
+    geo = geo_scope(profile)
+    if geo == "eu":
+        return "EU"
+    if geo == "other":
+        text = _profile_region_text(profile)
+        for scope in SCOPE_REGION_TERMS:
+            if seed_scope_fits(scope, profile, geo=geo, region_text=text):
+                return scope
+    return "GLOBAL"
+
+
 def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", region_text: str = "",
           related: frozenset[str] = frozenset()) -> tuple[int, str]:
     """``(order, group)``: agent → pack matching sectors & region → related → other auto → feed.
@@ -473,7 +491,8 @@ def _verify_search_proposals(
     added = 0
     if verified or unconfirmed_seeds:
         try:
-            added = seed_store.add_seeds([*verified, *unconfirmed_seeds], profile_slug=run["profile_slug"])
+            added = seed_store.add_seeds([*verified, *unconfirmed_seeds], profile_slug=run["profile_slug"],
+                                         country_scope=profile_seed_scope(run.get("profile_snapshot")))
         except seed_store.SeedFileError:
             added = 0
     return len(verified), added, prefetched, verify_client.requests_by_host(), verify_client.requests_by_vendor()

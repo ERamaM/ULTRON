@@ -189,7 +189,7 @@ def test_a_junior_profile_drops_unsure_rows_that_ask_for_an_experienced_engineer
     # Campaign C16: the agent left these "unsure" (unleveled, no years asked); none fit a junior profile.
     rows = _run(capsys, [
         ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Proven experience as a backend engineer."),
-        ("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " Open to all levels. Proven experience helps."),
+        ("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " We hire engineers at all levels. Proven experience helps."),
         ("Graduate Machine Learning Engineer", "Spain - Remote", "Remote", ML_BODY + " Solid experience with Python."),
     ], profile=JUNIOR_PROFILE, verdicts={"Spain": "unsure", "Remote - Spain": "unsure", "Spain - Remote": "unsure"})
     assert "Spain" not in rows

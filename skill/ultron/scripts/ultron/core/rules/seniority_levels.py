@@ -79,17 +79,30 @@ EXPERIENCED_BODY_PHRASES = (
 # Wording that opens a posting to early-career applicants, whatever else its body says ("all levels, from junior
 # upwards", "Not a senior engineer yet? Apply anyway"). A bare "junior" is not enough: "you will mentor junior
 # engineers" asks for an experienced applicant.
-OPEN_TO_JUNIOR_TERMS = ("all levels", "any level", "every level", "junior upwards", "from junior",
+OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "all experience levels",
+                        "all levels of experience", "any experience level", "junior upwards", "from junior",
                         "not a senior engineer yet", "no experience required", "recent graduates", "new grads",
                         "graduates welcome", "graduate program", "graduate programme", "entry level", "entry-level",
                         "early career", "todos los niveles", "sin experiencia", "recien titulado", "recien titulada",
                         "recien graduado", "recien graduada")
 
 
+# A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").
+OPTIONAL_TERMS = ("nice to have", "nice-to-have", "a plus", "bonus", "preferred", "not a requirement", "not required",
+                  "valorable", "deseable", "se valorara", "un plus", "von vorteil", "wunschenswert", "un atout")
+_SENTENCE_RE = re.compile(r"[^.!?;\n]{1,2000}")
+
+
 def asks_experienced_level(title: str, body: str) -> bool:
-    """Whether a posting asks for an experienced engineer in its wording and never opens itself to juniors."""
+    """Whether a posting asks for an experienced engineer in its wording and never opens itself to juniors.
+
+    Only a required qualification counts: a sentence that marks it optional ("a nice-to-have") is skipped.
+    """
     text = f"{title} {body}"
-    return bool(find_terms(text, EXPERIENCED_BODY_PHRASES)) and not find_terms(text, OPEN_TO_JUNIOR_TERMS)
+    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
+        return False
+    return any(find_terms(sentence, EXPERIENCED_BODY_PHRASES) and not find_terms(sentence, OPTIONAL_TERMS)
+               for sentence in _SENTENCE_RE.findall(text))
 
 
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:

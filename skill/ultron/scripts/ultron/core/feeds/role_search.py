@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
+from ultron.core.discovery.localization_data import COUNTRY_CODES
 from ultron.core.feeds import bundesagentur
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
@@ -105,10 +106,19 @@ def _jobicy_rows(payload: object) -> list[dict]:
         item.get("jobExcerpt") or item.get("jobDescription"), item.get("pubDate")))]
 
 
+def adzuna_country_code(country: str) -> str:
+    """Adzuna's code for the home country (a code or a name), else the ``ADZUNA_COUNTRY`` setting, else ``""``."""
+    for value in (country, os.environ.get("ADZUNA_COUNTRY", "")):
+        code = COUNTRY_CODES.get((value or "").strip().lower(), (value or "").strip().lower())
+        if code in ADZUNA_COUNTRIES:
+            return code
+    return ""
+
+
 def _adzuna_request(query: str, country: str) -> SourceRequest | None:
     app_id, app_key = os.environ.get("ADZUNA_APP_ID", ""), os.environ.get("ADZUNA_APP_KEY", "")
-    country = (country or os.environ.get("ADZUNA_COUNTRY") or "").lower()
-    if not app_id or not app_key or country not in ADZUNA_COUNTRIES:
+    country = adzuna_country_code(country)
+    if not app_id or not app_key or not country:
         return None
     params = urlencode({"app_id": app_id, "app_key": app_key, "what": query, "results_per_page": PAGE_SIZE})
     return SourceRequest(f"https://api.adzuna.com/v1/api/jobs/{country}/search/1?{params}", "api.adzuna.com")

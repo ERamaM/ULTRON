@@ -25,7 +25,7 @@ from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import escape_markdown_cell
-from ultron.core.rules.geography import geo_scope, location_scope
+from ultron.core.rules.geography import geo_scope, location_scope, profile_home_country
 from ultron.core.vocabulary import active_pack
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
@@ -93,10 +93,11 @@ def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[
     """Matching postings of the keyless role APIs and feeds, as candidate rows, plus each source's status."""
     profile = run["profile_snapshot"]
     terms = query_terms(profile)
+    country = profile_home_country(profile.get("criteria")) or ""
     statuses: dict[str, dict] = {}
     rows: list[dict] = []
     for source in keyless_sources():
-        statuses[source.name], got = role_source_rows(source, terms, client, timeout)
+        statuses[source.name], got = role_source_rows(source, terms, client, timeout, country=country)
         rows.extend(got)
     for feed in local_feeds():
         statuses[feed["id"]], got = local_feed_rows(feed, client, timeout)

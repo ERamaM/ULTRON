@@ -214,9 +214,18 @@ def _workday_site_name(board_identifier: str) -> str:
     site = board_identifier.rstrip("/").rsplit("/", 1)[-1]
     words = [word for word in re.split(r"[-_\s]+|(?<=[a-z])(?=careers$)", site) if word]
     kept = [word for word in words if word.lower() not in _WORKDAY_SITE_WORDS]
-    if not kept:  # a generic site ("External"): the tenant, the host's first label, names the employer
-        kept = [board_identifier.split(".", 1)[0]]
+    if not kept:  # a generic site ("External"): the tenant names the employer
+        kept = [_workday_tenant(board_identifier)]
     return " ".join(kept).title()
+
+
+def _workday_tenant(board_identifier: str) -> str:
+    """The tenant: after ``recruiting`` on a shared host ("wd3.myworkdaysite.com/recruiting/acme/External"),
+    else the host's first label ("acme.wd5.myworkdayjobs.com/External")."""
+    parts = board_identifier.split("/")
+    if "recruiting" in parts[1:-1]:
+        return parts[parts.index("recruiting", 1) + 1]
+    return parts[0].split(".", 1)[0]
 
 
 def _simple_company(seed_company: str, board_identifier: str) -> str:

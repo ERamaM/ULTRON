@@ -20,6 +20,7 @@ from ultron.core.rules.geo_eu import (
     EU_SCOPE_TERMS,
     EUROPEAN_SCOPE_TOKENS,
     NON_EU_SCOPED_COUNTRY_TERMS,
+    SPAIN_LOCALITY_TERMS,
     classify_eu_eligibility,
     classify_eu_remote_policy,
     has_region_red_flags,
@@ -500,15 +501,20 @@ def other_country_restriction(
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
 _US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
 _NORTH_AMERICA_RE = re.compile(r"\bnorth\s+america\b", re.IGNORECASE)
-_WIDE_SCOPE_TERMS = (*EUROPEAN_SCOPE_TOKENS, *EU_COUNTRY_TERMS, *EU_SCOPE_TERMS, "worldwide", "global", "anywhere")
+_EUROPEAN_COUNTRIES = frozenset({*EU_COUNTRY_TERMS, *EEA_NON_EU_COUNTRY_TERMS, "united kingdom", "switzerland"})
+# A European city in the same fields ("Berlin | US", "Amsterdam | US") means the posting is not US-only.
+_EUROPEAN_CITIES = (*(city for city, country in CITY_COUNTRIES.items() if country in _EUROPEAN_COUNTRIES),
+                    *SPAIN_LOCALITY_TERMS)
+_WIDE_SCOPE_TERMS = (*EUROPEAN_SCOPE_TOKENS, *_EUROPEAN_COUNTRIES, *EU_SCOPE_TERMS, *_EUROPEAN_CITIES,
+                     "worldwide", "global", "anywhere")
 
 
 def fields_limited_outside_europe(location: str, remote_text: str) -> bool:
     """True when the location fields name only the United States or North America ("US - Remote").
 
     Campaign E12: "US - Remote" and "Remote - North America" postings reached a Portugal profile's queue as
-    heuristic keeps. The upper-case code is never the pronoun; a field that also names Europe, an EU country or a
-    worldwide scope is not limited.
+    heuristic keeps. The upper-case code is never the pronoun; a field that also names Europe, a European country
+    or city, or a worldwide scope is not limited.
     """
     fields = f"{location or ''}\n{remote_text or ''}"
     if not (_US_CODE_IN_FIELDS.search(fields) or _NORTH_AMERICA_RE.search(fields)):

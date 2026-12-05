@@ -37,3 +37,15 @@ def test_a_european_body_signal_still_wins_over_us_fields():
     body = "This is a remote role open to candidates in France, Spain and Portugal."
     assert not assess_geography(location="US - Remote", remote_text="Remote", body_text=body,
                                 target_regions=PORTUGAL).conflict
+
+
+# Codex review (PR #170): a European city next to the US code is a mixed list, not a US-only one.
+@pytest.mark.parametrize("location", ["Berlin | US", "Amsterdam | US", "London, US", "Vigo / US"])
+def test_a_european_city_in_the_fields_is_not_us_only(location):
+    assert not fields_limited_outside_europe(location, "Remote")
+
+
+@pytest.mark.parametrize("location", ["Berlin | US", "Amsterdam | US", "Vigo / US"])
+def test_an_eu_city_next_to_the_us_code_does_not_conflict(location):
+    assert not assess_geography(location=location, remote_text="Remote", body_text="",
+                                target_regions=("Germany", "Berlin")).conflict

@@ -23,3 +23,10 @@ def test_events_on_site_and_online_are_not_the_work_mode(body):
 ])
 def test_on_site_work_is_still_on_site(body):
     assert not is_full_remote_only("Remote", body)
+
+
+# Codex review (PR #170): a required event stays a requirement.
+@pytest.mark.parametrize("body", ["You must attend training on-site and online.",
+                                  "You will deliver workshops on-site or remotely."])
+def test_a_required_event_on_site_is_still_on_site(body):
+    assert not is_full_remote_only("Remote", body)

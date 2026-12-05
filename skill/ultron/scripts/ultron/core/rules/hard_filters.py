@@ -38,13 +38,35 @@ def _has_contextual_hybrid_conflict(body_text: str) -> bool:
         start = max(0, match.start() - 70)
         end = min(len(low), match.end() + 70)
         window = low[start:end]
-        if any(token in window for token in rules_data.HYBRID_NEGATION_TERMS):
+        if any(token in window for token in rules_data.HYBRID_NEGATION_TERMS) or lists_every_arrangement(low, match):
             continue
         if any(token in window for token in rules_data.HYBRID_TECH_CONTEXT_TERMS) and not any(
             token in window for token in rules_data.HYBRID_WORK_CONTEXT_TERMS
         ):
             continue
         if any(token in window for token in rules_data.HYBRID_WORK_CONTEXT_TERMS):
+            return True
+    return False
+
+
+# A sentence listing every arrangement the company supports, fully remote included, is not this job's work mode:
+# campaign E14, "whether they are working on-site, in a hybrid model, or fully remotely" (Samsara) and "a range
+# of working arrangements, from fully remote to in-office" (SentiLink) discarded "Remote - US" roles as hybrid.
+_FULLY_REMOTE_IN_CLAUSE_RE = re.compile(r"\bfully[\s-]remote(?:ly)?\b")
+_NOT_BEFORE_RE = re.compile(r"\b(?:not|isn't|isnt|never)\s+$")
+_ARRANGEMENT_CLAUSE_BREAK_RE = re.compile(r"[.;!?\n]")
+
+
+def lists_every_arrangement(text: str, match: re.Match[str]) -> bool:
+    """True when the clause of an on-site or hybrid term also offers fully remote work, not negated (see above)."""
+    start = max(0, match.start() - 160)
+    end = min(len(text), match.end() + 160)
+    breaks_before = [m.end() for m in _ARRANGEMENT_CLAUSE_BREAK_RE.finditer(text, start, match.start())]
+    clause_start = breaks_before[-1] if breaks_before else start
+    after = _ARRANGEMENT_CLAUSE_BREAK_RE.search(text, match.end(), end)
+    clause_end = after.start() if after else end
+    for found in _FULLY_REMOTE_IN_CLAUSE_RE.finditer(text, clause_start, clause_end):
+        if not _NOT_BEFORE_RE.search(text, max(clause_start, found.start() - 12), found.start()):
             return True
     return False
 
@@ -66,7 +88,7 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
             context_start = max(0, match.start() - 45)
             context_end = min(len(low), match.end() + 25)
             context = low[context_start:context_end]
-            if any(negation in context for negation in negation_terms):
+            if any(negation in context for negation in negation_terms) or lists_every_arrangement(low, match):
                 continue
             return True
 
@@ -86,7 +108,7 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
         context = low[context_start:context_end]
         if any(negation in context for negation in negation_terms) or _negated_by_coordination(low, match.start()):
             continue
-        if _is_onsite_benefit(low, match):
+        if _is_onsite_benefit(low, match) or lists_every_arrangement(low, match):
             continue
         return True
     return False

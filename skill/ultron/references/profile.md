@@ -127,6 +127,10 @@ unknown name fails `profile validate`. Packs are opt-in and **only for AI/ML pro
 For a general profile, put the family in `role_focus_terms` (short terms as they appear in postings)
 and list the real job titles in `target_titles`; no pack is needed.
 
+A title that contains a `role_signal_terms` entry also passes the title filter, so list only terms that mark
+this family's work (`fp&a`, `month-end close`). A tool or product name that also titles other professions'
+jobs (`SAP`, `NetSuite`, `Salesforce`) lets those jobs through: put it in `specialties` instead.
+
 ### Geography scope
 
 The scope is derived from `criteria.location_scope.preferred`:

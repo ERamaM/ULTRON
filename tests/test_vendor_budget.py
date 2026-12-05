@@ -177,8 +177,9 @@ def test_vendor_state_survives_into_the_next_client_of_the_same_run():
             first.request_text(f"https://{host}.myworkdayjobs.com/en-US/External")
     assert len(hits) == 2
     state = json.loads((runs.run_dir(run_id) / http_factory.VENDOR_STATE_FILE).read_text(encoding="utf-8"))
-    assert state["blocked"] == ["workday"] and state["requests"] == {"workday": 2}
-    # A later stage (or another `seeds verify --round` process) builds a new client: the vendor stays blocked.
+    # Workday is paused rather than blocked (VENDOR_COOLDOWNS); the pause is saved with the run's state.
+    assert state["blocked"] == [] and "workday" in state["paused_until"] and state["requests"] == {"workday": 2}
+    # A later stage (or another `seeds verify --round` process) builds a new client: the vendor stays paused.
     second = http_factory.client_for_run(runs.load_run(run_id))
     with pytest.raises(VendorBlocked):
         second.get_text("https://other.wd1.myworkdayjobs.com/en-US/Careers")
@@ -342,3 +343,18 @@ def test_the_host_breaker_does_not_outlast_a_vendor_pause():
             client.get_text(url, retry_rate_limited=False)
         wall.now += 91
     assert len(sent) == 6 and client.block_streak("acme.wd5.myworkdayjobs.com") == 0
+
+
+def test_workday_rate_limits_pause_the_vendor_instead_of_blocking_it():
+    from ultron.stages.http_factory import VENDOR_COOLDOWNS
+
+    # A materials sweep lost 37 verified Workday boards to two 429s from one tenant.
+    wall = _WallClock()
+    budget = VendorBudget(max_requests=100, cooldowns=VENDOR_COOLDOWNS, clock=wall)
+    client = make_client(lambda request: httpx.Response(429), budget=budget, block_threshold=99)
+    url = "https://acme.wd5.myworkdayjobs.com/x"
+    assert client.get_text(url, retry_rate_limited=False)[0] == 429
+    assert client.get_text(url, retry_rate_limited=False)[0] == 429
+    assert budget.is_blocked("workday")
+    wall.now += VENDOR_COOLDOWNS["workday"] + 1
+    assert not budget.is_blocked("workday") and budget.blocked_vendors() == []

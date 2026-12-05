@@ -230,6 +230,9 @@ EMEA_DIRECT_TERMS = {
     "based in emea",
     "hiring in emea",
     "location: emea",
+    # Location fields of home-based roles ("Home based - EMEA", Canonical's Greenhouse board).
+    "home based - emea",
+    "home-based - emea",
 }
 US_STATE_TERMS_WB = {
     "california",
@@ -341,7 +344,7 @@ REMOTE_EUROPE_PHRASES = (
     "desde europa",
 )
 REMOTE_EU_PHRASES = ("remote eu", "within eu", "remoto ue")
-HYPHENATED_REMOTE_EUROPE_PHRASES = ("remote - europe", "europe - remote")
+HYPHENATED_REMOTE_EUROPE_PHRASES = ("remote - europe", "europe - remote", "home based - europe", "home-based - europe")
 HYPHENATED_REMOTE_EU_PHRASES = ("remote - eu", "eu - remote")
 SPAIN_TERMS = ("spain", "espana")
 SPAIN_LOCALITY_TERMS = (

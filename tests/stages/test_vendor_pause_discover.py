@@ -88,3 +88,37 @@ def test_the_workable_board_whose_rate_limit_starts_the_pause_is_retried_too(mon
     assert hits[:2] == ["alpha", "alpha"] and hits.count("alpha") == 3  # Workable has a single endpoint
     assert {"beta", "gamma"} <= set(hits)
     assert out["seeds_queried"] == 3 and out["seeds_skipped"] == 0 and out["vendors_blocked"] == []
+
+
+def test_deferred_workday_boards_keep_their_share_of_the_pages(monkeypatch):
+    # Codex review: a deferred board did not give back its slot in the Workday page split, so the first board
+    # retried after the pause could take the whole remaining allowance.
+    from ultron.infra.net import HttpClient, VendorBlocked
+
+    profiles.install_example()
+    boards = [f"{name}.wd5.myworkdayjobs.com/External" for name in ("alpha", "beta", "gamma")]
+    seeds.add_seeds([_seed(board, "workday") for board in boards], profile_slug=profiles.EXAMPLE_SLUG)
+    calls: list[tuple[str, int | None]] = []
+    seen: set[str] = set()
+
+    def fake_fetch(vendor, board, *, client, timeout, max_pages=None, **options):
+        calls.append((board, max_pages))
+        if board not in seen:
+            seen.add(board)
+            raise VendorBlocked("workday", board.split("/")[0])
+        return []
+
+    def defer_once(client, vendor, seed, deferred):
+        if seed.seed_id in deferred:
+            return False
+        deferred.add(seed.seed_id)
+        return True
+
+    monkeypatch.setattr(discover_stage, "fetch_vendor_jobs", fake_fetch)
+    monkeypatch.setattr(discover_stage, "_defer_paused", defer_once)
+    monkeypatch.setattr(HttpClient, "vendor_allowance", lambda self, vendor: 60)
+    http_factory.set_test_overrides(transport=httpx.MockTransport(lambda r: httpx.Response(404)),
+                                    resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None)
+    discover_ats(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {}))
+    retries = [pages for board, pages in calls[len(boards):]]
+    assert retries == [20, 30, 60]  # 60 pages split over the three boards still waiting, then two, then one

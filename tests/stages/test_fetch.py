@@ -552,3 +552,42 @@ def test_fetch_keeps_the_board_title_when_a_posting_redirects_to_a_careers_site(
     assert main(["fetch", "--run", run_id]) == 0
     rows = runs.read_jsonl(folder / "postings.jsonl")
     assert rows and rows[0]["job"]["title"] == "Principal ML Researcher"
+
+
+def test_a_posting_that_redirects_to_a_home_page_is_not_stored():
+    # Live: a closed Recruitee posting on a custom careers domain redirected to recruitee.com, and the vendor's
+    # marketing page was stored as the job's text.
+    marketing = ("<html><head><title>Customizable ATS & hiring software</title></head><body><h1>Hire faster</h1><p>"
+                 + "See why 7,000+ companies choose us. " * 60 + "</p></body></html>")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "careers.acme.example":
+            return httpx.Response(302, headers={"Location": "https://recruitee.com/"})
+        if request.url.host == "recruitee.com":
+            return httpx.Response(200, text=marketing)
+        return httpx.Response(404)
+
+    run_id = _run(handler)
+    folder = runs.run_dir(run_id)
+    runs.write_jsonl(folder / "candidates.jsonl", [
+        _cand("https://careers.acme.example/o/head-of-finance", ats_title="Head of Finance", ats_company="Acme"),
+    ])
+    runs.mark_stage(run_id, "discover_ats")
+    assert main(["fetch", "--run", run_id]) == 0
+    assert runs.read_jsonl(folder / "postings.jsonl") == []
+    errors = runs.read_jsonl(folder / "fetch_errors.jsonl")
+    assert [row["error"] for row in errors] == ["redirected_to_home_page"]
+
+
+@pytest.mark.parametrize(("url", "final_url", "expected"), [
+    ("https://careers.acme.example/o/head-of-finance", "https://recruitee.com/", True),
+    ("https://boards.greenhouse.io/acme/jobs/7", "https://careers.acme.example/", True),
+    ("https://boards.greenhouse.io/acme/jobs/7", "https://careers.acme.example/?gh_jid=7", False),
+    ("https://boards.greenhouse.io/acme/jobs/7", "https://careers.acme.example/jobs/7", False),
+    ("https://acme.example/", "https://acme.example/", False),
+    ("https://boards.greenhouse.io/acme/jobs/7", "", False),
+])
+def test_redirected_to_home_page(url, final_url, expected):
+    from ultron.stages.fetch import redirected_to_home_page
+
+    assert redirected_to_home_page(url, final_url) is expected

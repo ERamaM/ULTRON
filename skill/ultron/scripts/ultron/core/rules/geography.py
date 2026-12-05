@@ -264,6 +264,23 @@ def profile_home_places(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*places, *home_locality_terms(places))))
 
 
+def open_region_includes(criteria: Mapping[str, Any] | None, country: str) -> bool:
+    """Whether ``location_scope.preferred`` names a European region with no remote qualifier ("Europe", "EU")
+    and ``country`` lies in Europe.
+
+    Such a profile takes jobs anywhere in that region, moving if needed; "Remote EU" asks for remote work from home
+    instead, so a job limited to another country is not open to it. Only European regions are read: a country
+    outside the named region ("United States" for a "LATAM" profile) is never included.
+    """
+    if not find_terms(country, _EUROPEAN_COUNTRY_TERMS):
+        return False
+    for region in location_scope({"criteria": criteria or {}})["preferred"]:
+        words = re.findall(r"\w+", normalize_text(region))
+        if "remote" not in words and names_wide_region(" ".join(words)) and any(w in EUROPEAN_SCOPE_TOKENS for w in words):
+            return True
+    return False
+
+
 def profile_home_country(criteria: Mapping[str, Any] | None) -> str | None:
     """The first single country among the profile's home places, else ``None`` (a profile naming only cities or regions)."""
     return next((place for place in profile_home_places(criteria) if place in _COUNTRY_NAMES), None)

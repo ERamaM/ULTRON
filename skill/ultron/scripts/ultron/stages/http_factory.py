@@ -30,8 +30,10 @@ VENDOR_MIN_INTERVALS = {"workday": 1.0, "hirehive": 3.0, "occupop": 3.0, "candid
 # Vendors whose rate limit lifts by itself: their breaker pauses them for this many seconds instead of blocking
 # them for the rest of the run. Workable answers HTTP 429 (``Retry-After: 0``) to every request once about five
 # guessed accounts answer 404 within seconds, and serves again 30-120 s after the last request (measured
-# 2026-12-05). Its two strikes used to cost every Workable board of a sweep.
-VENDOR_COOLDOWNS = {"workable": 90.0}
+# 2026-12-05). Its two strikes used to cost every Workable board of a sweep. Workday answers 429 to several
+# tenants at once now and then and serves again after a short pause (seen in live sweeps); its two strikes cost a
+# materials sweep 37 verified Workday boards and 32 unchecked proposals.
+VENDOR_COOLDOWNS = {"workable": 90.0, "workday": 60.0}
 # Ceiling on the run's total per vendor for the stages before fetch: verification (``seeds verify`` rounds, feed
 # companies, search proposals) and discover stop once the run has spent half the vendor cap, so fetch (posting pages
 # and enrichment calls) always keeps at least half. Fetch and ``diagnose`` may use the whole cap.

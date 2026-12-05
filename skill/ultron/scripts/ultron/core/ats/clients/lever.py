@@ -6,6 +6,20 @@ import re
 
 from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
 
+_BARE_REMOTE = frozenset({"remote", "fully remote", "remote - anywhere", "remote position"})
+
+
+def _with_us_country(location: str, country: object) -> str:
+    """A bare "Remote" location of a posting Lever places in the US, as "Remote, United States".
+
+    Lever's ``country`` is the country of the posting's location. In a sample of 25 bare-remote postings with
+    ``country: US`` all were US jobs, so the country is stated; other codes are left out ("DE" also reads as a
+    US state code).
+    """
+    if country == "US" and location.casefold() in _BARE_REMOTE:
+        return f"{location}, United States"
+    return location
+
 
 def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient) -> list[AtsPosting]:
     """Fetch open postings from a Lever board."""
@@ -46,6 +60,7 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
         all_locations = categories.get("allLocations")
         if isinstance(all_locations, list):
             locations.extend(item.strip() for item in all_locations if isinstance(item, str))
+        locations = [_with_us_country(item, job.get("country")) for item in locations]
         posted_at = str(job.get("createdAt") or "").strip() or None
         output.append(
             AtsPosting(

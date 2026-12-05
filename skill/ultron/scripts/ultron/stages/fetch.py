@@ -649,6 +649,12 @@ def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -
     return result
 
 
+def redirected_to_home_page(url: str, final_url: str) -> bool:
+    """Whether a link with a path of its own ended on a site's bare home page (no path, no query)."""
+    start, end = urlsplit(url), urlsplit(final_url or url)
+    return start.path.strip("/") != "" and end.path.strip("/") == "" and not end.query
+
+
 def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], page_data: tuple) -> PostingFetch:
     """Parse a fetched posting page, enrich it from the vendor API and settle its apply URL."""
     url = candidate.normalized_url
@@ -685,6 +691,11 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     if job.apply_url == normalize_url(final_url):  # an enricher's posting URL is kept as is
         job.apply_url = resolve_apply_url(candidate, final_url, page.canonical_url, allowed_domains)
         job.domain = domain_of(job.apply_url)
+    if not enriched and redirected_to_home_page(url, final_url):
+        # A posting link that lands on a site's home page (the vendor's marketing site, a careers root) and no
+        # vendor API answered for it: the posting is gone, and that page's text would be stored as the job's.
+        return PostingFetch(error={"url": url, "error": "redirected_to_home_page", "final_url": final_url,
+                                   "status": status})
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
     return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or sr_enriched or wd_enriched or bamboo_enriched

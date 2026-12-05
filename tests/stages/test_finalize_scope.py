@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from stage_helpers import PROFILE
 
 from ultron.cli import main
@@ -131,3 +132,38 @@ def test_an_onsite_profile_keeps_one_row_per_city(capsys):
         (title, "Barcelona, Spain", "On-site", ML_BODY, "Synthetic Employer"),
     ], profile)
     assert sorted(rows) == ["Barcelona, Spain", "Madrid, Spain"]
+
+def test_a_bare_remote_posting_lever_places_in_the_us_is_not_shown_to_a_european_profile(capsys):
+    # Live: Teamshares' US-only Lever posting, location "Remote" with country US, was shown as unsure. The
+    # Lever client now names the country ("Remote, United States").
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Remote, United States", "remote", ML_BODY),
+        ("Senior Machine Learning Engineer", "Remote", "remote", ML_BODY),
+    ], verdicts={"Remote, United States": "unsure", "Remote": "unsure"})
+    assert "Remote, United States" not in rows
+    assert rows["Remote"]["evaluation_verdict"] == "unsure"
+
+
+def test_a_profile_open_to_a_whole_region_keeps_an_unsure_row_limited_to_another_country(capsys):
+    # Live: a materials R&D profile ("Spain, Galicia, Europe, EU", any work mode) lost an on-site role in Portugal
+    # as location_limited. A plain region is somewhere the user takes jobs; "Remote EU" is not.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    profile["criteria"]["location_scope"]["preferred"] = ["Spain", "Galicia", "Europe", "EU"]
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Lousado, Braga, Portugal", "On-site", ML_BODY)],
+                profile, verdicts={"Lousado, Braga, Portugal": "unsure"})
+    assert rows["Lousado, Braga, Portugal"]["evaluation_verdict"] == "unsure"
+
+
+@pytest.mark.parametrize(("preferred", "country", "expected"), [
+    (["Spain", "Europe"], "portugal", True),
+    (["Spain", "EU"], "hungary", True),
+    (["Spain", "Europe"], "united states", False),  # outside the region the profile accepts
+    (["Spain", "Remote EU", "Remote Europe"], "portugal", False),
+    (["Brazil", "LATAM"], "united states", False),  # Codex review: a non-European region is never read as open
+    (["Ireland", "Dublin"], "portugal", False),
+])
+def test_open_region_includes(preferred, country, expected):
+    from ultron.core.rules.geography import open_region_includes
+
+    assert open_region_includes({"location_scope": {"preferred": preferred}}, country) is expected

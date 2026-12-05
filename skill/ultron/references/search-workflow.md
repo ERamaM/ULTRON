@@ -206,8 +206,8 @@ and across every stage and `seeds verify` call of that run, one request cap (the
 120 `fast`, 400 `balanced`, 1200 `deep` and `seed_boost`), a minimum spacing between requests (1 second for Workday,
 3 seconds for HireHive and Occupop, 10 seconds for CandidateManager, 0.5 seconds for the others) and one breaker. Two rate-limited requests (HTTP 429), or two "forbidden" answers
 (HTTP 403) with no success between them, block the vendor for the rest of the run: its remaining boards and
-postings are recorded as `vendor_blocked` and get no request. Workable is only paused for 90 seconds (at most three
-times per run), because its rate limit lifts by itself; discover retries the boards it skipped during a pause once,
+postings are recorded as `vendor_blocked` and get no request. Workable (90 seconds) and Workday (60 seconds) are
+only paused, at most three times per run each, because their rate limits lift by themselves; discover retries the boards it skipped during a pause once,
 after the other boards. Verification and discover stop at half of the cap,
 so fetch keeps the rest; discover splits its part evenly between the run's Workday boards. Boards or postings left
 out by the cap are recorded as `vendor_budget_exhausted`. The `discover ats` and `fetch` outputs add
@@ -328,7 +328,9 @@ Output:
 - `unsure` rows stay in the results, flagged as unsure. A heuristic keep whose location is limited to a
   country outside the profile's home country also becomes `unsure`, with eligibility `unknown` and the note
   "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the
-  heuristic's) limited that way is dropped as `location_limited`; a keep you recorded stays.
+  heuristic's) limited that way is dropped as `location_limited`, unless the profile's preferred locations
+  name a European region without "Remote" (`Europe`, `EU`: the user takes jobs anywhere there) and the
+  country is in Europe; a keep you recorded stays.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
   row whose location lists the cities.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in

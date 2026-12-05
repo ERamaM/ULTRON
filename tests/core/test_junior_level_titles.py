@@ -77,6 +77,9 @@ def test_heuristic_discards_an_excluded_level_title_for_a_junior_profile():
     ("Software Engineer (Ad Tech)", ("Not a senior engineer yet? Apply anyway! Engineers at all levels, from junior "
      "upwards. Proven experience with Unity is a plus."), False),
     ("Backend Developer", "You will receive mentorship and grow with the team.", False),
+    # Codex review of #188: a senior colleague is not a requirement; mentoring juniors is.
+    ("Python Developer", "You will report to a senior engineer and receive mentorship while building APIs.", False),
+    ("Backend Engineer", "Proven experience building APIs. You will mentor junior engineers.", True),
 ])
 def test_asks_experienced_level(title, body, expected):
     from ultron.core.rules.seniority_levels import asks_experienced_level

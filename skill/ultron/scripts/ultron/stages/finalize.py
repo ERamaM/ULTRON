@@ -46,7 +46,9 @@ def finalize(run_id: str) -> dict:
 
     finalizer = DecisionFinalizer(HeuristicConfig(recall_mode_active=False, geo=geo), is_llama_cpp=lambda: False)
     fallback = fallback_fit_signals(criteria)
-    junior_profile = targets_junior_level((criteria.get("seniority") or {}).get("preferred_terms") or ())
+    # Only a required level excludes postings: with ``seniority.required: false`` the level is a preference.
+    seniority = criteria.get("seniority") or {}
+    junior_profile = seniority.get("required") is not False and targets_junior_level(seniority.get("preferred_terms") or ())
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}

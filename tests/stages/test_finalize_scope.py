@@ -195,3 +195,13 @@ def test_a_junior_profile_drops_unsure_rows_that_ask_for_an_experienced_engineer
     assert "Spain" not in rows
     assert rows["Remote - Spain"]["evaluation_verdict"] == "unsure"  # open to all levels
     assert rows["Spain - Remote"]["evaluation_verdict"] == "unsure"  # the title names a junior level
+
+
+def test_an_optional_junior_level_does_not_discard_unsure_rows(capsys):
+    # Codex review of #188: with seniority.required false the level is only a preference.
+    optional = {**JUNIOR_PROFILE, "criteria": {**JUNIOR_PROFILE["criteria"], "seniority": {
+        **JUNIOR_PROFILE["criteria"]["seniority"], "required": False}}}
+    rows = _run(capsys, [
+        ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Proven experience as a backend engineer."),
+    ], profile=optional, verdicts={"Spain": "unsure"})
+    assert rows["Spain"]["evaluation_verdict"] == "unsure"

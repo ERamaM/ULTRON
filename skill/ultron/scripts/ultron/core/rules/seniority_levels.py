@@ -67,8 +67,8 @@ JUNIOR_LEVEL_TERMS = ("junior", "jr", "graduate", "new grad", "entry level", "en
 # "Proven experience", "As a Senior Backend Engineer" or "mentor engineers" in a title-less posting).
 EXPERIENCED_BODY_PHRASES = (
     "proven experience", "proven track record", "proven ability", "extensive experience", "solid experience", "strong experience",
-    "seasoned", "experienced software engineer", "experienced engineer", "as a senior", "senior engineer",
-    "mentor engineers", "mentoring engineers", "managing or mentoring", "mentor junior", "mentoring junior",
+    "you are an experienced", "you're an experienced", "looking for an experienced", "seeking an experienced",
+    "as a senior", "mentor engineers", "mentoring engineers", "managing or mentoring", "mentor junior", "mentoring junior",
     "mentoring other", "leadership experience", "lead experience", "lead architecture", "set technical direction",
     "experiencia solida", "solida experiencia", "amplia experiencia", "experiencia demostrable",
     "experiencia demostrada", "experiencia contrastada", "experiencia comprovada", "solide experience",
@@ -77,10 +77,13 @@ EXPERIENCED_BODY_PHRASES = (
 )
 
 # Wording that opens a posting to early-career applicants, whatever else its body says ("all levels, from junior
-# upwards", "Not a senior engineer yet? Apply anyway").
-OPEN_TO_JUNIOR_TERMS = (*JUNIOR_LEVEL_TERMS, "all levels", "any level", "every level", "not a senior engineer yet",
-                        "no experience required", "recent graduates", "todos los niveles", "sin experiencia",
-                        "recien titulado", "recien titulada", "recien graduado", "recien graduada")
+# upwards", "Not a senior engineer yet? Apply anyway"). A bare "junior" is not enough: "you will mentor junior
+# engineers" asks for an experienced applicant.
+OPEN_TO_JUNIOR_TERMS = ("all levels", "any level", "every level", "junior upwards", "from junior",
+                        "not a senior engineer yet", "no experience required", "recent graduates", "new grads",
+                        "graduates welcome", "graduate program", "graduate programme", "entry level", "entry-level",
+                        "early career", "todos los niveles", "sin experiencia", "recien titulado", "recien titulada",
+                        "recien graduado", "recien graduada")
 
 
 def asks_experienced_level(title: str, body: str) -> bool:

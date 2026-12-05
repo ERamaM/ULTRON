@@ -108,6 +108,8 @@ def test_asks_experienced_level(title, body, expected):
     ("Backend Engineer", "0–2 years of experience.", True),
     ("Backend Engineer", "0 - 2 years of experience.", True),
     ("Desarrollador Backend", "Entre 0 a 2 años de experiencia.", True),
+    ("Backend Engineer", "0 years of experience required.", True),
+    ("Backend Engineer", "0+ years of professional experience.", True),
     ("Platform Engineer", ("Proven experience leading engineering teams. 5 years of professional experience, "
      "including 1 year of experience with Kubernetes."), False),
     ("Platform Engineer", "5 years of professional experience, including 1 year of experience with Kubernetes.",

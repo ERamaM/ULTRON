@@ -439,8 +439,25 @@ def _requires_us_state_licence(body_text: str) -> bool:
     return False
 
 
+# US payroll benefits, or a dollar salary range not marked as another dollar ("$100,000 - $110,000", "$150,000 -
+# $190,000 OTE"): campaign E13, "Remote" customer-success roles at Doppel, Spring Health and Northbeam were shown
+# to an EU profile as unsure rows.
+_US_BENEFIT = re.compile(r"\b401\s?\(?k\)?|\bHSA\b|\bFSA\b")
+_DOLLAR_RANGE = re.compile(r"\$\s?\d{2,3},\d{3}(?:\.\d{2})?\s?(?:-|–|to)\s?\$?\s?\d{2,3},\d{3}(?:\.\d{2})?(?![\w$])")
+_OTHER_DOLLAR = re.compile(r"\s?(?:CAD|AUD|NZD|SGD|HKD|C\$|A\$)\b")
+# Homes whose own dollar or benefit words read like these: their postings are never read as US payroll.
+_DOLLAR_HOMES = frozenset({"united states", "canada", "australia", "new zealand", "singapore", "hong kong"})
+
+
+def _has_us_payroll_signal(body_text: str) -> bool:
+    """True when the body offers US payroll benefits or a US-dollar salary range (see above)."""
+    if _US_BENEFIT.search(body_text):
+        return True
+    return any(not _OTHER_DOLLAR.match(body_text, match.end()) for match in _DOLLAR_RANGE.finditer(body_text))
+
+
 def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:
-    """True when the location fields or a state-licence requirement place a posting in the United States."""
+    """True when the location fields, US payroll in the body or a state-licence requirement place a posting in the US."""
     homes = set(homes)
     for match in _US_STATE_CODE_AT_END.finditer(fields):
         code, zip_code = match.group(1), match.group(2)
@@ -450,6 +467,8 @@ def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:
         if zip_code and code in _US_STATE_CODES and not other_uses & homes:
             return True
     if _US_STATE_NAME_IN_PLACE.search(fields):
+        return True
+    if not _DOLLAR_HOMES & homes and _has_us_payroll_signal(body_text):
         return True
     return not _STATE_LICENSING_COUNTRIES & homes and _requires_us_state_licence(body_text)
 

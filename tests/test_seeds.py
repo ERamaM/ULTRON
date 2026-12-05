@@ -274,7 +274,7 @@ def test_seeds_verify_stops_probing_a_rate_limited_vendor_host(capsys, tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
         hits[request.url.host] = hits.get(request.url.host, 0) + 1
-        return httpx.Response(429 if request.url.host == "apply.workable.com" else 404)
+        return httpx.Response(429 if request.url.host == "api.lever.co" else 404)
 
     http_factory.set_test_overrides(
         transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
@@ -288,7 +288,9 @@ def test_seeds_verify_stops_probing_a_rate_limited_vendor_host(capsys, tmp_path)
     finally:
         http_factory.reset_test_overrides()
     assert json.loads(capsys.readouterr().out)["unresolved"] == 4
-    assert hits["apply.workable.com"] <= 3
+    assert 0 < hits["api.lever.co"] <= 3
+    # Workable is never guessed (campaigns C16-C17): guessed 404s made it rate-limit every account for the run.
+    assert "apply.workable.com" not in hits and "workable" not in seeds.PROBE_VENDORS
 
 
 def test_rate_limited_explicit_board_is_reported_as_host_blocked_not_missing(capsys, tmp_path):

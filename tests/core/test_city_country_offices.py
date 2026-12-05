@@ -25,3 +25,11 @@ CRITERIA = {"location_scope": {"preferred": ["Madrid", "Spain"]}}
 ])
 def test_foreign_city_limits(location, remote_text, country):
     assert other_country_restriction(location, remote_text, CRITERIA, "", remote_job=False) == country
+
+
+
+# Codex review of #180: US towns that share a country's name stay US places for a US profile.
+@pytest.mark.parametrize("location", ["Lebanon, NH", "Lebanon, PA", "Jordan, MN"])
+def test_us_towns_named_like_countries_are_not_foreign(location):
+    criteria = {"location_scope": {"preferred": ["United States"]}}
+    assert other_country_restriction(location, "On-site", criteria, "", remote_job=False) is None

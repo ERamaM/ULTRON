@@ -11,7 +11,12 @@ from typing import Any
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
-from ultron.core.rules.title_synonyms import expand_role_terms, normalize_role_title, normalize_title_separators
+from ultron.core.rules.title_synonyms import (
+    expand_role_terms,
+    normalize_role_title,
+    normalize_title_separators,
+    unify_compound_spellings,
+)
 from ultron.core.vocabulary import EMPTY_PACK, VocabularyPack
 
 
@@ -411,10 +416,11 @@ def score_role_family(
         )
     has_role_noun = bool(score >= 0 and custom_role_terms and not vocabulary.role_terms and title_names_family)
     title_strong_hit = any(term in t for term in effective_strong_signals)
-    normalized_body = normalize_title_separators(b)
+    # Body and terms share the title's compound spellings (expanded role terms already use them).
+    normalized_body = unify_compound_spellings(normalize_title_separators(b))
     raw_body_hits = [
         term for term in effective_strong_signals
-        if normalize_title_separators(term) in normalized_body
+        if unify_compound_spellings(normalize_title_separators(term)) in normalized_body
     ]
     allow_custom_body = has_role_noun and (title_strong_hit or len(raw_body_hits) >= 2)
     body_strong_hits = (

@@ -108,3 +108,9 @@ def test_hyphenated_full_stack_title_matches_the_role_family():
     terms = ["full stack engineer", "back end developer"]
     assert score_role_family("Junior Full-Stack Engineer (Python / React)", "", allowed_terms=terms)[0] >= 4
     assert score_role_family("Backend Developer", "", allowed_terms=terms)[0] >= 4
+
+
+# Codex review of #180: body evidence uses the same compound spellings as the expanded role terms.
+def test_body_compound_spellings_still_count_as_evidence():
+    body = "You will work as a back end developer and front end engineer."
+    assert score_role_family("Software Developer", body, allowed_terms=["back end developer", "front end engineer"])[0] >= 2

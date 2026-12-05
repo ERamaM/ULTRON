@@ -52,10 +52,15 @@ def _join_compound(match: re.Match[str]) -> str:
     return f"{first} {second}" if second == "stack" else f"{first}{second}"
 
 
+def unify_compound_spellings(text: str) -> str:
+    """Write "full-stack"/"fullstack", "back-end"/"back end", "front-end" one way, for titles and bodies alike."""
+    return _COMPOUND_SPELLINGS_RE.sub(_join_compound, text)
+
+
 def normalize_role_title(title: str) -> str:
     """Normalize dash separators, compound spellings, Spanish and French gender alternatives and level word order."""
     normalized = re.sub(r"(?<=\w)(o/a|a/o)\b", lambda match: match[0][0], _normalize_term(title))
-    normalized = _COMPOUND_SPELLINGS_RE.sub(_join_compound, normalized)
+    normalized = unify_compound_spellings(normalized)
     normalized = _GENDER_ENDING_RE.sub("", normalized)
     normalized = _SPANISH_LEVEL_BEFORE_FIELD_RE.sub(r"\1 ", normalized)
     return normalize_title_separators(normalized).strip()

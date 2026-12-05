@@ -14,7 +14,7 @@ from ultron.core.discovery.localization_data import (
     SEARCH_TERMS,
 )
 from ultron.core.extractors.text import collapse_whitespace
-from ultron.core.rules.geography import location_scope
+from ultron.core.rules.geography import geo_scope, location_scope
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.vocabulary import active_pack
 
@@ -140,24 +140,45 @@ def _localized_pairs(titles: Sequence[str], regions: Sequence[str]) -> Iterator[
         yield from (pair for pair in group if pair is not None)
 
 
-def _queries(pairs: Iterator[tuple[str, str]], mode: str, intent: str) -> Iterator[str]:
-    phrases = tuple(collapse_whitespace(f'"{title}" {region} {mode} {intent}') for title, region in pairs)
+# ATS hosts whose customers are mostly European employers: a site: search there rarely finds a posting open to a
+# profile outside Europe (a LATAM sweep spent a sixth of its queries on them).
+EUROPEAN_ATS_HOSTS = frozenset({"factorialhr.com", "personio.de", "personio.com"})
+
+
+def search_ats_hosts(profile: dict) -> tuple[str, ...]:
+    """The ATS hosts that ``site:`` queries rotate through: all of them for a European profile."""
+    if geo_scope(profile) == "eu":
+        return LOCAL_ATS
+    return tuple(host for host in LOCAL_ATS if host not in EUROPEAN_ATS_HOSTS)
+
+
+def _phrase(title: str, region: str, mode: str, intent: str) -> str:
+    """One quoted-title query; the work mode is left out when the region already says it ("global remote")."""
+    if mode and find_terms(region, (mode,)):
+        mode = ""
+    return collapse_whitespace(f'"{title}" {region} {mode} {intent}')
+
+
+def _queries(
+    pairs: Iterator[tuple[str, str]], mode: str, intent: str, hosts: Sequence[str] = LOCAL_ATS,
+) -> Iterator[str]:
+    phrases = tuple(_phrase(title, region, mode, intent) for title, region in pairs)
     # Alternate initial broad and ATS-scoped requests, rotating both titles and hosts.
     for index, phrase in enumerate(phrases):
         yield phrase
-        yield f"site:{LOCAL_ATS[index % len(LOCAL_ATS)]} {phrase}"
-    for rotation in range(1, len(LOCAL_ATS)):
+        yield f"site:{hosts[index % len(hosts)]} {phrase}"
+    for rotation in range(1, len(hosts)):
         for index, phrase in enumerate(phrases):
-            yield f"site:{LOCAL_ATS[(index + rotation) % len(LOCAL_ATS)]} {phrase}"
+            yield f"site:{hosts[(index + rotation) % len(hosts)]} {phrase}"
 
 
 def _expand(
-    titles: dict[str, tuple[str, ...]], regions: Sequence[str], remote: bool,
+    titles: dict[str, tuple[str, ...]], regions: Sequence[str], remote: bool, hosts: Sequence[str] = LOCAL_ATS,
 ) -> Iterator[str]:
     pools = []
     for lang, values in titles.items():
         local, mode, intent = localized_region_and_mode(lang, regions, remote)
-        pools.append(_queries(_localized_pairs(values, local), mode, intent))
+        pools.append(_queries(_localized_pairs(values, local), mode, intent, hosts))
     for group in zip_longest(*pools):
         yield from (query for query in group if query)
 
@@ -178,7 +199,8 @@ def _english_share(
                       *_strings(templates.get("titles"))))
     seen = set(english)
     pairs = product(titles, regions or ("",))
-    extras = (query for query in _queries(pairs, mode, SEARCH_TERMS["en"][1]) if query not in seen)
+    extras = (query for query in _queries(pairs, mode, SEARCH_TERMS["en"][1], search_ats_hosts(profile))
+              if query not in seen)
     return [*base, *islice(extras, limit - len(base))]
 
 
@@ -220,7 +242,8 @@ def interleave_localized_queries(
     policy = (profile.get("criteria") or {}).get("remote_policy") or {}
     remote = mode.casefold() == "remote" or policy.get("required") == "full_remote"
     known = set(english)
-    local = list(islice((query for query in _expand(titles, regions, remote) if query not in known), quota))
+    hosts = search_ats_hosts(profile)
+    local = list(islice((query for query in _expand(titles, regions, remote, hosts) if query not in known), quota))
     known.update(local)
     specialist_quota = min(2, quota // 3)
     specialists = (query for query in _localized_specialties(languages[1:], specialties, regions, remote)

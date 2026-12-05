@@ -199,11 +199,16 @@ class VendorBudget:
     (``max_requests``) and one breaker. Each HTTP 429, including a retry, strikes for the rest of the run.
     Each 403 is a strike until the vendor next answers 2xx (a single private tenant must not block the vendor). ``block_threshold`` strikes block the vendor. ``on_change`` is
     called after every change (persistence).
+
+    A vendor listed in ``cooldowns`` (vendor -> seconds) is blocked only for that long: its rate limit lifts by
+    itself, so the next request after the pause clears its strikes. After ``max_cooldowns`` pauses in one run the
+    block becomes permanent. Pause deadlines use the wall clock (``clock``), so they hold across stage processes.
     """
 
     def __init__(
         self, *, max_requests: int | None, block_threshold: int = 2, state: Mapping[str, Any] | None = None,
         on_change: Callable[[VendorBudget], None] | None = None, max_requests_per_host: int | None = None,
+        cooldowns: Mapping[str, float] | None = None, max_cooldowns: int = 3, clock: Callable[[], float] = time.time,
     ) -> None:
         self.max_requests = max_requests
         self.block_threshold = block_threshold
@@ -220,6 +225,14 @@ class VendorBudget:
         self.forbidden_streak: dict[str, int] = _int_map(state.get("forbidden_streak"))
         blocked = state.get("blocked")
         self.blocked: set[str] = {v for v in blocked if isinstance(v, str)} if isinstance(blocked, list) else set()
+        self.cooldowns = dict(cooldowns or {})
+        self.max_cooldowns = max_cooldowns
+        self._clock = clock
+        paused = state.get("paused_until")
+        self.paused_until: dict[str, float] = {
+            str(k): float(v) for k, v in paused.items() if isinstance(v, (int, float)) and not isinstance(v, bool)
+        } if isinstance(paused, Mapping) else {}
+        self.pauses: dict[str, int] = _int_map(state.get("pauses"))
         # Clients in parallel threads may share one budget: its counters change under this lock.
         self._lock = threading.RLock()
 
@@ -230,6 +243,8 @@ class VendorBudget:
             "rate_limited": dict(sorted(self.rate_limited.items())),
             "forbidden_streak": dict(sorted(self.forbidden_streak.items())),
             "blocked": sorted(self.blocked),
+            **({"paused_until": dict(sorted(self.paused_until.items())), "pauses": dict(sorted(self.pauses.items()))}
+               if self.pauses else {}),
             **({"host_requests": dict(sorted(self.host_requests.items())),
                 "host_blocks": dict(sorted(self.host_blocks.items()))} if self.max_requests_per_host is not None else {}),
         }
@@ -263,8 +278,26 @@ class VendorBudget:
         return self.rate_limited.get(vendor, 0) + self.forbidden_streak.get(vendor, 0)
 
     def is_blocked(self, vendor: str) -> bool:
-        """Return True if ``vendor`` has been blocked for this client."""
-        return vendor in self.blocked
+        """Return True if ``vendor`` is blocked, or paused and its pause has not ended yet."""
+        with self._lock:
+            if vendor in self.blocked:
+                return True
+            until = self.paused_until.get(vendor)
+            if until is None:
+                return False
+            if self._clock() < until:
+                return True
+            # The pause is over: the vendor gets a fresh breaker.
+            del self.paused_until[vendor]
+            self.rate_limited[vendor] = 0
+            self.forbidden_streak[vendor] = 0
+            self._changed()
+            return False
+
+    def blocked_vendors(self) -> list[str]:
+        """Vendors blocked for the rest of the run or paused right now."""
+        with self._lock:
+            return sorted({*self.blocked, *(v for v in list(self.paused_until) if self.is_blocked(v))})
 
     def remaining(self, vendor: str) -> int | None:
         """Return remaining request budget for ``vendor``, or None if unlimited."""
@@ -300,8 +333,12 @@ class VendorBudget:
             changed = True
         if not changed:
             return
-        if self.strikes(vendor) >= self.block_threshold:
-            self.blocked.add(vendor)
+        if self.strikes(vendor) >= self.block_threshold and vendor not in self.paused_until:
+            if vendor in self.cooldowns and self.pauses.get(vendor, 0) < self.max_cooldowns:
+                self.pauses[vendor] = self.pauses.get(vendor, 0) + 1
+                self.paused_until[vendor] = self._clock() + float(self.cooldowns[vendor])
+            else:
+                self.blocked.add(vendor)
         self._changed()
 
     def _changed(self) -> None:
@@ -564,7 +601,7 @@ class HttpClient:
 
     def vendors_blocked(self) -> list[str]:
         """Vendors the run's breaker has blocked so far."""
-        return sorted(self.vendor_budget.blocked) if self.vendor_budget is not None else []
+        return self.vendor_budget.blocked_vendors() if self.vendor_budget is not None else []
 
     def requests_by_host(self) -> dict[str, int]:
         """Requests charged so far, per host (a copy)."""
@@ -594,7 +631,11 @@ class HttpClient:
         self._adapt_delay(host, status)
 
     def _adapt_response_delays(self, host: str, vendor: str | None, status: int) -> None:
-        self._adapt_host_delay(host, status)
+        if vendor is not None and status == 429 and vendor in self.vendor_budget.cooldowns:
+            # The vendor's own pause handles its rate limit: the host breaker must not outlast that pause.
+            self._adapt_delay(host, status)
+        else:
+            self._adapt_host_delay(host, status)
         if vendor is not None:
             self._adapt_delay(_VENDOR_KEY + vendor, status)
 

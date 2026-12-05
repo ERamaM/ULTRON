@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from ultron.core.discovery.localized_queries import (
@@ -125,3 +127,29 @@ def test_quick_reserves_local_specialty_queries_without_requiring_the_title(cap,
 def test_quick_local_specialties_can_search_without_a_localized_title():
     data = profile(["Spain"], ["Bespoke Workflow Wizard"], languages=["es"], specialties=["pol\u00edmeros"])
     assert any(query.startswith('"pol\u00edmeros"') and "Espa\u00f1a" in query for query in build_queries(data, 20))
+
+
+def _fixture_profile(slug: str) -> dict:
+    import yaml
+
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "profiles" / f"{slug}.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_a_latam_plan_skips_european_ats_hosts_and_a_european_plan_keeps_them():
+    from ultron.core.discovery.localized_queries import EUROPEAN_ATS_HOSTS
+    from ultron.core.discovery.query_plan import build_query_plan
+
+    latam = build_query_plan(_fixture_profile("backend-latam"), 120)
+    hosts = {query.split()[0].removeprefix("site:") for query in latam if query.startswith("site:")}
+    assert hosts and not hosts & EUROPEAN_ATS_HOSTS
+    europe = build_query_plan(_fixture_profile("ai-ml-remote-eu"), 120)
+    assert any(query.startswith(("site:personio", "site:factorialhr")) for query in europe)
+
+
+def test_the_work_mode_is_not_repeated_after_a_region_that_already_names_it():
+    from ultron.core.discovery.localized_queries import _phrase
+
+    assert _phrase("Senior Backend Engineer", "global remote", "remote", "(jobs)") == \
+        '"Senior Backend Engineer" global remote (jobs)'
+    assert _phrase("Senior Backend Engineer", "Brasil", "remoto", "(vagas)") == '"Senior Backend Engineer" Brasil remoto (vagas)'

@@ -110,6 +110,7 @@ coarse_signal_wb:
   - "rag"
   - "mlops"
   - "genai"
+  - "agentic"
 
 # Coarse family signal, substring match (was COARSE_AI_SIGNAL_TERMS_SUBSTR).
 coarse_signal_substr:
@@ -156,7 +157,7 @@ non_family_signals:
 # Family-specific title synonym groups (were in core/rules/title_synonyms.py).
 title_synonym_groups:
   - ["machine learning engineer", "ml engineer", "ingeniero de machine learning", "ingeniera de machine learning", "ingeniero ml", "ingeniera ml", "ingeniero de aprendizaje automatico", "ingeniera de aprendizaje automatico"]
-  - ["artificial intelligence engineer", "ai engineer", "ingeniero de ia", "ingeniera de ia", "ingeniero de inteligencia artificial", "ingeniera de inteligencia artificial"]
+  - ["artificial intelligence engineer", "ai engineer", "agentic engineer", "agentic ai engineer", "ai agent engineer", "agentic platform engineer", "ingeniero de ia", "ingeniera de ia", "ingeniero de inteligencia artificial", "ingeniera de inteligencia artificial"]
   - ["nlp engineer", "natural language processing engineer"]
   - ["mlops engineer", "ml ops engineer"]
   - ["llm engineer", "large language model engineer"]

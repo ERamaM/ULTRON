@@ -210,7 +210,8 @@ or by asking the user:
   When `preferred` names a country or city, a posting whose location or remote field is limited to
   another country ("Remote across Germany" for someone in Spain, an onsite job in Madrid for someone in
   Ireland) is shown as `unsure` with eligibility `unknown` and the note "location limited to <country>"
-  instead of a confident keep. A profile that names only regions (`[Remote EU]`) skips this check.
+  instead of a confident keep, and an `unsure` row limited that way is dropped as `location_limited`. A keep
+  you recorded yourself stays. A profile that names only regions (`[Remote EU]`) skips this check.
 
 With `remote_policy.required: full_remote`, a posting a board lists once per city (same company,
 title and board) becomes one row whose location lists the cities. With `any`, each city stays its own

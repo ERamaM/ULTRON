@@ -14,7 +14,11 @@ from ultron.core.rules.term_matching import find_terms
 from ultron.core.rules.title_synonyms import expand_role_terms
 from ultron.core.vocabulary import VocabularyPack
 
-COARSE_TECH_ROLE_TERMS = ("engineer", "scientist", "researcher", "developer", "architect", "platform")
+# "Member of Technical Staff" is the engineering title at many AI labs; like the others it still needs an AI
+# signal in the title to pass the coarse prefilter.
+COARSE_TECH_ROLE_TERMS = (
+    "engineer", "scientist", "researcher", "developer", "architect", "platform", "member of technical staff",
+)
 EXCLUDED_TITLE_TERMS_WB = ("manager", "director", "vp", "head")
 EXCLUDED_TITLE_TERMS_SUBSTR = ("team lead", "tech lead")
 JUNIOR_TITLE_TERMS = ("intern", "junior", "graduate", "entry")

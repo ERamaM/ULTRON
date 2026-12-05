@@ -27,6 +27,11 @@ VENDOR_MIN_INTERVAL = 0.5
 # too, and more tightly: ten tenant boards 0.5 s apart were followed by HTTP 429 (session 5). Occupop starts as
 # conservatively as HireHive, and CandidateManager's robots.txt asks for a 10 s crawl delay.
 VENDOR_MIN_INTERVALS = {"workday": 1.0, "hirehive": 3.0, "occupop": 3.0, "candidatemanager": 10.0}
+# Vendors whose rate limit lifts by itself: their breaker pauses them for this many seconds instead of blocking
+# them for the rest of the run. Workable answers HTTP 429 (``Retry-After: 0``) to every request once about five
+# guessed accounts answer 404 within seconds, and serves again 30-120 s after the last request (measured
+# 2026-12-05). Its two strikes used to cost every Workable board of a sweep.
+VENDOR_COOLDOWNS = {"workable": 90.0}
 # Ceiling on the run's total per vendor for the stages before fetch: verification (``seeds verify`` rounds, feed
 # companies, search proposals) and discover stop once the run has spent half the vendor cap, so fetch (posting pages
 # and enrichment calls) always keeps at least half. Fetch and ``diagnose`` may use the whole cap.
@@ -106,6 +111,7 @@ def load_vendor_budget(run: dict) -> VendorBudget:
             state = None
     return VendorBudget(
         max_requests=_vendor_cap(run), block_threshold=VENDOR_BLOCK_THRESHOLD, state=state,
+        cooldowns=VENDOR_COOLDOWNS,
         on_change=(lambda budget: _save_state(path, budget)) if path is not None else None,
     )
 

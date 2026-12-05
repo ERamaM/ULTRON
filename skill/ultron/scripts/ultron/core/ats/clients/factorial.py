@@ -11,6 +11,7 @@ from ultron.core.ats.clients.base import (
     locator_url,
     parse_card_listings,
 )
+from ultron.infra.net import HttpError
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +28,9 @@ def fetch_factorial_jobs(
     except UNCHECKED_ERRORS:
         raise
     except Exception as exc:
-        logger.warning(
-            "factorial api fetch failed board=%s err=%s; falling back to HTML scraping",
-            board_identifier,
-            exc,
-        )
+        # A 404 is the usual answer for a guessed board name: not worth a warning on every guess.
+        log = logger.debug if isinstance(exc, HttpError) and exc.status_code == 404 else logger.warning
+        log("factorial api fetch failed board=%s err=%s; falling back to HTML scraping", board_identifier, exc)
         payload = None
     if isinstance(payload, dict):
         jobs = payload.get("jobs", [])

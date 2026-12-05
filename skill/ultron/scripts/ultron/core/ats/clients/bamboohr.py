@@ -13,6 +13,7 @@ from ultron.core.ats.clients.base import (
     locator_url,
     parse_card_listings,
 )
+from ultron.infra.net import HttpError
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,15 @@ def fetch_bamboohr_jobs(
         payload = fetch_json(locator_url(host, "careers", "list"), timeout=timeout)
     except UNCHECKED_ERRORS:
         raise
+    except HttpError as exc:
+        if exc.status_code == 404:
+            raise  # no such company subdomain: its careers page would 404 too, so the HTML is not asked
+        logger.warning(
+            "bamboohr api fetch failed board=%s err=%s; falling back to HTML scraping",
+            board_identifier,
+            exc,
+        )
+        payload = None
     except Exception as exc:
         logger.warning(
             "bamboohr api fetch failed board=%s err=%s; falling back to HTML scraping",

@@ -232,3 +232,26 @@ def test_workable_ignores_malformed():
     jobs = workable.fetch_workable_jobs("acme", client=c)
     assert len(jobs) == 1 and jobs[0].title == "Engineer"
     assert workable.fetch_workable_jobs("acme", client=FC(lambda u: [])) == []
+
+
+def _not_found(url):
+    from ultron.infra.net import HttpError
+
+    raise HttpError(f"HTTP 404 for {urlsplit(url).hostname}", status_code=404)
+
+
+def test_bamboohr_unknown_subdomain_is_not_found_without_an_html_request():
+    from ultron.infra.net import HttpError
+
+    c = FC(json_fn=_not_found)
+    with pytest.raises(HttpError):
+        bamboohr.fetch_bamboohr_jobs("nosuchco", client=c)
+    assert len(c.calls) == 1  # a guessed slug costs one request, not two
+
+
+def test_factorial_not_found_api_logs_quietly(caplog):
+    c = FC(json_fn=_not_found, text_fn=lambda url: "<html></html>")
+    with caplog.at_level("DEBUG", logger="ultron.core.ats.clients.factorial"):
+        factorial.fetch_factorial_jobs("nosuchco", client=c)
+    levels = {record.levelname for record in caplog.records if "factorial api fetch failed" in record.message}
+    assert levels == {"DEBUG"}

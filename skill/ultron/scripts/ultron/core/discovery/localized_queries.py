@@ -79,17 +79,27 @@ def _title_languages(title: str) -> set[str]:
                 matched.add(language)
     if parts & {"ingeniera", "desarrolladora", "cientifica", "investigadora"}:
         matched.add("es")
-    if len(matched) <= 1:
+    if len(matched) == 1:
         return matched
-    # Some heads are shared, so use common connectors to disambiguate their domain.
-    markers = {
-        "es": {"del", "desarrollo", "procesos", "datos", "financiero"},
-        "pt": {"do", "da", "desenvolvimento", "dados", "financeiro"},
-        "it": {"di", "dello", "della", "dei", "finanziario"},
-        "fr": {"en", "des", "aux", "financier"},
-        "de": {"fur", "und"},
-    }
-    return {language for language in matched if parts & markers[language]} or matched
+    # Some heads are shared, and some titles have no known head: common connectors and words tell the language.
+    marked = {language for language, words in _TITLE_MARKERS.items() if parts & words}
+    if not matched:
+        # Campaign E13: "Gestor de Cuentas" and "Gerente de Sucesso do Cliente" were dropped for an es + pt profile.
+        return marked
+    return (matched & marked) or matched
+
+
+# Campaign E13: "Especialista en Atención al Cliente" (a head shared by Spanish and Portuguese) was paired with
+# Portuguese search words. "remoto" is shared by the Romance languages, so it marks each of them.
+_TITLE_MARKERS = {
+    "es": frozenset({"del", "desarrollo", "procesos", "datos", "financiero", "al", "el", "con", "atencion",
+                     "cuentas", "exito", "ventas", "remoto"}),
+    "pt": frozenset({"do", "da", "desenvolvimento", "dados", "financeiro", "ao", "em", "com", "atendimento",
+                     "contas", "sucesso", "vendas", "remoto"}),
+    "it": frozenset({"di", "dello", "della", "dei", "finanziario", "remoto"}),
+    "fr": frozenset({"en", "des", "aux", "financier"}),
+    "de": frozenset({"fur", "und"}),
+}
 
 
 def localized_role_titles(profile: dict, languages: Sequence[str]) -> dict[str, tuple[str, ...]]:

@@ -108,8 +108,8 @@ def asks_experienced_level(title: str, body: str) -> bool:
 # A stated requirement of under two years, which a junior profile takes even without a level word.
 # Body wording addressed to graduates ("new grads", "final-year students"); a bare "graduate" may be a degree.
 GRADUATE_INVITE_TERMS = ("new grad", "new graduates", "recent grad", "recent grads", "recently graduated",
-                         "final-year", "final year students", "university graduates", "titulados recientes",
-                         "recien titulados", "recien graduados", "jeunes diplomes", "berufseinsteiger")
+                         "final-year", "final year students", "titulados recientes", "recien titulados",
+                         "recien graduados", "jeunes diplomes", "berufseinsteiger")
 # A zero-year requirement ("0 years", "0+ years") or a zero-based range ("0-2 years", "0 – 1 años", "0 to 2 years"),
 # which ``max_experience_years`` skips, or a one-year requirement in words.
 _ZERO_BASED_RANGE_RE = re.compile(r"(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a)\s?[12])?\s+(?:years?|a[ñn]os)\b")
@@ -121,19 +121,21 @@ def shows_early_career_signal(title: str, body: str) -> bool:
     invites juniors or graduates, or an overall experience requirement under two years.
 
     A posting that asks for an experienced engineer (``asks_experienced_level``) or for two years or more anywhere
-    shows none: "1 year of experience with Kubernetes" next to "5 years of professional experience" is no invitation.
+    shows none: "1 year of experience with Kubernetes" next to "5 years of professional experience" is no invitation,
+    and graduate wording counts only after those checks ("graduates required" may name a degree).
     """
     if find_terms(title, JUNIOR_LEVEL_TERMS):
         return True
     text = f"{title} {body}"
-    if find_terms(text, (*OPEN_TO_JUNIOR_TERMS, *GRADUATE_INVITE_TERMS)):
+    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
         return True
     if asks_experienced_level(title, body):
         return False
     years = max_experience_years(text.lower())
     if years is not None:
         return years < 2
-    return bool(_ZERO_BASED_RANGE_RE.search(text.lower())) or bool(find_terms(text, LOW_EXPERIENCE_TERMS))
+    return bool(find_terms(text, (*GRADUATE_INVITE_TERMS, *LOW_EXPERIENCE_TERMS))
+                or _ZERO_BASED_RANGE_RE.search(text.lower()))
 
 
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:

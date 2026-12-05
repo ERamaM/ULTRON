@@ -214,3 +214,11 @@ def test_profiles_sharing_only_generic_role_words_are_not_related(pack_dir):
     _profile("sales-eng", [], "sales", ["senior sales engineer"])
     _profile("chem-eng", [], "chemistry", ["senior chemical engineer"])
     assert "chem-eng" not in related_profile_slugs("sales-eng", profiles.load_profile("sales-eng"))
+
+
+# Codex review of #181: a shared level suffix ("II") or number is not a role word.
+def test_profiles_sharing_only_a_level_suffix_are_not_related(pack_dir):
+    _home([], [], [])
+    _profile("analyst-ii", [], "data analysis", ["data analyst ii", "analyst 2"])
+    _profile("nurse-ii", [], "nursing", ["registered nurse ii", "nurse 2"])
+    assert "nurse-ii" not in related_profile_slugs("analyst-ii", profiles.load_profile("analyst-ii"))

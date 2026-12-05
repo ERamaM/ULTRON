@@ -565,6 +565,7 @@ def discover_ats(run_id: str) -> dict:
             except VendorBlocked as exc:
                 if _defer_paused(client, exc.vendor, seed, deferred):
                     queried -= 1
+                    workday_left += seed.ats == "workday"  # its share of the Workday pages waits for the retry
                     queue.append((seed, _group))
                     continue
                 # Hosts of this vendor (any tenant) answered 429/403 too often in this run: no request was sent.
@@ -580,6 +581,7 @@ def discover_ats(run_id: str) -> dict:
                 # The rate-limited answer that started a vendor pause: this board is retried after the others too.
                 if exc.status_code == 429 and _defer_paused(client, seed.ats, seed, deferred):
                     queried -= 1
+                    workday_left += seed.ats == "workday"
                     queue.append((seed, _group))
                     continue
                 errors.append({"seed_id": seed.seed_id, "error": f"http_error: {exc} (status={exc.status_code})"})

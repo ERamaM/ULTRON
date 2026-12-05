@@ -155,13 +155,15 @@ def test_a_profile_open_to_a_whole_region_keeps_an_unsure_row_limited_to_another
     assert rows["Lousado, Braga, Portugal"]["evaluation_verdict"] == "unsure"
 
 
-@pytest.mark.parametrize(("preferred", "expected"), [
-    (["Spain", "Europe"], True),
-    (["Spain", "EU"], True),
-    (["Spain", "Remote EU", "Remote Europe"], False),
-    (["Ireland", "Dublin"], False),
+@pytest.mark.parametrize(("preferred", "country", "expected"), [
+    (["Spain", "Europe"], "portugal", True),
+    (["Spain", "EU"], "hungary", True),
+    (["Spain", "Europe"], "united states", False),  # outside the region the profile accepts
+    (["Spain", "Remote EU", "Remote Europe"], "portugal", False),
+    (["Brazil", "LATAM"], "united states", False),  # Codex review: a non-European region is never read as open
+    (["Ireland", "Dublin"], "portugal", False),
 ])
-def test_names_open_region(preferred, expected):
-    from ultron.core.rules.geography import names_open_region
+def test_open_region_includes(preferred, country, expected):
+    from ultron.core.rules.geography import open_region_includes
 
-    assert names_open_region({"location_scope": {"preferred": preferred}}) is expected
+    assert open_region_includes({"location_scope": {"preferred": preferred}}, country) is expected

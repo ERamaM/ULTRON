@@ -11,7 +11,7 @@ from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluat
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
-from ultron.core.rules.geography import geo_scope, names_open_region, other_country_restriction
+from ultron.core.rules.geography import geo_scope, open_region_includes, other_country_restriction
 from ultron.core.rules.hard_filters import is_full_remote_only
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
@@ -57,7 +57,6 @@ def finalize(run_id: str) -> dict:
         DiscardRecord(**{k: v for k, v in d.items() if k in DiscardRecord.model_fields})
         for d in runs.read_jsonl(out_dir / "discarded.jsonl")
     ]
-    open_region = names_open_region(criteria)
     for entry in entries:
         key = entry["identity_key"]
         job = ExtractedJob(**entry["job"])
@@ -75,13 +74,13 @@ def finalize(run_id: str) -> dict:
             continue
         # Rows limited to a country outside the profile's home places need a check: "Remote across Germany" is not
         # open to someone in Spain. An agent keep already answered the eligibility question; an unsure row (agent or
-        # heuristic) limited that way is dropped, unless the profile takes jobs anywhere in a region ("Europe"),
-        # and a heuristic keep becomes unsure.
+        # heuristic) limited that way is dropped, unless the profile takes jobs anywhere in a European region
+        # ("Europe") that holds that country, and a heuristic keep becomes unsure.
         limited_to = None if key in agent and evaluation.verdict == "keep" else other_country_restriction(
             job.location, job.remote_text, criteria, job.body_text,
             remote_job=is_full_remote_only(job.remote_text, job.body_text),
         )
-        if limited_to and evaluation.verdict == "unsure" and not open_region:
+        if limited_to and evaluation.verdict == "unsure" and not open_region_includes(criteria, limited_to):
             record(discard_record(job, "location_limited", f"limited to {limited_to}"), key, "post_eval_geo")
             continue
         if limited_to:

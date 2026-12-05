@@ -329,8 +329,8 @@ Output:
   country outside the profile's home country also becomes `unsure`, with eligibility `unknown` and the note
   "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the
   heuristic's) limited that way is dropped as `location_limited`, unless the profile's preferred locations
-  name a region without "Remote" (`Europe`, `EU`: the user takes jobs anywhere there); a keep you recorded
-  stays.
+  name a European region without "Remote" (`Europe`, `EU`: the user takes jobs anywhere there) and the
+  country is in Europe; a keep you recorded stays.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
   row whose location lists the cities.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in

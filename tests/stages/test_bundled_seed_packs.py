@@ -78,3 +78,15 @@ def test_region_pack_rows_carry_a_scope_the_selection_knows(pack_name):
         assert scope in {"LATAM", "US", "IE"}, row["board_identifier"]
         # The scope must select at least one profile, so a typo cannot hide a row.
         assert any(seed_scope_fits(scope, p) for p in (LATAM_DATA, NURSE_IE, NURSE_US)), row["board_identifier"]
+
+
+@pytest.mark.parametrize("pack", sorted(path.name for path in BUNDLED_PACKS.glob("*.yaml")))
+def test_every_pack_board_has_a_well_formed_identifier_and_appears_once(pack):
+    # A live audit found pack rows no run could ever query: bare Workday/iCIMS/Taleo names (rejected as
+    # invalid_board before any request) and a company listed twice after it moved vendor.
+    from ultron.core.ats.board_policy import board_is_valid
+
+    rows = yaml.safe_load((BUNDLED_PACKS / pack).read_text(encoding="utf-8"))["seeds"]  # disabled rows too
+    keys = [(row["ats"], str(row["board_identifier"]).lower()) for row in rows]
+    assert [key for key in keys if not board_is_valid(key[0], key[1])] == []
+    assert len(keys) == len(set(keys))

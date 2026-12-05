@@ -631,7 +631,11 @@ class HttpClient:
         self._adapt_delay(host, status)
 
     def _adapt_response_delays(self, host: str, vendor: str | None, status: int) -> None:
-        self._adapt_host_delay(host, status)
+        if vendor is not None and status == 429 and vendor in self.vendor_budget.cooldowns:
+            # The vendor's own pause handles its rate limit: the host breaker must not outlast that pause.
+            self._adapt_delay(host, status)
+        else:
+            self._adapt_host_delay(host, status)
         if vendor is not None:
             self._adapt_delay(_VENDOR_KEY + vendor, status)
 

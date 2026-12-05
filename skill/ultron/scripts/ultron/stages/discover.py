@@ -577,6 +577,11 @@ def discover_ats(run_id: str) -> dict:
                                "skipped": True})
                 continue
             except HttpError as exc:
+                # The rate-limited answer that started a vendor pause: this board is retried after the others too.
+                if exc.status_code == 429 and _defer_paused(client, seed.ats, seed, deferred):
+                    queried -= 1
+                    queue.append((seed, _group))
+                    continue
                 errors.append({"seed_id": seed.seed_id, "error": f"http_error: {exc} (status={exc.status_code})"})
                 continue
             except URLRejected as exc:

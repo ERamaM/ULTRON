@@ -321,3 +321,24 @@ def test_a_pause_survives_the_state_round_trip_between_stage_processes():
 
 def test_the_run_vendor_budget_pauses_workable():
     assert http_factory.VENDOR_COOLDOWNS["workable"] > 30
+
+
+def test_the_host_breaker_does_not_outlast_a_vendor_pause():
+    wall = _WallClock()
+    budget = VendorBudget(max_requests=100, cooldowns={"workday": 90.0}, clock=wall)
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(429)
+
+    client = make_client(handler, budget=budget, block_threshold=3)
+    url = "https://acme.wd5.myworkdayjobs.com/x"
+    for _cycle in range(3):  # three pauses, each after two 429s, on a single host
+        assert client.get_text(url, retry_rate_limited=False)[0] == 429
+        assert client.get_text(url, retry_rate_limited=False)[0] == 429
+        assert budget.is_blocked("workday")
+        with pytest.raises(VendorBlocked):
+            client.get_text(url, retry_rate_limited=False)
+        wall.now += 91
+    assert len(sent) == 6 and client.block_streak("acme.wd5.myworkdayjobs.com") == 0

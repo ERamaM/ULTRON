@@ -45,3 +45,11 @@ def test_a_city_in_a_home_country_is_not_limited():
 def test_city_table_keys_and_values_are_folded():
     for city, country in CITY_COUNTRIES.items():
         assert normalize_text(city) == city and normalize_text(country) == country
+
+
+@pytest.mark.parametrize("location", ["Paris, TX", "Berlin, New Hampshire"])
+def test_a_us_place_named_after_a_foreign_city_is_domestic_for_a_us_profile(location):
+    # Codex review: US state evidence wins over the city table.
+    us_home = {"location_scope": {"preferred": ["United States"]}}
+    assert other_country_restriction(location, "On-site", us_home, "", remote_job=False) is None
+    assert other_country_restriction(location, "On-site", HOME, "", remote_job=False) == "united states"

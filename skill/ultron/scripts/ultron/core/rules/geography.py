@@ -469,8 +469,9 @@ def other_country_restriction(
     named = find_terms(text, COUNTRY_TERMS)
     if named:
         return named[0]
-    if "united states" not in homes and (_US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes)):
-        return "united states"
+    if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
+        # A US place ("Paris, TX") is never read as the foreign city of the same name.
+        return None if "united states" in homes else "united states"
     return _city_country(text, homes, remote_job=remote_job)
 
 
@@ -495,13 +496,6 @@ def _city_country(text: str, homes: Iterable[str], *, remote_job: bool) -> str |
     if not countries or home.intersection(countries):
         return None
     return countries[0]
-    home = {normalize_text(place) for place in homes}
-    for city in find_terms(text, _CITY_NAMES):
-        country = CITY_COUNTRIES[city]
-        if country in home:
-            return None
-        return country
-    return None
 
 
 def geo_scope(profile: Mapping[str, Any] | None) -> GeoScope:

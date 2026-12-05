@@ -30,8 +30,11 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
    "Expert") or asks for more years than the profile accepts (the profile prompt says how many; 2 or more
    when it does not) is a discard with `seniority`, and so is a body that asks for an experienced engineer
    ("proven experience", "solid experience", "As a Senior Engineer", mentoring or leading engineers) without
-   opening the role to juniors ("all levels", "no experience required"). An unleveled title with no years
-   asked and no such wording is `unsure`.
+   opening the role to juniors ("engineers at all levels", "no experience required"). Keep or mark `unsure`
+   only a posting with an early-career signal: a junior or graduate level in the title, wording that invites
+   juniors or graduates ("new grads", "sin experiencia"), or under 2 years asked. An unleveled posting with
+   none of these is a discard with `seniority`; the CLI drops such `unsure` rows at finalize too (in three
+   campaigns none of them fitted a junior profile).
 3. **Remote policy** (when `criteria.remote_policy.required` is `full_remote`):
    - "Remote" without mandatory office attendance = fully remote.
    - Remote-first, remote-friendly, or optional office = fully remote.

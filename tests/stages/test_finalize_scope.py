@@ -205,3 +205,13 @@ def test_an_optional_junior_level_does_not_discard_unsure_rows(capsys):
         ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Proven experience as a backend engineer."),
     ], profile=optional, verdicts={"Spain": "unsure"})
     assert rows["Spain"]["evaluation_verdict"] == "unsure"
+
+
+def test_a_junior_profile_drops_unsure_rows_without_an_early_career_signal(capsys):
+    # Campaigns C15-C17: none of the unleveled unsure rows shown to a junior profile was valid.
+    rows = _run(capsys, [
+        ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Ship models with the team."),
+        ("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " Open to new grads; 0-2 years of experience."),
+    ], profile=JUNIOR_PROFILE, verdicts={"Spain": "unsure", "Remote - Spain": "unsure"})
+    assert "Spain" not in rows
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "unsure"

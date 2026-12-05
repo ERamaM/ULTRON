@@ -80,6 +80,7 @@ def test_heuristic_discards_an_excluded_level_title_for_a_junior_profile():
     # Codex review of #188: a senior colleague is not a requirement; mentoring juniors is.
     ("Python Developer", "You will report to a senior engineer and receive mentorship while building APIs.", False),
     ("Backend Engineer", "Proven experience building APIs. You will mentor junior engineers.", True),
+    ("Python Developer", "A proven ability to communicate clearly and work in a team.", False),
 ])
 def test_asks_experienced_level(title, body, expected):
     from ultron.core.rules.seniority_levels import asks_experienced_level

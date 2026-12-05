@@ -66,7 +66,7 @@ JUNIOR_LEVEL_TERMS = ("junior", "jr", "graduate", "new grad", "entry level", "en
 # the title names no level (campaign C16: 11 of 16 invalid rows for a junior profile said "experiencia sólida",
 # "Proven experience", "As a Senior Backend Engineer" or "mentor engineers" in a title-less posting).
 EXPERIENCED_BODY_PHRASES = (
-    "proven experience", "proven track record", "proven ability", "extensive experience", "solid experience", "strong experience",
+    "proven experience", "proven track record", "extensive experience", "solid experience", "strong experience",
     "you are an experienced", "you're an experienced", "looking for an experienced", "seeking an experienced",
     "as a senior", "mentor engineers", "mentoring engineers", "managing or mentoring", "mentor junior", "mentoring junior",
     "mentoring other", "leadership experience", "lead experience", "lead architecture", "set technical direction",

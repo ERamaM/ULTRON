@@ -32,6 +32,7 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed, CandidateUrl
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import geo_scope, location_scope, profile_home_country, scoped_eligibility_terms
+from ultron.core.sectors import Sector, profile_sector_values
 from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
 from ultron.infra.net import HttpError, RequestBudgetExceeded, URLRejected, top_hosts
@@ -302,6 +303,18 @@ def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]
         yield source, rows, "failed" if status["status"] == "failed" else "ok"
 
 
+def takes_technology_companies(profile: dict) -> bool:
+    """Whether the bundled company lists (all of them tech companies) fit the profile.
+
+    They are skipped only when every sector of the profile is a known non-technology sector (a nursing profile in
+    ``pharma_health`` only got unrelated boards from them). No sectors, technology, or a free-text sector the
+    vocabulary does not know ("saas") keep them.
+    """
+    sectors = profile_sector_values((profile.get("criteria") or {}).get("sectors"))
+    known = {sector.value for sector in Sector}
+    return not sectors or Sector.TECHNOLOGY in sectors or not sectors <= known
+
+
 def discover_feeds(run_id: str) -> dict:
     """Collect candidate URLs and company hints from configured job feeds."""
     run = runs.load_run(run_id)
@@ -335,8 +348,13 @@ def discover_feeds(run_id: str) -> dict:
     non_postings = 0  # board roots and company pages routed to seeds and hints instead of fetch
     budget_spent = False
 
+    takes_tech = takes_technology_companies(profile)
+
     def batches():
         for feed in load_sources():
+            if feed.get("company_list") and not takes_tech:
+                yield feed, [], "skipped"  # a list of tech companies, for a profile in other sectors
+                continue
             if budget_spent:
                 errors.append(_error(feed, "request_budget_exhausted", skipped=True))
                 yield feed, [], "skipped"

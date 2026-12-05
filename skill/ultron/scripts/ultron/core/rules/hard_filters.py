@@ -99,6 +99,9 @@ _ONSITE_BENEFIT_TERMS_RE = "|".join(re.escape(term) for term in sorted(rules_dat
 _ONSITE_BENEFIT_AFTER_RE = re.compile(
     r"[\s-]*(?:(?!(?:and|or|but|with|is|are|was|were|be|to|for)\b)[\w-]+\s+){0,2}?"
     r"(?:" + _ONSITE_BENEFIT_TERMS_RE + r")\b"
+    # Team socials: "in-office and after-hours activities", "on-site team events", "office socials". Bare
+    # "on-site activities" or "events" is not a perk: "you must perform on-site activities" is a duty.
+    r"|[\s-]*(?:(?:and\s+[\w-]+|team|social)\s+(?:activities|events|gatherings)|(?:team\s+)?(?:socials|gatherings))\b"
 )
 _ONSITE_BENEFIT_BEFORE_RE = re.compile(r"\b(?:" + _ONSITE_BENEFIT_TERMS_RE + r")\b[^.;:!?\n]*(?:,|\band|\bor)\s+$")
 # The perk noun right before the term ("gym on-site"), optionally with "is/are" and one participle

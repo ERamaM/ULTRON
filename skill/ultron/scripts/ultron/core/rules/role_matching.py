@@ -229,25 +229,42 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
     return bool(qualifiers.intersection(re.findall(r"\w+", normalize_text(title))))
 
 
+def _is_unleveled_target(title: str, unleveled_targets: list[str]) -> bool:
+    """The title holds an unleveled target title and names no other level ("Senior ML Engineer" does)."""
+    matched = find_terms(title, unleveled_targets)
+    if not matched:
+        return False
+    target_words = {word for term in matched for word in re.findall(r"\w+", normalize_text(term))}
+    return not any(
+        _is_level_word(word) for word in re.findall(r"\w+", normalize_text(title)) if word not in target_words
+    )
+
+
 def is_senior_title(
     title: str,
     allowed_terms: Iterable[str] | None = None,
     *,
     level_terms: Iterable[str] | None = None,
     excluded_level_terms: Iterable[str] | None = None,
+    target_titles: Iterable[str] = (),
 ) -> bool:
     """Match configured levels, retaining senior defaults when unspecified.
 
-    Role focus exempts explicitly targeted management titles from disallowed terms.
+    Role focus exempts explicitly targeted management titles from disallowed terms. A title holding one of the
+    profile's ``target_titles`` that names no level ("Finance Business Partner") has the level the user asked
+    for; excluded and junior levels still fail.
     """
     title_low = title.lower()
-    has_level = (
-        bool(find_terms(title, level_terms))
-        if level_terms is not None
-        else contains_any_substring(title_low, rules_data.SENIOR_REQUIRED_TERMS)
-        or contains_any_word_boundary(title_low, rules_data.HIGH_SENIORITY_IC_TERMS)
-    )
-    if not has_level:
+
+    def names_level(text: str) -> bool:
+        if level_terms is not None:
+            return bool(find_terms(text, level_terms))
+        low = text.lower()
+        return contains_any_substring(low, rules_data.SENIOR_REQUIRED_TERMS) or contains_any_word_boundary(
+            low, rules_data.HIGH_SENIORITY_IC_TERMS)
+
+    unleveled_targets = [target for target in target_titles if target and not names_level(target)]
+    if not names_level(title) and not _is_unleveled_target(title, unleveled_targets):
         return False
 
     focus = tuple(allowed_terms or ())

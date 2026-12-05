@@ -322,7 +322,9 @@ def _workday_cxs_detail_url(url: str) -> str | None:
     if not prefix:
         return None
     site = prefix[-1]
-    tenant = host.split(".")[0]
+    # A shared host (``wd5.myworkdaysite.com/recruiting/<tenant>/<site>``) names the tenant in the path, as the
+    # board client reads it; the host label ("wd5") is not a tenant and the API answers 422.
+    tenant = prefix[prefix.index("recruiting") + 1] if "recruiting" in prefix[:-2] else host.split(".")[0]
     rest = "/".join(segments[job_idx:])
     return f"https://{host}/wday/cxs/{tenant}/{site}/{rest}"
 

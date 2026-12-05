@@ -84,6 +84,7 @@ class EvaluationProfile:
     seniority_required: bool = False
     seniority_preferred_terms: tuple[str, ...] = ()
     seniority_excluded_terms: tuple[str, ...] = ()
+    target_titles: tuple[str, ...] = ()
     examples: tuple[dict[str, Any], ...] | None = None
     slug: str = ""
 
@@ -121,6 +122,7 @@ class EvaluationProfile:
             seniority_required=bool(seniority_raw.get("required", False)),
             seniority_preferred_terms=_profile_values(seniority_raw.get("preferred_terms")),
             seniority_excluded_terms=_profile_values(seniority_raw.get("excluded_terms")),
+            target_titles=target_titles,
             remote_policy=remote_policy,
             target_regions=regions,
             eligibility_question=f"Can someone based in {question_target} apply for this role?",

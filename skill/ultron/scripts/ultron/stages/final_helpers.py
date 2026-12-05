@@ -76,7 +76,11 @@ def row_identity(row: FinalRow) -> str:
 
 
 def seed_kept(out_dir: Path, rows: list[FinalRow]) -> dict[str, int] | None:
-    """Kept postings per seed this run queried (``None`` when ``discover ats`` recorded no attempts)."""
+    """Kept postings per seed this run queried (``None`` when ``discover ats`` recorded no attempts).
+
+    Only ``keep`` rows count: an unsure row is not evidence that the board has matching roles, so it does not
+    put the board on the watchlist.
+    """
     path = out_dir / SEED_ATTEMPTS_FILE
     if not path.exists():
         return None
@@ -84,7 +88,7 @@ def seed_kept(out_dir: Path, rows: list[FinalRow]) -> dict[str, int] | None:
     kept.pop("", None)
     for row in rows:
         key = row_board_key(row)
-        if key in kept:
+        if key in kept and row.evaluation_verdict == "keep":
             kept[key] += 1
     return kept
 

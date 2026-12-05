@@ -16,3 +16,18 @@ def test_listing_sites_are_aggregators(host):
 @pytest.mark.parametrize("host", ["boards.greenhouse.io", "jobs.ashbyhq.com", "careers.example.com"])
 def test_employer_and_ats_hosts_are_not_aggregators(host):
     assert not is_aggregator_host(host)
+
+
+# Quick search (campaign E07) served listing pages of these sites as open postings.
+@pytest.mark.parametrize("host", ["dailyremote.com", "remotestack.in", "remotelyaijobs.com", "www.glassdoor.co.in",
+                                  "glassdoor.es"])
+def test_listing_sites_seen_in_quick_search_are_aggregators(host):
+    assert is_aggregator_host(host)
+
+
+def test_listing_pages_of_these_sites_are_not_employer_pages():
+    from ultron.stages.scout_resolve import classify_find
+
+    for url in ("https://dailyremote.com/remote-ai-engineer-jobs",
+                "https://www.glassdoor.co.in/Job/remote-senior-llm-engineer-jobs-SRCH_IL.0,6_IS12563_KO7,26.htm"):
+        assert classify_find(url).outcome == "aggregator"

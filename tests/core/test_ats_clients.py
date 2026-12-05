@@ -96,8 +96,8 @@ def test_greenhouse_policy_rejection_of_the_primary_host_is_not_hidden():
 def test_lever_parses_board():
     out = fetch_lever_jobs("acme", client=FakeClient([load("lever_board.json")]))
     assert fields(out) == [
-        ("Machine Learning Engineer", "https://jobs.lever.co/acme/a1", "Madrid", "1760000000000"),
-        ("Data Analyst", "https://jobs.lever.co/acme/a2", "Remote - EU", "1759000000000"),
+        ("Machine Learning Engineer", "https://jobs.lever.co/acme/a1", "Madrid", "2025-10-09"),
+        ("Data Analyst", "https://jobs.lever.co/acme/a2", "Remote - EU", "2025-09-27"),
         ("Product Designer", "https://jobs.lever.co/acme/a3", "", None),
     ]
 

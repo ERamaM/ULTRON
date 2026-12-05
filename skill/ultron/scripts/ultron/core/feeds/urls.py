@@ -104,6 +104,11 @@ AGGREGATOR_DOMAINS = {
     "www.adzuna.com",
     "reed.co.uk",
     "www.reed.co.uk",
+    # Job boards and listing sites that web searches return; their pages copy or list other employers' postings.
+    "dailyremote.com",
+    "remotestack.in",
+    "remotelyaijobs.com",
+    "glassdoor.com",
 }
 SHORTENER_DOMAINS = {
     "amz.run",

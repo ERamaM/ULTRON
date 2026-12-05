@@ -51,12 +51,15 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
      No location statement at all → `"unknown"` and, if everything else passes, `unsure`.
      A discard here is labelled `location_ineligible` at finalize.
 5. **Open status.** Is the posting live and accepting applications? Closed, expired, "no longer
-   accepting applications", or an empty/invalid page → discard, `closed_or_invalid`.
+   accepting applications", or an empty/invalid page → discard, `closed_or_invalid`. So is a posting
+   dated more than a year ago when nothing on the page shows it is still open.
 
 **Verdict.** `keep` when the role family matches and nothing above clearly fails. `discard` when one
 check clearly fails (put the first failing check in `discard_category`). `unsure` when a deciding
 fact is missing (typically the remote policy or eligibility); unsure roles stay in the results flagged
-for the user, so prefer it over guessing.
+for the user, so prefer it over guessing. A stated fact that fails a check is a discard, not unsure: an
+office-based role for a remote-only profile, another role family, an excluded level, or remote work
+limited to a country the user cannot work from.
 
 **Rescued discards.** An item whose `heuristic.verdict` is `"discard"` (with its `discard_reason`) is a
 borderline rejection the CLI sent you instead of dropping it: it already passed the remote, geography

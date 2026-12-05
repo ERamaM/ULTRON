@@ -255,3 +255,17 @@ def test_watch_digest_escapes_board_text(tmp_path, monkeypatch):
         text = handle.read()
     assert "&lt;b&gt;" in text and "<b>" not in text
     assert not re.search(r"(?<!\\)\]\(", text)  # every link bracket is escaped
+
+
+def test_seed_kept_counts_only_keep_rows(tmp_path):
+    # Live (E07): unsure rows put weak boards on the watchlist; only a keep is evidence the board matches.
+    from ultron.stages.discover import SEED_ATTEMPTS_FILE
+    from ultron.stages.final_helpers import seed_kept
+
+    (tmp_path / SEED_ATTEMPTS_FILE).write_text('{"seed_key": "greenhouse:acme"}\n', encoding="utf-8")
+    keep, unsure = _row(), _row("Data Scientist")
+    for row in (keep, unsure):
+        row.source_type, row.source_key = "ats_api", "greenhouse:acme"
+    unsure.evaluation_verdict = "unsure"
+    assert seed_kept(tmp_path, [keep, unsure]) == {"greenhouse:acme": 1}
+    assert seed_kept(tmp_path, [unsure]) == {"greenhouse:acme": 0}

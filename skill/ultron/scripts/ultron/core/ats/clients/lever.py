@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 
 from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
 
@@ -19,6 +20,14 @@ def _with_us_country(location: str, country: object) -> str:
     if country == "US" and location.casefold() in _BARE_REMOTE:
         return f"{location}, United States"
     return location
+
+
+def _iso_date(created_at: object) -> str | None:
+    """Lever's ``createdAt`` (milliseconds since 1970) as an ISO date ("2026-11-30"), else ``None``."""
+    try:
+        return datetime.fromtimestamp(float(created_at) / 1000, UTC).date().isoformat() if created_at else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient) -> list[AtsPosting]:
@@ -61,7 +70,7 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
         if isinstance(all_locations, list):
             locations.extend(item.strip() for item in all_locations if isinstance(item, str))
         locations = [_with_us_country(item, job.get("country")) for item in locations]
-        posted_at = str(job.get("createdAt") or "").strip() or None
+        posted_at = _iso_date(job.get("createdAt"))
         output.append(
             AtsPosting(
                 title=title,

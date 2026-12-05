@@ -322,7 +322,8 @@ Output:
   (`final_cap` = good roles cut by the cap; `fast` keeps only 5), records history and exports.
 - `unsure` rows stay in the results, flagged as unsure. A heuristic keep whose location is limited to a
   country outside the profile's home country also becomes `unsure`, with eligibility `unknown` and the note
-  "location limited to <country>"; check it before recommending it.
+  "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the
+  heuristic's) limited that way is dropped as `location_limited`; a keep you recorded stays.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
   row whose location lists the cities.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in

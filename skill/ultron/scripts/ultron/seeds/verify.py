@@ -141,8 +141,8 @@ _NON_WORD = re.compile(r"[^\w+#]+|_+")
 
 
 def _title_key(title: str) -> str:
-    """``title`` with case, accents, punctuation and spacing ignored."""
-    return " ".join(_NON_WORD.sub(" ", normalize_text(title)).split())
+    """``title`` with case (full Unicode folding: "ß" is "ss"), accents, punctuation and spacing ignored."""
+    return " ".join(_NON_WORD.sub(" ", normalize_text(title).casefold()).split())
 
 
 def lists_title(jobs, title: str) -> bool:

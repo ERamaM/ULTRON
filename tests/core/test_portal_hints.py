@@ -72,3 +72,11 @@ def test_language_symbols_keep_titles_apart():
     assert not lists_title(jobs, "C++ Developer")
     assert lists_title(jobs, "c#  developer")
     assert lists_title([SimpleNamespace(title="Senior_C++ Engineer")], "Senior C++ Engineer")
+
+
+def test_unicode_case_folding_still_matches_titles():
+    from types import SimpleNamespace
+
+    from ultron.seeds import lists_title
+
+    assert lists_title([SimpleNamespace(title="Außendienstmitarbeiter")], "AUSSENDIENSTMITARBEITER")

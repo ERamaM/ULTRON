@@ -198,8 +198,8 @@ Proposals that did not verify, or were left untried by that limit or an exhauste
 their reason in `search_proposals_unresolved.jsonl`.
 
 **Portal postings without a board.** A row there whose `proposal.source` starts with `portal:` and whose
-reason is `no_board_found` or `ownership_unknown` names an employer whose board was not proven (it may post on its
-own careers site). When its `proposal.portal_title` fits the profile, search the exact title with the company name
+reason is anything but `not_tried_limit` or `not_tried_budget` (for example `no_board_found`, `ownership_unknown`
+or `wrong_tenant`) names an employer whose own board was not found (it may post on its own careers site). When its `proposal.portal_title` fits the profile, search the exact title with the company name
 (`"<title>" <company>`, no `site:` operator), and add the employer's own posting URL with
 `ultron candidates add` before step 6, so `fetch` reads it. Skip rows whose only results are portal pages,
 and record how many of these searches you ran.

@@ -51,6 +51,23 @@ blocked_final_domains:
   - simplyhired.com
   - jobsora.com
   - monster.com
+  # Their terms or robots.txt forbid automated access: Michael Page (scraping ban), Tecnoempleo (AI agents
+  # blocked) and the Bundesagentur fuer Arbeit job search (robots ban).
+  - michaelpage.com
+  - michaelpage.es
+  - michaelpage.co.uk
+  - michaelpage.fr
+  - michaelpage.de
+  - michaelpage.it
+  - michaelpage.pt
+  - michaelpage.nl
+  - michaelpage.ie
+  - michaelpage.be
+  - michaelpage.ch
+  - michaelpage.com.au
+  - michaelpage.ca
+  - tecnoempleo.com
+  - arbeitsagentur.de
 aggregator_domains:
   - indeed.com
   - glassdoor.com

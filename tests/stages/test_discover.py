@@ -479,3 +479,15 @@ def test_fetch_never_requests_a_blocked_source():
                              domain="www.linkedin.com", source_type="web_search")
     result = fetch_posting(candidate, NoRequests(), [])
     assert result.job is None and result.error == {"url": url, "error": "blocked_source"}
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.michaelpage.es/job-detail/analista-financiero/ref/123",
+    "https://www.michaelpage.co.uk/jobs/accountant",
+    "https://www.tecnoempleo.com/desarrollador-java/java/rf-0123456789abcdef",
+    "https://www.arbeitsagentur.de/jobsuche/jobdetail/15933-0065726786-S",
+])
+def test_sites_whose_terms_ban_ultron_are_blocked_sources(url):
+    from ultron.stages.fetch import is_blocked_source
+
+    assert is_blocked_source(url)

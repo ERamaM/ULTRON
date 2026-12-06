@@ -130,13 +130,11 @@ def _read_pack_seeds() -> list[AtsBoardSeed]:
     return seeds
 
 
-def load_inventory(profile_slug: str | None, related: Iterable[str] = ()) -> list[AtsBoardSeed]:
-    """Enabled seeds: auto seeds linked to the profile first, then the bundled packs, then related seeds.
+def inventory_rows(profile_slug: str | None, related: Iterable[str] = ()) -> list[AtsBoardSeed]:
+    """Every enabled row of ``load_inventory`` in its order, before dedup: one board may appear more than once.
 
-    Related seeds are confirmed auto seeds linked to one of the ``related`` profiles (profiles of the same role
-    family) and not to this one; unconfirmed (guessed) boards of other profiles stay out. Other auto seeds are
-    left out. With ``profile_slug=None`` every auto seed comes first. Dedup key is ``seed_identity`` (first
-    occurrence wins), so a board that is also in a pack keeps its pack row.
+    ``discover`` ranks each row and keeps a board's best one, so a related profile's verified row (for example
+    stored for Europe) is not hidden by the same board's pack row stored for another region.
     """
     auto = [s for s in read_yaml_seeds(auto_seeds_path()) if s.enabled]
     shared: list[AtsBoardSeed] = []
@@ -145,8 +143,19 @@ def load_inventory(profile_slug: str | None, related: Iterable[str] = ()) -> lis
         shared = [s for s in auto if profile_slug not in s.profiles and others.intersection(s.profiles)
                   and not is_unconfirmed(s)]
         auto = [s for s in auto if profile_slug in s.profiles]
+    return [*auto, *(s for s in _read_pack_seeds() if s.enabled), *shared]
+
+
+def load_inventory(profile_slug: str | None, related: Iterable[str] = ()) -> list[AtsBoardSeed]:
+    """Enabled seeds: auto seeds linked to the profile first, then the bundled packs, then related seeds.
+
+    Related seeds are confirmed auto seeds linked to one of the ``related`` profiles (profiles of the same role
+    family) and not to this one; unconfirmed (guessed) boards of other profiles stay out. Other auto seeds are
+    left out. With ``profile_slug=None`` every auto seed comes first. Dedup key is ``seed_identity`` (first
+    occurrence wins), so a board that is also in a pack keeps its pack row.
+    """
     out: dict[tuple[str, str], AtsBoardSeed] = {}
-    for seed in [*auto, *(s for s in _read_pack_seeds() if s.enabled), *shared]:
+    for seed in inventory_rows(profile_slug, related):
         out.setdefault(seed_identity(seed.ats, seed.board_identifier), seed)
     return list(out.values())
 

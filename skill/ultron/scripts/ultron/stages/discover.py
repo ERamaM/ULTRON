@@ -32,7 +32,7 @@ from ultron.core.vocabulary import active_pack
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
 from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
-from ultron.seeds import FEED_HINT_SOURCE_TYPE, load_inventory
+from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
@@ -317,10 +317,27 @@ def eligible_seed_count(profile_slug: str, profile: dict) -> int:
     geo = geo_scope(profile)
     region_text = _profile_region_text(profile)
     related = related_profile_slugs(profile_slug, profile)
-    return sum(
-        1 for seed in load_inventory(profile_slug, related)
-        if _rank(seed, profile_slug, sectors, geo, region_text, related)[0] < WIDE_SCOPE_RANK
-    )
+    rows = best_ranked_rows(profile_slug, related, lambda seed: _rank(seed, profile_slug, sectors, geo, region_text,
+                                                                      related))
+    return sum(1 for _seed, order, _group in rows if order < WIDE_SCOPE_RANK)
+
+
+def best_ranked_rows(profile_slug: str, related, rank, exclude=frozenset()) -> list[tuple]:
+    """``(seed, order, group)`` for each inventory board, from its best-ranked row (the first on a tie).
+
+    A board can have several rows, such as its pack row and a related profile's verified row. In campaign C22
+    Canonical's pack row, stored for Latin America, hid the row a related profile verified for Europe, so the
+    junior Madrid profile never queried the board. Boards in ``exclude`` (``seed_key`` values) are left out.
+    """
+    best: dict[str, tuple] = {}
+    for seed in inventory_rows(profile_slug, related):
+        key = seed_key(seed)
+        if key in exclude:
+            continue
+        item = (seed, *rank(seed))
+        if key not in best or item[1] < best[key][1]:
+            best[key] = item
+    return list(best.values())
 
 
 def profile_seeds(profile_slug: str, profile: dict, limit: int, per_host: int, *,
@@ -367,10 +384,13 @@ def _select_seeds(
     related_sectors = related_profile_sectors(profile_slug, profile)
     related = frozenset(related_sectors)
     remote_only = wide_scope and states_remote_only((profile or {}).get("criteria"))
-    ranked_all = ((seed, *_rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only))
-                  for seed in load_inventory(profile_slug, related) if seed_key(seed) not in excluded)
+    best = best_ranked_rows(
+        profile_slug, related,
+        lambda seed: _rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only),
+        excluded,
+    )
     ranked = sorted(
-        (item for item in ranked_all if item[1] < EXCLUDED_RANK),
+        (item for item in best if item[1] < EXCLUDED_RANK),
         key=lambda item: (
             stat(item[0]).deprioritized,
             item[1],

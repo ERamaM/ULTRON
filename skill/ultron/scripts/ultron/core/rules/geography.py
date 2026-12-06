@@ -704,7 +704,7 @@ _LOCATION_LIST_SEPARATOR_RE = re.compile(r"[;|]|\s/\s")
 
 
 def location_lists_an_eu_place(location: str) -> bool:
-    """True when the location field lists several places and one of them is in the EU.
+    """True when the location field lists several places and one of them is in the EU or is Europe itself.
 
     Campaign E15 (issue #156): "Milan; London; Madrid" with "Remote" was discarded as a non-EU remote role because
     London is outside the EU. Such a list goes on to review instead of a geography discard.
@@ -713,9 +713,14 @@ def location_lists_an_eu_place(location: str) -> bool:
     return len(parts) > 1 and any(_names_eu_place(part) for part in parts)
 
 
+# Region entries in a location list that hold the EU ("Europe; Canada; New York", campaign C21).
+_EUROPEAN_REGION_ENTRIES = tuple(sorted({"europe", "europa", "eu", "emea", *EU_SCOPE_TERMS}))
+
+
 def _names_eu_place(entry: str) -> bool:
-    """An EU country in the entry, or a bare EU city: "Paris, TX" adds a region the city table cannot vouch for."""
+    """An EU country or a European region in the entry, or a bare EU city: "Paris, TX" adds a region the city
+    table cannot vouch for."""
     pieces = [normalize_text(piece).strip() for piece in entry.split(",") if piece.strip()]
-    if any(find_terms(piece, EU_COUNTRY_TERMS) for piece in pieces):
+    if any(find_terms(piece, EU_COUNTRY_TERMS) or find_terms(piece, _EUROPEAN_REGION_ENTRIES) for piece in pieces):
         return True
     return len(pieces) == 1 and bool(find_terms(pieces[0], _EU_PLACES))

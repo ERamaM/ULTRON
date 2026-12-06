@@ -17,6 +17,12 @@ TARGETS = ("Madrid", "Spain", "Remote Spain")
     ("Paris, TX; Austin, TX", False),
     ("Berlin, CT; Boston, MA", False),
     ("London; Lyon, France", True),
+    # Campaign C21: Cohere's "Europe; Canada; New York" names Europe as a region.
+    ("Europe; Canada; New York", True),
+    ("EMEA | US", True),
+    ("Remote - Europe; Remote - Canada", True),
+    ("Canada; New York", False),
+    ("Europe", False),  # one place: not a list
     ("Madrid", False),  # one place: not a list
     ("", False),
 ])

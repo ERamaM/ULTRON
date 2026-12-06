@@ -633,3 +633,11 @@ def test_negative_body_terms_match_whole_words_only():
     offices = "Offices in London, Paris, Berlin and Seoul. We build AI systems at scale."
     assert "negative_body" not in roles.score_role_family("Member of Technical Staff", offices)[1]
     assert "negative_body" in roles.score_role_family("Member of Technical Staff", "You own SEO and growth.")[1]
+
+
+def test_no_minimum_in_office_requirement_is_not_an_onsite_conflict():
+    # Campaign C21: Cohere's remote role was read as on-site because of "no minimum in-office".
+    text = ("working location: this role can be based remotely or from one of our office locations - "
+            "there is no minimum in-office qualification requirement.")
+    assert h._has_contextual_onsite_conflict(text) is False
+    assert h._has_contextual_onsite_conflict("this role requires a minimum in-office presence of 3 days.") is True

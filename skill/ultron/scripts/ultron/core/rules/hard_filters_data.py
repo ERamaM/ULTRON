@@ -288,6 +288,9 @@ ONSITE_NEGATION_TERMS = {
     "no office attendance",
     "office not required",
     "no in-office",
+    # Cohere (campaign C21): "based remotely or from one of our office locations - no minimum in-office ...".
+    "no minimum in-office",
+    "no minimum office",
     "optional office",
     "office optional",
     "remote or in-office",
@@ -384,6 +387,9 @@ ROLE_BRIDGE_TITLE_TERMS = {
     "data scientist",
     "infrastructure engineer",
 }
+# Titles that name no field ("Member of Technical Staff, Agentic Environments" at AI labs, campaign C21): only
+# the body tells the role, so one scoring in the gray zone with a profile signal goes to review.
+FIELDLESS_TITLE_TERMS = ("member of technical staff", "technical staff", "research staff")
 ROLE_NEGATIVE_BODY_TERMS = {
     "pipeline sales",
     "sales quota",

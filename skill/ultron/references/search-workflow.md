@@ -187,6 +187,8 @@ Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidate
 
 First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`)
 and adds them to the profile's inventory. Discovery reuses the postings gathered during verification.
+Proposals that did not verify, or were left untried by that limit or an exhausted budget, are listed with
+their reason in `search_proposals_unresolved.jsonl`.
 Workday verification samples up to two pages, so discovery queries those boards with the normal request
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.

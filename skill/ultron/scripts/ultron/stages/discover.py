@@ -492,12 +492,19 @@ def posting_candidate(seed, posting, *, search_pass: str = "") -> CandidateUrl |
     )
 
 
+# Every search proposal that did not become a verified seed, with its reason (campaign C21: Iris.ai's
+# proposal left no trace). A separate file: ``seeds verify`` rewrites ``seeds_unresolved.jsonl``.
+SEARCH_UNRESOLVED_FILE = "search_proposals_unresolved.jsonl"
+
+
 def _verify_search_proposals(
     run: dict, out_dir, *, timeout: int
 ) -> tuple[int, int, dict[str, list], dict[str, int], dict[str, int]]:
     """Verify new ATS boards from ``seed_proposals_from_search.jsonl``, save them, and cache their postings.
 
-    The last two items are the verification client's requests per host and per vendor.
+    The last two items are the verification client's requests per host and per vendor. Proposals that were not
+    verified, including those left untried by the per-run limit or an exhausted budget, are written to
+    ``SEARCH_UNRESOLVED_FILE``.
     """
     rows = runs.read_jsonl(out_dir / seed_store.SEARCH_PROPOSALS_FILE)
     if not rows:
@@ -510,6 +517,8 @@ def _verify_search_proposals(
     unconfirmed_seeds = []
     tried = 0
     page_hops = seed_store.PageHops()
+    unresolved: list[dict] = []
+    stop = ""
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -517,8 +526,10 @@ def _verify_search_proposals(
         board = str(row.get("board") or "").strip()
         if ats and board and seed_identity(ats, board) in known:
             continue
-        if tried >= limit:
-            break
+        stop = stop or ("not_tried_limit" if tried >= limit else "")
+        if stop:
+            unresolved.append({"company": row.get("company"), "reason": stop, "proposal": row})
+            continue
         tried += 1
         result = seed_store.verify_proposal(
             seed_store.proposal_from_row(row),
@@ -531,14 +542,15 @@ def _verify_search_proposals(
             # discovery budget and location preferences, just like an existing seed.
             if result.seed.ats != "workday":
                 prefetched[result.seed.seed_id] = [clean_posting(p) for p in result.jobs]
-        elif (unconfirmed := seed_store.stored_seed(result)) is not None:
+            continue
+        unresolved.append({"company": result.proposal.company, "reason": result.reason, "proposal": row})
+        if (unconfirmed := seed_store.stored_seed(result)) is not None:
             # A guessed board not proven to be the proposal's: stored tagged at low priority (seed_yield decides).
             known.add(seed_identity(unconfirmed.ats, unconfirmed.board_identifier))
             unconfirmed_seeds.append(unconfirmed)
-            if result.reason == "budget_exhausted":
-                break
-        elif result.reason == "budget_exhausted":
-            break
+        if result.reason == "budget_exhausted":
+            stop = "not_tried_budget"
+    runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, unresolved)
     added = 0
     if verified or unconfirmed_seeds:
         try:

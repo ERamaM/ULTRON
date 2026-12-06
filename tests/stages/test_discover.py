@@ -245,6 +245,10 @@ def test_discover_ignores_invalid_search_proposals(tmp_path):
     inv_ids = {s.seed_id for s in seeds.load_inventory(profiles.EXAMPLE_SLUG)}
     assert "greenhouse:goodco" in inv_ids
     assert "greenhouse:missing" not in inv_ids
+    # Campaign C21: a proposal that does not verify leaves a record with its reason.
+    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE
+    (row,) = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
+    assert row["company"] == "MissingCo" and row["reason"] and row["proposal"]["board"] == "missing"
 
 
 def test_search_verification_continues_after_host_budget(tmp_path):
@@ -421,3 +425,22 @@ def test_a_board_root_hit_is_proposed_but_not_fetched_and_workday_sites_are_neit
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
     assert [r["normalized_url"] for r in rows if r["source_type"] == "web_search"] == [
         "https://sec.wd3.myworkdayjobs.com/pt-BR/Samsung_Careers/job/Lisbon/Designer_R1"]
+
+
+def test_search_proposals_beyond_the_limit_are_recorded_as_not_tried(tmp_path):
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE, discover_ats
+
+    run_id = _setup(lambda request: httpx.Response(404), [])
+    run = runs.load_run(run_id)
+    run["settings"]["new_companies_per_run"] = 1
+    runs._write_run(run_id, run)
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://boards.greenhouse.io/firstco/jobs/1", "title": "AI Engineer", "company": "FirstCo"},
+        {"url": "https://boards.greenhouse.io/secondco/jobs/2", "title": "AI Engineer", "company": "SecondCo"},
+    ]), encoding="utf-8")
+    add_candidates(run_id, src)
+    discover_ats(run_id)
+    rows = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
+    assert [(r["company"], r["reason"] == "not_tried_limit") for r in rows] == [("FirstCo", False), ("SecondCo", True)]

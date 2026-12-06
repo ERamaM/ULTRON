@@ -6,15 +6,24 @@ from ultron.core.ats.clients.base import AtsHTTPClient, AtsPosting, location_tex
 from ultron.infra.net import HttpError
 
 
+def _location_values(locations: list, *, hidden: bool) -> list[str]:
+    return list(dict.fromkeys(
+        value for item in locations
+        if isinstance(item, dict) and (item.get("hidden") is True) is hidden
+        if (value := location_text(item))
+    ))
+
+
 def workable_locations(job: dict) -> list[str]:
-    """Read public locations from both board and detail responses."""
+    """Read the locations of a board or detail response: the public ones, else the hidden ones.
+
+    A posting whose every location is hidden shows only "Remote" on its page, yet the hidden locations are where it
+    hires. Campaign C19: a remote posting open only in the Philippines, India, Honduras, Colombia and Mexico (all
+    hidden) reached a European shortlist with no location at all.
+    """
     locations = job.get("locations")
     if isinstance(locations, list) and locations:
-        return list(dict.fromkeys(
-            value for item in locations
-            if isinstance(item, dict) and item.get("hidden") is not True
-            if (value := location_text(item))
-        ))
+        return _location_values(locations, hidden=False) or _location_values(locations, hidden=True)
     fallback = location_text(job.get("location")) or location_text({
         key: job.get(key) for key in ("city", "state", "country")
     })
@@ -39,7 +48,8 @@ def fetch_workable_jobs(
     jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
 
     postings: dict[str, AtsPosting] = {}
-    locations_by_url: dict[str, dict[str, None]] = {}
+    # Per posting URL: its public locations and its hidden ones, each in first-seen order.
+    locations_by_url: dict[str, tuple[dict[str, None], dict[str, None]]] = {}
     for job in jobs:
         if not isinstance(job, dict):
             continue
@@ -47,9 +57,14 @@ def fetch_workable_jobs(
         apply_url = str(job.get("url") or "").strip()
         if not title or not apply_url:
             continue
-        # The widget repeats the same URL once per location.
-        locations = locations_by_url.setdefault(apply_url, {})
-        locations.update(dict.fromkeys(workable_locations(job)))
+        # The widget repeats the same URL once per location; hidden ones count only if the posting has no public one.
+        public, hidden = locations_by_url.setdefault(apply_url, ({}, {}))
+        locations = job.get("locations")
+        if isinstance(locations, list) and locations:
+            public.update(dict.fromkeys(_location_values(locations, hidden=False)))
+            hidden.update(dict.fromkeys(_location_values(locations, hidden=True)))
+        else:
+            public.update(dict.fromkeys(workable_locations(job)))  # the row's own location fields
         if apply_url not in postings:
             postings[apply_url] = AtsPosting(
                 title=title,
@@ -59,5 +74,6 @@ def fetch_workable_jobs(
                 raw_payload=job,
             )
     for url, posting in postings.items():
-        posting.location = "; ".join(locations_by_url[url])
+        public, hidden = locations_by_url[url]
+        posting.location = "; ".join(public or hidden)
     return list(postings.values())

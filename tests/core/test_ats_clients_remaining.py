@@ -504,3 +504,21 @@ def test_taleo_resolves_links_against_explicit_listing_page(link):
     html = f'<a class="jobTitle-link" href="{link}">Developer</a>'
     out = fetch("taleo", "acme.taleo.net/careersection/careers/jobsearch.ftl", FakeClient(text_value=html))
     assert out[0].apply_url == "https://acme.taleo.net/careersection/careers/jobdetail.ftl?job=42"
+
+
+def test_workable_merged_rows_fall_back_to_hidden_locations_only_when_all_are_hidden():
+    job = {"title": "Support Specialist", "url": "https://apply.workable.com/j/5678CD", "telecommuting": True}
+    rows = [dict(job, locations=[{"country": country, "hidden": True}]) for country in ("Philippines", "Mexico")]
+    posting, = fetch("workable", "acme", FakeClient({"jobs": rows}))
+    assert posting.location == "Philippines; Mexico"
+
+
+def test_workable_keeps_the_location_fields_of_every_merged_row():
+    # Codex review of #197: rows that give their place in top-level fields must all count, not only the first.
+    job = {"title": "Support Specialist", "url": "https://apply.workable.com/j/9012EF", "telecommuting": True}
+    rows = [dict(job, country="United States"), dict(job, country="Spain")]
+    posting, = fetch("workable", "acme", FakeClient({"jobs": rows}))
+    assert posting.location == "United States; Spain"
+    mixed = [dict(job, locations=[{"country": "India", "hidden": True}]), dict(job, country="Spain")]
+    posting, = fetch("workable", "acme", FakeClient({"jobs": mixed}))
+    assert posting.location == "Spain"

@@ -35,6 +35,12 @@ _ALPHA3 = {
     "au": "AUS", "sg": "SGP",
 }
 MAX_TILES = 50
+# The listing's experience filter: "1" is "Sin experiencia" and "3" is "1 año" (live check, 2026-12-06).
+TECNOEMPLEO_EARLY_CAREER = ",1,3,"
+# Pages of 30 rows read from that listing for an early-career profile. In campaign C18 the two GMV graduate roles a
+# junior developer search missed were on pages 3 and 4: their titles carry no level word, so no keyword query
+# reached them.
+TECNOEMPLEO_LEVEL_PAGES = 6
 _TECNOEMPLEO_POSTING_RE = re.compile(r"^https://www\.tecnoempleo\.com/[\w%./-]{1,300}/rf-[0-9a-f]{8,40}$")
 _MICHAEL_PAGE_POSTING_RE = re.compile(r"^/job-detail/[\w%-]{1,200}/ref/[\w-]{1,60}$")
 _DMY_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
@@ -91,6 +97,18 @@ def tecnoempleo_url(query: str, country: str) -> tuple[str, str] | None:
     if country_code(country) != "es":
         return None
     return f"https://{TECNOEMPLEO_HOST}/ofertas-trabajo/?{urlencode({'te': query})}", TECNOEMPLEO_HOST
+
+
+def tecnoempleo_early_career_urls(_level: str, country: str) -> list[tuple[str, str]]:
+    """``(url, host)`` of each page of Tecnoempleo's listing of roles asking at most one year, keyword-free.
+
+    Asked only when the home country is the site's own (``es``). Every row on the site is a tech role, and the
+    caller keeps only the rows whose titles match the profile.
+    """
+    if country_code(country) != "es":
+        return []
+    return [(f"https://{TECNOEMPLEO_HOST}/ofertas-trabajo/?{urlencode({'ex': TECNOEMPLEO_EARLY_CAREER, 'pagina': page})}",
+             TECNOEMPLEO_HOST) for page in range(1, TECNOEMPLEO_LEVEL_PAGES + 1)]
 
 
 def _iso_date(day_month_year: str) -> str:

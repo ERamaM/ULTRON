@@ -184,10 +184,35 @@ def test_a_keyword_listing_is_also_asked_for_the_level_word(monkeypatch, tmp_pat
     # Campaign C16: three title queries to Tecnoempleo held no junior posting; the site answers "junior" with them.
     monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
     monkeypatch.setattr(role_feeds.time, "sleep", lambda seconds: None)
-    for name, asked in (("tecnoempleo", True), ("amazonjobs", False)):
+    for name, asked in (("michaelpage", True), ("amazonjobs", False)):
         source = next(s for s in SOURCES if s.name == name)
         client = _Client()
         role_feeds.role_source_rows(source, ["Junior Software Engineer"], client, 10, country="es", level="junior")
         urls = [url for url, _domains in client.calls]
         assert len(urls) == (2 if asked else 1), name
-        assert any(url.endswith(("te=junior", "keywords=junior")) for url in urls) is asked
+        assert any(url.endswith("/jobs/junior") for url in urls) is asked
+
+
+def test_tecnoempleo_also_lists_every_page_of_roles_asking_at_most_one_year(monkeypatch, tmp_path):
+    # Campaign C18: two GMV graduate roles without a level word in the title sat on pages 3 and 4 of that listing.
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
+    monkeypatch.setattr(role_feeds.time, "sleep", lambda seconds: None)
+    source = next(s for s in SOURCES if s.name == "tecnoempleo")
+    client = _Client()
+    role_feeds.role_source_rows(source, ["Junior Software Engineer"], client, 10, country="es", level="junior")
+    urls = [url for url, _domains in client.calls]
+    early = [url for url in urls if "ex=%2C1%2C3%2C" in url]
+    assert any(url.endswith("te=junior") for url in urls)
+    assert [url.rsplit("pagina=", 1)[1] for url in early] == [str(p) for p in range(1, recruiters.TECNOEMPLEO_LEVEL_PAGES + 1)]
+    assert all(url.startswith("https://www.tecnoempleo.com/ofertas-trabajo/?") for url in early)
+
+
+def test_tecnoempleo_early_career_pages_are_not_asked_without_a_level_or_outside_spain(monkeypatch, tmp_path):
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
+    monkeypatch.setattr(role_feeds.time, "sleep", lambda seconds: None)
+    source = next(s for s in SOURCES if s.name == "tecnoempleo")
+    for country, level in (("es", ""), ("de", "junior")):
+        client = _Client()
+        role_feeds.role_source_rows(source, ["Software Engineer"], client, 10, country=country, level=level)
+        assert not any("ex=" in url for url, _domains in client.calls), (country, level)
+    assert recruiters.tecnoempleo_early_career_urls("junior", "Germany") == []

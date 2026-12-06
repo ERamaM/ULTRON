@@ -44,7 +44,8 @@ class RoleSource:
     sites whose robots.txt asks for a crawl delay. ``names_employer`` is false for a recruiter whose rows name the
     recruiter, not the hiring client: two of its rows with the same title may be different vacancies.
     ``level_query`` marks a keyword listing that also answers a bare level word ("junior"): an early-career
-    profile asks it for that word too, because its role queries carry no level.
+    profile asks it for that word too, because its role queries carry no level. ``build_level`` gives the extra
+    requests an early-career profile sends to a source that can list roles by required experience.
     """
 
     name: str
@@ -57,6 +58,7 @@ class RoleSource:
     min_interval: float = 0.0
     names_employer: bool = True
     level_query: bool = False
+    build_level: Callable[[str, str], list[SourceRequest]] | None = None
 
 
 def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
@@ -188,6 +190,12 @@ def _listing_request(builder: Callable[[str, str], tuple[str, str] | None]) -> C
     return build
 
 
+def _listing_requests(builder: Callable[[str, str], list[tuple[str, str]]]) -> Callable[[str, str], list[SourceRequest]]:
+    def build(level: str, country: str) -> list[SourceRequest]:
+        return [SourceRequest(url, host) for url, host in builder(level, country)]
+    return build
+
+
 def _no_json(_payload: object) -> list[dict]:
     return []
 
@@ -206,7 +214,8 @@ SOURCES: tuple[RoleSource, ...] = (
                min_interval=1.0, names_employer=False, level_query=True),
     RoleSource("tecnoempleo", "Tecnoempleo", 6.0, False, _listing_request(recruiters.tecnoempleo_url), _no_json,
                parse_html=lambda html, _host: _clean_rows("tecnoempleo", recruiters.tecnoempleo_rows(html)),
-               min_interval=1.0, level_query=True),
+               min_interval=1.0, level_query=True,
+               build_level=_listing_requests(recruiters.tecnoempleo_early_career_urls)),
     RoleSource("amazonjobs", "Amazon Jobs", 6.0, False, _listing_request(recruiters.amazon_jobs_url),
                lambda payload: _clean_rows("amazonjobs", recruiters.amazon_jobs_rows(payload))),
 )

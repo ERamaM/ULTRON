@@ -21,7 +21,8 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
   `usage`, `invalid_proposals`, `seed_file_corrupt`, `invalid_evaluation`, `stage_failed`.
 - **Slow commands:** `seeds verify`, `discover feeds`, `discover ats` and `fetch` make many HTTP requests and can take
   several minutes (more with `deep` / `seed_boost`). Give them a generous timeout and wait; do not
-  start a second copy of the same command for the same run.
+  start a second copy of the same command for the same run. A `fetch` cut short (for example when the
+  session ended) resumes when run again: pages it already read are not requested again.
 - **Check progress:** `ultron runs list` shows each run's `stages_done`. Avoid `runs show`: it prints
   the whole profile snapshot.
 

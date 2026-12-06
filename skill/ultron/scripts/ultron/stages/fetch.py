@@ -39,7 +39,7 @@ from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.core.text_clean import clean_text
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
 from ultron.infra.urlpolicy import admit_url
-from ultron.stages import http_factory
+from ultron.stages import fetch_progress, http_factory
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -804,6 +804,8 @@ def fetch(run_id: str) -> dict:
         unique.append((candidate, identity))
 
     queue = deque(_round_robin(unique))
+    done = fetch_progress.load_progress(out_dir)  # outcomes of an earlier fetch of this run that was cut short
+    resumed = 0
     deferred: set[str] = set()
     waited: dict[str, float] = {}  # seconds fetch already waited for each vendor's pause
     capped: list[tuple[CandidateUrl, str]] = []
@@ -823,6 +825,10 @@ def fetch(run_id: str) -> dict:
             capped.append((candidate, identity))
             continue
         slots += 1
+        if (previous := done.get(identity)) is not None:
+            resumed += 1
+            (postings if "posting" in previous else errors).append(previous.get("posting") or previous["error"])
+            continue
         if nav_stopped:
             errors.append({"url": url, "error": "skipped_navigation_failures"})
             continue
@@ -871,9 +877,11 @@ def fetch(run_id: str) -> dict:
             nav_stopped = should_stop_on_nav_failures(nav_failures, attempted)
         if result.job is None:
             errors.append(result.error)
+            fetch_progress.record_error(out_dir, identity, result.error)
             continue
         postings.append({"candidate": candidate.model_dump(mode="json"), "job": result.job.model_dump(mode="json"),
                          "identity_key": identity, "ats_fingerprint": result.ats_fingerprint})
+        fetch_progress.record_posting(out_dir, identity, postings[-1])
 
     runs.invalidate_stages(run_id, "fetch", "filter", "evaluate", "finalize")
     (out_dir / "evaluations.jsonl").unlink(missing_ok=True)
@@ -886,6 +894,7 @@ def fetch(run_id: str) -> dict:
     runs.write_jsonl(out_dir / "postings.jsonl", postings)
     runs.write_jsonl(out_dir / "fetch_errors.jsonl", errors)
     runs.mark_stage(run_id, "fetch")
+    fetch_progress.clear_progress(out_dir)
     summary = {"fetched": len(postings), "failed": len(errors), "capped": len(capped),
                "navigation_failures": nav_failures, "requests": client.requests_made,
                "requests_by_domain": top_hosts(client.requests_by_host()),
@@ -893,4 +902,6 @@ def fetch(run_id: str) -> dict:
                "vendors_blocked": client.vendors_blocked()}
     if nav_stopped:
         summary["stopped"] = "navigation_failures"
+    if resumed:
+        summary["resumed"] = resumed
     return summary

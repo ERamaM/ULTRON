@@ -215,3 +215,26 @@ def test_a_junior_profile_drops_unsure_rows_without_an_early_career_signal(capsy
     ], profile=JUNIOR_PROFILE, verdicts={"Spain": "unsure", "Remote - Spain": "unsure"})
     assert "Spain" not in rows
     assert rows["Remote - Spain"]["evaluation_verdict"] == "unsure"
+
+
+def test_an_agent_unsure_row_limited_by_its_fields_is_dropped_even_when_the_body_names_a_region(capsys):
+    # Campaign C20: "Berlin, Remote in Germany" with "teams across Europe" in the body stayed as unsure and invalid.
+    body = ML_BODY + " Our teams work across Europe."
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Berlin, Remote in Germany", "Remote", body),
+        ("Senior ML Engineer", "Remote, Canada; Remote, Poland", "Remote", body),
+        ("Senior AI Engineer", "Remote - Spain", "Remote", body),
+        ("Staff ML Engineer", "Remote", "Remote", body),
+    ], verdicts={"Berlin, Remote in Germany": "unsure", "Remote, Canada; Remote, Poland": "unsure",
+                 "Remote - Spain": "unsure", "Remote": "unsure"})
+    assert "Berlin, Remote in Germany" not in rows
+    assert "Remote, Canada; Remote, Poland" not in rows
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "unsure"  # names the home country
+    assert rows["Remote"]["evaluation_verdict"] == "unsure"  # names no country
+
+
+def test_an_agent_keep_limited_by_its_fields_is_still_shown(capsys):
+    body = ML_BODY + " Our teams work across Europe."
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Berlin, Remote in Germany", "Remote", body)],
+                verdicts={"Berlin, Remote in Germany": "keep"})
+    assert rows["Berlin, Remote in Germany"]["evaluation_verdict"] == "keep"

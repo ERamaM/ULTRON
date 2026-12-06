@@ -84,9 +84,13 @@ def finalize(run_id: str) -> dict:
         # Rows limited to a country outside the profile's home places need a check: "Remote across Germany" is not
         # open to someone in Spain. An agent keep already answered the eligibility question; an unsure row (agent or
         # heuristic) limited that way is dropped, unless the profile takes jobs anywhere in a European region
-        # ("Europe") that holds that country, and a heuristic keep becomes unsure.
+        # ("Europe") that holds that country, and a heuristic keep becomes unsure. The agent read the whole posting
+        # before leaving a row unsure, so for that row only its location fields count: a region the body names
+        # (often the company blurb, "teams across Europe") no longer lifts the limit. Campaign C20: 5 of the 8
+        # invalid unsure rows were limited this way ("Berlin, Remote in Germany", "Remote, Canada; Remote, Poland").
+        agent_unsure = key in agent and evaluation.verdict == "unsure"
         limited_to = None if key in agent and evaluation.verdict == "keep" else other_country_restriction(
-            job.location, job.remote_text, criteria, job.body_text,
+            job.location, job.remote_text, criteria, "" if agent_unsure else job.body_text,
             remote_job=is_full_remote_only(job.remote_text, job.body_text),
         )
         if limited_to and evaluation.verdict == "unsure" and not open_region_includes(criteria, limited_to):

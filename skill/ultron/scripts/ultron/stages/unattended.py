@@ -25,7 +25,6 @@ def verify_feed_companies(run_id: str) -> dict:
         run, max_requests_per_host=settings["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
         vendor_share=VERIFY_VENDOR_SHARE,
     )
-    keys = ("company", "domain", "ats", "board", "careers_url", "source_url")
     verified = []
     unconfirmed_seeds = []
     tried = 0
@@ -33,11 +32,11 @@ def verify_feed_companies(run_id: str) -> dict:
     for row in rows:
         tried += 1
         result = seeds.verify_proposal(
-            seeds.Proposal(**{k: str(row.get(k) or "").strip() for k in keys}),
+            seeds.proposal_from_row(row),
             client=client, timeout=settings["ats_api_timeout"], page_hops=page_hops,
         )
         if result.status == "verified" and result.seed:
-            verified.append(seeds.as_feed_company(result.seed))
+            verified.append(seeds.as_feed_company(result))
         elif (unconfirmed := seeds.stored_seed(result)) is not None:
             unconfirmed_seeds.append(unconfirmed)  # tagged guessed board, low priority (seed_yield decides)
             if result.reason == "budget_exhausted":

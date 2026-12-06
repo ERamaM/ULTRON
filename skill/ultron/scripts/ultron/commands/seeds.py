@@ -38,11 +38,6 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _proposal(row: dict) -> seeds.Proposal:
-    keys = ("company", "domain", "ats", "board", "careers_url", "source_url")
-    return seeds.Proposal(**{k: str(row.get(k) or "").strip() for k in keys})
-
-
 def _plan(args: argparse.Namespace) -> int:
     try:
         emit(seed_rounds.plan(args.run))
@@ -124,7 +119,7 @@ def _verify(args: argparse.Namespace) -> int:
             failed.append({"company": None, "reason": "invalid_proposal", "proposal": row})
             continue
         result = seeds.verify_proposal(
-            _proposal(row), client=client, timeout=timeout, verify_only=True, page_hops=page_hops,
+            seeds.proposal_from_row(row), client=client, timeout=timeout, verify_only=True, page_hops=page_hops,
         )
         results.append(result)
         if result.status == "verified":
@@ -141,8 +136,7 @@ def _verify(args: argparse.Namespace) -> int:
     # Companies named by feeds are not agent proposals: label them like the unattended mode does.
     if is_feed_proposals:
         for result in verified:
-            if result.seed:
-                result.seed = seeds.as_feed_company(result.seed)
+            result.seed = seeds.as_feed_company(result)
     try:
         new_added = seeds.add_seeds(
             [*(r.seed for r in verified if r.seed), *unconfirmed], profile_slug=run["profile_slug"],

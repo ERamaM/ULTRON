@@ -262,3 +262,12 @@ def test_fitting_seeds_leave_out_boards_stored_for_another_region(pack_dir):
         profiles.EXAMPLE_SLUG, criteria.get("sectors"), 50, 50, geo="eu", profile=run["profile_snapshot"])
     assert {seed.board_identifier for seed, _group in selected} == {"own", "latamco"}
     assert rounds.fitting_seeds(run)[0] == 1
+
+
+def test_rank_puts_a_feed_hint_board_with_the_agent_boards():
+    # Campaign C21: a board listing a fitting feed posting ranks with the agent's boards, not after the feeds.
+    hint = seeds.FEED_HINT_SOURCE_TYPE
+    assert _rank(_seed("hint", "me", hint), "me", set(), "eu", "", frozenset()) == (0, "hint")
+    assert _rank(_seed("feed", "me", "feed_company"), "me", set(), "eu", "", frozenset()) == (4, "feed")
+    # A related profile's feed_hint board is a related board here.
+    assert _rank(_seed("hint", SIBLING, hint), "me", set(), "eu", "", frozenset({SIBLING})) == (2, "related")

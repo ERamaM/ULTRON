@@ -32,7 +32,7 @@ from ultron.core.vocabulary import active_pack
 from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
 from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
-from ultron.seeds import load_inventory
+from ultron.seeds import FEED_HINT_SOURCE_TYPE, load_inventory
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_SHARE,
@@ -45,7 +45,7 @@ from ultron.storage import ledger, runs
 
 # Seed groups, in query order. ``other`` = profile-linked auto seeds that are neither agent nor feed seeds
 # (manual, imported). Pack seeds outside the profile's sectors or regions are never queried.
-GROUPS = ("agent", "pack", "related", "other", "feed")
+GROUPS = ("agent", "hint", "pack", "related", "other", "feed")
 FEED_SOURCE_TYPES = {"feed_discovered", "feed_company"}
 NON_FEED_RESERVE = 0.5
 # Share of seed slots kept for seeds without enough history, so new boards still get explored (at least 1 when capped).
@@ -235,7 +235,9 @@ def profile_seed_scope(profile: dict | None) -> str:
 def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", region_text: str = "",
           related: frozenset[str] = frozenset(),
           related_sectors: Mapping[str, frozenset[str]] | None = None, wide_scope: bool = False) -> tuple[int, str]:
-    """``(order, group)``: agent → pack matching sectors & region → related → other auto → feed.
+    """``(order, group)``: agent and hint → pack matching sectors & region → related → other auto → feed.
+
+    A ``hint`` seed is a board verified from a feed company whose fitting posting it lists (``feed_hint``).
 
     A pack seed fits when the profile declares no sector or the seed has none, or they share one (free-text
     profile sectors outside the vocabulary share none), and when its ``country_scope`` fits the profile. A related
@@ -249,6 +251,8 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
     if profile_slug in seed.profiles:
         if seed.source_type == "agent_generated":
             return 0, "agent"
+        if seed.source_type == FEED_HINT_SOURCE_TYPE:
+            return 0, "hint"
         if seed.source_type in FEED_SOURCE_TYPES:
             return 4, "feed"
         return 3, "other"
@@ -500,7 +504,6 @@ def _verify_search_proposals(
         return 0, 0, {}, {}, {}
     verify_client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
     known = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
-    keys = ("company", "domain", "ats", "board", "careers_url", "source_url")
     limit = run["settings"]["new_companies_per_run"]
     verified = []
     prefetched: dict[str, list] = {}
@@ -518,7 +521,7 @@ def _verify_search_proposals(
             break
         tried += 1
         result = seed_store.verify_proposal(
-            seed_store.Proposal(**{k: str(row.get(k) or "").strip() for k in keys}),
+            seed_store.proposal_from_row(row),
             client=verify_client, timeout=timeout, verify_only=True, page_hops=page_hops,
         )
         if result.status == "verified" and result.seed:

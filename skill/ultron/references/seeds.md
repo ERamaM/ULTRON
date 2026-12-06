@@ -190,5 +190,6 @@ run. Report to the user how many companies were added.
 this same proposal format; pass that file directly to `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`
 instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` for that file).
 Boards verified from a file named `seed_proposals_from_feeds.jsonl` are stored with
-`source_type: feed_company`; boards from any other file are stored as `agent_generated` and are
-queried first in later runs.
+`source_type: feed_company`, or `feed_hint` when the board lists the feed posting that named the
+company (queried right after `agent_generated` boards); boards from any other file are stored as
+`agent_generated` and are queried first in later runs.

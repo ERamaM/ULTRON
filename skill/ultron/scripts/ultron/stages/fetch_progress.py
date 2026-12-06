@@ -36,13 +36,14 @@ def load_progress(out_dir: Path) -> dict[str, dict]:
     path = progress_path(out_dir)
     if not path.is_file():
         return {}
-    text = path.read_text(encoding="utf-8")
-    if text and not text.endswith("\n"):
-        # Drop the line cut off mid-write, so the next outcome is not appended to it.
-        text = text[: text.rfind("\n") + 1]
-        path.write_text(text, encoding="utf-8", newline="\n")
+    raw = path.read_bytes()
+    if raw and not raw.endswith(b"\n"):
+        # Drop the line cut off mid-write (it may end inside a multibyte character), so it neither breaks decoding
+        # nor takes the next outcome onto the same line.
+        raw = raw[: raw.rfind(b"\n") + 1]
+        path.write_bytes(raw)
     done: dict[str, dict] = {}
-    for line in runs.jsonl_lines(text):
+    for line in runs.jsonl_lines(raw.decode("utf-8", errors="replace")):
         try:
             row = json.loads(line) if line.strip() else None
         except ValueError:

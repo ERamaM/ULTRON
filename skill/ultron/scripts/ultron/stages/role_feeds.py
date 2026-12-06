@@ -1,7 +1,8 @@
 """Role-searchable job APIs and keyless feeds, queried with a local cache: shared by ``search`` and the watch.
 
 Each source is asked once per role query and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the
-source's ``ttl_hours``, which keeps ULTRON within each source's request guidance. Rows come back normalized
+source's ``ttl_hours``. Requests to the hosts in ``REQUEST_LIMITS`` are also counted there, across runs and
+commands, so ULTRON never sends more than the source's terms allow (``claim_request``). Rows come back normalized
 (``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys never reach error records.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from collections.abc import Callable
 
@@ -27,6 +29,21 @@ CACHE_DIR = ("toolkit", "cache")
 NETWORK_ERRORS = (AtsClientError, HostBlocked, HttpError, URLRejected, RequestBudgetExceeded)
 PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 _WORD_RE = re.compile(r"[a-z0-9+#&]+")
+# Requests each source's API terms allow: host -> (requests, window in seconds). Remotive: at most 2 a minute.
+# Jobicy: one automated pass an hour, and a pass is at most 5 requests (its RSS feed, its v2 feed and three role
+# queries). Himalayas allows 60 a minute with a key and fewer without one; ULTRON sends none, so it stays at 20.
+REQUEST_LIMITS: dict[str, tuple[int, float]] = {
+    "remotive.com": (2, 60.0),
+    "jobicy.com": (5, 3600.0),
+    "himalayas.app": (20, 60.0),
+}
+REQUEST_LOG = "request_log.json"
+RATE_LIMITED = "rate_limited"
+_LOG_LOCK = threading.Lock()
+
+
+class RateLimited(Exception):
+    """A request the source's limit does not allow yet: it is not sent."""
 
 
 def query_terms(profile: dict, query: str = "") -> list[str]:
@@ -102,11 +119,55 @@ def cached_rows(name: str, key: str, ttl_hours: float, fetch: Callable[[], list[
     return rows, "ok"
 
 
+def _limited_host(host: str) -> str:
+    return (host or "").casefold().rstrip(".").removeprefix("www.")
+
+
+def _read_log(path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def claim_request(host: str, count: int = 1) -> bool:
+    """Whether ``count`` requests to ``host`` fit its limit now; when they do, they are recorded as sent.
+
+    Hosts without a limit always fit and are not recorded. The log lives in the cache folder, so the limit holds
+    across runs, ``search``, ``gather`` and the watch.
+    """
+    key = _limited_host(host)
+    if key not in REQUEST_LIMITS:
+        return True
+    allowed, window = REQUEST_LIMITS[key]
+    path = home.ultron_home().joinpath(*CACHE_DIR, REQUEST_LOG)
+    with _LOG_LOCK:
+        log = _read_log(path)
+        now = time.time()
+        sent = [stamp for stamp in log.get(key) or [] if isinstance(stamp, int | float) and 0 <= now - stamp < window]
+        if len(sent) + count > allowed:
+            return False
+        log[key] = [*sent, *[now] * count]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(log), encoding="utf-8")
+    return True
+
+
+def _source_status(statuses: set[str], errors: list[str]) -> dict:
+    if not errors:
+        return {"status": "cached" if statuses == {"cached"} else "ok"}
+    if not statuses and set(errors) == {RATE_LIMITED}:
+        return {"status": RATE_LIMITED, "error": RATE_LIMITED}
+    return {"status": "partial" if statuses else "failed", "error": errors[0]}
+
+
 def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
     """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
 
     ``country`` narrows the sources that filter by country (Himalayas). A term that fails does not cost the others:
-    their rows are kept and the source reports ``partial``.
+    their rows are kept and the source reports ``partial``. A request its source's limit does not allow yet is
+    not sent (``rate_limited``); cached answers are still served.
     """
     requests = [(term, req) for term in api_terms(terms) if (req := source.build(term, country)) is not None]
     if not requests:
@@ -114,9 +175,14 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
     rows, statuses, errors = [], set(), []
     for term, req in requests:
         def fetch(r=req) -> list[dict]:
+            if not claim_request(r.host):
+                raise RateLimited(r.host)
             return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,)))
         try:
             got, status = cached_rows(source.name, f"{req.url}|{term}", source.ttl_hours, fetch)
+        except RateLimited:
+            errors.append(RATE_LIMITED)
+            continue
         except NETWORK_ERRORS as exc:
             errors.append(type(exc).__name__)
             continue
@@ -125,9 +191,7 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
             continue
         rows.extend(got)
         statuses.add(status)
-    if errors:
-        return {"status": "partial" if statuses else "failed", "error": errors[0]}, rows
-    return {"status": "cached" if statuses == {"cached"} else "ok"}, rows
+    return _source_status(statuses, errors), rows
 
 
 def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:

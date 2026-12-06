@@ -207,7 +207,14 @@ def _error(source: dict, error: str, **extra) -> dict:
 
 
 def _collect(client, source: dict, timeout: int, errors: list[dict]) -> tuple[list[dict], str]:
-    """Return ``(rows, status)`` with status ok | failed | skipped | budget_spent; never raises per-source errors."""
+    """Return ``(rows, status)`` with status ok | failed | skipped | budget_spent; never raises per-source errors.
+
+    A feed on a host with a request limit (``role_feeds.REQUEST_LIMITS``) is skipped while the limit is reached;
+    a paged feed claims all its pages up front.
+    """
+    if not role_feeds.claim_request(urlparse(str(source.get("url") or "")).hostname or "", int(source.get("max_pages") or 1)):
+        errors.append(_error(source, role_feeds.RATE_LIMITED, skipped=True))
+        return [], "skipped"
     try:
         rows, discards = COLLECTORS[source["parser"]](client, source, timeout)
     except RequestBudgetExceeded as exc:
@@ -258,7 +265,7 @@ def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]
             continue
         if status.get("error"):
             errors.append(_error(source, str(status["error"]), partial=bool(rows)))
-        yield source, rows, "failed" if status["status"] == "failed" else "ok"
+        yield source, rows, {"failed": "failed", role_feeds.RATE_LIMITED: "skipped"}.get(status["status"], "ok")
 
 
 def takes_technology_companies(profile: dict) -> bool:

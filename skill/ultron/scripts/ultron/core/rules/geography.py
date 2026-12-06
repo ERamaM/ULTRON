@@ -523,6 +523,32 @@ def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any
     return bool(homes) and _names_home(f"{location}\n{remote_text}", homes)
 
 
+# Wide regions that hold no European country: a posting open across one of them is not open to a European home.
+_REGIONS_OUTSIDE_EUROPE = frozenset({
+    "latam", "latin america", "america latina", "latinoamerica", "apac", "asia pacific", "north america",
+    "south america", "americas",
+})
+
+
+def _regions_exclude_homes(text: str, homes: Iterable[str]) -> bool:
+    """Whether every wide region the fields name lies outside Europe while every home place is in Europe.
+
+    Campaign C20: "LatAm, North Macedonia, Portugal, Serbia" reached a European profile's results, because naming
+    LatAm counted as a region that may hold the home. A home outside Europe ("Brazil", or the city "São Paulo"
+    next to a European country) or one whose country is unknown is never read this way: the region may hold it.
+    """
+    regions = [*find_terms(text, WIDE_REGION_WORDS), *find_terms(text, WIDE_REGION_PHRASES)]
+    return bool(regions) and all(region in _REGIONS_OUTSIDE_EUROPE for region in regions) and all(
+        _home_in_europe(home) for home in homes)
+
+
+def _home_in_europe(home: str) -> bool:
+    """A home country or locality known to be European; a city resolves through the major-city table."""
+    if home in SPAIN_LOCALITY_TERMS or find_terms(home, _EUROPEAN_COUNTRY_TERMS):
+        return True
+    return CITY_COUNTRIES.get(normalize_text(home)) in _EUROPEAN_COUNTRIES
+
+
 def other_country_restriction(
     location: str, remote_text: str, criteria: Mapping[str, Any] | None, body_text: str = "",
     *, remote_job: bool = True, body_lifts: bool = True,
@@ -548,7 +574,7 @@ def other_country_restriction(
         return None
     fields = f"{location}\n{remote_text}"
     text = _place_text(fields)
-    if names_wide_region(text) or _names_home(fields, homes):
+    if (names_wide_region(text) and not _regions_exclude_homes(text, homes)) or _names_home(fields, homes):
         return None
     body_text = _bounded_body(body_text)
     excerpt = _place_text(body_text) if remote_job else ""

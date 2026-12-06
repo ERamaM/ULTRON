@@ -315,6 +315,22 @@ def test_student_level_titles_with_ordinary_role_nouns_stay_student_levels(title
     assert _outcome(_job(title, body="Build SQL dashboards and reporting."), profile) != "keep"
 
 
+@pytest.mark.parametrize(("location", "criteria", "limited"), [
+    # Campaign C20: a region outside Europe does not open a posting to a European home.
+    ("LatAm, North Macedonia, Portugal, Serbia", SPAIN_EU, "north macedonia"),
+    ("APAC; Poland", SPAIN_EU, "poland"),
+    ("LatAm, Spain", SPAIN_EU, None),  # names the home
+    ("Remote EMEA, LatAm, Poland", SPAIN_EU, None),  # one region may hold the home
+    # A home outside Europe: the region may hold it, so nothing is limited.
+    ("LatAm, Portugal", {"location_scope": {"preferred": ["Brazil", "Remote LATAM"]}}, None),
+    # Codex review of #200: a home city outside Europe next to a European country keeps the region's exemption.
+    ("LATAM, Portugal", {"location_scope": {"preferred": ["Spain", "São Paulo"]}}, None),
+    ("LatAm, Portugal", {"location_scope": {"preferred": ["Spain", "Madrid"]}}, "portugal"),
+])
+def test_a_region_outside_europe_does_not_lift_the_limit_for_a_european_home(location, criteria, limited):
+    assert other_country_restriction(location, "Remote", criteria, "", remote_job=False) == limited
+
+
 @pytest.mark.parametrize(("body", "limited"), [
     # Campaign C20: a remote role listing four countries whose body opens it to any place.
     ("Location\nThis role is remote and can be executed globally.", None),

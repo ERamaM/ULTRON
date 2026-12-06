@@ -89,7 +89,7 @@ returned when it returned one. Sources:
 `--query <text>` searches a role other than the profile's target titles; `--new-only` drops postings the profile
 has seen; `--limit` caps the results (60 by default). `sources` reports each source's status (`ok`, `cached`,
 `partial`, `failed`, `not_configured`, `rate_limited`). Answers are cached for an hour or more, and each source
-gets no more requests than its terms allow (Remotive two a minute, Jobicy one pass an hour): a source past its limit
+gets no more API requests than its terms allow (Remotive two a minute, Jobicy one pass an hour): a source past its limit
 reports `rate_limited` and serves only its cached answers until the limit clears. Name the source when you
 show its postings, and link a `listing_url` when the dossier has one (the posting's page on Himalayas).
 Remotive and Jobicy postings link to the aggregator's own page: inspect them before saving, and `inspect`

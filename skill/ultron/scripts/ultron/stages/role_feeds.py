@@ -143,11 +143,14 @@ def role_source_rows(
     """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
 
     ``country`` narrows the sources that filter by country (Himalayas). ``level`` (``query_level``) is sent as one
-    more query to a source with ``level_query``. A term that fails does not cost the others: their rows are kept and
+    more query to a source with ``level_query``, and adds the early-career pages of a source with ``build_level``.
+    A term that fails does not cost the others: their rows are kept and
     the source reports ``partial``.
     """
     sent = [*api_terms(terms), *([level] if level and source.level_query else [])]
     requests = [(term, req) for term in dict.fromkeys(sent) if (req := source.build(term, country)) is not None]
+    if level and source.build_level is not None:
+        requests += [(level, req) for req in source.build_level(level, country)]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []

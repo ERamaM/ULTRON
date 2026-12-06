@@ -106,7 +106,7 @@ def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
     signals = view_model.split_fit_signals(row.get("fit_signals"))
     remote_label = view_model.remote_label(row.get("remote_policy"), home_country)
     location = _clean(row.get("location"))
-    listing = _clean(row.get("listing_url"))
+    listing = sanitize.safe_http_url(row.get("listing_url")) or ""
     return {
         "rank": rank, "id": _identity(row, url), "title": title, "company": company, "location": location,
         "url": url, "score": _score(row.get("match_score")), "band": _token(row.get("match_band"), MATCH_BANDS),

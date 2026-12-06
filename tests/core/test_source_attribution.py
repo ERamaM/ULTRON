@@ -25,7 +25,9 @@ REMOTIVE = "https://remotive.com/remote-jobs/software-dev/ml-engineer-1"
     ("https://www.adzuna.es/details/5", "Adzuna"),
     ("https://www.adzuna.co.uk/jobs/details/77", "Adzuna"),
     (GREENHOUSE, ""),
+    ("https://www.adzuna.com.au/details/1", "Adzuna"),
     ("https://adzuna-fake.example/x", ""),
+    ("https://adzuna.evil.example/x", ""),
     ("ftp://remotive.com/x", ""),
     ("https://[broken/x", ""),
     (None, ""),
@@ -102,3 +104,15 @@ def test_xlsx_shows_the_source_and_its_listing():
     assert roles[0]["source_label"] == "Remotive"
     assert columns["listing_url"].link == "url" and "source_label" in columns
     assert "listing_url" not in {column.field for column in xlsx._role_columns(xlsx._roles([_report_row()]))}
+
+
+def test_gather_carries_the_credited_listing_to_the_inspect_cache(monkeypatch):
+    from ultron.toolkit import gather
+
+    rows = [{"url": GREENHOUSE, "found_at": REMOTIVE, "id": "k", "status": "open"}]
+    gather._inherit_sources(rows, {REMOTIVE: {"url": REMOTIVE, "source": "Remotive"}})
+    assert rows[0]["listing_url"] == REMOTIVE and rows[0]["source"] == "Remotive"
+    saved: list[dict] = []
+    monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
+    gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
+    assert saved[0]["listing_url"] == REMOTIVE

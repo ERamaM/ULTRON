@@ -20,7 +20,7 @@ from ultron.profiles import store as profiles
 from ultron.stages import discover, http_factory, role_feeds, watch_boards
 from ultron.stages.watch import latest_shortlist
 from ultron.storage import ledger, watchlist
-from ultron.toolkit import search, shortlist
+from ultron.toolkit import inspect, search, shortlist
 
 SLUG = profiles.EXAMPLE_SLUG
 REMOTIVE = {"jobs": [
@@ -32,7 +32,8 @@ REMOTIVE = {"jobs": [
      "candidate_required_location": "Europe"},
 ]}
 HIMALAYAS_PAGE = "https://himalayas.app/companies/hico/jobs/ml-engineer"
-HIMALAYAS = {"jobs": [{"title": "ML Engineer", "companyName": "Hico", "applicationLink": "https://hico.example/jobs/9",
+HIMALAYAS_LINK = "https://hico.example/Jobs/9?utm_source=himalayas&ref=feed"
+HIMALAYAS = {"jobs": [{"title": "ML Engineer", "companyName": "Hico", "applicationLink": HIMALAYAS_LINK,
                        "guid": HIMALAYAS_PAGE, "locationRestrictions": [], "pubDate": 1795000000}]}
 JOBICY = {"jobs": [{"jobTitle": "Machine Learning Engineer", "companyName": "Acme", "url": "https://jobicy.com/jobs/7",
                     "jobGeo": "EMEA", "pubDate": "2026-11-21"}]}
@@ -403,23 +404,36 @@ def test_saved_role_api_postings_credit_their_source_next_to_its_listing():
     himalayas = next(d for d in found["dossiers"] if d["source"] == "Himalayas")
     remotive = next(d for d in found["dossiers"] if d["source"] == "Remotive")
     # Himalayas: applicationLink unchanged, plus a visible link to the posting on Himalayas.
-    assert himalayas["url"] == "https://hico.example/jobs/9" and himalayas["listing_url"] == HIMALAYAS_PAGE
+    assert himalayas["url"] == HIMALAYAS_LINK and himalayas["listing_url"] == HIMALAYAS_PAGE
     out = shortlist.save_shortlist(SLUG, [{"id": himalayas["id"], "verdict": "keep"},
                                           {"id": remotive["id"], "verdict": "keep"}])
     assert out["saved"]["keep"] == 2, out
     run_dir = Path(out["outputs"]["results_json"]).parent
     rows = {row["source_label"]: row for row in json.loads((run_dir / "results.json").read_text("utf-8"))["rows"]}
-    assert rows["Himalayas"]["apply_url"] == "https://hico.example/jobs/9"
+    assert rows["Himalayas"]["apply_url"] == HIMALAYAS_LINK  # byte for byte, never normalized
     assert rows["Himalayas"]["listing_url"] == HIMALAYAS_PAGE
     # Remotive's listing page led to the employer's posting; the Remotive URL stays credited beside it.
     assert rows["Remotive"]["apply_url"] == POSTING
     assert rows["Remotive"]["listing_url"] == remotive["url"]
     markdown = (run_dir / "results.md").read_text("utf-8")
     assert f"Himalayas: {HIMALAYAS_PAGE}" in markdown and f"Remotive: {remotive['url']}" in markdown
+    assert f"| {HIMALAYAS_LINK} |" in markdown
+
+
+def test_an_inspected_listing_keeps_its_credit_when_saved_by_id():
+    listing = REMOTIVE["jobs"][0]["url"]
+    out = inspect.inspect_jobs(SLUG, [listing])
+    read = next(d for d in out["dossiers"] if d.get("found_at") == listing)
+    saved = shortlist.save_shortlist(SLUG, [{"id": read["id"], "verdict": "keep"}])
+    rows = json.loads(Path(saved["outputs"]["results_json"]).read_text("utf-8"))["rows"]
+    assert [(row["source_label"], row["listing_url"]) for row in rows] == [("Remotive", listing)]
 
 
 def test_watch_postings_keep_their_credited_listing(capsys):
     assert main(["watch", "--profile", SLUG]) == 0
     capsys.readouterr()
-    served = [d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "watch" and d["url"] == POSTING]
+    watched = [d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "watch"]
+    served = [d for d in watched if d["url"] == POSTING]
     assert served and served[0]["listing_url"].startswith("https://remotive.com/remote-jobs/")
+    himalayas = [d for d in watched if d.get("listing_url") == HIMALAYAS_PAGE]
+    assert himalayas and himalayas[0]["url"] == HIMALAYAS_LINK

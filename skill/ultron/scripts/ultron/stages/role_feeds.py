@@ -1,7 +1,7 @@
 """Role-searchable job APIs and keyless feeds, queried with a local cache: shared by ``search`` and the watch.
 
 Each source is asked once per role query and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the
-source's ``ttl_hours``. Requests to the hosts in ``REQUEST_LIMITS`` are also counted there, across runs and
+source's ``ttl_hours``. API requests to the hosts in ``REQUEST_LIMITS`` are also counted there, across runs and
 commands, so ULTRON never sends more than the source's terms allow (``claim_request``). Rows come back normalized
 (``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys never reach error records.
 """
@@ -29,13 +29,15 @@ CACHE_DIR = ("toolkit", "cache")
 NETWORK_ERRORS = (AtsClientError, HostBlocked, HttpError, URLRejected, RequestBudgetExceeded)
 PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 _WORD_RE = re.compile(r"[a-z0-9+#&]+")
-# Requests each source's API terms allow: host -> (requests, window in seconds). Remotive: at most 2 a minute.
-# Jobicy: one automated pass an hour, and a pass is at most 5 requests (its RSS feed, its v2 feed and three role
-# queries). Himalayas allows 60 a minute with a key and fewer without one; ULTRON sends none, so it stays at 20.
-REQUEST_LIMITS: dict[str, tuple[int, float]] = {
-    "remotive.com": (2, 60.0),
-    "jobicy.com": (5, 3600.0),
-    "himalayas.app": (20, 60.0),
+# API requests each source's terms allow: host -> (requests, window, pass), in seconds. A pass opens with the first
+# request of a window; up to ``requests`` more may follow while the pass is open, then none until the window ends.
+# Remotive: at most 2 a minute. Jobicy: one automated pass an hour, of at most 5 requests (its RSS feed, its v2
+# feed and three role queries) within 15 minutes. Himalayas allows 60 a minute with a key and fewer without one;
+# ULTRON sends none, so it stays at 20.
+REQUEST_LIMITS: dict[str, tuple[int, float, float]] = {
+    "remotive.com": (2, 60.0, 60.0),
+    "jobicy.com": (5, 3600.0, 900.0),
+    "himalayas.app": (20, 60.0, 60.0),
 }
 REQUEST_LOG = "request_log.json"
 RATE_LIMITED = "rate_limited"
@@ -132,21 +134,21 @@ def _read_log(path) -> dict:
 
 
 def claim_request(host: str, count: int = 1) -> bool:
-    """Whether ``count`` requests to ``host`` fit its limit now; when they do, they are recorded as sent.
+    """Whether ``count`` API requests to ``host`` fit its limit now; when they do, they are recorded as sent.
 
-    Hosts without a limit always fit and are not recorded. The log lives in the cache folder, so the limit holds
+    They fit while the window's pass is open and has room. Hosts without a limit always fit and are not recorded. The log lives in the cache folder, so the limit holds
     across runs, ``search``, ``gather`` and the watch.
     """
     key = _limited_host(host)
     if key not in REQUEST_LIMITS:
         return True
-    allowed, window = REQUEST_LIMITS[key]
+    allowed, window, open_for = REQUEST_LIMITS[key]
     path = home.ultron_home().joinpath(*CACHE_DIR, REQUEST_LOG)
     with _LOG_LOCK:
         log = _read_log(path)
         now = time.time()
         sent = [stamp for stamp in log.get(key) or [] if isinstance(stamp, int | float) and 0 <= now - stamp < window]
-        if len(sent) + count > allowed:
+        if len(sent) + count > allowed or (sent and now - min(sent) > open_for):
             return False
         log[key] = [*sent, *[now] * count]
         path.parent.mkdir(parents=True, exist_ok=True)

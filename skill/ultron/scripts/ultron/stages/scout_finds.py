@@ -17,7 +17,7 @@ from typing import Any
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.attribution import credited_source, listing_url
+from ultron.core.feeds.attribution import credited_source, keeps_application_link, listing_url
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
@@ -169,7 +169,9 @@ def _store(item: dict, batch: _Batch) -> None:
         return
     batch.add_candidate(candidate, identity, judged=True)
     board = candidate.source_key if candidate.source_type == "ats_api" else ""  # only ever set from trusted records
-    batch.verified.append({**judgment, "identity_key": identity, "apply_url": candidate.normalized_url,
+    # A source that asks for its application link unchanged (Himalayas) keeps the link as given.
+    link = candidate.source_url if keeps_application_link(candidate.listing_url) else candidate.normalized_url
+    batch.verified.append({**judgment, "identity_key": identity, "apply_url": link,
                            "source_type": candidate.source_type, "source_key": board, "memory": flag,
                            "listing_url": candidate.listing_url})
     item.update(outcome="verified", judged=True)

@@ -27,6 +27,7 @@ from ultron.core import presets
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.url_filter import domain_of, normalize_url
+from ultron.core.feeds.attribution import listing_url
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed
 from ultron.core.text_clean import clean_text
@@ -317,7 +318,10 @@ class InspectionSession:
             dossier["apply_url"] = result.job.apply_url
         if url != read_url:
             dossier["found_at"] = url
-        return dossier, cache_row(identity, status, candidate, result.job.model_dump(mode="json"), read_url)
+        row = cache_row(identity, status, candidate, result.job.model_dump(mode="json"), read_url)
+        if listing := listing_url(url):
+            row["listing_url"] = listing  # a credited source's listing, kept for the shortlist's credit
+        return dossier, row
 
     def inspect(self, targets: list[tuple[str, str]], companies: Iterable[str] = ()) -> InspectionBatch:
         """Inspect a bounded batch and collect facts without writing the shortlist cache."""

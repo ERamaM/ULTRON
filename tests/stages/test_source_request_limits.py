@@ -20,8 +20,7 @@ ROW = {"title": "ML Engineer", "company_name": "Acme", "url": "https://remotive.
 
 @pytest.fixture(autouse=True)
 def _limits(monkeypatch):
-    monkeypatch.setattr(role_feeds, "REQUEST_LIMITS", {"remotive.com": (2, 60.0), "jobicy.com": (5, 3600.0),
-                                                       "himalayas.app": (20, 60.0)})
+    monkeypatch.setattr(role_feeds, "REQUEST_LIMITS", BUNDLED)
 
 
 def _log_path():
@@ -37,8 +36,8 @@ def _client(asked: list[str]) -> HttpClient:
 
 
 def test_the_bundled_limits_follow_the_sources_terms():
-    assert BUNDLED["remotive.com"] == (2, 60.0)
-    assert BUNDLED["jobicy.com"][1] == 3600.0
+    assert BUNDLED["remotive.com"][:2] == (2, 60.0)
+    assert BUNDLED["jobicy.com"][1] == 3600.0 and BUNDLED["jobicy.com"][2] < 3600.0
     assert BUNDLED["himalayas.app"][0] < 60
 
 
@@ -60,6 +59,14 @@ def test_jobicy_allows_one_pass_an_hour():
     assert not role_feeds.claim_request("jobicy.com")
     _log_path().write_text(json.dumps({"jobicy.com": [time.time() - 3601] * 5}), encoding="utf-8")
     assert role_feeds.claim_request("jobicy.com", 3)
+
+
+def test_a_second_jobicy_pass_within_the_hour_is_refused():
+    _log_path().parent.mkdir(parents=True, exist_ok=True)
+    _log_path().write_text(json.dumps({"jobicy.com": [time.time() - 1200]}), encoding="utf-8")  # 20 minutes ago
+    assert not role_feeds.claim_request("jobicy.com")  # one request then, another now: two passes
+    _log_path().write_text(json.dumps({"jobicy.com": [time.time() - 120]}), encoding="utf-8")
+    assert role_feeds.claim_request("jobicy.com")  # the same pass, still open
 
 
 def test_hosts_without_a_limit_are_never_counted():

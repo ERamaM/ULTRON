@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
+from ultron.core.feeds.attribution import listing_url
 from ultron.core.feeds.urls import has_employer_job_path, looks_like_company_jobs_url
 from ultron.core.ranker.lexical import LexicalRanker
 from ultron.core.web_search import searxng
@@ -207,6 +208,8 @@ def _inherit_sources(rows: list[dict], by_url: dict[str, dict]) -> None:
         origin = by_url.get(row.get("found_at")) or by_url.get(row["url"])
         if origin is not None:
             row["source"] = origin["source"]
+            if listing := listing_url(origin.get("listing_url"), origin["url"]):
+                row["listing_url"] = listing
             if origin["url"] != row["url"] and not row.get("found_at"):
                 row["found_at"] = origin["url"]
 
@@ -217,6 +220,8 @@ def _persist(profile: str, returned: list[dict], caches: list[dict], boards: set
     for dossier in returned:
         key = (dossier["id"], dossier["status"], dossier["url"])
         row = cache.get(key)
+        if row is not None and dossier.get("listing_url"):
+            row = {**row, "listing_url": dossier["listing_url"]}  # the credited source it was found on
         rows.append(row if row is not None else listed_cache_row(dossier, boards))
     cache_postings(profile, rows)
 

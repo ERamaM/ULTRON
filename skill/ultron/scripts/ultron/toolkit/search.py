@@ -27,7 +27,7 @@ from typing import Any
 
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
-from ultron.core.feeds.attribution import listing_url
+from ultron.core.feeds.attribution import keeps_application_link, listing_url
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
@@ -162,6 +162,8 @@ def _pending(profile_slug: str, profile: dict) -> list[dict]:
             dossier["board"] = row["source_key"]
         if listing := listing_url(row.get("listing_url")):
             dossier["listing_url"] = listing  # the credited job source the watch found it on
+            if keeps_application_link(listing) and row.get("source_url"):
+                dossier["url"] = row["source_url"]
         out.append(dossier)
     return out
 
@@ -213,9 +215,11 @@ def listed_cache_row(dossier: dict, boards: set[str]) -> dict:
     board = dossier.get("board") or (dossier["source"] if dossier["source"] in boards else "")
     job = {"apply_url": dossier["url"], "title": dossier["title"], "company": dossier["company"],
            "location": dossier["location"]}
-    row = {"identity_key": dossier["id"], "status": dossier["status"], "url": normalize_url(dossier["url"]),
+    listing = listing_url(dossier.get("listing_url"), dossier["url"])
+    url = dossier["url"] if keeps_application_link(listing) else normalize_url(dossier["url"])
+    row = {"identity_key": dossier["id"], "status": dossier["status"], "url": url,
            "source_type": "ats_api" if board else "web_search", "source_key": board, "job": job}
-    if listing := listing_url(dossier.get("listing_url"), dossier["url"]):
+    if listing:
         row["listing_url"] = listing  # the source's own listing, credited when the posting is saved
     return row
 

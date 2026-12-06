@@ -92,7 +92,7 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
         {"url": "not a url"},
     ]), encoding="utf-8")
     res = add_candidates(run_id, src)
-    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "seed_proposals": 1}
+    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "portal_hints": 0, "seed_proposals": 1}
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
     assert proposals[0]["careers_url"] == "https://jobs.ashbyhq.com/newco/123" and proposals[0]["ats"] == "ashby"
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
@@ -444,3 +444,32 @@ def test_search_proposals_beyond_the_limit_are_recorded_as_not_tried(tmp_path):
     discover_ats(run_id)
     rows = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
     assert [(r["company"], r["reason"] == "not_tried_limit") for r in rows] == [("FirstCo", False), ("SecondCo", True)]
+
+
+def test_add_candidates_turns_portal_postings_into_company_proposals(tmp_path):
+    # Campaign C22: Invopop, IQVIA and others were seen only on LinkedIn; the employer is a lead, the page is not
+    # fetched.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    run_id = _setup(_handler, [_seed("greenhouse", "acme")])
+    discover_ats(run_id)
+    before = len(runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl"))
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://es.linkedin.com/jobs/view/graduate-product-engineer-at-invopop-4012345678",
+         "title": "Graduate Product Engineer"},
+        {"url": "https://www.linkedin.com/jobs/view/backend-developer-at-invopop-4012345679", "title": "Backend"},
+        {"url": "https://www.welcometothejungle.com/fr/companies/galadrim/jobs/developpeur-junior_paris",
+         "title": "Développeur junior", "company": "Galadrim"},
+        {"url": "https://es.indeed.com/viewjob?jk=abc", "title": "Junior Java", "company": "Acme"},  # already known
+        {"url": "https://www.linkedin.com/jobs/view/4012345680", "title": "No employer"},
+    ]), encoding="utf-8")
+    res = add_candidates(run_id, src)
+    assert res["portal_hints"] == 5 and res["added"] == 0 and res["seed_proposals"] == 2
+    assert len(runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")) == before
+    proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
+    assert [(p["company"], p["title"], p["careers_url"], p["source"]) for p in proposals] == [
+        ("Invopop", "Graduate Product Engineer", "", "portal:linkedin.com"),
+        ("Galadrim", "Développeur junior", "", "portal:welcometothejungle.com"),
+    ]

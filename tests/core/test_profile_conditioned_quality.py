@@ -323,6 +323,9 @@ def test_student_level_titles_with_ordinary_role_nouns_stay_student_levels(title
     ("Remote EMEA, LatAm, Poland", SPAIN_EU, None),  # one region may hold the home
     # A home outside Europe: the region may hold it, so nothing is limited.
     ("LatAm, Portugal", {"location_scope": {"preferred": ["Brazil", "Remote LATAM"]}}, None),
+    # Codex review of #200: a home city outside Europe next to a European country keeps the region's exemption.
+    ("LATAM, Portugal", {"location_scope": {"preferred": ["Spain", "São Paulo"]}}, None),
+    ("LatAm, Portugal", {"location_scope": {"preferred": ["Spain", "Madrid"]}}, "portugal"),
 ])
 def test_a_region_outside_europe_does_not_lift_the_limit_for_a_european_home(location, criteria, limited):
     assert other_country_restriction(location, "Remote", criteria, "", remote_job=False) == limited

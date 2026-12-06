@@ -527,16 +527,22 @@ _REGIONS_OUTSIDE_EUROPE = frozenset({
 
 
 def _regions_exclude_homes(text: str, homes: Iterable[str]) -> bool:
-    """Whether every wide region the fields name lies outside Europe while every home country is European.
+    """Whether every wide region the fields name lies outside Europe while every home place is in Europe.
 
     Campaign C20: "LatAm, North Macedonia, Portugal, Serbia" reached a European profile's results, because naming
-    LatAm counted as a region that may hold the home. A home outside Europe ("Brazil" with "LatAm") is never
-    read this way, since the table does not say which of those regions holds it.
+    LatAm counted as a region that may hold the home. A home outside Europe ("Brazil", or the city "São Paulo"
+    next to a European country) or one whose country is unknown is never read this way: the region may hold it.
     """
     regions = [*find_terms(text, WIDE_REGION_WORDS), *find_terms(text, WIDE_REGION_PHRASES)]
-    countries = [home for home in homes if home in _COUNTRY_NAMES]
-    return bool(regions and countries) and all(region in _REGIONS_OUTSIDE_EUROPE for region in regions) and all(
-        find_terms(country, _EUROPEAN_COUNTRY_TERMS) for country in countries)
+    return bool(regions) and all(region in _REGIONS_OUTSIDE_EUROPE for region in regions) and all(
+        _home_in_europe(home) for home in homes)
+
+
+def _home_in_europe(home: str) -> bool:
+    """A home country or locality known to be European; a city resolves through the major-city table."""
+    if home in SPAIN_LOCALITY_TERMS or find_terms(home, _EUROPEAN_COUNTRY_TERMS):
+        return True
+    return CITY_COUNTRIES.get(normalize_text(home)) in _EUROPEAN_COUNTRIES
 
 
 def other_country_restriction(

@@ -15,10 +15,11 @@ from pathlib import Path
 from ultron.storage import runs
 
 PROGRESS_FILE = "fetch_progress.jsonl"
-# Outcomes that depend on this attempt's budgets or breakers, not on the page: a resumed fetch tries them again.
-RETRY_ERRORS = ("skipped_", "vendor_blocked", "host_blocked", "vendor_budget_exhausted", "host_budget_exhausted",
-                "request_budget_exhausted")
-# HTTP answers that belong to the page. Any other failed request (a timeout, 429 or 5xx) may pass on a new attempt.
+# Errors that belong to the page itself and that a new request would repeat. Every other error (budget skips,
+# breakers, DNS failures, timeouts, 429 or 5xx) is left out of the checkpoint, so a resumed fetch tries it again.
+FINAL_ERRORS = ("expired_or_closed", "js_shell", "redirected_to_home_page", "extract_failed")
+# Failed requests that answered with a status are final only when the page is gone.
+STATUS_ERRORS = ("http_error", "inaccessible")
 FINAL_HTTP_STATUSES = frozenset({404, 410})
 
 
@@ -35,8 +36,13 @@ def load_progress(out_dir: Path) -> dict[str, dict]:
     path = progress_path(out_dir)
     if not path.is_file():
         return {}
+    text = path.read_text(encoding="utf-8")
+    if text and not text.endswith("\n"):
+        # Drop the line cut off mid-write, so the next outcome is not appended to it.
+        text = text[: text.rfind("\n") + 1]
+        path.write_text(text, encoding="utf-8", newline="\n")
     done: dict[str, dict] = {}
-    for line in runs.jsonl_lines(path.read_text(encoding="utf-8")):
+    for line in runs.jsonl_lines(text):
         try:
             row = json.loads(line) if line.strip() else None
         except ValueError:
@@ -49,11 +55,13 @@ def load_progress(out_dir: Path) -> dict[str, dict]:
 
 
 def is_final_error(error: dict) -> bool:
-    """Whether a fetch error belongs to the page (kept on resume) rather than to this attempt's budgets."""
+    """Whether a fetch error belongs to the page (kept on resume) rather than to this attempt or the network."""
     reason = str(error.get("error") or "")
-    if reason.startswith("http_error"):
+    if reason.startswith(STATUS_ERRORS):
         return error.get("status") in FINAL_HTTP_STATUSES
-    return not reason.startswith(RETRY_ERRORS)
+    if reason.startswith("url_rejected"):
+        return "dns" not in reason
+    return reason.startswith(FINAL_ERRORS)
 
 
 def record_posting(out_dir: Path, identity: str, posting: dict) -> None:

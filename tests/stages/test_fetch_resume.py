@@ -89,7 +89,12 @@ def test_budget_errors_are_not_checkpointed_but_page_errors_are(tmp_path):
     fetch_progress.record_error(tmp_path, "e", {"url": "u", "error": "http_error: HTTP 503", "status": 503})
     fetch_progress.record_error(tmp_path, "f", {"url": "u", "error": "host_blocked"})
     fetch_progress.record_error(tmp_path, "g", {"url": "u", "error": "expired_or_closed"})
-    assert list(fetch_progress.load_progress(tmp_path)) == ["c", "g"]
+    fetch_progress.record_error(tmp_path, "h", {"url": "u", "error": "url_rejected: dns_resolution_failed"})
+    fetch_progress.record_error(tmp_path, "i", {"url": "u", "error": "inaccessible: rate limited", "status": 429})
+    fetch_progress.record_error(tmp_path, "j", {"url": "u", "error": "inaccessible: gone", "status": 410})
+    fetch_progress.record_error(tmp_path, "k", {"url": "u", "error": "url_rejected: private_address"})
+    fetch_progress.record_error(tmp_path, "l", {"url": "u", "error": "something_new"})
+    assert list(fetch_progress.load_progress(tmp_path)) == ["c", "g", "j", "k"]
 
 
 def test_a_line_cut_off_mid_write_is_ignored(tmp_path):
@@ -97,5 +102,8 @@ def test_a_line_cut_off_mid_write_is_ignored(tmp_path):
     with fetch_progress.progress_path(tmp_path).open("a", encoding="utf-8") as handle:
         handle.write('["not an outcome"]\n{"identity_key": "b", "posting": {"tit')
     assert list(fetch_progress.load_progress(tmp_path)) == ["a"]
+    # The cut-off tail is dropped, so the next outcome lands on a line of its own.
+    fetch_progress.record_posting(tmp_path, "c", {"identity_key": "c"})
+    assert list(fetch_progress.load_progress(tmp_path)) == ["a", "c"]
     fetch_progress.clear_progress(tmp_path)
     assert fetch_progress.load_progress(tmp_path) == {}

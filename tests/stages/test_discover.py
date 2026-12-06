@@ -92,7 +92,7 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
         {"url": "not a url"},
     ]), encoding="utf-8")
     res = add_candidates(run_id, src)
-    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "portal_hints": 0, "seed_proposals": 1}
+    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "seed_proposals": 1}
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
     assert proposals[0]["careers_url"] == "https://jobs.ashbyhq.com/newco/123" and proposals[0]["ats"] == "ashby"
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
@@ -444,101 +444,3 @@ def test_search_proposals_beyond_the_limit_are_recorded_as_not_tried(tmp_path):
     discover_ats(run_id)
     rows = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
     assert [(r["company"], r["reason"] == "not_tried_limit") for r in rows] == [("FirstCo", False), ("SecondCo", True)]
-
-
-def test_add_candidates_turns_portal_postings_into_company_proposals(tmp_path):
-    # Campaign C22: Invopop, IQVIA and others were seen only on LinkedIn; the employer is a lead, the page is not
-    # fetched.
-    from ultron.stages.candidates import add_candidates
-    from ultron.stages.discover import discover_ats
-
-    run_id = _setup(_handler, [_seed("greenhouse", "acme")])
-    discover_ats(run_id)
-    before = len(runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl"))
-    src = tmp_path / "hits.jsonl"
-    src.write_text("\n".join(json.dumps(r) for r in [
-        {"url": "https://es.linkedin.com/jobs/view/graduate-product-engineer-at-invopop-4012345678",
-         "title": "Graduate Product Engineer"},
-        {"url": "https://www.linkedin.com/jobs/view/backend-developer-at-invopop-4012345679", "title": "Backend"},
-        {"url": "https://www.welcometothejungle.com/fr/companies/galadrim/jobs/developpeur-junior_paris",
-         "title": "Développeur junior", "company": "Galadrim"},
-        {"url": "https://es.indeed.com/viewjob?jk=abc", "title": "Junior Java", "company": "Acme"},  # already known
-        {"url": "https://www.linkedin.com/jobs/view/4012345680", "title": "No employer"},
-    ]), encoding="utf-8")
-    res = add_candidates(run_id, src)
-    assert res["portal_hints"] == 5 and res["added"] == 0 and res["seed_proposals"] == 2
-    assert len(runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")) == before
-    proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
-    # The portal title is kept for the follow-up search but is not a proposal title: it proves no ownership.
-    assert [(p["company"], p["title"], p["portal_title"], p["careers_url"], p["source"]) for p in proposals] == [
-        ("Invopop", "", "Graduate Product Engineer", "", "portal:linkedin.com"),
-        ("Galadrim", "", "Développeur junior", "", "portal:welcometothejungle.com"),
-    ]
-
-
-def test_a_company_only_proposal_whose_company_has_a_board_does_not_use_a_verification_slot():
-    # Codex review of the portal hints: a portal proposal has no ats/board, so a rerun probed its already-resolved
-    # company again and, with a limit of one, left the next proposal untried on every run.
-    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE, discover_ats
-
-    run_id = _setup(_handler, [_seed("greenhouse", "acme")])
-    runs.append_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl", [
-        {"company": "Acme", "title": "Engineer", "source": "portal:linkedin.com"},
-        {"company": "Ghost", "ats": "greenhouse", "board": "ghost"},
-    ])
-    run = runs.load_run(run_id)
-    run["settings"]["new_companies_per_run"] = 1
-    runs._write_run(run_id, run)
-    discover_ats(run_id)
-    unresolved = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
-    # Ghost was tried (its board does not exist), not left untried by the limit.
-    assert [row["company"] for row in unresolved] == ["Ghost"]
-    assert unresolved[0]["reason"] != "not_tried_limit"
-
-
-def test_an_unconfirmed_guessed_board_keeps_a_company_only_proposal_retryable():
-    # Codex review: a guessed board stored unconfirmed (budget ran out) must not mark the company resolved.
-    from ultron.seeds import UNCONFIRMED_SOURCE_TYPE
-    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE, discover_ats
-
-    guessed = _seed("greenhouse", "ghostco")
-    guessed.source_type = UNCONFIRMED_SOURCE_TYPE
-    run_id = _setup(_handler, [_seed("greenhouse", "acme"), guessed])
-    runs.append_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl", [
-        {"company": "Ghostco", "source": "portal:linkedin.com"},
-    ])
-    discover_ats(run_id)
-    unresolved = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
-    assert [row["company"] for row in unresolved] == ["Ghostco"]  # tried again, not skipped as resolved
-
-
-def test_a_portal_proposal_never_stores_an_unproven_guessed_board():
-    # Codex security review: a portal names its company from untrusted search results, so a guessed board that
-    # answered without proof must not be stored (and later queried) under that name.
-    from ultron.seeds import load_inventory
-    from ultron.stages.discover import discover_ats
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "boards-api.greenhouse.io" and "/trustedcorp/" in request.url.path:
-            return httpx.Response(200, content=(FIX / "greenhouse_board.json").read_bytes())
-        return _handler(request)
-
-    run_id = _setup(handler, [_seed("greenhouse", "acme")])
-    runs.append_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl", [
-        {"company": "Trusted Corp", "portal_title": "Software Engineer", "source": "portal:linkedin.com"},
-    ])
-    discover_ats(run_id)
-    assert all(seed.board_identifier != "trustedcorp" for seed in load_inventory(profiles.EXAMPLE_SLUG))
-
-
-def test_an_unconfirmed_board_does_not_suppress_a_new_portal_lead(tmp_path):
-    from ultron.seeds import UNCONFIRMED_SOURCE_TYPE
-    from ultron.stages.candidates import add_candidates
-
-    guessed = _seed("greenhouse", "ghostco")
-    guessed.source_type = UNCONFIRMED_SOURCE_TYPE
-    run_id = _setup(_handler, [guessed])
-    src = tmp_path / "hits.jsonl"
-    src.write_text(json.dumps({"url": "https://www.linkedin.com/jobs/view/dev-at-ghostco-4012345678",
-                               "title": "Dev"}), encoding="utf-8")
-    assert add_candidates(run_id, src)["seed_proposals"] == 1

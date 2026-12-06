@@ -27,7 +27,8 @@
      follow-up in the same search. When a host is unavailable, continue with the other sources.
 4. **Save and summarize.** Pass all judged keeps, unsures and discards, best first, to `save_shortlist`
    or `ultron shortlist save --profile <slug> --from <file>`. In the user's language report three blocks.
-   - **Results:** ranked links, uncertainties, main discard reasons, and the `results.md` path.
+   - **Results:** ranked links, uncertainties, main discard reasons, and the `results.md` path. Show a
+     row's credited source and its listing link (`Remotive: <url>`) next to the posting's link.
    - **Coverage:** Quick search, web queries and unique URLs, boards queried (watched and inventory),
      feeds checked and postings skipped by memory. Use the saved `coverage` fields.
    - **Next steps:** offer the local dashboard (Cards, Table, Kanban, Salaries, Watchlist), Excel or
@@ -90,8 +91,10 @@ has seen; `--limit` caps the results (60 by default). `sources` reports each sou
 `partial`, `failed`, `not_configured`, `rate_limited`). Answers are cached for an hour or more, and each source
 gets no more requests than its terms allow (Remotive two a minute, Jobicy one pass an hour): a source past its limit
 reports `rate_limited` and serves only its cached answers until the limit clears. Name the source when you
-show its postings. Remotive and Jobicy postings link to the aggregator's own page: inspect them before
-saving, and `inspect` follows them to the employer's posting. Save a `listed` posting by its `id`.
+show its postings, and link a `listing_url` when the dossier has one (the posting's page on Himalayas).
+Remotive and Jobicy postings link to the aggregator's own page: inspect them before saving, and `inspect`
+follows them to the employer's posting. Save a `listed` posting by its `id`, so the shortlist keeps the
+source's credit and listing link.
 
 ## Inspecting
 

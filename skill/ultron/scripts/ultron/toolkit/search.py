@@ -27,6 +27,7 @@ from typing import Any
 
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
+from ultron.core.feeds.attribution import listing_url
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
@@ -64,6 +65,8 @@ def listed(identity: str, row: dict, source: str) -> dict[str, Any]:
                                "title": str(row.get("title") or "")[:200],
                                "company": employer_name(row.get("company_name", ""), row["url"]),
                                "location": str(row.get("location") or "")[:200], "source": source}
+    if row.get("listing_url"):
+        dossier["listing_url"] = row["listing_url"]
     if row.get("posted"):
         dossier["posted"] = str(row["posted"])[:10]
     if text := row.get("description"):
@@ -157,6 +160,8 @@ def _pending(profile_slug: str, profile: dict) -> list[dict]:
                    "source": "watch"}
         if row.get("source_type") == "ats_api" and row.get("source_key"):
             dossier["board"] = row["source_key"]
+        if listing := listing_url(row.get("listing_url")):
+            dossier["listing_url"] = listing  # the credited job source the watch found it on
         out.append(dossier)
     return out
 
@@ -208,8 +213,11 @@ def listed_cache_row(dossier: dict, boards: set[str]) -> dict:
     board = dossier.get("board") or (dossier["source"] if dossier["source"] in boards else "")
     job = {"apply_url": dossier["url"], "title": dossier["title"], "company": dossier["company"],
            "location": dossier["location"]}
-    return {"identity_key": dossier["id"], "status": dossier["status"], "url": normalize_url(dossier["url"]),
-            "source_type": "ats_api" if board else "web_search", "source_key": board, "job": job}
+    row = {"identity_key": dossier["id"], "status": dossier["status"], "url": normalize_url(dossier["url"]),
+           "source_type": "ats_api" if board else "web_search", "source_key": board, "job": job}
+    if listing := listing_url(dossier.get("listing_url"), dossier["url"]):
+        row["listing_url"] = listing  # the source's own listing, credited when the posting is saved
+    return row
 
 
 def flag_memory(profile_slug: str, dossiers: list[dict]) -> None:

@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ultron.core.feeds.attribution import credited_source
 from ultron.core.job_identity import canonical_job_identity
 from ultron.exports import sanitize, view_model
 from ultron.exports.html_assets import CSP, REPORT_CSS, REPORT_JS
@@ -105,6 +106,7 @@ def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
     signals = view_model.split_fit_signals(row.get("fit_signals"))
     remote_label = view_model.remote_label(row.get("remote_policy"), home_country)
     location = _clean(row.get("location"))
+    listing = _clean(row.get("listing_url"))
     return {
         "rank": rank, "id": _identity(row, url), "title": title, "company": company, "location": location,
         "url": url, "score": _score(row.get("match_score")), "band": _token(row.get("match_band"), MATCH_BANDS),
@@ -113,6 +115,7 @@ def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
         "date": date, "remote": _clean(row.get("remote_policy")).lower() if remote_label else "",
         "remote_label": remote_label, "signals": signals, "monogram": view_model.company_monogram(company),
         "eligibility": _clean(row.get("eligibility")), "evidence": _clean(row.get("eligibility_evidence")),
+        "source": credited_source(listing), "listing_url": listing,
         "freshness": _clean(row.get("freshness")) if not date else "",
         "date_evidence": [(label, _clean(row.get(key))) for key, label in (
             ("published_at", "Published"), ("updated_at", "Updated"), ("first_seen", "First seen"),
@@ -155,6 +158,15 @@ def _apply_link(job: dict) -> str:
         return (f'<a class="apply" href="{url}" target="_blank" rel="noopener noreferrer" '
                 f'aria-label="Apply to {_t(job["title"])}">Apply</a>')
     return '<span class="nolink">No safe link</span>'
+
+
+def _source_credit(job: dict) -> str:
+    """The credited job source's name, linked to its listing, as its terms ask (``Source: Remotive``)."""
+    url = _safe_url(job["listing_url"])
+    if not job["source"] or not url:
+        return ""
+    return (f'<p class="via">Source: <a href="{url}" target="_blank" rel="noopener noreferrer">'
+            f'{_t(job["source"])}</a></p>')
 
 
 def _triage(job: dict) -> str:
@@ -211,7 +223,7 @@ def _job_card(job: dict) -> str:
         f'{_t(monogram["initials"])}</div><div><h3>{title}</h3>'),
         f'<p class="org"><b>{company}</b>{" in " + _t(job["location"]) if job["location"] else ""}</p></div></div>',
         _pills(job), f'<div class="tags" aria-label="Fit signals">{tags}</div>' if tags else "",
-        _evidence(job), _triage(job), f'</div><div class="side">{badge}{salary}{_apply_link(job)}</div></li>',
+        _evidence(job), _triage(job), f'</div><div class="side">{badge}{salary}{_apply_link(job)}{_source_credit(job)}</div></li>',
     ])
 
 
@@ -224,7 +236,7 @@ def _table(jobs: list[dict], mode: str) -> str:
         values = (
             _priority_badge(job) if score is None else str(score),
             _t(job["company"]), _t(job["title"]), _t(job["location"]), _t(job["remote_label"]),
-            _t(job["salary"]), _t(job["date"].get("iso")), _triage(job), _apply_link(job),
+            _t(job["salary"]), _t(job["date"].get("iso")), _triage(job), _apply_link(job) + _source_credit(job),
         )
         cells = "".join(f"<td>{value}</td>" for value in values)
         rows.append(f'<tr data-id="{_t(job["id"])}"><th scope="row">{job["rank"]}</th>{cells}</tr>')

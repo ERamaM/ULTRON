@@ -19,6 +19,7 @@ from ultron.core.discovery.prefilter import (
 )
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.discovery.url_filter import domain_of, normalize_url
+from ultron.core.feeds.attribution import credited_source, listing_url
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES as ROLE_SOURCES
 from ultron.core.feeds.urls import (
@@ -182,6 +183,7 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
     normalized = normalize_url(url)
     key = f"{FEED_PREFIX}{source['id']}"
     company = clean_text(row.get("company_name"))
+    listing = listing_url(row.get("listing_url"), posting.apply_url)
     snippet = " | ".join(part for part in (posting.location, posting.remote_hint) if part).strip()
     return CandidateUrl(
         query_id=key,
@@ -195,7 +197,8 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
         ats_company=company,
         source_type=key,
         source_key=key,
-        source_label=f"Feed {source['id']}",
+        source_label=credited_source(listing) or f"Feed {source['id']}",
+        listing_url=listing,
         hit_title=posting.title,
         snippet=snippet,
         company_hint=company,

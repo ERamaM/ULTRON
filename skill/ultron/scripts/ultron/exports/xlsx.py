@@ -48,6 +48,7 @@ _OPTIONAL_COLUMNS = (
     Column("matched_requirements", "Matched", 32), Column("missing_requirements", "Missing", 32),
     Column("uncertain_requirements", "Uncertain", 32), Column("freshness", "Freshness", 24),
     Column("source_type", "Source Type", 14), Column("source_label", "Source", 22),
+    Column("listing_url", "Source Listing", 44, "url"),
 )
 _DATE_COLUMNS = (
     Column("title", "Title", 42), Column("company", "Company", 24),

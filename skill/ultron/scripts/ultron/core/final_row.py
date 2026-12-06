@@ -164,6 +164,7 @@ def _assemble_final_row(
         source_type=candidate.source_type or "unknown",
         source_key=candidate.source_key or candidate.query_id,
         source_label=candidate.source_label or candidate.query or "Unknown source",
+        listing_url=candidate.listing_url,
         match_score=score.value if score else None,
         match_band=score.band if score else None,
         score_version=score.version if score else "",

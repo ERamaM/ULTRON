@@ -86,6 +86,8 @@ class CandidateUrl(BaseModel):
     snippet: str = ""
     matched_vendor: str = ""
     company_seen_in_ats_run: bool = False
+    # The posting's page at a job source whose terms ask for credit (``core.feeds.attribution``).
+    listing_url: str = ""
     query_yield_bucket: str = ""
 
 
@@ -240,6 +242,8 @@ class FinalRow(BaseModel):
     source_type: str = "unknown"
     source_key: str = ""
     source_label: str = ""
+    # The posting's page at a job source whose terms ask for credit; exports show it with ``source_label``.
+    listing_url: str = ""
     match_score: int | None = None
     match_band: Literal["strong", "good", "borderline", "ineligible"] | None = None
     score_version: str = ""

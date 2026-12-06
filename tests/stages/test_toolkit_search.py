@@ -31,8 +31,9 @@ REMOTIVE = {"jobs": [
     {"title": "Senior Frontend Engineer", "company_name": "Remco", "url": "https://remotive.com/remote-jobs/3",
      "candidate_required_location": "Europe"},
 ]}
+HIMALAYAS_PAGE = "https://himalayas.app/companies/hico/jobs/ml-engineer"
 HIMALAYAS = {"jobs": [{"title": "ML Engineer", "companyName": "Hico", "applicationLink": "https://hico.example/jobs/9",
-                       "locationRestrictions": [], "pubDate": 1795000000}]}
+                       "guid": HIMALAYAS_PAGE, "locationRestrictions": [], "pubDate": 1795000000}]}
 JOBICY = {"jobs": [{"jobTitle": "Machine Learning Engineer", "companyName": "Acme", "url": "https://jobicy.com/jobs/7",
                     "jobGeo": "EMEA", "pubDate": "2026-11-21"}]}
 ADZUNA = {"results": [{"title": "Senior Machine Learning Engineer", "company": {"display_name": "Adco"},
@@ -395,3 +396,30 @@ def test_blocked_boards_without_ledger_or_with_unreadable_schema(monkeypatch):
     with closing(ledger.connect()):
         monkeypatch.setattr(ledger, "connect", corrupt)
         assert watch_boards.blocked_seed_keys(SLUG) == set()
+
+
+def test_saved_role_api_postings_credit_their_source_next_to_its_listing():
+    found = search.search_jobs(SLUG)
+    himalayas = next(d for d in found["dossiers"] if d["source"] == "Himalayas")
+    remotive = next(d for d in found["dossiers"] if d["source"] == "Remotive")
+    # Himalayas: applicationLink unchanged, plus a visible link to the posting on Himalayas.
+    assert himalayas["url"] == "https://hico.example/jobs/9" and himalayas["listing_url"] == HIMALAYAS_PAGE
+    out = shortlist.save_shortlist(SLUG, [{"id": himalayas["id"], "verdict": "keep"},
+                                          {"id": remotive["id"], "verdict": "keep"}])
+    assert out["saved"]["keep"] == 2, out
+    run_dir = Path(out["outputs"]["results_json"]).parent
+    rows = {row["source_label"]: row for row in json.loads((run_dir / "results.json").read_text("utf-8"))["rows"]}
+    assert rows["Himalayas"]["apply_url"] == "https://hico.example/jobs/9"
+    assert rows["Himalayas"]["listing_url"] == HIMALAYAS_PAGE
+    # Remotive's listing page led to the employer's posting; the Remotive URL stays credited beside it.
+    assert rows["Remotive"]["apply_url"] == POSTING
+    assert rows["Remotive"]["listing_url"] == remotive["url"]
+    markdown = (run_dir / "results.md").read_text("utf-8")
+    assert f"Himalayas: {HIMALAYAS_PAGE}" in markdown and f"Remotive: {remotive['url']}" in markdown
+
+
+def test_watch_postings_keep_their_credited_listing(capsys):
+    assert main(["watch", "--profile", SLUG]) == 0
+    capsys.readouterr()
+    served = [d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "watch" and d["url"] == POSTING]
+    assert served and served[0]["listing_url"].startswith("https://remotive.com/remote-jobs/")

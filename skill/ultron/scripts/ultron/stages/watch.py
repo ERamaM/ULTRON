@@ -104,6 +104,7 @@ def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[
         rows.extend(got)
     company = {r["url"]: r.get("company_name", "") for r in rows}
     source = {r["url"]: r.get("source", "") for r in rows}
+    listing = {r["url"]: r.get("listing_url") or r["url"] for r in rows}
     candidates, resolved, known, learned = [], 0, known_resolutions(), {}
     for posting in profile_matches(as_postings(rows), profile):
         url = posting.apply_url
@@ -122,6 +123,7 @@ def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[
                 continue
             url = known[url]
         candidate = web_candidate(url, {"title": posting.title, "company": company[posting.apply_url],
+                                        "listing_url": listing[posting.apply_url],
                                         "location": posting.location}, f"watch:{source[posting.apply_url]}")
         candidate.search_pass = WATCH_PASS
         candidates.append(candidate.model_dump(mode="json"))

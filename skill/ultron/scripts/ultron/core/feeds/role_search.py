@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from ultron.core.discovery.localization_data import COUNTRY_CODES
+from ultron.core.feeds.attribution import listing_url
 from ultron.core.text_clean import clean_text
 
 ADZUNA_COUNTRIES = frozenset({"gb", "us", "at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "in", "it", "mx",
@@ -87,6 +88,9 @@ def _himalayas_rows(payload: object) -> list[dict]:
         if r := _row("himalayas", item.get("title"), item.get("companyName"),
                      item.get("applicationLink") or item.get("guid"), location or "Worldwide",
                      item.get("excerpt") or item.get("description"), posted):
+            # The terms ask for ``applicationLink`` unchanged and a visible link to the posting on Himalayas.
+            if listing := listing_url(item.get("guid")):
+                r["listing_url"] = listing
             rows.append(r)
     return rows
 

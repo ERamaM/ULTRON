@@ -353,7 +353,9 @@ Output:
 Report three concise blocks in the user's language.
 
 - **Results:** roles and new roles, the best 3–5 links, uncertainties, main discard reasons and the
-  `results.md` path. Read only the part of the report needed for the summary.
+  `results.md` path. Read only the part of the report needed for the summary. When a row's `source`
+  names a job source with its listing link (`Remotive: <url>`), show both next to the posting's link:
+  the source's terms ask for that credit.
 - **Coverage:** Full sweep, attempted web queries and unique URLs from your search log, ATS boards
   queried and new boards added, feed counts, postings skipped by memory when measured, and agent versus
   heuristic judgments. Use the stage outputs and finalize's `coverage` field.

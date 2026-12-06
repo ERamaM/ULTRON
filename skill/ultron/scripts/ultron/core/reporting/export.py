@@ -8,8 +8,8 @@ from pathlib import Path
 
 from ultron.core.models import DiscardRecord, FinalRow, RunSummary
 
-TABLE_HEADER = "| title | company | apply_url | location | remote_policy | eligibility | eligibility_evidence | fit_signals | freshness | match_score | match_band | matched | missing | uncertain | published | updated | first seen |"
-TABLE_SEP = "|" + "---|" * 17
+TABLE_HEADER = "| title | company | apply_url | location | remote_policy | eligibility | eligibility_evidence | fit_signals | freshness | match_score | match_band | matched | missing | uncertain | published | updated | first seen | source |"
+TABLE_SEP = "|" + "---|" * 18
 
 
 def escape_markdown_cell(value: str) -> str:
@@ -22,6 +22,13 @@ def escape_markdown_cell(value: str) -> str:
     text = str(redact(text))
     text = text.replace("\\", "\\\\").replace("|", "\\|").replace("[", "\\[").replace("]", "\\]")
     return text.replace("<", "&lt;").replace(">", "&gt;").strip()
+
+
+def source_cell(row: FinalRow) -> str:
+    """Where the posting came from; a credited job source's listing link follows its name (``Remotive: <url>``)."""
+    if row.listing_url and row.listing_url != row.apply_url:
+        return f"{row.source_label}: {row.listing_url}"
+    return row.source_label
 
 
 def render_results_markdown(rows: list[FinalRow]) -> str:
@@ -50,6 +57,7 @@ def render_results_markdown(rows: list[FinalRow]) -> str:
                     escape_markdown_cell(row.published_at or ""),
                     escape_markdown_cell(row.updated_at or ""),
                     escape_markdown_cell(row.first_seen or ""),
+                    escape_markdown_cell(source_cell(row)),
                 ]
             )
             + " |"

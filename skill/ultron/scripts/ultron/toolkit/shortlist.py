@@ -63,6 +63,8 @@ def _with_cache(rows: list, cache: dict[str, dict]) -> list:
         defaults = {"url": url, **{field: job.get(field, "") for field in FILLED_FIELDS}}
         defaults["company"] = employer_name(defaults["company"], url)  # never empty or the platform's name
         merged = {**defaults, **{key: value for key, value in row.items() if value not in (None, "")}}
+        if cached.get("listing_url"):  # ULTRON's own record of the credited listing wins over the row
+            merged["listing_url"] = cached["listing_url"]
         if "published_at" not in row:
             if job.get("posting_date_verified") is True:
                 merged["published_at"] = job.get("posting_date")

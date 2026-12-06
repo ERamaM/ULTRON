@@ -17,6 +17,7 @@ from typing import Any
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
+from ultron.core.feeds.attribution import credited_source, listing_url
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
@@ -33,15 +34,19 @@ BLOCKED_FLAGS = {"rejected": "already_rejected", "applied": "already_applied"}
 
 
 def web_candidate(url: str, row: dict, query_id: str, source_type: str = "web_search", search_pass: str = "") -> CandidateUrl:
-    """The candidate row of a find at ``url``; ``source_type`` is ``web_search`` or ``employer_page``."""
+    """The candidate row of a find at ``url``; ``source_type`` is ``web_search`` or ``employer_page``.
+
+    A ``listing_url`` in ``row`` on a job source whose terms ask for credit is kept, and names the source.
+    """
     title, company = clean_text(row.get("title")), clean_text(row.get("company"))
     normalized = normalize_url(url)
-    label = "Employer page" if source_type == EMPLOYER_PAGE else "Web search"
+    listing = listing_url(row.get("listing_url"))
+    label = credited_source(listing) or ("Employer page" if source_type == EMPLOYER_PAGE else "Web search")
     return CandidateUrl(
         query_id=query_id, query=str(row.get("query") or "").strip(), source_url=url, normalized_url=normalized,
         domain=domain_of(normalized), ats_title=title, ats_company=company, ats_location=clean_text(row.get("location")),
         source_type=source_type, source_key=source_type, source_label=label, hit_title=title, company_hint=company,
-        search_pass=search_pass,
+        search_pass=search_pass, listing_url=listing,
     )
 
 
@@ -138,8 +143,9 @@ def _first_pass(
                                      "title": clean_text(row.get("title"))})
         if result.url:
             judged = "_judgment" in item
+            # A listing ULTRON read from a credited source (its cache) or the find's own URL there keeps the credit.
             item["_candidate"] = web_candidate(
-                result.url, row, f"scout:{len(batch.candidates) + number:03d}", result.source_type,
+                result.url, {**row, "listing_url": listing_url(row.get("listing_url"), item["url"])}, f"scout:{len(batch.candidates) + number:03d}", result.source_type,
                 scout_verified.JUDGED_PASS if judged else "",
             )
             if board := boards.get(item["_candidate"].normalized_url):
@@ -164,7 +170,8 @@ def _store(item: dict, batch: _Batch) -> None:
     batch.add_candidate(candidate, identity, judged=True)
     board = candidate.source_key if candidate.source_type == "ats_api" else ""  # only ever set from trusted records
     batch.verified.append({**judgment, "identity_key": identity, "apply_url": candidate.normalized_url,
-                           "source_type": candidate.source_type, "source_key": board, "memory": flag})
+                           "source_type": candidate.source_type, "source_key": board, "memory": flag,
+                           "listing_url": candidate.listing_url})
     item.update(outcome="verified", judged=True)
 
 

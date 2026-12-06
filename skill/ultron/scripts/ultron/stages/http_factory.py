@@ -40,7 +40,12 @@ VENDOR_COOLDOWNS = {"workable": 130.0, "workday": 60.0}
 # Ceiling on the run's total per vendor for the stages before fetch: verification (``seeds verify`` rounds, feed
 # companies, search proposals) and discover stop once the run has spent half the vendor cap, so fetch (posting pages
 # and enrichment calls) always keeps at least half. Fetch and ``diagnose`` may use the whole cap.
+# Discover counts its half from what verification already spent, so guessed slugs (a missed Jobvite slug costs two
+# requests) cannot use up the part meant for verified boards: in campaign C22 verification spent the whole Jobvite
+# half and discover skipped two verified boards. Discover still stops at ``DISCOVER_VENDOR_LIMIT`` of the cap, so
+# fetch always keeps at least a quarter.
 DISCOVER_VENDOR_SHARE = 0.5
+DISCOVER_VENDOR_LIMIT = 0.75
 VERIFY_VENDOR_SHARE = 0.5
 # Run-folder file with the vendor state, so a later stage or `seeds verify` process honours the same cap and breaker.
 VENDOR_STATE_FILE = "vendor_budget.json"
@@ -136,9 +141,16 @@ def discover_host_cap(settings: dict) -> int:
     return max(1, floor, int(int(vendor_cap) * DISCOVER_VENDOR_SHARE))
 
 
-def client_for_run(run: dict, *, vendor_share: float = 1.0, **overrides) -> HttpClient:
-    """Budgets come from the run's preset settings; ``overrides`` (transport, resolver, sleep, ...) win."""
+def client_for_run(
+    run: dict, *, vendor_share: float = 1.0, vendor_limit: float | None = None, **overrides,
+) -> HttpClient:
+    """Budgets come from the run's preset settings; ``overrides`` (transport, resolver, sleep, ...) win.
+
+    With ``vendor_limit``, ``vendor_share`` of each vendor's cap counts from the run's spend so far, up to
+    ``vendor_limit`` of the cap (see ``HttpClient.vendor_allowance``).
+    """
     settings = run["settings"]
+    budget = load_vendor_budget(run)
     proxy_url = (os.environ.get("ULTRON_ATS_HTTPS_PROXY") or "").strip() or None
     proxy_ca = (os.environ.get("ULTRON_ATS_PROXY_CA_FILE") or "").strip() or None
     options = {
@@ -146,7 +158,7 @@ def client_for_run(run: dict, *, vendor_share: float = 1.0, **overrides) -> Http
         "max_requests_per_host": settings["max_requests_per_host"],
         "timeout": settings["ats_api_timeout"],
         "vendor_of": vendor_for_host,
-        "vendor_budget": load_vendor_budget(run),
+        "vendor_budget": budget,
         "vendor_share": vendor_share,
         "min_interval_per_vendor": VENDOR_MIN_INTERVAL,
         "vendor_intervals": VENDOR_MIN_INTERVALS,
@@ -154,6 +166,9 @@ def client_for_run(run: dict, *, vendor_share: float = 1.0, **overrides) -> Http
         "proxy_ca_file": proxy_ca,
         "proxy_fallback_hosts": PROXY_ATS_HOSTS,
     }
+    if vendor_limit is not None:
+        options["vendor_base"] = dict(budget.requests)
+        options["vendor_limit"] = vendor_limit
     options.update(TEST_OVERRIDES)
     options.update(overrides)
     return HttpClient(**options)

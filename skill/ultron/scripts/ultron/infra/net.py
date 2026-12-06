@@ -481,6 +481,8 @@ class HttpClient:
         vendor_of: Callable[[str], str | None] | None = None,
         vendor_budget: VendorBudget | None = None,
         vendor_share: float = 1.0,
+        vendor_base: Mapping[str, int] | None = None,
+        vendor_limit: float = 1.0,
         min_interval_per_vendor: float = 0.0,
         vendor_intervals: Mapping[str, float] | None = None,
         proxy_url: str | None = None,
@@ -515,6 +517,10 @@ class HttpClient:
         self._vendor_of = vendor_of
         self.vendor_budget = vendor_budget
         self.vendor_share = vendor_share
+        # With ``vendor_base`` (the run's spend per vendor when this client was built), ``vendor_share`` counts from
+        # that spend instead of from zero, never past ``vendor_limit`` of the cap.
+        self._vendor_base = dict(vendor_base) if vendor_base is not None else None
+        self.vendor_limit = vendor_limit
         self._interactive_budget = (
             vendor_budget if vendor_budget is not None and vendor_budget.max_requests_per_host is not None else None
         )
@@ -605,11 +611,15 @@ class HttpClient:
         """Requests this client may still send to ``vendor`` (``None``: no vendor budget applies).
 
         ``vendor_share`` is a ceiling on the run's total: this client sends nothing more to the vendor once the run
-        has spent ``vendor_share`` of the cap (stages before fetch stop at half, so fetch always keeps a part)."""
+        has spent ``vendor_share`` of the cap (stages before fetch stop at half, so fetch always keeps a part). With
+        ``vendor_base`` the share is counted from the spend the client started with, up to ``vendor_limit`` of the
+        cap, so a stage keeps its own part whatever earlier stages spent."""
         budget = self.vendor_budget
         if budget is None or budget.max_requests is None:
             return None
         ceiling = int(budget.max_requests * self.vendor_share)
+        if self._vendor_base is not None:
+            ceiling = min(int(budget.max_requests * self.vendor_limit), self._vendor_base.get(vendor, 0) + ceiling)
         return max(0, ceiling - budget.requests.get(vendor, 0))
 
     def requests_by_vendor(self) -> dict[str, int]:

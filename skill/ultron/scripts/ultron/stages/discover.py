@@ -35,6 +35,7 @@ from ultron.profiles.families import load_saved_profiles, related_profiles, rela
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, load_inventory
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
+    DISCOVER_VENDOR_LIMIT,
     DISCOVER_VENDOR_SHARE,
     HOST_BLOCK_THRESHOLD,
     VERIFY_VENDOR_SHARE,
@@ -588,7 +589,7 @@ def discover_ats(run_id: str) -> dict:
     )
     per_host = discover_host_cap(settings)
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=DISCOVER_VENDOR_SHARE,
-                            max_requests_per_host=per_host)
+                            vendor_limit=DISCOVER_VENDOR_LIMIT, max_requests_per_host=per_host)
     seeds, groups, yield_stats = _select_seeds(
         run["profile_slug"], criteria.get("sectors"),
         settings["max_seeds_per_run"], per_host, geo=geo,

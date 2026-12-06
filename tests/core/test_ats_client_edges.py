@@ -255,3 +255,36 @@ def test_factorial_not_found_api_logs_quietly(caplog):
         factorial.fetch_factorial_jobs("nosuchco", client=c)
     levels = {record.levelname for record in caplog.records if "factorial api fetch failed" in record.message}
     assert levels == {"DEBUG"}
+
+
+def test_workable_falls_back_to_the_listing_without_details_when_it_arrives_cut_off():
+    # Campaign C18: a 618-job board's detailed listing (5.5 MB) outgrew the 5 MB cap and failed as invalid JSON.
+    from ultron.infra.net import HttpError
+
+    seen: list[str] = []
+
+    def answer(url):
+        seen.append(url)
+        if url.endswith("?details=true"):
+            raise HttpError("response was not valid JSON", status_code=200)
+        return {"jobs": [{"title": "Junior Backend Engineer", "url": "https://apply.workable.com/j/007CBE9F1D",
+                          "country": "Spain", "telecommuting": True}]}
+
+    jobs = workable.fetch_workable_jobs("bask-health-1", client=FC(answer))
+    assert [job.title for job in jobs] == ["Junior Backend Engineer"] and jobs[0].remote_hint == "Remote"
+    assert seen == ["https://apply.workable.com/api/v1/widget/accounts/bask-health-1?details=true",
+                    "https://apply.workable.com/api/v1/widget/accounts/bask-health-1"]
+
+
+def test_workable_does_not_retry_an_http_error_status():
+    from ultron.infra.net import HttpError
+
+    calls: list[str] = []
+
+    def answer(url):
+        calls.append(url)
+        raise HttpError("HTTP 404 for apply.workable.com", status_code=404)
+
+    with pytest.raises(HttpError):
+        workable.fetch_workable_jobs("missing", client=FC(answer))
+    assert len(calls) == 1

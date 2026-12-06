@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ultron.core.ats.clients.base import AtsHTTPClient, AtsPosting, location_text
+from ultron.infra.net import HttpError
 
 
 def workable_locations(job: dict) -> list[str]:
@@ -25,9 +26,16 @@ def fetch_workable_jobs(
 ) -> list[AtsPosting]:
     """Fetch open postings from a Workable hosted board."""
     # Public widget API used by Workable hosted boards.
-    fetch_json = client.request_json
-    url = f"https://apply.workable.com/api/v1/widget/accounts/{board_identifier}?details=true"
-    payload = fetch_json(url, timeout=timeout)
+    url = f"https://apply.workable.com/api/v1/widget/accounts/{board_identifier}"
+    try:
+        payload = client.request_json(f"{url}?details=true", timeout=timeout)
+    except HttpError as exc:
+        # A large board's detailed listing (descriptions included) outgrows the response size cap and arrives cut
+        # off (campaign C18: 5.5 MB for 618 jobs). The listing without details has the same fields but the
+        # descriptions, at a fraction of the size; fetch reads each posting page later anyway.
+        if exc.status_code != 200:
+            raise
+        payload = client.request_json(url, timeout=timeout)
     jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
 
     postings: dict[str, AtsPosting] = {}

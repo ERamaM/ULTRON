@@ -199,10 +199,9 @@ def _country_spellings(place: str) -> tuple[str, ...]:
 # never when they directly modify a company noun: "the global economy", "our global support organization", "a
 # global leader", "international clients", "Global Candidate Privacy Notice". A negated statement ("we are not
 # hiring internationally") still opens the posting: a known limit. In a location field these words always name a
-# region ("Remote, Global"). "globally" is read the same way: campaign C20 dropped two remote roles listing four
-# countries whose body said "This role is remote and can be executed globally" as limited to the last country.
+# region ("Remote, Global").
 COMPANY_SCOPE_WORDS = frozenset({"global", "international"})
-_SCOPE_WORD = re.compile(r"\b(?:global|globally|international|worldwide)\b")
+_SCOPE_WORD = re.compile(r"\b(?:global|international|worldwide)\b")
 _WORD = re.compile(r"[a-z]+")
 _COMPANY_NOUNS = frozenset({
     "economy", "leader", "leaders", "company", "companies", "brand", "brands", "business", "businesses",
@@ -222,12 +221,16 @@ _NOUN_PHRASE_BREAKERS = frozenset({
     "remotely", "hybrid", "virtual", "flexible",
 })
 # Statements that open a posting without a wide-region word. "Globally" alone is an adverb ("monitor quality
-# globally"), so only these hiring statements use it.
+# globally", "this role supports customers globally"), so only these hiring and work-place statements use it.
+# Campaign C20: two remote roles listing four countries said "This role is remote and can be executed globally"
+# and were dropped as limited to the last country listed.
 _OPEN_SCOPE_PHRASES = (
     "no country restrictions", "no location restrictions", "without location restrictions",
     "without country restrictions", "anywhere in the world", "hire globally", "hiring globally",
     "hire internationally", "hiring internationally", "globally remote", "candidates globally",
-    "applicants globally",
+    "applicants globally", "executed globally", "performed globally", "done globally", "remote globally",
+    "remotely globally", "work globally", "working globally", "worked globally", "based globally",
+    "located globally",
 )
 
 

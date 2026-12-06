@@ -531,7 +531,11 @@ def _verify_search_proposals(
     if not rows:
         return 0, 0, {}, {}, {}
     verify_client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
-    known = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
+    inventory = load_inventory(run["profile_slug"])
+    known = {seed_identity(s.ats, s.board_identifier) for s in inventory}
+    # A company-only proposal (a portal hint) has no board to compare: skip it once its company has a board, so
+    # a rerun does not verify it again and spend a slot of ``new_companies_per_run``.
+    known_companies = {seed_store.company_key(s.company) for s in inventory} - {""}
     limit = run["settings"]["new_companies_per_run"]
     verified = []
     prefetched: dict[str, list] = {}
@@ -546,6 +550,8 @@ def _verify_search_proposals(
         ats = str(row.get("ats") or "").strip().lower()
         board = str(row.get("board") or "").strip()
         if ats and board and seed_identity(ats, board) in known:
+            continue
+        if not (ats and board) and seed_store.company_key(str(row.get("company") or "")) in known_companies:
             continue
         stop = stop or ("not_tried_limit" if tried >= limit else "")
         if stop:

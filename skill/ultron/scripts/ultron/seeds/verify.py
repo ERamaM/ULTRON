@@ -136,7 +136,8 @@ def guessed_board_ownership(p: Proposal, board: str, jobs) -> Literal["owned", "
     return "owned" if lists_title(jobs, p.title) else "ownership_unknown"
 
 
-_NON_WORD = re.compile(r"[\W_]+")
+# Separators ignored when comparing titles; ``+`` and ``#`` stay, so "C++", "C#" and "C" differ.
+_NON_WORD = re.compile(r"[^\w+#]+|_+")
 
 
 def _title_key(title: str) -> str:

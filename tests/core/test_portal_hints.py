@@ -61,3 +61,14 @@ def test_a_retyped_portal_title_still_proves_the_board_lists_the_posting():
     assert lists_title(jobs, "  programador junior   automatización de procesos con camunda ")
     assert not lists_title(jobs, "Programador Senior - Automatizacion de Procesos con Camunda")
     assert not lists_title(jobs, " - ")
+
+
+def test_language_symbols_keep_titles_apart():
+    from types import SimpleNamespace
+
+    from ultron.seeds import lists_title
+
+    jobs = [SimpleNamespace(title="C# Developer"), SimpleNamespace(title="C Developer")]
+    assert not lists_title(jobs, "C++ Developer")
+    assert lists_title(jobs, "c#  developer")
+    assert lists_title([SimpleNamespace(title="Senior_C++ Engineer")], "Senior C++ Engineer")

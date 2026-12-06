@@ -473,3 +473,23 @@ def test_add_candidates_turns_portal_postings_into_company_proposals(tmp_path):
         ("Invopop", "Graduate Product Engineer", "", "portal:linkedin.com"),
         ("Galadrim", "Développeur junior", "", "portal:welcometothejungle.com"),
     ]
+
+
+def test_a_company_only_proposal_whose_company_has_a_board_does_not_use_a_verification_slot():
+    # Codex review of the portal hints: a portal proposal has no ats/board, so a rerun probed its already-resolved
+    # company again and, with a limit of one, left the next proposal untried on every run.
+    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE, discover_ats
+
+    run_id = _setup(_handler, [_seed("greenhouse", "acme")])
+    runs.append_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl", [
+        {"company": "Acme", "title": "Engineer", "source": "portal:linkedin.com"},
+        {"company": "Ghost", "ats": "greenhouse", "board": "ghost"},
+    ])
+    run = runs.load_run(run_id)
+    run["settings"]["new_companies_per_run"] = 1
+    runs._write_run(run_id, run)
+    discover_ats(run_id)
+    unresolved = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
+    # Ghost was tried (its board does not exist), not left untried by the limit.
+    assert [row["company"] for row in unresolved] == ["Ghost"]
+    assert unresolved[0]["reason"] != "not_tried_limit"

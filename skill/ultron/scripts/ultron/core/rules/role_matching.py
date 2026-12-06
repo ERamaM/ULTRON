@@ -455,7 +455,8 @@ def score_role_family(
             score -= 4
             signals.append("ds_analytics_only")
 
-    if effective_negative_body and any(term in b for term in effective_negative_body):
+    # Whole words only: "seo" must not match the office list's "Seoul" (campaign C21).
+    if effective_negative_body and contains_any_word_boundary(b, effective_negative_body):
         if not custom_exact_title_match:
             score -= 3
             signals.append("negative_body")

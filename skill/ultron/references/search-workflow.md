@@ -124,7 +124,8 @@ company lists). No agent input is needed. It does three things:
   input file is `seed_proposals_from_feeds.jsonl`):
   `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`.
   Boards verified from that file are stored as `feed_company` seeds (not as your proposals), so they
-  rank with the feed seeds in step 5.
+  rank with the feed seeds in step 5. A board that lists the feed posting that named the company is
+  stored as `feed_hint` and is queried right after your own proposals.
   Do this before step 5 so the verified boards are queried in this run.
 
 A feed that fails or changes format is recorded in `feed_errors.jsonl` and never stops the stage.
@@ -180,12 +181,14 @@ ultron discover ats --run <run_id>
 
 Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidates": 310, "requests": 50,
 "requests_by_domain": [{"host": "boards-api.greenhouse.io", "requests": 12}, ...],
-"seed_groups": {"agent": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
+"seed_groups": {"agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
 "seeds_deprioritized": 3, "seeds_exploration_reserved": 1,
 "search_proposals_verified": 2, "search_proposals_added": 2}`
 
 First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`)
 and adds them to the profile's inventory. Discovery reuses the postings gathered during verification.
+Proposals that did not verify, or were left untried by that limit or an exhausted budget, are listed with
+their reason in `search_proposals_unresolved.jsonl`.
 Workday verification samples up to two pages, so discovery queries those boards with the normal request
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.

@@ -591,3 +591,34 @@ def test_redirected_to_home_page(url, final_url, expected):
     from ultron.stages.fetch import redirected_to_home_page
 
     assert redirected_to_home_page(url, final_url) is expected
+
+
+@pytest.mark.parametrize(("page_names_title", "from_api"), [(False, True), (True, False)])
+def test_fetch_greenhouse_site_shell_without_the_title_reads_the_api(capsys, page_names_title, from_api):
+    # Campaign C21: Toloka's board page served 4,000 characters of site menu, so "fully remote" was never seen.
+    menu = "".join(f"<li>Menu entry {i}: datasets, evaluation, platform</li>" for i in range(80))
+    extra = "<h1>Principal ML Researcher</h1><p>Hybrid in Amsterdam.</p>" if page_names_title else ""
+    page = f"<html><head><title>Toloka</title></head><body><ul>{menu}</ul>{extra}</body></html>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards.greenhouse.io":
+            return httpx.Response(200, text=page)
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json={
+                "title": "Principal ML Researcher", "company_name": "Toloka", "location": {"name": "European Union"},
+                "content": "<p>This role is fully remote within the EU.</p>",
+                "absolute_url": "https://boards.greenhouse.io/toloka/jobs/4997966101",
+            })
+        return httpx.Response(404)
+
+    run_id = _run(handler)
+    d = runs.run_dir(run_id)
+    url = "https://boards.greenhouse.io/toloka/jobs/4997966101"
+    runs.write_jsonl(d / "candidates.jsonl", [CandidateUrl(
+        query_id="greenhouse:toloka", query="", source_url=url, normalized_url=url, domain="boards.greenhouse.io",
+        source_type="ats_api", source_key="greenhouse:toloka", ats_company="Toloka",
+        ats_title="Principal ML Researcher")])
+    runs.mark_stage(run_id, "discover_ats")
+    assert main(["fetch", "--run", run_id]) == 0
+    body = runs.read_jsonl(d / "postings.jsonl")[0]["job"]["body_text"]
+    assert ("fully remote within the EU" in body) is from_api

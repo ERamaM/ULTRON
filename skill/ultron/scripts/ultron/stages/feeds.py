@@ -392,11 +392,16 @@ def discover_feeds(run_id: str) -> dict:
                         role_mentions[low] = role_mentions.get(low, 0) + 1
                     url = str(row.get("url") or "").strip()
                     domain = _company_domain_from_url(url, company)
+                    # A posting that fits the profile names a title the company's board should list.
+                    title = posting.title if relevant and not company_list else ""
                     if low not in proposals:
                         source_url = url if parse_feed_url(url) else ""
-                        proposals[low] = Proposal(company=company, domain=domain, source_url=source_url)
-                    elif domain and not proposals[low].domain:
-                        proposals[low].domain = domain  # a later row may name the company's own site
+                        proposals[low] = Proposal(company=company, domain=domain, source_url=source_url, title=title)
+                    else:
+                        if domain and not proposals[low].domain:
+                            proposals[low].domain = domain  # a later row may name the company's own site
+                        if title and not proposals[low].title:
+                            proposals[low].title = title
 
     # Boards seen only in postings this profile would discard are not saved: they would fill the inventory
     # with other professions' boards (seed_yield ranks the saved ones by later keeps).

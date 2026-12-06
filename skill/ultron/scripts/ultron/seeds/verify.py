@@ -64,6 +64,16 @@ class Proposal:
     board: str = ""
     careers_url: str = ""
     source_url: str = ""
+    # The title of a posting that named the company (a feed hint): a guessed board listing it is the company's.
+    title: str = ""
+
+
+PROPOSAL_FIELDS = ("company", "domain", "ats", "board", "careers_url", "source_url", "title")
+
+
+def proposal_from_row(row: dict) -> Proposal:
+    """A ``Proposal`` from one JSON row (a proposals file or the agent's input), text fields stripped."""
+    return Proposal(**{k: str(row.get(k) or "").strip() for k in PROPOSAL_FIELDS})
 
 
 @dataclass
@@ -110,7 +120,8 @@ def guessed_board_ownership(p: Proposal, board: str, jobs) -> Literal["owned", "
 
     ``owned`` when the slug is the proposal domain's registrable label, or when the name has two or more core
     words and the vendor reports the same company key. ``wrong_tenant`` when the vendor reports another company.
-    ``ownership_unknown`` otherwise (a short or one-word name without a domain slug, or no vendor name).
+    ``ownership_unknown`` otherwise (a short or one-word name without a domain slug, or no vendor name), unless
+    the board lists the posting that named the company (``Proposal.title``): then it is ``owned``.
     """
     slug = board.lower().replace("-", "")
     domain_label = domain_slug(p.domain).replace("-", "")
@@ -119,9 +130,16 @@ def guessed_board_ownership(p: Proposal, board: str, jobs) -> Literal["owned", "
     vendor_names = _vendor_company_names(jobs)
     if vendor_names and not vendor_names & _company_keys(p.company):
         return "wrong_tenant"
-    if _is_short_name(p.company):
-        return "ownership_unknown"
-    return "owned" if vendor_names else "ownership_unknown"
+    if not _is_short_name(p.company) and vendor_names:
+        return "owned"
+    return "owned" if lists_title(jobs, p.title) else "ownership_unknown"
+
+
+def lists_title(jobs, title: str) -> bool:
+    """Whether one of the board's postings has ``title`` (case and spacing ignored)."""
+    wanted = " ".join(title.casefold().split())
+    return bool(wanted) and any(" ".join(str(getattr(job, "title", "") or "").casefold().split()) == wanted
+                                for job in jobs)
 
 
 def _is_short_name(company: str) -> bool:
@@ -202,9 +220,22 @@ FEED_PROPOSALS_FILE = "seed_proposals_from_feeds.jsonl"
 SEARCH_PROPOSALS_FILE = "seed_proposals_from_search.jsonl"
 
 
-def as_feed_company(seed: AtsBoardSeed) -> AtsBoardSeed:
-    """Label a board verified from a feed company name (no agent proposed it)."""
-    return seed.model_copy(update={"source_type": "feed_company", "source_label": "Feed company (verified)"})
+FEED_HINT_SOURCE_TYPE = "feed_hint"
+
+
+def as_feed_company(result: VerifyResult) -> AtsBoardSeed | None:
+    """Label a board verified from a feed company name (no agent proposed it).
+
+    When the board lists the feed posting that named the company, a posting that fit the profile, it is stored
+    as ``feed_hint``: ``discover ats`` queries those right after the agent's boards instead of with the feeds.
+    """
+    if result.seed is None:
+        return None
+    if lists_title(result.jobs, result.proposal.title):
+        update = {"source_type": FEED_HINT_SOURCE_TYPE, "source_label": "Feed company (lists the hinted posting)"}
+    else:
+        update = {"source_type": "feed_company", "source_label": "Feed company (verified)"}
+    return result.seed.model_copy(update=update)
 
 
 # One capped hop from a company careers page (or an aggregator posting page) to the ATS boards it links

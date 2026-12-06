@@ -626,3 +626,18 @@ def test_every_supported_vendor_domain_is_on_the_bundled_ats_allowlist():
     assert missing == []
     job = _job(apply_url="https://www.comeet.co/jobs/acme/41.001/ml-engineer/C7.E11", domain="www.comeet.co")
     assert h.apply_hard_filters(job, allowed, target_regions=("Spain", "Europe")) == (True, None)
+
+
+def test_negative_body_terms_match_whole_words_only():
+    # Campaign C21: "seo" matched an office list's "Seoul" and dropped Cohere's "Member of Technical Staff".
+    offices = "Offices in London, Paris, Berlin and Seoul. We build AI systems at scale."
+    assert "negative_body" not in roles.score_role_family("Member of Technical Staff", offices)[1]
+    assert "negative_body" in roles.score_role_family("Member of Technical Staff", "You own SEO and growth.")[1]
+
+
+def test_no_minimum_in_office_requirement_is_not_an_onsite_conflict():
+    # Campaign C21: Cohere's remote role was read as on-site because of "no minimum in-office".
+    text = ("working location: this role can be based remotely or from one of our office locations - "
+            "there is no minimum in-office qualification requirement.")
+    assert h._has_contextual_onsite_conflict(text) is False
+    assert h._has_contextual_onsite_conflict("this role requires a minimum in-office presence of 3 days.") is True

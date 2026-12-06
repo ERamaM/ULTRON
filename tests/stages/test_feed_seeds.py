@@ -97,3 +97,25 @@ def test_unattended_stores_unconfirmed_guessed_boards_tagged(monkeypatch):
     (stored,) = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if profiles.EXAMPLE_SLUG in s.profiles]
     assert (stored.board_identifier, stored.tags, stored.priority) == (
         "novaco", ["ownership:unknown"], seeds.UNCONFIRMED_SEED_PRIORITY)
+
+
+def test_a_feed_hint_carries_the_title_of_a_posting_that_fits_the_profile(monkeypatch):
+    # Campaign C21: the board must list this title for a guessed one-word board to count as the company's.
+    rows = [_job(1, "Sales Director", "Hudlo", "https://hudlo.example/jobs/1"),
+            _job(2, ML, "Hudlo", "https://hudlo.example/jobs/2")]
+    run_id = _run_with(monkeypatch, REMOTIVE, {"remotive.com": {"jobs": rows}})
+    feeds_stage.discover_feeds(run_id)
+    (prop,) = runs.read_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE)
+    assert prop["title"] == ML
+
+
+def test_a_verified_feed_board_listing_the_hinted_posting_is_a_feed_hint(monkeypatch):
+    # Campaign C21: Hudl's board was found from a fitting feed posting but queued with the feeds and never queried.
+    run_id = _run_with(monkeypatch, [], {"boards-api.greenhouse.io": {"jobs": [
+        {"id": 1, "title": ML, "absolute_url": "https://boards.greenhouse.io/novaco/jobs/1",
+         "location": {"name": "Remote"}}]}})
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE,
+                     [{"company": "Novaco", "title": ML}])
+    verify_feed_companies(run_id)
+    types = {s.company: s.source_type for s in seeds.load_inventory(profiles.EXAMPLE_SLUG)}
+    assert types.get("Novaco") == seeds.FEED_HINT_SOURCE_TYPE

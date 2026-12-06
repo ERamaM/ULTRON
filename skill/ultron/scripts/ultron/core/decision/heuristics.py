@@ -23,6 +23,7 @@ from ultron.core.rules.hard_filters import (
 from ultron.core.rules.hard_filters_data import (
     CLOSED_STATUS_PHRASES,
     DISALLOWED_REMOTE_TERMS,
+    FIELDLESS_TITLE_TERMS,
     HIGH_SENIORITY_IC_TERMS,
     JUNIOR_TITLE_TERMS_WB,
     ONSITE_TERMS,
@@ -140,7 +141,9 @@ class HeuristicEvaluator:
         eligibility = self._eligibility(job, classification_signals)
         fit_signals = self._fit_signals(text)
         verdict, reason, category = self._decision(
-            allowed_family, is_senior, full_remote, open_status, self._level_open(job, classification_signals)
+            allowed_family, is_senior, full_remote, open_status, self._level_open(job, classification_signals),
+            role_open=bool(classification_signals and classification_signals.role_ambiguous
+                           and find_terms(job.title or "", FIELDLESS_TITLE_TERMS)),
         )
         if verdict != "discard" and (self._excluded_optional_level(job) or self._excluded_student_level(job)):
             verdict, reason, category = "discard", "seniority_not_senior", "seniority"
@@ -321,8 +324,15 @@ class HeuristicEvaluator:
         return bool(signals and signals.seniority_ambiguous)
 
     def _decision(
-        self, allowed: bool, senior: bool, remote: bool, open_status: bool, level_open: bool
+        self, allowed: bool, senior: bool, remote: bool, open_status: bool, level_open: bool, *,
+        role_open: bool = False,
     ) -> tuple[str, str | None, str | None]:
+        """``(verdict, reason, category)``: keep, unsure, or discard with its first failing check.
+
+        ``role_open``: a title that names no field (``FIELDLESS_TITLE_TERMS``: "Member of Technical Staff", campaign
+        C21) whose role scored in the gray zone with a profile signal in the posting. Such a posting that is open
+        and remote goes to review instead of a role discard, whatever its level, which the title does not name.
+        """
         profile = getattr(self.cfg, "evaluation_profile", None)
         senior_required = getattr(profile, "seniority", "senior") != "any"
         remote_required = getattr(profile, "remote_policy", "full_remote") == "full_remote"
@@ -341,6 +351,8 @@ class HeuristicEvaluator:
             else ("rule_violation", "other")
         )
         if not senior_ok and level_open and allowed and remote_ok and open_status:
+            return "unsure", None, None
+        if not allowed and role_open and remote_ok and open_status:
             return "unsure", None, None
         return ("keep", None, None) if keep else ("discard", *reason_category)
 

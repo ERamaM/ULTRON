@@ -200,3 +200,27 @@ def test_seeds_verify_reports_ownership_counts_and_the_candidate(capsys, tmp_pat
     assert set(linked) == {"zentro", "acme", "examplelabs"} and out["new"] == 3
     assert linked["zentro"].source_type == "agent_generated" and linked["zentro"].priority == 100
     assert linked["acme"].priority == linked["examplelabs"].priority == seeds.UNCONFIRMED_SEED_PRIORITY
+
+
+def test_a_one_word_board_listing_the_hinted_posting_is_owned():
+    # Campaign C21: Hudl's board was stored as ownership unknown and ranked last, though it listed the hint.
+    client = make_client(handler_for({("greenhouse", "acme"): gh_jobs("acme")}))
+    res = verify_proposal(Proposal("Acme", title="  engineer "), client=client, timeout=5)
+    assert (res.status, res.seed.priority != seeds.UNCONFIRMED_SEED_PRIORITY) == ("verified", True)
+
+
+def test_a_hinted_title_the_board_does_not_list_keeps_ownership_unknown():
+    client = make_client(handler_for({("greenhouse", "acme"): gh_jobs("acme")}))
+    res = verify_proposal(Proposal("Acme", title="Staff Data Scientist"), client=client, timeout=5)
+    assert res.reason == "ownership_unknown"
+
+
+def test_a_hinted_title_does_not_override_a_wrong_tenant():
+    client = make_client(handler_for({("greenhouse", "acme"): gh_jobs("acme", "Other Corp")}))
+    res = verify_proposal(Proposal("Acme", title="Engineer"), client=client, timeout=5)
+    assert res.reason == "wrong_tenant"
+
+
+def test_proposal_from_row_reads_every_field_and_strips_text():
+    row = {"company": " Acme ", "title": " ML Engineer ", "domain": "acme.io", "extra": "ignored"}
+    assert seeds.proposal_from_row(row) == Proposal("Acme", domain="acme.io", title="ML Engineer")

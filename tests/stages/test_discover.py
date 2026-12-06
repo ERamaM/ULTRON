@@ -469,9 +469,10 @@ def test_add_candidates_turns_portal_postings_into_company_proposals(tmp_path):
     assert res["portal_hints"] == 5 and res["added"] == 0 and res["seed_proposals"] == 2
     assert len(runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")) == before
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
-    assert [(p["company"], p["title"], p["careers_url"], p["source"]) for p in proposals] == [
-        ("Invopop", "Graduate Product Engineer", "", "portal:linkedin.com"),
-        ("Galadrim", "Développeur junior", "", "portal:welcometothejungle.com"),
+    # The portal title is kept for the follow-up search but is not a proposal title: it proves no ownership.
+    assert [(p["company"], p["title"], p["portal_title"], p["careers_url"], p["source"]) for p in proposals] == [
+        ("Invopop", "", "Graduate Product Engineer", "", "portal:linkedin.com"),
+        ("Galadrim", "", "Développeur junior", "", "portal:welcometothejungle.com"),
     ]
 
 
@@ -493,3 +494,19 @@ def test_a_company_only_proposal_whose_company_has_a_board_does_not_use_a_verifi
     # Ghost was tried (its board does not exist), not left untried by the limit.
     assert [row["company"] for row in unresolved] == ["Ghost"]
     assert unresolved[0]["reason"] != "not_tried_limit"
+
+
+def test_an_unconfirmed_guessed_board_keeps_a_company_only_proposal_retryable():
+    # Codex review: a guessed board stored unconfirmed (budget ran out) must not mark the company resolved.
+    from ultron.seeds import UNCONFIRMED_SOURCE_TYPE
+    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE, discover_ats
+
+    guessed = _seed("greenhouse", "ghostco")
+    guessed.source_type = UNCONFIRMED_SOURCE_TYPE
+    run_id = _setup(_handler, [_seed("greenhouse", "acme"), guessed])
+    runs.append_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl", [
+        {"company": "Ghostco", "source": "portal:linkedin.com"},
+    ])
+    discover_ats(run_id)
+    unresolved = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
+    assert [row["company"] for row in unresolved] == ["Ghostco"]  # tried again, not skipped as resolved

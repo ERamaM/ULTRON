@@ -535,7 +535,9 @@ def _verify_search_proposals(
     known = {seed_identity(s.ats, s.board_identifier) for s in inventory}
     # A company-only proposal (a portal hint) has no board to compare: skip it once its company has a board, so
     # a rerun does not verify it again and spend a slot of ``new_companies_per_run``.
-    known_companies = {seed_store.company_key(s.company) for s in inventory} - {""}
+    # Only confirmed boards count: a guessed board stored unconfirmed keeps the proposal retryable.
+    known_companies = {seed_store.company_key(s.company) for s in inventory if not seed_store.is_unconfirmed(s)}
+    known_companies.discard("")
     limit = run["settings"]["new_companies_per_run"]
     verified = []
     prefetched: dict[str, list] = {}

@@ -170,8 +170,9 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 0, "portal_hi
 
 - `rejected`: lines without a valid http(s) `url`. `duplicates`: already in the run.
 - `portal_hints`: portal posting URLs. None is added as a candidate; each employer not yet in the
-  inventory or already proposed becomes a company proposal (with the posting title, which proves a
-  guessed board is the company's when the board lists it), counted in `seed_proposals`.
+  inventory or already proposed becomes a company proposal, counted in `seed_proposals`. Its posting
+  title is kept as `portal_title` for the search below; it is no proof of ownership, so a guessed board
+  needs the usual evidence (company name or domain) to be verified.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
   `seed_proposals_from_search.jsonl` in the proposal format; step 5 (`ultron discover ats`) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this
@@ -197,8 +198,8 @@ Proposals that did not verify, or were left untried by that limit or an exhauste
 their reason in `search_proposals_unresolved.jsonl`.
 
 **Portal postings without a board.** A row there whose `proposal.source` starts with `portal:` and whose
-reason is `no_board_found` names an employer that posts outside the supported ATS vendors (its own careers
-site, for example). When its `proposal.title` fits the profile, search the exact title with the company name
+reason is `no_board_found` or `ownership_unknown` names an employer whose board was not proven (it may post on its
+own careers site). When its `proposal.portal_title` fits the profile, search the exact title with the company name
 (`"<title>" <company>`, no `site:` operator), and add the employer's own posting URL with
 `ultron candidates add` before step 6, so `fetch` reads it. Skip rows whose only results are portal pages,
 and record how many of these searches you ran.

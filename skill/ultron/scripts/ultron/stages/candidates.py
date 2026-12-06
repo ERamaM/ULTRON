@@ -114,12 +114,13 @@ def add_candidates(run_id: str, path: Path) -> dict:
 def _portal_proposal(row: dict, url: str, companies: set[str]) -> dict | None:
     """The company proposal for a portal posting row, or ``None`` when it names no new employer.
 
-    The portal URL is not kept as a careers URL, so verification never requests it; the posting title lets a
-    guessed board that lists it count as the company's.
+    The portal URL is not kept as a careers URL, so verification never requests it. The posting title is kept as
+    ``portal_title``, outside the proposal fields: a title on a public portal is no proof that a guessed board
+    with the company's name is the company's (anyone can copy it), so ownership needs the usual evidence.
     """
     hint = portal_hint(url, company=clean_text(row.get("company")), title=clean_text(row.get("title")))
     key = company_key(hint.company) if hint is not None else ""
     if not key or key in companies:
         return None
     companies.add(key)
-    return {**asdict(Proposal(company=hint.company, title=hint.title)), "source": f"portal:{hint.portal}"}
+    return {**asdict(Proposal(company=hint.company)), "portal_title": hint.title, "source": f"portal:{hint.portal}"}

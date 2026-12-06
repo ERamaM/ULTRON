@@ -367,3 +367,39 @@ def test_workday_rate_limits_pause_the_vendor_instead_of_blocking_it():
     assert budget.is_blocked("workday")
     wall.now += VENDOR_COOLDOWNS["workday"] + 1
     assert not budget.is_blocked("workday") and budget.blocked_vendors() == []
+
+
+def test_a_base_relative_share_counts_from_the_spend_the_client_started_with():
+    # Campaign C22: verification spent the run's whole first half of the Jobvite cap on guessed slugs, and
+    # discover, capped at the same half of the run total, skipped two verified boards.
+    budget = VendorBudget(max_requests=100, state={"requests": {"workday": 50}})
+    client = make_client(lambda r: httpx.Response(200, text="ok"), budget=budget, share=0.5,
+                         vendor_base=dict(budget.requests), vendor_limit=0.75)
+    assert client.vendor_allowance("workday") == 25  # stops at 75 of 100, so fetch keeps a quarter
+    assert client.vendor_allowance("lever") == 50  # an untouched vendor keeps the usual half
+    plain = make_client(lambda r: httpx.Response(200, text="ok"), budget=budget, share=0.5)
+    assert plain.vendor_allowance("workday") == 0  # the old ceiling on the run total
+
+
+def test_a_base_relative_share_is_still_bounded_by_its_own_spend():
+    budget = VendorBudget(max_requests=100, state={"requests": {"workday": 10}})
+    client = make_client(lambda r: httpx.Response(200, text="ok"), budget=budget, share=0.5,
+                         vendor_base=dict(budget.requests), vendor_limit=0.75)
+    assert client.vendor_allowance("workday") == 50  # 10 + 50, under the 75 limit
+    for i in range(50):
+        client.get_text(tenant(i))
+    with pytest.raises(RequestBudgetExceeded):
+        client.get_text(tenant(51))
+
+
+def test_client_for_run_snapshots_the_spend_only_with_a_vendor_limit():
+    profiles.install_example()
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {"max_requests_per_vendor": 40})
+    run = runs.load_run(run_id)
+    spent = http_factory.load_vendor_budget(run)
+    for _ in range(20):
+        spent.charge("jobvite")  # saved to the run folder, as a `seeds verify` process would
+    relative = http_factory.client_for_run(run, vendor_share=0.5, vendor_limit=0.75)
+    assert relative.vendor_allowance("jobvite") == 10  # 20 spent, stops at 30 of 40
+    plain = http_factory.client_for_run(run, vendor_share=0.5)
+    assert plain.vendor_allowance("jobvite") == 0

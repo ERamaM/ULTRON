@@ -398,3 +398,24 @@ def test_a_deferred_page_does_not_wait_once_the_page_cap_is_reached(pack_dir):
         http_factory.load_vendor_budget = original
     assert waits == []
     assert [row["url"] for row in runs.read_jsonl(runs.run_dir(run_id) / "fetch_capped.jsonl")] == [paused]
+
+
+def test_discover_keeps_its_share_after_verification_spent_the_first_half(pack_dir):
+    # Campaign C22: guessed slugs in verification spent half the Jobvite cap, and discover, capped at the same half
+    # of the run total, skipped the verified Zalando and Liferay boards as ``vendor_budget_exhausted``.
+    _workday_pack(pack_dir, 4)
+    pages: dict[str, int] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        pages[request.url.host] = pages.get(request.url.host, 0) + 1
+        return httpx.Response(200, json=_jobs(json.loads(request.content)["offset"], 400))
+
+    _overrides(handler)
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {"max_requests_per_vendor": 40})
+    budget = http_factory.load_vendor_budget(runs.load_run(run_id))
+    for _ in range(20):
+        budget.charge("workday")  # what earlier verification spent
+    result = discover_ats(run_id)
+    # Discover may spend up to 30 of 40 (fetch keeps 10): 10 pages, where the old ceiling allowed none.
+    assert result["requests_by_vendor"] == {"workday": 10}
+    assert sum(pages.values()) == 10 and result["candidates"] > 0

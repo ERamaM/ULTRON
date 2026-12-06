@@ -271,3 +271,20 @@ def test_rank_puts_a_feed_hint_board_with_the_agent_boards():
     assert _rank(_seed("feed", "me", "feed_company"), "me", set(), "eu", "", frozenset()) == (4, "feed")
     # A related profile's feed_hint board is a related board here.
     assert _rank(_seed("hint", SIBLING, hint), "me", set(), "eu", "", frozenset({SIBLING})) == (2, "related")
+
+
+def test_a_related_verified_row_is_not_hidden_by_the_same_boards_pack_row_for_another_region(pack_dir):
+    # Campaign C22: Canonical's pack row (Latin America) hid the row a related profile verified for Europe, so the
+    # European junior profile never queried the board.
+    (pack_dir / "latam.yaml").write_text(yaml.safe_dump({"pack": {"id": "latam", "usage": "active"}, "seeds": [
+        {"company": "Shared", "ats": "greenhouse", "board_identifier": "shared", "priority": 10,
+         "country_scope": "LATAM", "sectors": ["technology"]}]}), encoding="utf-8")
+    _home([], [_seed("shared", SIBLING)], [])
+    profile = profiles.load_profile(profiles.EXAMPLE_SLUG)
+    picked, _groups, _ = discover_stage._select_seeds(profiles.EXAMPLE_SLUG, [], 10, 100, profile=profile,
+                                                      wide_scope=False)
+    assert [(seed.board_identifier, group) for seed, group in picked] == [("shared", "related")]
+    assert eligible_seed_count(profiles.EXAMPLE_SLUG, profile) == 1
+    # load_inventory still keeps the first row (the pack row) for its other callers.
+    rows = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG, {SIBLING}) if s.board_identifier == "shared"]
+    assert [s.country_scope for s in rows] == ["LATAM"]

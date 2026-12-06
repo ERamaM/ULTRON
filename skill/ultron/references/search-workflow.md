@@ -219,8 +219,8 @@ and across every stage and `seeds verify` call of that run, one request cap (the
 (HTTP 403) with no success between them, block the vendor for the rest of the run: its remaining boards and
 postings are recorded as `vendor_blocked` and get no request. Workable (90 seconds) and Workday (60 seconds) are
 only paused, at most three times per run each, because their rate limits lift by themselves; discover retries the boards it skipped during a pause once,
-after the other boards. Verification and discover stop at half of the cap,
-so fetch keeps the rest; discover splits its part evenly between the run's Workday boards. Boards or postings left
+after the other boards. Verification stops at half of the cap. Discover may spend another half on top of what
+verification spent, but never more than three quarters of the cap, so fetch always keeps at least a quarter; discover splits its part evenly between the run's Workday boards. Boards or postings left
 out by the cap are recorded as `vendor_budget_exhausted`. The `discover ats` and `fetch` outputs add
 `requests_by_vendor` and `vendors_blocked`; the run folder keeps the state in `vendor_budget.json`. A blocked
 vendor is not a ULTRON failure: run again later.

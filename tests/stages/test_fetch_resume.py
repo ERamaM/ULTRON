@@ -107,3 +107,13 @@ def test_a_line_cut_off_mid_write_is_ignored(tmp_path):
     assert list(fetch_progress.load_progress(tmp_path)) == ["a", "c"]
     fetch_progress.clear_progress(tmp_path)
     assert fetch_progress.load_progress(tmp_path) == {}
+
+
+def test_a_write_cut_inside_a_multibyte_character_keeps_the_finished_outcomes(tmp_path):
+    # Codex review of #195: a write cut after 0xc3 made every later load fail with UnicodeDecodeError.
+    fetch_progress.record_posting(tmp_path, "a", {"title": "Ingeniería"})
+    with fetch_progress.progress_path(tmp_path).open("ab") as handle:
+        handle.write(b'{"identity_key": "b", "posting": {"title": "Ingenier' + b"\xc3")
+    assert list(fetch_progress.load_progress(tmp_path)) == ["a"]
+    fetch_progress.record_posting(tmp_path, "c", {"title": "Diseño"})
+    assert list(fetch_progress.load_progress(tmp_path)) == ["a", "c"]

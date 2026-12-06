@@ -48,7 +48,8 @@ def fetch_workable_jobs(
     jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
 
     postings: dict[str, AtsPosting] = {}
-    locations_by_url: dict[str, list] = {}
+    # Per posting URL: its public locations and its hidden ones, each in first-seen order.
+    locations_by_url: dict[str, tuple[dict[str, None], dict[str, None]]] = {}
     for job in jobs:
         if not isinstance(job, dict):
             continue
@@ -57,8 +58,13 @@ def fetch_workable_jobs(
         if not title or not apply_url:
             continue
         # The widget repeats the same URL once per location; hidden ones count only if the posting has no public one.
+        public, hidden = locations_by_url.setdefault(apply_url, ({}, {}))
         locations = job.get("locations")
-        locations_by_url.setdefault(apply_url, []).extend(locations if isinstance(locations, list) else [])
+        if isinstance(locations, list) and locations:
+            public.update(dict.fromkeys(_location_values(locations, hidden=False)))
+            hidden.update(dict.fromkeys(_location_values(locations, hidden=True)))
+        else:
+            public.update(dict.fromkeys(workable_locations(job)))  # the row's own location fields
         if apply_url not in postings:
             postings[apply_url] = AtsPosting(
                 title=title,
@@ -68,5 +74,6 @@ def fetch_workable_jobs(
                 raw_payload=job,
             )
     for url, posting in postings.items():
-        posting.location = "; ".join(workable_locations({**(posting.raw_payload or {}), "locations": locations_by_url[url]}))
+        public, hidden = locations_by_url[url]
+        posting.location = "; ".join(public or hidden)
     return list(postings.values())

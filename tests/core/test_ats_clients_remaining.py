@@ -511,3 +511,14 @@ def test_workable_merged_rows_fall_back_to_hidden_locations_only_when_all_are_hi
     rows = [dict(job, locations=[{"country": country, "hidden": True}]) for country in ("Philippines", "Mexico")]
     posting, = fetch("workable", "acme", FakeClient({"jobs": rows}))
     assert posting.location == "Philippines; Mexico"
+
+
+def test_workable_keeps_the_location_fields_of_every_merged_row():
+    # Codex review of #197: rows that give their place in top-level fields must all count, not only the first.
+    job = {"title": "Support Specialist", "url": "https://apply.workable.com/j/9012EF", "telecommuting": True}
+    rows = [dict(job, country="United States"), dict(job, country="Spain")]
+    posting, = fetch("workable", "acme", FakeClient({"jobs": rows}))
+    assert posting.location == "United States; Spain"
+    mixed = [dict(job, locations=[{"country": "India", "hidden": True}]), dict(job, country="Spain")]
+    posting, = fetch("workable", "acme", FakeClient({"jobs": mixed}))
+    assert posting.location == "Spain"

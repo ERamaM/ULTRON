@@ -288,3 +288,13 @@ def test_workable_does_not_retry_an_http_error_status():
     with pytest.raises(HttpError):
         workable.fetch_workable_jobs("missing", client=FC(answer))
     assert len(calls) == 1
+
+
+def test_workable_uses_hidden_locations_only_when_none_is_public():
+    # Campaign C19: a remote role open only in five non-EU countries, all hidden, reached a Spain shortlist.
+    hidden = {"locations": [{"country": "Philippines", "countryCode": "PH", "hidden": True},
+                            {"country": "Mexico", "countryCode": "MX", "hidden": True}], "country": "Philippines"}
+    assert workable.workable_locations(hidden) == ["Philippines", "Mexico"]
+    mixed = {"locations": [{"country": "Spain", "countryCode": "ES", "hidden": False},
+                           {"country": "India", "countryCode": "IN", "hidden": True}]}
+    assert workable.workable_locations(mixed) == ["Spain"]

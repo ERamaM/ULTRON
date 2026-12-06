@@ -123,6 +123,14 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
     return job, apply_url
 
 
+def _misses_board_title(candidate: CandidateUrl, low_body: str) -> bool:
+    """Whether a Greenhouse board listing's title is absent from the fetched page text (case and spacing ignored)."""
+    if candidate.source_type != "ats_api" or not str(candidate.source_key or "").lower().startswith("greenhouse:"):
+        return False
+    title = " ".join(clean_text(candidate.ats_title).casefold().split())
+    return bool(title) and title not in " ".join(low_body.split())
+
+
 def _greenhouse_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:
     body = (job.body_text or "").strip()
     low_body = body.lower()
@@ -133,14 +141,17 @@ def _greenhouse_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -
         and "apply for this job" in low_body
         and ("first name *" in low_body or "indicates a required field" in low_body)
     )
-    if not looks_like_form_shell and (len(body) >= _SPA_BODY_MIN_CHARS or (is_gh_host and len(body) >= 80)):
+    # A page that never names the board's posting title is a site shell (Toloka's menu, campaign C21), not the
+    # posting, however long: the API's description replaces it.
+    shell = looks_like_form_shell or _misses_board_title(candidate, low_body)
+    if not shell and (len(body) >= _SPA_BODY_MIN_CHARS or (is_gh_host and len(body) >= 80)):
         return job, False
     fallback = _greenhouse_api_fallback(candidate, client)
     if fallback is None:
         return job, False
     api_job, _ = fallback
     api_body = (api_job.body_text or "").strip()
-    if not api_body or (not looks_like_form_shell and len(api_body) <= len(body)):
+    if not api_body or (not shell and len(api_body) <= len(body)):
         return job, False
     return job.model_copy(update={
         "title": api_job.title or job.title,

@@ -199,9 +199,10 @@ def _country_spellings(place: str) -> tuple[str, ...]:
 # never when they directly modify a company noun: "the global economy", "our global support organization", "a
 # global leader", "international clients", "Global Candidate Privacy Notice". A negated statement ("we are not
 # hiring internationally") still opens the posting: a known limit. In a location field these words always name a
-# region ("Remote, Global").
+# region ("Remote, Global"). "globally" is read the same way: campaign C20 dropped two remote roles listing four
+# countries whose body said "This role is remote and can be executed globally" as limited to the last country.
 COMPANY_SCOPE_WORDS = frozenset({"global", "international"})
-_SCOPE_WORD = re.compile(r"\b(?:global|international|worldwide)\b")
+_SCOPE_WORD = re.compile(r"\b(?:global|globally|international|worldwide)\b")
 _WORD = re.compile(r"[a-z]+")
 _COMPANY_NOUNS = frozenset({
     "economy", "leader", "leaders", "company", "companies", "brand", "brands", "business", "businesses",

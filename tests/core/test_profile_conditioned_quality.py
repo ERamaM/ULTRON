@@ -313,3 +313,15 @@ def test_student_level_titles_with_ordinary_role_nouns_stay_student_levels(title
     profile = _stage_profile(role_focus_terms=["data analyst", "manager"], target_titles=["Data Analyst"],
                              role_signal_terms=["sql", "dashboards"])
     assert _outcome(_job(title, body="Build SQL dashboards and reporting."), profile) != "keep"
+
+
+@pytest.mark.parametrize(("body", "limited"), [
+    # Campaign C20: a remote role listing four countries whose body opens it to any place.
+    ("Location\nThis role is remote and can be executed globally.", None),
+    ("We hire globally and you can work from anywhere.", None),
+    # "globally" describing the company, not where people work, does not open the posting.
+    ("We operate globally with offices in many cities.", "bulgaria"),
+])
+def test_globally_opens_a_remote_posting_only_about_where_people_work(body, limited):
+    location = "United Kingdom; United States; Poland; Bulgaria"
+    assert other_country_restriction(location, "Remote", SPAIN_EU, body, remote_job=True) == limited

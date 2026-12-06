@@ -90,8 +90,8 @@ def finalize(run_id: str) -> dict:
         # invalid unsure rows were limited this way ("Berlin, Remote in Germany", "Remote, Canada; Remote, Poland").
         agent_unsure = key in agent and evaluation.verdict == "unsure"
         limited_to = None if key in agent and evaluation.verdict == "keep" else other_country_restriction(
-            job.location, job.remote_text, criteria, "" if agent_unsure else job.body_text,
-            remote_job=is_full_remote_only(job.remote_text, job.body_text),
+            job.location, job.remote_text, criteria, job.body_text,
+            remote_job=is_full_remote_only(job.remote_text, job.body_text), body_lifts=not agent_unsure,
         )
         if limited_to and evaluation.verdict == "unsure" and not open_region_includes(criteria, limited_to):
             record(discard_record(job, "location_limited", f"limited to {limited_to}"), key, "post_eval_geo")

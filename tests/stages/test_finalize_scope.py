@@ -238,3 +238,11 @@ def test_an_agent_keep_limited_by_its_fields_is_still_shown(capsys):
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Berlin, Remote in Germany", "Remote", body)],
                 verdicts={"Berlin, Remote in Germany": "keep"})
     assert rows["Berlin, Remote in Germany"]["evaluation_verdict"] == "keep"
+
+
+def test_an_agent_unsure_row_still_gets_a_limit_the_body_adds(capsys):
+    # Codex review of #199: a US payroll benefit in the body still limits a bare "Remote" row to the United States.
+    body = ML_BODY + " We offer a 401(k) match and full health coverage."
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Remote", "Remote", body)],
+                verdicts={"Remote": "unsure"})
+    assert "Remote" not in rows

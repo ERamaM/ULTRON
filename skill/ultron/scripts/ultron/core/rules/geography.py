@@ -521,7 +521,7 @@ def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any
 
 def other_country_restriction(
     location: str, remote_text: str, criteria: Mapping[str, Any] | None, body_text: str = "",
-    *, remote_job: bool = True,
+    *, remote_job: bool = True, body_lifts: bool = True,
 ) -> str | None:
     """The country a posting is limited to when it is none of the profile's home places, else ``None``.
 
@@ -536,6 +536,8 @@ def other_country_restriction(
     whatever regions the company blurb names.
     A US place that names no country ("Austin, TX", "Nebraska (Any City)") or a US state licence in the body of
     any job ("current state licensure") limits the posting to the United States, unless that is a home.
+    ``body_lifts=False`` keeps the body from lifting a limit (a home or region it names), while it still adds
+    one (a US place or licence): finalize uses it for a row the agent read and left unsure.
     """
     homes = _home_terms(criteria)
     if not homes:  # only cities ("Dublin") or regions: the home country is not known, so nothing is limited
@@ -546,8 +548,7 @@ def other_country_restriction(
         return None
     body_text = _bounded_body(body_text)
     excerpt = _place_text(body_text) if remote_job else ""
-    body_region = _body_names_region(excerpt)
-    if (remote_job and _names_home(body_text, homes)) or body_region:
+    if body_lifts and ((remote_job and _names_home(body_text, homes)) or _body_names_region(excerpt)):
         return None
     named = find_terms(text, COUNTRY_TERMS)
     if named:

@@ -329,3 +329,29 @@ def test_student_level_titles_with_ordinary_role_nouns_stay_student_levels(title
 ])
 def test_a_region_outside_europe_does_not_lift_the_limit_for_a_european_home(location, criteria, limited):
     assert other_country_restriction(location, "Remote", criteria, "", remote_job=False) == limited
+
+
+@pytest.mark.parametrize(("body", "limited"), [
+    # Campaign C20: a remote role listing four countries whose body opens it to any place.
+    ("Location\nThis role is remote and can be executed globally.", None),
+    ("We hire globally and you can work from anywhere.", None),
+    # "globally" describing the company or the duties, not where people work, does not open the posting.
+    ("We operate globally with offices in many cities.", "bulgaria"),
+    ("This role supports customers globally.", "bulgaria"),  # Codex review of #198
+    ("Our customers are located globally.", "bulgaria"),
+    ("Our offices are located globally.", "bulgaria"),
+    ("Our teams work globally across time zones.", "bulgaria"),
+    ("You can be based globally, wherever you do your best work.", None),
+])
+def test_globally_opens_a_remote_posting_only_about_where_people_work(body, limited):
+    location = "United Kingdom; United States; Poland; Bulgaria"
+    assert other_country_restriction(location, "Remote", SPAIN_EU, body, remote_job=True) == limited
+
+
+def test_globally_scoped_duties_keep_a_us_only_posting_limited():
+    # Codex review of #198: duties done "globally" say nothing about where the person may work.
+    from ultron.core.rules.geography import fields_limited_outside_europe
+    for body in ("This role supports customers globally.", "Our customers are located globally.",
+                 "Our offices are located globally."):
+        assert other_country_restriction("Remote - US", "Remote", SPAIN_EU, body, remote_job=True) == "united states"
+        assert fields_limited_outside_europe("Remote - US", "Remote", body) is True

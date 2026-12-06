@@ -626,3 +626,10 @@ def test_every_supported_vendor_domain_is_on_the_bundled_ats_allowlist():
     assert missing == []
     job = _job(apply_url="https://www.comeet.co/jobs/acme/41.001/ml-engineer/C7.E11", domain="www.comeet.co")
     assert h.apply_hard_filters(job, allowed, target_regions=("Spain", "Europe")) == (True, None)
+
+
+def test_negative_body_terms_match_whole_words_only():
+    # Campaign C21: "seo" matched an office list's "Seoul" and dropped Cohere's "Member of Technical Staff".
+    offices = "Offices in London, Paris, Berlin and Seoul. We build AI systems at scale."
+    assert "negative_body" not in roles.score_role_family("Member of Technical Staff", offices)[1]
+    assert "negative_body" in roles.score_role_family("Member of Technical Staff", "You own SEO and growth.")[1]

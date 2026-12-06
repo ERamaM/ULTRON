@@ -221,16 +221,16 @@ _NOUN_PHRASE_BREAKERS = frozenset({
     "remotely", "hybrid", "virtual", "flexible",
 })
 # Statements that open a posting without a wide-region word. "Globally" alone is an adverb ("monitor quality
-# globally", "this role supports customers globally"), so only these hiring and work-place statements use it.
-# Campaign C20: two remote roles listing four countries said "This role is remote and can be executed globally"
-# and were dropped as limited to the last country listed.
+# globally", "this role supports customers globally", "our offices are located globally"), so only hiring
+# statements and statements of what the person may do ("can be executed globally") use it. Campaign C20: two
+# remote roles listing four countries said "This role is remote and can be executed globally" and were dropped as
+# limited to the last country listed.
 _OPEN_SCOPE_PHRASES = (
     "no country restrictions", "no location restrictions", "without location restrictions",
     "without country restrictions", "anywhere in the world", "hire globally", "hiring globally",
     "hire internationally", "hiring internationally", "globally remote", "candidates globally",
-    "applicants globally", "executed globally", "performed globally", "done globally", "remote globally",
-    "remotely globally", "work globally", "working globally", "worked globally", "based globally",
-    "located globally",
+    "applicants globally", "can be executed globally", "can be performed globally", "can be done globally",
+    "can be based globally", "can be located globally", "can work globally", "is remote globally",
 )
 
 

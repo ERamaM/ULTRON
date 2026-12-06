@@ -1,15 +1,13 @@
 """Public job APIs that take a role query: what ``ultron search`` asks beyond the boards ULTRON knows.
 
-Keyless sources (Remotive, Himalayas, Jobicy, the Bundesagentur für Arbeit for a profile at home in Germany, and
-the recruiter and local job sites in ``recruiters``) accept a keyword. Keyed sources (Adzuna, Reed) are used only when the
-user sets their keys in the environment (Adzuna also needs ``ADZUNA_COUNTRY``, such as ``es`` or ``gb``). Every row keeps its source's label and its own posting link, as the
-sources' terms ask, and responses are cached by the caller for ``ttl_hours`` so ULTRON stays within each source's
-request guidance. API keys are never put in error records.
+Keyless sources (Remotive, Himalayas, Jobicy) accept a keyword. The keyed source (Adzuna) is used only when the user
+sets its keys in the environment (and ``ADZUNA_COUNTRY``, such as ``es`` or ``gb``, when Adzuna does
+not serve the profile's home country). Every row keeps its source's label and its own posting link, as the sources' terms ask. The caller caches
+responses for ``ttl_hours`` and holds each source to its request limits. API keys are never put in error records.
 """
 
 from __future__ import annotations
 
-import base64
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,8 +15,6 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from ultron.core.discovery.localization_data import COUNTRY_CODES
-from ultron.core.feeds import bundesagentur, recruiters
-from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
 
 ADZUNA_COUNTRIES = frozenset({"gb", "us", "at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "in", "it", "mx",
@@ -28,25 +24,15 @@ PAGE_SIZE = 50
 
 @dataclass(frozen=True)
 class SourceRequest:
-    """One request to a role source: its URL, optional headers and the host it may reach."""
+    """One request to a role source: its URL and the host it may reach."""
 
     url: str
     host: str
-    headers: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
 class RoleSource:
-    """A public job API or listing page that takes a role query.
-
-    A JSON source is read with ``parse(payload)``. An HTML listing (``parse_html`` set) is read with
-    ``parse_html(text, host)``. ``min_interval`` is the least time between two requests to the source, for
-    sites whose robots.txt asks for a crawl delay. ``names_employer`` is false for a recruiter whose rows name the
-    recruiter, not the hiring client: two of its rows with the same title may be different vacancies.
-    ``level_query`` marks a keyword listing that also answers a bare level word ("junior"): an early-career
-    profile asks it for that word too, because its role queries carry no level. ``build_level`` gives the extra
-    requests an early-career profile sends to a source that can list roles by required experience.
-    """
+    """A public job API that takes a role query; its JSON answer is read with ``parse(payload)``."""
 
     name: str
     label: str
@@ -54,11 +40,6 @@ class RoleSource:
     keyed: bool
     build: Callable[[str, str], SourceRequest | None]
     parse: Callable[[object], list[dict]]
-    parse_html: Callable[[str, str], list[dict]] | None = None
-    min_interval: float = 0.0
-    names_employer: bool = True
-    level_query: bool = False
-    build_level: Callable[[str, str], list[SourceRequest]] | None = None
 
 
 def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
@@ -149,74 +130,9 @@ def _adzuna_rows(payload: object) -> list[dict]:
     return rows
 
 
-def _reed_request(query: str, _country: str) -> SourceRequest | None:
-    key = os.environ.get("REED_API_KEY", "")
-    if not key:
-        return None
-    token = base64.b64encode(f"{key}:".encode()).decode("ascii")
-    url = f"https://www.reed.co.uk/api/1.0/search?{urlencode({'keywords': query, 'resultsToTake': PAGE_SIZE})}"
-    return SourceRequest(url, "www.reed.co.uk", {"Authorization": f"Basic {token}"})
-
-
-def _reed_rows(payload: object) -> list[dict]:
-    rows = []
-    for item in _jobs(payload, "results"):
-        job_id = item.get("jobId") or item.get("Job Id")
-        url = item.get("jobUrl") or (f"https://www.reed.co.uk/jobs/{job_id}" if job_id else "")
-        if r := _row("reed", item.get("jobTitle") or item.get("Job Title"),
-                     item.get("employerName") or item.get("Employer Name"), url,
-                     item.get("locationName") or item.get("Location Name"),
-                     item.get("jobDescription") or item.get("Description"), item.get("date")):
-            rows.append(r)
-    return rows
-
-
-def _bundesagentur_request(query: str, country: str) -> SourceRequest | None:
-    # Postings in Germany only: asked for a profile whose home country is Germany.
-    if normalize_text(country) not in bundesagentur.GERMANY_NAMES:
-        return None
-    return SourceRequest(bundesagentur.search_url(query), bundesagentur.API_HOST, dict(bundesagentur.HEADERS))
-
-
-def _clean_rows(source: str, rows: list[dict]) -> list[dict]:
-    return [r for item in rows if (r := _row(source, item.get("title"), item.get("company_name"), item.get("url"),
-                                             item.get("location"), item.get("description"), item.get("posted")))]
-
-
-def _listing_request(builder: Callable[[str, str], tuple[str, str] | None]) -> Callable[[str, str], SourceRequest | None]:
-    def build(query: str, country: str) -> SourceRequest | None:
-        found = builder(query, country)
-        return SourceRequest(found[0], found[1]) if found else None
-    return build
-
-
-def _listing_requests(builder: Callable[[str, str], list[tuple[str, str]]]) -> Callable[[str, str], list[SourceRequest]]:
-    def build(level: str, country: str) -> list[SourceRequest]:
-        return [SourceRequest(url, host) for url, host in builder(level, country)]
-    return build
-
-
-def _no_json(_payload: object) -> list[dict]:
-    return []
-
-
 SOURCES: tuple[RoleSource, ...] = (
     RoleSource("remotive", "Remotive", 6.0, False, _remotive_request, _remotive_rows),
     RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows),
     RoleSource("jobicy", "Jobicy", 1.0, False, _jobicy_request, _jobicy_rows),
     RoleSource("adzuna", "Adzuna", 1.0, True, _adzuna_request, _adzuna_rows),
-    RoleSource("reed", "Reed", 1.0, True, _reed_request, _reed_rows),
-    RoleSource("bundesagentur", "Bundesagentur für Arbeit", 6.0, False, _bundesagentur_request,
-               bundesagentur.search_rows),
-    # Recruiter and local job sites (issue #174), asked for the profile's home country only.
-    RoleSource("michaelpage", "Michael Page", 6.0, False, _listing_request(recruiters.michael_page_url), _no_json,
-               parse_html=lambda html, host: _clean_rows("michaelpage", recruiters.michael_page_rows(html, host)),
-               min_interval=1.0, names_employer=False, level_query=True),
-    RoleSource("tecnoempleo", "Tecnoempleo", 6.0, False, _listing_request(recruiters.tecnoempleo_url), _no_json,
-               parse_html=lambda html, _host: _clean_rows("tecnoempleo", recruiters.tecnoempleo_rows(html)),
-               min_interval=1.0, level_query=True,
-               build_level=_listing_requests(recruiters.tecnoempleo_early_career_urls)),
-    RoleSource("amazonjobs", "Amazon Jobs", 6.0, False, _listing_request(recruiters.amazon_jobs_url),
-               lambda payload: _clean_rows("amazonjobs", recruiters.amazon_jobs_rows(payload))),
 )
-

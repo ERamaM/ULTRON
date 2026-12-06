@@ -44,8 +44,6 @@ def test_collectors_parse_json_and_paginate():
     assert rows[0]["company_name"] == "Acme"
     remotive = FakeClient({"jobs": [{"title": "R", "company_name": "Beta", "url": "https://r/jobs", "description": "remote"}]})
     assert collectors.collect_remotive_urls(1, api_url="u", request_json=remotive.request_json)[0][0]["description"] == "remote"
-    nomads = FakeClient([{"title": "N", "company_name": "Gamma", "url": "https://n/jobs"}])
-    assert collectors.collect_workingnomads_urls(1, api_url="u", request_json=nomads.request_json)[0][0]["company_name"] == "Gamma"
     jobicy = FakeClient({"jobs": [{"jobTitle": "J", "companyName": "Delta", "url": "https://j/jobs"}]})
     assert collectors.collect_jobicy_api_urls(1, api_url="u", request_json=jobicy.request_json)[0][0]["source"] == "jobicy_api"
     okok = FakeClient([{"position": "R", "company": "Eps", "url": "https://o/jobs"}])

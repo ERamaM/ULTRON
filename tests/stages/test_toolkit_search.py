@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import sqlite3
 from contextlib import closing
@@ -39,8 +38,6 @@ JOBICY = {"jobs": [{"jobTitle": "Machine Learning Engineer", "companyName": "Acm
 ADZUNA = {"results": [{"title": "Senior Machine Learning Engineer", "company": {"display_name": "Adco"},
                        "location": {"display_name": "Madrid"}, "redirect_url": "https://www.adzuna.es/details/5",
                        "created": "2026-11-22T00:00:00Z"}]}
-REED = {"results": [{"jobId": 77, "jobTitle": "Machine Learning Engineer", "employerName": "Reedco",
-                     "locationName": "Remote", "jobUrl": "https://www.reed.co.uk/jobs/77"}]}
 SEEN: list[httpx.Request] = []
 
 
@@ -59,8 +56,6 @@ def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=JOBICY)
     if host == "api.adzuna.com":
         return httpx.Response(200, json=ADZUNA)
-    if host == "www.reed.co.uk":
-        return httpx.Response(200, json=REED)
     if "greenhouse" in host and path.startswith("/v1/boards/acme"):
         return httpx.Response(200, content=GH_BOARD)
     if host == "boards.greenhouse.io":
@@ -73,7 +68,7 @@ def _offline(tmp_path, monkeypatch):
     empty = tmp_path / "no_packs"
     empty.mkdir()
     monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: empty)
-    for name in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "ADZUNA_COUNTRY", "REED_API_KEY"):
+    for name in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "ADZUNA_COUNTRY"):
         monkeypatch.delenv(name, raising=False)
     SEEN.clear()
     http_factory.set_test_overrides(
@@ -86,7 +81,7 @@ def _offline(tmp_path, monkeypatch):
 def test_search_queries_keyless_role_apis_and_ranks_by_title():
     out = search.search_jobs(SLUG)
     assert out["queries"] and out["sources"]["remotive"]["status"] == "ok"
-    assert out["sources"]["adzuna"] == {"status": "not_configured"} and out["sources"]["reed"]["status"] == "not_configured"
+    assert out["sources"]["adzuna"] == {"status": "not_configured"}
     titles = [d["title"] for d in out["dossiers"]]
     assert "Office Manager" not in titles  # does not match the profile's role family
     assert {d["source"] for d in out["dossiers"]} >= {"Remotive", "Himalayas", "Jobicy"}
@@ -106,14 +101,13 @@ def test_keyed_sources_send_their_keys_only_to_their_hosts(monkeypatch):
     monkeypatch.setenv("ADZUNA_APP_ID", "id-1")
     monkeypatch.setenv("ADZUNA_APP_KEY", "secret-key")
     monkeypatch.setenv("ADZUNA_COUNTRY", "es")
-    monkeypatch.setenv("REED_API_KEY", "reed-key")
     out = search.search_jobs(SLUG, "machine learning engineer")
-    assert out["sources"]["adzuna"]["status"] == "ok" and out["sources"]["reed"]["status"] == "ok"
-    reed = next(r for r in SEEN if r.url.host == "www.reed.co.uk")
-    assert reed.headers["authorization"] == "Basic " + base64.b64encode(b"reed-key:").decode()
-    assert all("authorization" not in r.headers for r in SEEN if r.url.host != "www.reed.co.uk")
+    assert out["sources"]["adzuna"]["status"] == "ok"
+    adzuna = [r for r in SEEN if r.url.host == "api.adzuna.com"]
+    assert adzuna and all(r.url.params["app_key"] == "secret-key" for r in adzuna)
+    assert not [r for r in SEEN if r.url.host != "api.adzuna.com" and "secret-key" in str(r.url)]
     assert "secret-key" not in json.dumps(out)
-    assert {"Adzuna", "Reed"} <= {d["source"] for d in out["dossiers"]}
+    assert "Adzuna" in {d["source"] for d in out["dossiers"]}
 
 
 def test_failed_sources_are_reported_without_stopping(monkeypatch):
@@ -128,7 +122,6 @@ def test_failed_sources_are_reported_without_stopping(monkeypatch):
 def test_parsers_skip_rows_without_a_link():
     assert role_search._jobicy_rows({"jobs": [{"jobTitle": "x", "url": "ftp://bad"}]}) == []
     assert role_search._remotive_rows({"jobs": "not a list"}) == []
-    assert role_search._reed_rows({"results": [{"jobId": 5, "jobTitle": "ML"}]})[0]["url"].endswith("/5")
     assert role_search._himalayas_rows(HIMALAYAS)[0]["posted"].startswith("20")
 
 
@@ -237,9 +230,9 @@ def test_pending_postings_follow_an_explicit_query(capsys):
     assert [d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "watch"]  # still pending
 
 
-def test_keyed_sources_are_aggregators():
+def test_the_keyed_source_is_an_aggregator():
     from ultron.core.feeds.urls import is_aggregator_host
-    assert is_aggregator_host("www.adzuna.es") and is_aggregator_host("www.reed.co.uk")
+    assert is_aggregator_host("www.adzuna.es")
 
 
 def test_pending_postings_keep_their_remote_hint():

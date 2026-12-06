@@ -29,7 +29,7 @@ To beat an autonomous agent decisively on Day 1, ULTRON must move **web discover
 
 ## Product constraints
 
-- **Zero third-party API keys.** Web discovery must work out of the box without requiring paid or keyed search APIs (no Brave, Serper, Tavily, Google CSE, or Exa keys). Existing opt-in env-var sources (`ADZUNA_*`, `REED_API_KEY`) remain untouched and strictly optional.
+- **Zero third-party API keys.** Web discovery must work out of the box without requiring paid or keyed search APIs (no Brave, Serper, Tavily, Google CSE, or Exa keys). Existing opt-in env-var sources (`ADZUNA_*`) remain untouched and strictly optional.
 - **Any role family and any region.** Query generation and lexical pre-ranking must read the profile's own titles, focus terms, specialties, `location_scope`, and `work_mode`; never hardcode tech or Europe assumptions.
 - **Strict security and architecture boundaries.** Follow [docs/architecture.md](../../architecture.md): one-way package layering (`infra/` → nothing; `core/` → `core` + `infra`), SSRF-safe public fetches via `HttpClient` + `PinnedTransport`, strict loopback-only transport for local SearXNG, linear ReDoS-safe regexes, and `ultron.__file__` asset resolution.
 - **Cross-platform.** Must work on Windows, macOS, and Linux, including when Docker is not installed.
@@ -109,7 +109,7 @@ One command and one MCP tool replace the multi-round search/inspect choreography
      - Keyless web search (`core.web_search.cascade`),
      - Pending `watch` postings,
      - Watched ATS boards (or Day-1 seed inventory boards when the watchlist is empty),
-     - Keyless role APIs and feeds (`Remotive`, `Himalayas`, `Jobicy`, `arbeitnow`, `hn_who_is_hiring`; plus `Adzuna`/`Reed` only if env vars are already configured).
+     - Keyless role APIs and feeds (`Remotive`, `Himalayas`, `Jobicy`, `arbeitnow`, `hn_who_is_hiring`; plus `Adzuna` only if env vars are already configured).
 
 3. **Pre-filter, deduplicate, and skip terminal memory before fetching:**
    - Normalize and deduplicate all discovered URLs (`core/web_search/dedup.py`), preserving `(url, company_hint, source, snippet)`.

@@ -40,7 +40,6 @@ from ultron.stages.role_feeds import (
     known_resolutions,
     local_feed_rows,
     local_feeds,
-    query_level,
     query_terms,
     remember_resolutions,
     role_source_rows,
@@ -94,12 +93,11 @@ def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[
     """Matching postings of the keyless role APIs and feeds, as candidate rows, plus each source's status."""
     profile = run["profile_snapshot"]
     terms = query_terms(profile)
-    level = query_level(profile)
     country = profile_home_country(profile.get("criteria")) or ""
     statuses: dict[str, dict] = {}
     rows: list[dict] = []
     for source in keyless_sources():
-        statuses[source.name], got = role_source_rows(source, terms, client, timeout, country=country, level=level)
+        statuses[source.name], got = role_source_rows(source, terms, client, timeout, country=country)
         rows.extend(got)
     for feed in local_feeds():
         statuses[feed["id"]], got = local_feed_rows(feed, client, timeout)

@@ -81,13 +81,9 @@ returned when it returned one. Sources:
 - `watch`: postings `ultron watch` found since the last session. They are served once.
 - a `vendor:board` key: watched boards and matching inventory boards.
 - `Remotive`, `Himalayas`, `Jobicy`: public job APIs searched by role, with no key.
-- `Michael Page`, `Tecnoempleo`, `Amazon Jobs`: recruiter and local job sites searched by role, only for a
-  profile whose home country they serve. Michael Page rows name the recruiter, not the hiring client.
-  An early-career profile also asks Michael Page and Tecnoempleo for its level word ("junior"), and reads
-  Tecnoempleo's first pages of roles asking at most one year of experience.
 - `arbeitnow`, `hn_who_is_hiring`: keyless feeds filtered by the profile.
-- `Adzuna`, `Reed`: only when the user sets `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_COUNTRY`, or
-  `REED_API_KEY`, in the environment. Never ask the user to paste a key into the conversation.
+- `Adzuna`: only when the user sets `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_COUNTRY` in the
+  environment. Never ask the user to paste a key into the conversation.
 
 `--query <text>` searches a role other than the profile's target titles; `--new-only` drops postings the profile
 has seen; `--limit` caps the results (60 by default). `sources` reports each source's status (`ok`, `cached`,

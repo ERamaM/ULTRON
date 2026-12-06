@@ -71,7 +71,7 @@ _CAREER_INDEXES = frozenset({
     "trabaja-con-nosotros", "oferta-de-empleo",
 })
 # Verified search-result routes on recruiting portals that also publish individual postings.
-_PORTAL_INDEX_PREFIXES = {"michaelpage.es": "/jobs/", "spainjobs.io": "/es/empleos/t/"}
+_PORTAL_INDEX_PREFIXES = {"spainjobs.io": "/es/empleos/t/"}
 _EDITORIAL_PATHS = frozenset({"news", "blog", "articles", "press", "noticias", "actualidad"})
 _LOCAL_CAREER_PATHS = frozenset({"empleo", "trabajo", "vacantes", "emploi", "stellenangebote"})
 _POSTING_KEYS = frozenset({"jobid", "job_id", "job", "gh_jid", "req", "requisitionid", "postingid", "vacancyid"})

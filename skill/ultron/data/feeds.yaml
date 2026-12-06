@@ -12,7 +12,6 @@ sources:
   # The public jobs endpoint returns HTTP 404 and the provider redirects its developer docs.
   - {id: themuse, kind: json, url: "https://www.themuse.com/api/public/jobs", parser: themuse, enabled: false, max_pages: 3}
   - {id: weworkremotely, kind: rss, url: "https://weworkremotely.com/remote-jobs.rss", parser: rss, enabled: true, max_items: 350}
-  - {id: workingnomads, kind: json, url: "https://www.workingnomads.com/api/exposed_jobs/", parser: workingnomads, enabled: true}
   - {id: jobicy, kind: rss, url: "https://jobicy.com/?feed=job_feed", parser: rss, enabled: true, max_items: 350}
   - {id: jobicy_api, kind: json, url: "https://jobicy.com/api/v2/remote-jobs", parser: jobicy_api, enabled: true}
   - id: weworkremotely_top

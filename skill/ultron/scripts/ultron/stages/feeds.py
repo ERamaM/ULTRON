@@ -245,15 +245,13 @@ def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]
     role, narrowed to its home country where the API filters by country (Himalayas).
     """
     terms = role_feeds.query_terms(profile)
-    level = role_feeds.query_level(profile)
     country = profile_home_country(profile.get("criteria")) or ""
     for role_source in ROLE_SOURCES:
         if role_source.keyed:
             continue
         source = {"id": f"{ROLE_SOURCE_PREFIX}{role_source.name}"}
         try:
-            status, rows = role_feeds.role_source_rows(role_source, terms, client, timeout, country=country,
-                                                       level=level)
+            status, rows = role_feeds.role_source_rows(role_source, terms, client, timeout, country=country)
         except RequestBudgetExceeded:
             errors.append(_error(source, "request_budget_exhausted", skipped=True))
             yield source, [], "skipped"

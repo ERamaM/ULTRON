@@ -63,7 +63,7 @@ def test_a_himalayas_role_search_hit_becomes_a_candidate_and_a_seed():
     assert candidates[0]["source_type"] == "feed:role_himalayas"
     assert out["seeds_added"] == 1
     assert {"remotive.com", "jobicy.com"} <= {url.host for url in asked}  # every keyless source is asked
-    assert not {"api.adzuna.com", "www.reed.co.uk"} & {url.host for url in asked}  # keyed ones need keys
+    assert not {"api.adzuna.com"} & {url.host for url in asked}  # the keyed one needs keys
 
 
 def test_a_failing_role_search_is_recorded_and_does_not_stop_the_others():

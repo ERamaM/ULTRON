@@ -172,7 +172,7 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 0, "portal_hi
 - `portal_hints`: portal posting URLs. None is added as a candidate; each employer not yet in the
   inventory or already proposed becomes a company proposal, counted in `seed_proposals`. Its posting
   title is kept as `portal_title` for the search below; it is no proof of ownership, so a guessed board
-  needs the usual evidence (company name or domain) to be verified.
+  needs the usual evidence (company name or domain) to be verified, and an unproven one is not stored.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
   `seed_proposals_from_search.jsonl` in the proposal format; step 5 (`ultron discover ats`) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this

@@ -510,3 +510,35 @@ def test_an_unconfirmed_guessed_board_keeps_a_company_only_proposal_retryable():
     discover_ats(run_id)
     unresolved = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
     assert [row["company"] for row in unresolved] == ["Ghostco"]  # tried again, not skipped as resolved
+
+
+def test_a_portal_proposal_never_stores_an_unproven_guessed_board():
+    # Codex security review: a portal names its company from untrusted search results, so a guessed board that
+    # answered without proof must not be stored (and later queried) under that name.
+    from ultron.seeds import load_inventory
+    from ultron.stages.discover import discover_ats
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io" and "/trustedcorp/" in request.url.path:
+            return httpx.Response(200, content=(FIX / "greenhouse_board.json").read_bytes())
+        return _handler(request)
+
+    run_id = _setup(handler, [_seed("greenhouse", "acme")])
+    runs.append_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl", [
+        {"company": "Trusted Corp", "portal_title": "Software Engineer", "source": "portal:linkedin.com"},
+    ])
+    discover_ats(run_id)
+    assert all(seed.board_identifier != "trustedcorp" for seed in load_inventory(profiles.EXAMPLE_SLUG))
+
+
+def test_an_unconfirmed_board_does_not_suppress_a_new_portal_lead(tmp_path):
+    from ultron.seeds import UNCONFIRMED_SOURCE_TYPE
+    from ultron.stages.candidates import add_candidates
+
+    guessed = _seed("greenhouse", "ghostco")
+    guessed.source_type = UNCONFIRMED_SOURCE_TYPE
+    run_id = _setup(_handler, [guessed])
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://www.linkedin.com/jobs/view/dev-at-ghostco-4012345678",
+                               "title": "Dev"}), encoding="utf-8")
+    assert add_candidates(run_id, src)["seed_proposals"] == 1

@@ -7,14 +7,14 @@ from pathlib import Path
 
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
-from ultron.core.discovery.portal_hints import portal_hint, portal_of
+from ultron.core.discovery.portal_hints import PORTAL_SOURCE_PREFIX, portal_hint, portal_of
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.urls import feed_link_kind
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra.urlpolicy import URLRejected, admit_url
-from ultron.seeds import Proposal, company_key, load_inventory
+from ultron.seeds import Proposal, company_key, is_unconfirmed, load_inventory
 from ultron.storage import runs
 
 
@@ -44,7 +44,9 @@ def add_candidates(run_id: str, path: Path) -> dict:
     prior = runs.read_jsonl(out_dir / "seed_proposals_from_search.jsonl")
     proposed = {(r.get("ats"), r.get("board")) for r in prior}
     # Companies already known or proposed: a portal hint for them adds nothing.
-    companies = {company_key(s.company) for s in inventory} | {company_key(str(r.get("company") or "")) for r in prior}
+    # Unconfirmed (guessed) boards do not count: their ownership was never proven, so the lead stays useful.
+    companies = ({company_key(s.company) for s in inventory if not is_unconfirmed(s)}
+                 | {company_key(str(r.get("company") or "")) for r in prior})
     companies.discard("")
 
     added: list[CandidateUrl] = []
@@ -123,4 +125,4 @@ def _portal_proposal(row: dict, url: str, companies: set[str]) -> dict | None:
     if not key or key in companies:
         return None
     companies.add(key)
-    return {**asdict(Proposal(company=hint.company)), "portal_title": hint.title, "source": f"portal:{hint.portal}"}
+    return {**asdict(Proposal(company=hint.company)), "portal_title": hint.title, "source": PORTAL_SOURCE_PREFIX + hint.portal}

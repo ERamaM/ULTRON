@@ -26,6 +26,8 @@ _PORTAL_HOST_PATTERN = re.compile(r"(?:^|\.)(?:indeed|glassdoor)\.(?:[a-z]{2,3})
 _LINKEDIN_ID = re.compile(r"-\d{6,}$")
 _WTTJ_PATH = re.compile(r"^/(?:[a-z]{2}/)?companies/([a-z0-9][a-z0-9-]{0,80})/jobs/")
 _MAX_COMPANY = 120
+# ``source`` of a search proposal made from a portal hint: ``portal:<portal host>``.
+PORTAL_SOURCE_PREFIX = "portal:"
 
 
 @dataclass(frozen=True)

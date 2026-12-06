@@ -15,6 +15,7 @@ from ultron import seeds as seed_store
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.ashby import ASHBY_API_HOST
 from ultron.core.ats.identity import seed_identity
+from ultron.core.discovery.portal_hints import PORTAL_SOURCE_PREFIX
 from ultron.core.discovery.prefilter import (
     is_clearly_ineligible_at_discovery,
     passes_coarse_prefilter,
@@ -573,7 +574,10 @@ def _verify_search_proposals(
                 prefetched[result.seed.seed_id] = [clean_posting(p) for p in result.jobs]
             continue
         unresolved.append({"company": result.proposal.company, "reason": result.reason, "proposal": row})
-        if (unconfirmed := seed_store.stored_seed(result)) is not None:
+        # A portal proposal names its company from untrusted search results: an unproven guessed board under that
+        # name could impersonate the employer, so only a verified board is stored for it.
+        portal = str(row.get("source") or "").startswith(PORTAL_SOURCE_PREFIX)
+        if not portal and (unconfirmed := seed_store.stored_seed(result)) is not None:
             # A guessed board not proven to be the proposal's: stored tagged at low priority (seed_yield decides).
             known.add(seed_identity(unconfirmed.ats, unconfirmed.board_identifier))
             unconfirmed_seeds.append(unconfirmed)

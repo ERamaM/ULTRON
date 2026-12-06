@@ -92,7 +92,7 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
         {"url": "not a url"},
     ]), encoding="utf-8")
     res = add_candidates(run_id, src)
-    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "seed_proposals": 1}
+    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "blocked": 0, "seed_proposals": 1}
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
     assert proposals[0]["careers_url"] == "https://jobs.ashbyhq.com/newco/123" and proposals[0]["ats"] == "ashby"
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
@@ -444,3 +444,38 @@ def test_search_proposals_beyond_the_limit_are_recorded_as_not_tried(tmp_path):
     discover_ats(run_id)
     rows = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
     assert [(r["company"], r["reason"] == "not_tried_limit") for r in rows] == [("FirstCo", False), ("SecondCo", True)]
+
+
+def test_add_candidates_never_takes_sites_whose_terms_forbid_automated_access(tmp_path):
+    # LinkedIn, Indeed, Glassdoor... (blocked_final_domains) are never added nor requested, whoever supplies them.
+    from ultron.stages.candidates import add_candidates
+
+    run_id = _setup(_handler, [_seed("greenhouse", "acme")])
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://es.linkedin.com/jobs/view/dev-at-acme-4012345678", "title": "Dev", "company": "Acme"},
+        {"url": "https://www.linkedin.com/jobs/view/4012345678"},
+        {"url": "https://es.indeed.com/viewjob?jk=abc"},
+        {"url": "https://www.glassdoor.com/job-listing/x"},
+    ]), encoding="utf-8")
+    res = add_candidates(run_id, src)
+    assert res["blocked"] == 4 and res["added"] == 0 and res["seed_proposals"] == 0
+    assert runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl") == []
+
+
+def test_fetch_never_requests_a_blocked_source():
+    from ultron.core.models import CandidateUrl
+    from ultron.stages.fetch import fetch_posting, is_blocked_source
+
+    assert is_blocked_source("https://es.linkedin.com/jobs/view/1") and not is_blocked_source("https://acme.com/x")
+    assert not is_blocked_source("http://[::1/broken")
+
+    class NoRequests:
+        def get_text(self, *_args, **_kwargs):
+            raise AssertionError("a blocked source was requested")
+
+    url = "https://www.linkedin.com/jobs/view/4012345678"
+    candidate = CandidateUrl(query_id="web:001", query="q", source_url=url, normalized_url=url,
+                             domain="www.linkedin.com", source_type="web_search")
+    result = fetch_posting(candidate, NoRequests(), [])
+    assert result.job is None and result.error == {"url": url, "error": "blocked_source"}

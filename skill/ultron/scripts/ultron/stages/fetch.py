@@ -518,6 +518,18 @@ def _blocked_final_domains() -> tuple[str, ...]:
     return tuple(str(domain) for domain in rules.get("blocked_final_domains") or [])
 
 
+def is_blocked_source(url: str) -> bool:
+    """Whether ``url`` is on a ``blocked_final_domains`` host (LinkedIn, Indeed, Glassdoor...), or a subdomain of one.
+
+    Those sites forbid automated access in their terms, so ULTRON never requests them, whoever supplied the URL.
+    """
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return bool(host) and is_domain_allowed(host, list(_blocked_final_domains()))
+
+
 def _allowlist_url(raw_url: str, candidate: CandidateUrl, allowed_domains: list[str]) -> str:
     """``raw_url`` normalized; a custom-domain ``?gh_jid=`` URL of a known Greenhouse board becomes its board URL."""
     source_key = str(candidate.source_key or "")
@@ -650,6 +662,8 @@ def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -
     ``VendorBlocked`` and ``RequestBudgetExceeded`` propagate: the caller decides how its budgets react.
     """
     url = candidate.normalized_url
+    if is_blocked_source(url):  # never requested: the site's terms forbid automated access
+        return PostingFetch(error={"url": url, "error": "blocked_source"})
     parsed = urlsplit(url)
     try:
         if _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):

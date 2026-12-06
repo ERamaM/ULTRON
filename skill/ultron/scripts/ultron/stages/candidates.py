@@ -14,6 +14,7 @@ from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra.urlpolicy import URLRejected, admit_url
 from ultron.seeds import Proposal, load_inventory
+from ultron.stages.fetch import is_blocked_source
 from ultron.storage import runs
 
 
@@ -40,10 +41,13 @@ def add_candidates(run_id: str, path: Path) -> dict:
     proposed = {(r.get("ats"), r.get("board")) for r in runs.read_jsonl(out_dir / "seed_proposals_from_search.jsonl")}
 
     added: list[CandidateUrl] = []
-    duplicates = rejected = listings = 0
+    duplicates = rejected = listings = blocked = 0
     new_proposals: list[dict] = []
     for row in rows:
         url = str(row.get("url") or "").strip() if isinstance(row, dict) else ""
+        if is_blocked_source(url):  # LinkedIn, Indeed, Glassdoor...: their terms forbid automated access
+            blocked += 1
+            continue
         try:
             admit_url(url)
         except URLRejected:
@@ -94,4 +98,4 @@ def add_candidates(run_id: str, path: Path) -> dict:
         runs.append_jsonl(out_dir / "seed_proposals_from_search.jsonl", new_proposals)
     runs.mark_stage(run_id, "candidates")
     return {"added": len(added), "duplicates": duplicates, "rejected": rejected, "listings": listings,
-            "seed_proposals": len(new_proposals)}
+            "blocked": blocked, "seed_proposals": len(new_proposals)}

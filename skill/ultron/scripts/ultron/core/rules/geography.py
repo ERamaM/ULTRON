@@ -627,22 +627,49 @@ _ELIGIBILITY_SENTENCE_RE = re.compile(
 )
 # "anywhere in the UK" names one country: these words open a region only on their own.
 _LOOSE_REGION_WORDS = frozenset({"anywhere", "global", "international"})
+# A sentence leaving the choice of place to the hire ("Fully remote team - choose where you live", "so you can work
+# from wherever you feel most comfortable") is open unless it names a country outside the profile's homes ("work
+# from wherever you like in Germany"). Campaigns C26 and C27: such postings were dropped as limited to the country
+# of a per-country location field ("Munich | Germany", "Germany (Remote)").
+# The hire must be the subject ("you"): "our platform lets customers work from wherever they want" describes a
+# product, not the job.
+_FREE_PLACE_RE = re.compile(
+    r"\bchoose\s+where\s+you\s+live\b|\byou\s+(?:can|may|could)\s+(?:work|live)\s+from\s+wherever\b"
+    r"|\byou\s+(?:can|may|could)\s+live\s+wherever\b", re.IGNORECASE
+)
+# Every country spelling, aliases included ("England"), except the pronoun-like "us": ``_place_text`` already spells
+# out an upper-case "US".
+_FREE_PLACE_COUNTRY_TERMS = tuple(sorted(_COUNTRY_NAMES - {"us"}))
 
 
 def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | None) -> bool:
-    """Whether the body says the hire may work worldwide ("can be executed globally", "anywhere in the world"), or a
+    """Whether the body says the hire may work worldwide ("can be executed globally", "choose where you live"), or a
     sentence of it says they may work in a wide region or one of the profile's homes."""
     body = _bounded_body(body_text)
     if find_terms(_place_text(body), _OPEN_SCOPE_PHRASES):
         return True
     homes = _home_terms(criteria)
     for sentence in _SENTENCE_BOUNDARY.sub("\n", body).splitlines():
-        if not _ELIGIBILITY_SENTENCE_RE.search(sentence):
+        free_place = bool(_FREE_PLACE_RE.search(sentence))
+        if not (free_place or _ELIGIBILITY_SENTENCE_RE.search(sentence)):
             continue
-        if names_wide_region(_place_text(sentence), ignore=_LOOSE_REGION_WORDS) or (
-                homes and _names_home(sentence, homes)):
+        place = _place_text(sentence)
+        if homes and _names_home(sentence, homes):
+            return True
+        # A free-place sentence naming another country is limited to it, whatever region the sentence also names
+        # ("Our team operates across Europe, but you can work from wherever you like in Germany").
+        if free_place and find_terms(place, _FREE_PLACE_COUNTRY_TERMS):
+            continue
+        if free_place or names_wide_region(place, ignore=_LOOSE_REGION_WORDS):
             return True
     return False
+
+
+def restricted_countries_label(limited_to: str, location: str, remote_text: str = "") -> str:
+    """Every country a limited posting's location fields name, sorted and comma-joined ("portugal, united kingdom"),
+    not only the one ``other_country_restriction`` returned."""
+    countries = {_country_spellings(limited_to)[0], *listed_countries(location, remote_text)}
+    return ", ".join(sorted(countries))
 
 
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".

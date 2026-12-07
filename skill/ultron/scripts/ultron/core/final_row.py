@@ -150,6 +150,7 @@ def _assemble_final_row(
         title=extracted.title or TITLE_NOT_FOUND,
         company=extracted.company or COMPANY_NOT_FOUND,
         apply_url=candidate.application_url or extracted.apply_url,  # a link its source asks to keep unchanged
+        posting_url=extracted.apply_url if candidate.application_url else "",
         location=extracted.location or LOCATION_NOT_SHOWN,
         remote_policy=remote_policy,
         eligibility=eligibility,

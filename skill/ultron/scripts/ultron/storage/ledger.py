@@ -478,7 +478,8 @@ def _record_occurrences(
     result: dict[str, bool] = {}
     now = _now()
     for row in rows:
-        ident = canonical_job_identity(row.apply_url, source_type=row.source_type, source_key=row.source_key)
+        ident = canonical_job_identity(row.posting_url or row.apply_url, source_type=row.source_type,
+                                       source_key=row.source_key)
         key = ident.identity_key
         if key in result:
             continue

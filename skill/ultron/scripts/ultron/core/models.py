@@ -247,6 +247,9 @@ class FinalRow(BaseModel):
     source_label: str = ""
     # The posting's page at a job source whose terms ask for credit; exports show it with ``source_label``.
     listing_url: str = ""
+    # The posting page ULTRON read, when ``apply_url`` is a link its source asks to keep unchanged: job identity
+    # (dedup, new-since-last-run) comes from this page so it matches the same job found on its ATS board.
+    posting_url: str = ""
     match_score: int | None = None
     match_band: Literal["strong", "good", "borderline", "ineligible"] | None = None
     score_version: str = ""

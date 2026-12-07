@@ -302,6 +302,8 @@ def test_a_sweep_row_shows_the_application_link_its_source_asks_to_keep():
 
     assert row(link).apply_url == link
     assert row("").apply_url == job.apply_url
+    assert row(link).posting_url == job.apply_url  # identity stays on the page read
+    assert row("").posting_url == ""
 
 
 def test_finalize_preserves_distinct_vacancy_dates_and_first_seen(capsys):

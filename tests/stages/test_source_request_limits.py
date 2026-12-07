@@ -75,6 +75,22 @@ def test_a_unicode_dot_alias_of_a_limited_host_is_charged_and_refused(dot):
     assert asked == []
 
 
+def test_a_redirect_to_a_unicode_dot_alias_of_a_limited_host_is_refused():
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://remotive。com/api/remote-jobs".encode()})
+
+    assert request_limits.claim_request("remotive.com", 2)
+    client = HttpClient(max_requests=10, max_requests_per_host=10, transport=httpx.MockTransport(handler),
+                        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0,
+                        request_gate=request_limits.charge_api_request)
+    with client, pytest.raises(request_limits.RateLimited):
+        client.request_json("https://jobs.example.com/feed")
+    assert hosts == ["jobs.example.com"]
+
+
 def test_requests_older_than_the_window_no_longer_count():
     _write_log({"remotive.com": [time.time() - 61, time.time() - 70]})
     assert request_limits.claim_request("remotive.com") and request_limits.claim_request("remotive.com")

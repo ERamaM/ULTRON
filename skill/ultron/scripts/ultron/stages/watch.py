@@ -156,7 +156,8 @@ def recheck_closed(profile_slug: str, client) -> tuple[list[dict], set[str]]:
         except (HostBlocked, RequestBudgetExceeded):
             status = "unconfirmed"
         if status == "closed":
-            closed.append({"title": row.get("title", ""), "company": row.get("company", ""), "apply_url": url})
+            closed.append({"title": row.get("title", ""), "company": row.get("company", ""), "apply_url": url,
+                           **({"posting_url": posting} if (posting := str(row.get("posting_url") or "")) else {})})
         elif status != "open":
             unconfirmed.add(canonical_job_identity(url).canonical_url)
     return closed, unconfirmed

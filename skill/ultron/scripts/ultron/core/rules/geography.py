@@ -602,9 +602,13 @@ _MORE_PLACES_RE = re.compile(r"\bother\s+(?:countries|locations)\b|\bmultiple\s+
 
 
 def listed_countries(location: str, remote_text: str = "") -> frozenset[str]:
-    """The distinct countries the location fields name, one spelling each ("Czech Republic (Czechia)" is one)."""
-    text = _place_text(f"{location or ''}\n{remote_text or ''}")
-    return frozenset(_country_spellings(term)[0] for term in find_terms(text, COUNTRY_TERMS))
+    """The distinct countries the location fields name, one spelling each ("Czech Republic (Czechia)" is one),
+    including the country of a list entry that is a bare major city ("Canada; Paris" names France too)."""
+    fields = f"{location or ''}\n{remote_text or ''}"
+    named = {_country_spellings(term)[0] for term in find_terms(_place_text(fields), COUNTRY_TERMS)}
+    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
+    named.update(CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry)))
+    return frozenset(named)
 
 
 def names_open_country_list(location: str, remote_text: str = "") -> bool:

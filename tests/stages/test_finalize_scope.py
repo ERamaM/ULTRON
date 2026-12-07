@@ -352,3 +352,16 @@ def test_an_agent_keep_open_worldwide_by_its_body_stays(capsys):
     ], verdicts={"Germany": "keep", "Poland": "keep"})
     assert rows["Germany"]["evaluation_verdict"] == "keep"
     assert rows["Poland"]["evaluation_verdict"] == "keep"
+
+
+def test_an_agent_keep_listing_a_city_in_an_open_region_is_not_dropped(capsys):
+    # Codex review of #209: "Canada; Paris" lists a city in France, which the profile's "Europe" region holds.
+    from ultron.core.rules.geography import listed_countries
+
+    assert listed_countries("Canada; Paris") == {"canada", "france"}
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    profile["criteria"]["location_scope"]["preferred"] = ["Spain", "Europe"]
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Canada; Paris", "On-site", ML_BODY)],
+                profile, verdicts={"Canada; Paris": "keep"})
+    assert rows["Canada; Paris"]["evaluation_verdict"] == "unsure"

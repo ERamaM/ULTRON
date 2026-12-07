@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
+from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.urls import feed_link_kind
 from ultron.core.job_identity import canonical_job_identity
@@ -14,7 +15,6 @@ from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra.urlpolicy import URLRejected, admit_url
 from ultron.seeds import Proposal, load_inventory
-from ultron.stages.fetch import is_blocked_source
 from ultron.storage import runs
 
 

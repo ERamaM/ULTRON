@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import html as html_lib
 import json
 import re
@@ -11,7 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-import yaml
 from bs4 import BeautifulSoup
 
 from ultron.core.ats.board_policy import vendor_domains
@@ -26,8 +24,8 @@ from ultron.core.ats.clients.smartrecruiters import smartrecruiters_location, sm
 from ultron.core.ats.clients.workable import workable_locations
 from ultron.core.ats.clients.workday import posting_hints_from_url
 from ultron.core.ats.registry import board_company_hint
-from ultron.core.data_paths import data_dir
 from ultron.core.decision.unit import load_allowed_domains
+from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint
@@ -495,24 +493,6 @@ def page_canonical_url(html: str, base_url: str) -> str | None:
         return None
 
 
-@functools.cache
-def _blocked_final_domains() -> tuple[str, ...]:
-    rules = yaml.safe_load((data_dir() / "domain_rules.yaml").read_text(encoding="utf-8")) or {}
-    return tuple(str(domain) for domain in rules.get("blocked_final_domains") or [])
-
-
-def is_blocked_source(url: str) -> bool:
-    """Whether ``url`` is on a ``blocked_final_domains`` host (LinkedIn, Indeed, Glassdoor...), or a subdomain of one.
-
-    Those sites forbid automated access in their terms, so ULTRON never requests them, whoever supplied the URL.
-    """
-    try:
-        host = (urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
-    except ValueError:
-        return False
-    return bool(host) and is_domain_allowed(host, list(_blocked_final_domains()))
-
-
 def _allowlist_url(raw_url: str, candidate: CandidateUrl, allowed_domains: list[str]) -> str:
     """``raw_url`` normalized; a custom-domain ``?gh_jid=`` URL of a known Greenhouse board becomes its board URL."""
     source_key = str(candidate.source_key or "")
@@ -531,7 +511,7 @@ def resolve_apply_url(
     would merge every posting of the board into one identity).
     """
     final_host = domain_of(normalize_url(final_url))
-    if is_aggregator_host(final_host) or is_domain_allowed(final_host, list(_blocked_final_domains())):
+    if is_aggregator_host(final_host) or is_blocked_host(final_host):
         return normalize_url(final_url)  # stays discardable by the filter, whatever the page links to
     for raw_url, page_controlled in ((final_url, False), (canonical_url, True), (candidate.normalized_url, False)):
         if not raw_url:

@@ -464,8 +464,9 @@ def test_add_candidates_never_takes_sites_whose_terms_forbid_automated_access(tm
 
 
 def test_fetch_never_requests_a_blocked_source():
+    from ultron.core.discovery.blocked_sources import is_blocked_source
     from ultron.core.models import CandidateUrl
-    from ultron.stages.fetch import fetch_posting, is_blocked_source
+    from ultron.stages.fetch import fetch_posting
 
     assert is_blocked_source("https://es.linkedin.com/jobs/view/1") and not is_blocked_source("https://acme.com/x")
     assert not is_blocked_source("http://[::1/broken")
@@ -488,6 +489,6 @@ def test_fetch_never_requests_a_blocked_source():
     "https://www.arbeitsagentur.de/jobsuche/jobdetail/15933-0065726786-S",
 ])
 def test_sites_whose_terms_ban_ultron_are_blocked_sources(url):
-    from ultron.stages.fetch import is_blocked_source
+    from ultron.core.discovery.blocked_sources import is_blocked_source
 
     assert is_blocked_source(url)

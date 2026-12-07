@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
+from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.urls import PageLinksUnavailable, fetch_page_links, has_employer_job_path, is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
@@ -60,6 +61,8 @@ def classify_find(url: str) -> Resolution:
         admit_url(url)
     except URLRejected as exc:
         return Resolution("rejected", reason=str(exc) or "url_rejected")
+    if is_blocked_source(url):  # never requested: the site's terms forbid automated access
+        return Resolution("rejected", reason="blocked_source")
     normalized = normalize_url(url)
     host = domain_of(normalized)
     if infer_vendor_from_host(host):

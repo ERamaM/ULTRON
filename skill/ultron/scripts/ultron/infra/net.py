@@ -489,10 +489,13 @@ class HttpClient:
         proxy_ca_file: str | None = None,
         proxy_fallback_hosts: Collection[str] = (),
         proxy_resolver: Resolver | None = None,
+        denied_domains: Collection[str] = (),
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
         self.block_threshold = block_threshold
+        # Hosts (and their subdomains) this client never contacts, on the first request or on any redirect hop.
+        self._denied_domains = tuple(d.strip().lower().rstrip(".") for d in denied_domains if d.strip())
         self.max_requests = max_requests
         self.max_requests_per_host = max_requests_per_host
         self.max_bytes = max_bytes
@@ -813,6 +816,8 @@ class HttpClient:
         for _hop in range(MAX_REDIRECTS + 1):
             self._remaining(effective_timeout)
             admitted = admit_url(current, allowed_domains=allowed_domains)
+            if self._is_denied(admitted.hostname):
+                raise URLRejected("blocked_source")
             if self._interactive_budget is not None:
                 self._interactive_budget.check_host(admitted.hostname)
             origin = (urlsplit(admitted.url).scheme, admitted.hostname, admitted.port)
@@ -872,6 +877,9 @@ class HttpClient:
                 continue
             return status, current, text
         raise HttpError(f"too many redirects (max {MAX_REDIRECTS})")
+
+    def _is_denied(self, host: str) -> bool:
+        return any(host == d or host.endswith(f".{d}") for d in self._denied_domains)
 
     # -- public API ------------------------------------------------------
 

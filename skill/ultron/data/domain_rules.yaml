@@ -68,6 +68,27 @@ blocked_final_domains:
   - michaelpage.ca
   - tecnoempleo.com
   - arbeitsagentur.de
+  # Country sites of Indeed and Glassdoor (same terms as the .com sites).
+  - indeed.es
+  - indeed.co.uk
+  - indeed.de
+  - indeed.fr
+  - indeed.it
+  - indeed.nl
+  - indeed.ie
+  - indeed.pt
+  - indeed.ca
+  - indeed.com.mx
+  - glassdoor.es
+  - glassdoor.co.uk
+  - glassdoor.de
+  - glassdoor.fr
+  - glassdoor.ca
+  - glassdoor.ie
+  # Sources retired by the owner because their terms were unclear: Working Nomads, Reed and Amazon Jobs.
+  - workingnomads.com
+  - reed.co.uk
+  - amazon.jobs
 aggregator_domains:
   - indeed.com
   - glassdoor.com

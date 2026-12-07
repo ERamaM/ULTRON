@@ -386,3 +386,12 @@ def test_an_optional_senior_level_keeps_mid_level_rows(capsys):
     rows = _run(capsys, [("AI Engineer", "Remote - Spain", "Remote", ML_BODY + " 4+ years of backend engineering.")],
                 optional, verdicts={"Remote - Spain": "keep"})
     assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_a_mid_level_profile_keeps_rows_asking_mid_level_years(capsys):
+    # Codex review of #210: only a senior-only profile drops untitled mid-level rows.
+    mid = json.loads(json.dumps(PROFILE))
+    mid["criteria"]["seniority"] = {"required": True, "preferred_terms": ["mid", "intermediate"], "excluded_terms": []}
+    rows = _run(capsys, [("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " 3+ years of experience.")],
+                mid, verdicts={"Remote - Spain": "keep"})
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"

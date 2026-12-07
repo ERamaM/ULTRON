@@ -21,7 +21,12 @@ from ultron.core.rules.geography import (
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
-from ultron.core.rules.seniority_levels import is_mid_level_posting, shows_early_career_signal, targets_junior_level
+from ultron.core.rules.seniority_levels import (
+    is_mid_level_posting,
+    shows_early_career_signal,
+    targets_junior_level,
+    targets_senior_level,
+)
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
 from ultron.stages.feeds import FEED_PREFIX
@@ -58,8 +63,9 @@ def finalize(run_id: str) -> dict:
     junior_profile = seniority.get("required") is not False and targets_junior_level(seniority.get("preferred_terms") or ())
     # A required senior level: an untitled posting asking only mid-level years ("3-5 years", "4+ years of backend
     # engineering") is not one, whoever kept it (campaign C24: both such rows shown to a senior profile were invalid).
-    senior_terms = () if junior_profile or seniority.get("required") is False else tuple(
-        seniority.get("preferred_terms") or ())
+    preferred_levels = tuple(seniority.get("preferred_terms") or ())
+    senior_terms = preferred_levels if seniority.get("required") is not False and targets_senior_level(
+        preferred_levels) else ()
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}

@@ -40,12 +40,13 @@ _EXPERIENCE_AFTER_RE = re.compile(r"\b(?:experience|exp|experiencia|professional
 _EXPERIENCE_BEFORE_RE = re.compile(r"\b(?:experience|experiencia)\b")
 
 
-# "4+ years of backend engineering" (campaign C24): a count of years "of" a field is an experience requirement.
+# "4+ years of backend engineering", "3-5 years of Python" (campaign C24): a minimum or a range of years "of" a
+# field is an experience requirement; a bare count is not ("3 years of growth", Codex review of #210).
 _YEARS_OF_RE = re.compile(r"\s+(?:of|de)\s+[a-z]")
 
 
 def _is_experience_context(text: str, match: re.Match[str]) -> bool:
-    if _YEARS_OF_RE.match(text, match.end()):
+    if (match.group(2) or match.group(3)) and _YEARS_OF_RE.match(text, match.end()):
         return True
     return bool(_EXPERIENCE_AFTER_RE.search(text, match.end(), match.end() + 40)
                 or _EXPERIENCE_BEFORE_RE.search(text, max(0, match.start() - 30), match.start()))
@@ -143,6 +144,20 @@ def shows_early_career_signal(title: str, body: str) -> bool:
         return years < 2
     return bool(find_terms(text, (*GRADUATE_INVITE_TERMS, *LOW_EXPERIENCE_TERMS))
                 or _ZERO_BASED_RANGE_RE.search(text.lower()))
+
+
+# Mid levels a profile may target ("mid", "intermediate"): a profile naming one is not senior-only.
+MID_LEVEL_TERMS = ("mid", "mid level", "mid-level", "intermediate", "middle", "regular", "ii", "iii")
+
+
+def targets_senior_level(preferred_terms: Iterable[str]) -> bool:
+    """True when the profile's preferred seniority terms name only senior levels (senior, staff, principal, lead).
+
+    A profile that also wants junior or mid levels ("mid, senior") accepts mid-level postings (Codex review of #210).
+    """
+    text = " | ".join(preferred_terms)
+    senior = find_terms(text, (*SENIOR_REQUIRED_TERMS, *HIGH_SENIORITY_IC_TERMS))
+    return bool(senior) and not find_terms(text, (*JUNIOR_LEVEL_TERMS, *MID_LEVEL_TERMS))
 
 
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:

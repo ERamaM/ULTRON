@@ -22,6 +22,7 @@ from ultron.core.rules.seniority_levels import asks_only_mid_level_years
     ("experience: 4+ years", True),
     # Codex review of #173: a year count that is not about experience settles nothing.
     ("our company was founded 3 years ago", False),
+    ("we have enjoyed 3 years of growth", False),  # Codex review of #210: company history
     ("founded 12 years ago; 3+ years of experience", False),
     ("5+ years of experience", False),
     ("3+ years required; 7+ years preferred", False),
@@ -54,3 +55,18 @@ def test_is_mid_level_posting(title, body, expected):
     from ultron.core.rules.seniority_levels import is_mid_level_posting
 
     assert is_mid_level_posting(title, body, ("senior", "staff", "lead")) is expected
+
+
+@pytest.mark.parametrize(("terms", "expected"), [
+    (["senior", "staff", "principal", "lead"], True),
+    (["Senior"], True),
+    (["mid", "intermediate"], False),  # Codex review of #210: a mid-level profile wants these postings
+    (["mid", "senior"], False),
+    (["junior", "senior"], False),
+    (["junior", "graduate"], False),
+    ([], False),
+])
+def test_targets_senior_level(terms, expected):
+    from ultron.core.rules.seniority_levels import targets_senior_level
+
+    assert targets_senior_level(terms) is expected

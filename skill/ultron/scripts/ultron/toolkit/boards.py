@@ -20,8 +20,9 @@ from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLR
 from ultron.seeds import load_inventory
 from ultron.seeds.inventory import is_unconfirmed, make_seed_id
 from ultron.seeds.naming import company_key, slug_candidates
+from ultron.seeds.ownership import guessed_board_ownership
 from ultron.seeds.store import SeedFileError, add_seeds
-from ultron.seeds.verify import Proposal, guessed_board_ownership
+from ultron.seeds.verify import Proposal
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import clean_posting, posting_candidate, seed_key
 from ultron.stages.watch import profile_matches
@@ -123,8 +124,9 @@ def inventory_board(name: str) -> AtsBoardSeed | None:
 def probe_board(name: str, client, timeout: int) -> tuple[AtsBoardSeed | None, list[AtsPosting], bool]:
     """``(seed, postings, confirmed)`` of the first fast-vendor board of ``name`` that lists postings.
 
-    A board the vendor reports under another company is skipped; one whose owner cannot be proven is kept only
-    when no proven board answers, with ``confirmed`` false.
+    A board the vendor reports under another company is skipped. One the vendor reports under ``name`` is
+    returned at once with ``confirmed`` false (the tenant writes that name); one reporting no name is kept only
+    when no other board answers, also unconfirmed.
     """
     proposal = Proposal(company=name)
     fallback: tuple[AtsBoardSeed, list[AtsPosting]] | None = None
@@ -140,6 +142,8 @@ def probe_board(name: str, client, timeout: int) -> tuple[AtsBoardSeed | None, l
             ownership = guessed_board_ownership(proposal, slug, postings)
             if ownership == "owned":
                 return seed, postings, True
+            if ownership == "name_match":  # the tenant's own claim: the best guess, still unconfirmed
+                return seed, postings, False
             if ownership == "ownership_unknown" and fallback is None:
                 fallback = (seed, postings)
     if fallback is not None:

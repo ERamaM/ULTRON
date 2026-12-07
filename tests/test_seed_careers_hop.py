@@ -69,8 +69,8 @@ def test_careers_url_off_the_proposal_domain_is_not_fetched():
 def test_aggregator_posting_page_of_a_feed_company_leads_to_its_board():
     client = make_client(site({"https://remotive.com/remote-jobs/dev/engineer-1": page(
         "https://remotive.com/", "https://boards.greenhouse.io/zentrolabs/jobs/1")}, boards=("zentrolabs",)))
-    res = verify_proposal(Proposal("Zentro Labs", source_url="https://remotive.com/remote-jobs/dev/engineer-1"),
-                          client=client, timeout=5)
+    res = verify_proposal(Proposal("Zentro Labs", source_url="https://remotive.com/remote-jobs/dev/engineer-1",
+                                   title="Engineer"), client=client, timeout=5)
     assert res.status == "verified" and res.seed.board_identifier == "zentrolabs"
 
 
@@ -85,7 +85,7 @@ def test_aggregator_page_with_several_boards_only_accepts_the_company_one():
     client = make_client(site({url: page("https://boards.greenhouse.io/othercorp",
                                          "https://boards.greenhouse.io/zentro-labs")},
                               boards=("othercorp", "zentro-labs")))
-    res = verify_proposal(Proposal("Zentro Labs", source_url=url), client=client, timeout=5)
+    res = verify_proposal(Proposal("Zentro Labs", source_url=url, title="Engineer"), client=client, timeout=5)
     assert res.status == "verified" and res.seed.board_identifier == "zentro-labs"
 
 

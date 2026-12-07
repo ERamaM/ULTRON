@@ -147,3 +147,22 @@ def test_pipeline_keeps_a_hybrid_label_whose_text_offers_remote_work():
 
     assert reason(BLURB) == "hybrid_or_not_explicit_remote"
     assert reason(ROLE_TEXT) != "hybrid_or_not_explicit_remote"
+
+
+@pytest.mark.parametrize("text", [
+    "This role can be based remotely from day one.",
+    "You can work remotely every day.",
+])
+def test_day_mentions_that_are_not_part_week_restrictions_still_count(text):
+    assert states_remote_option(text)
+
+
+@pytest.mark.parametrize("text", [
+    "This is not a role that can be performed remotely.",
+    "We are no longer hiring people who can work remotely.",
+    "Unfortunately this position isn't one that can be done remotely.",
+    "Unfortunately this position isn’t one that can be done remotely.",
+])
+def test_negated_remote_statements_do_not_override_the_label(text):
+    assert not states_remote_option(text)
+    assert not h.is_full_remote_only("Hybrid", text)

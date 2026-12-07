@@ -47,9 +47,10 @@ class MatchScore(BaseModel):
 _WEIGHTS = {"role": 35, "seniority": 15, "remote": 15, "eligibility": 25, "open_status": 10, "exclusions": 20}
 _SENIOR_PREFERENCES = {"senior", "sr", "sr.", "staff", "principal", "lead", "distinguished"}
 # A matched dimension earns this share of its weight on indirect evidence: a level read from the body (required
-# years) rather than named in the title, and an eligibility rated ``high`` rather than ``confirmed``. Campaigns
-# C24, C26 and C27 showed 41 of 52, 31 of 46 and 16 of 16 rows at 100, so the score did not order the shortlist;
-# both signals ranked judge-valid rows above uncertain ones in all four labelled runs (C24 to C27).
+# years) rather than named in the title, and a row eligibility of ``high`` rather than ``confirmed``. Campaigns
+# C24, C26 and C27 showed 41 of 52, 31 of 46 and 16 of 16 rows at 100, so the score did not order the shortlist.
+# Replayed on the labelled runs C25 to C27, the graded score ranks more judge-valid rows above uncertain ones
+# with the same rows; a role term in the title was tried too and ranked worse.
 _INDIRECT_STRENGTH = {"seniority": 0.7, "eligibility": 0.85}
 
 
@@ -90,8 +91,13 @@ def compute_match_score(
     *,
     source: ExtractedJob | None,
     term_hits: ProfileTermHits | None = None,
+    eligibility: str | None = None,
 ) -> MatchScore:
-    """Score an evaluation without inventing evidence or compensating hard failures."""
+    """Score an evaluation without inventing evidence or compensating hard failures.
+
+    ``eligibility`` is the row's resolved eligibility (geography rules first, then the evaluator), which grades a
+    matched eligibility; without it the evaluator's rating does.
+    """
 
     criteria = dict(criteria or {})
     seniority = criteria.get("seniority") if isinstance(criteria.get("seniority"), dict) else {}
@@ -195,7 +201,7 @@ def compute_match_score(
         if term_hits.location_eligibility:
             dimensions["eligibility"].evidence += " | Location keywords: " + ", ".join(term_hits.location_eligibility)
 
-    _grade_evidence(dimensions, evaluation, source, preferred)
+    _grade_evidence(dimensions, eligibility or _field(evaluation, "eligibility"), source, preferred)
     matched = [name for name, item in dimensions.items() if item.state == "matched"]
     missing = [name for name, item in dimensions.items() if item.state in {"missing", "penalized"}]
     uncertain = [name for name, item in dimensions.items() if item.state == "unknown"]
@@ -237,7 +243,7 @@ def _value(dimensions: dict[str, MatchDimension], total_weight: int, *, graded: 
 
 
 def _grade_evidence(
-    dimensions: dict[str, MatchDimension], evaluation: Any, source: ExtractedJob | None, preferred: Any,
+    dimensions: dict[str, MatchDimension], eligibility: Any, source: ExtractedJob | None, preferred: Any,
 ) -> None:
     """Lower the strength of a matched seniority or eligibility resting on indirect evidence (``_INDIRECT_STRENGTH``).
 
@@ -247,7 +253,7 @@ def _grade_evidence(
     terms = [term for term in preferred if isinstance(term, str)] if isinstance(preferred, (list, tuple)) else []
     if dimensions["seniority"].state == "matched" and title and terms and not find_terms(title, terms):
         dimensions["seniority"].strength = _INDIRECT_STRENGTH["seniority"]
-    if dimensions["eligibility"].state == "matched" and _field(evaluation, "eligibility") != "confirmed":
+    if dimensions["eligibility"].state == "matched" and eligibility != "confirmed":
         dimensions["eligibility"].strength = _INDIRECT_STRENGTH["eligibility"]
 
 

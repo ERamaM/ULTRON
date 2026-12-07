@@ -337,3 +337,11 @@ def test_seniority_is_not_graded_without_a_title_or_level_terms():
         _evaluation(eligibility="confirmed"), {**STRICT, "seniority": {"required": True}},
         source=ExtractedJob(apply_url="https://example.test/job", domain="example.test", title="Backend Engineer"))
     assert no_terms.dimensions["seniority"].strength == 1.0
+
+
+def test_the_rows_resolved_eligibility_grades_the_score():
+    # The geography rules can confirm a row the evaluator only rated high: the shown eligibility grades the score.
+    source = ExtractedJob(apply_url="https://example.test/job", domain="example.test", title="Senior Engineer")
+    evaluation = _evaluation(eligibility="high")
+    assert _compute_match_score(evaluation, STRICT, source=source, eligibility="confirmed").value == 100
+    assert _compute_match_score(evaluation, STRICT, source=source).value < 100

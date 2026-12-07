@@ -24,6 +24,7 @@ from ultron.stages.fetch import (
     occupop_posting_job,
     page_canonical_url,
     resolve_apply_url,
+    successfactors_posting_host,
 )
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import ledger, runs
@@ -198,7 +199,7 @@ def _replay(url: str, profile: dict, run: dict | None, profile_slug: str, trace:
                                  domain=domain_of(normalize_url(url)))
         job.apply_url = resolve_apply_url(submitted, final_url, page.canonical_url, allowed_domains)
         job.domain = domain_of(job.apply_url)
-        fingerprint = has_ats_fingerprint(html)
+        fingerprint = bool(successfactors_posting_host(client, url)) or has_ats_fingerprint(html)
     _step(trace, "extraction", True, label=label)
     # Same override as the filter stage; the replay has no candidate, so only the page fingerprint counts.
     result = characterize_job(

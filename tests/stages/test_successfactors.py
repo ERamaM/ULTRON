@@ -9,12 +9,17 @@ import httpx
 import pytest
 
 from ultron.core.ats import successfactors_host
-from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
+from ultron.core.ats.clients import AtsClientError, AtsPosting, fetch_vendor_jobs
 from ultron.core.ats.clients.successfactors import SuccessFactorsPages
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.models import AtsBoardSeed
+from ultron.cv.ats_target import resolve_target
+from ultron.diagnostics.diagnose import _replay
 from ultron.infra.net import HttpClient, HttpError, URLRejected
+from ultron.profiles import store as profiles
+from ultron.seeds import add_seeds
 from ultron.seeds.verify import Proposal, verify_proposal
+from ultron.stages import http_factory
 from ultron.stages.discover import posting_candidate
 from ultron.stages.fetch import fetch_posting
 
@@ -149,3 +154,94 @@ def test_candidate_board_must_match_the_exact_url_host():
         pytest.raises(URLRejected, match="invalid_successfactors_posting"),
     ):
         SuccessFactorsPages().request(seed.board_identifier, url, client)
+
+
+@pytest.mark.parametrize(("missing_path", "reason"), [
+    ("/robots.txt", "successfactors_board_unavailable"),
+    ("/sitemap.xml", "successfactors_board_unavailable"),
+    ("/job/Senior-Finance-Engineer/482/", "expired_or_closed"),
+])
+def test_only_a_posting_response_can_confirm_closure(verify_dns, missing_path, reason):
+    def response(request):
+        if request.url.path == missing_path:
+            return httpx.Response(404)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS)
+        if request.url.path == "/sitemap.xml":
+            return httpx.Response(200, text=_sitemap(JOB))
+        pytest.fail("unlisted job request")
+
+    seed = AtsBoardSeed(seed_id=f"{SUCCESSFACTORS_VENDOR}:{HOST}", company="Example",
+                        ats=SUCCESSFACTORS_VENDOR, board_identifier=HOST)
+    candidate = posting_candidate(seed, AtsPosting(title="Finance Engineer", apply_url=JOB))
+    assert candidate is not None
+    with _client(response) as client:
+        assert fetch_posting(candidate, client, []).error["error"] == reason
+
+
+@pytest.fixture
+def known_board_transport(verify_dns):
+    profiles.install_example()
+    seed = AtsBoardSeed(seed_id=f"{SUCCESSFACTORS_VENDOR}:{HOST}", company="Example",
+                        ats=SUCCESSFACTORS_VENDOR, board_identifier=HOST)
+    add_seeds([seed], profile_slug=profiles.EXAMPLE_SLUG)
+    requests = []
+    description = "Build Python and SQL machine learning pipelines for financial planning. " * 12
+    posting = json.dumps({
+        "@context": "https://schema.org", "@type": "JobPosting",
+        "title": "Senior Machine Learning Engineer", "description": description,
+        "hiringOrganization": {"@type": "Organization", "name": "Example"},
+        "jobLocationType": "TELECOMMUTE",
+    })
+
+    def response(request):
+        assert request.url.host == HOST
+        path = request.url.path
+        requests.append(path)
+        if path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS)
+        if path == "/sitemap.xml":
+            return httpx.Response(200, text=_sitemap(JOB))
+        assert str(request.url) == JOB
+        return httpx.Response(200, text=f'<script type="application/ld+json">{posting}</script><p>{description}</p>')
+
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(response),
+        resolver=lambda _host, _port: ["93.184.216.34"],
+        sleep=lambda _delay: None,
+        min_interval_per_host=0,
+    )
+    return requests
+
+
+def test_cv_target_reads_listed_job_on_known_sap_board(known_board_transport):
+    kind, terms, target = resolve_target(
+        profile=None, profile_slug=profiles.EXAMPLE_SLUG, job_arg=JOB, job_file=None, run_id=None, fetch=True,
+    )
+    assert kind == "job" and target["source"] == "fetched_url"
+    assert target["title"] == "Senior Machine Learning Engineer" and target["company"] == "Example"
+    assert target["apply_url"] == JOB
+    assert {"Python", "SQL"} <= set(terms)
+    assert known_board_transport == ["/robots.txt", "/sitemap.xml", "/job/Senior-Finance-Engineer/482/"]
+
+
+def test_diagnose_replay_reads_listed_job_on_known_sap_board(known_board_transport):
+    slug = profiles.EXAMPLE_SLUG
+    trace = []
+    _replay(JOB, profiles.load_profile(slug), None, slug, trace)
+    assert all(step["label"] == "offline_replay" for step in trace)
+    assert [(step["stage"], step["passed"]) for step in trace[:2]] == [("fetch", True), ("extraction", True)]
+    assert trace[-1]["stage"] == "pipeline"
+    assert known_board_transport == ["/robots.txt", "/sitemap.xml", "/job/Senior-Finance-Engineer/482/"]
+
+
+def test_cv_and_diagnose_report_unlisted_sap_url_without_requesting_it(known_board_transport):
+    slug = profiles.EXAMPLE_SLUG
+    unlisted = f"{ORIGIN}/job/Unlisted/12"
+    with pytest.raises(ValueError, match="cannot fetch job URL.*successfactors_posting_not_listed"):
+        resolve_target(profile=None, profile_slug=slug, job_arg=unlisted, job_file=None, run_id=None, fetch=True)
+    trace = []
+    _replay(unlisted, profiles.load_profile(slug), None, slug, trace)
+    assert [(step["stage"], step["passed"]) for step in trace] == [("fetch", False)]
+    assert "successfactors_posting_not_listed" in trace[0]["reason"]
+    assert known_board_transport == ["/robots.txt", "/sitemap.xml"] * 2

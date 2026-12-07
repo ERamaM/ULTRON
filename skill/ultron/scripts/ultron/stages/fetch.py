@@ -36,7 +36,15 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
 from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.core.text_clean import clean_text
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
+from ultron.infra.net import (
+    HostBlocked,
+    HttpClient,
+    HttpError,
+    RequestBudgetExceeded,
+    URLRejected,
+    VendorBlocked,
+    top_hosts,
+)
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
@@ -359,9 +367,25 @@ def _bamboohr_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> 
     return job, False
 
 
+def successfactors_posting_host(client, url: str) -> str:
+    """Return the registered exact SAP host of a URL, if a client recognises it."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return ""
+    return host if isinstance(client, HttpClient) and client.requires_scoped_host(host) else ""
+
+
 def get_posting_page(client, url: str) -> tuple[int, str, str]:
     """``(status, final_url, body)`` of a posting. An Occupop posting link answers a redirect to a script-only page
-    on another host, so its body is the vendor's job JSON instead (requested on the vendor's domain only)."""
+    on another host, so its body is the vendor's job JSON instead (requested on the vendor's domain only).
+    A registered SAP host uses its exact-host sitemap policy even without candidate provenance."""
+    if host := successfactors_posting_host(client, url):
+        try:
+            final_url, html = SuccessFactorsPages().request(host, normalize_url(url), client)
+        except AtsClientError as exc:
+            raise HttpError(str(exc)) from exc
+        return 200, final_url, html
     if ref := occupop_job_ref(url):
         return client.get_text(occupop_detail_url(ref), allowed_domains=vendor_domains("occupop"))
     return client.get_text(url)

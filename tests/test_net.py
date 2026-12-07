@@ -4,7 +4,15 @@ import httpx
 import pytest
 
 from ultron.infra import net, urlpolicy
-from ultron.infra.net import HttpClient, HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.net import (
+    HostGate,
+    HttpClient,
+    HttpError,
+    RequestBudgetExceeded,
+    URLRejected,
+    VendorBlocked,
+    VendorBudget,
+)
 
 
 def public_resolver(hostname: str, port: int) -> list[str]:
@@ -221,6 +229,79 @@ def test_required_host_interval_raises_the_default_for_one_exact_host():
 def test_required_host_interval_rejects_invalid_values(interval):
     with make_client(lambda _: httpx.Response(200)) as client, pytest.raises(ValueError, match="host interval"):
         client.require_host_interval("x.test", interval)
+
+
+def test_gated_clients_share_the_exact_host_floor_and_actual_send_time():
+    clock = FakeClock()
+    waits: list[float] = []
+    sends: list[tuple[str, float]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sends.append((request.url.host, clock()))
+        return httpx.Response(200, text="ok")
+
+    shared = {
+        "gate": HostGate(), "vendor_budget": VendorBudget(max_requests=10),
+        "clock": clock, "sleep": clock.sleep(waits),
+    }
+    with (
+        make_client(handler, min_interval_per_vendor=10.0, **shared) as first,
+        make_client(handler, **shared) as second,
+    ):
+        first.register_scoped_vendor("first.test", "custom")
+        first.register_scoped_vendor("second.test", "custom")
+        first.request_text("https://first.test/robots.txt", exact_host="first.test")
+        first.require_host_interval("first.test", 5.0)
+        second.require_host_interval("FIRST.TEST.", 1.0)
+        first.request_text("https://second.test/robots.txt", exact_host="second.test")
+        first.request_text("https://first.test/sitemap.xml", exact_host="first.test")
+
+        assert second.host_delay("first.test") == 5.0
+        assert second.host_delay("sub.first.test") == 0.0
+        assert second.requires_scoped_host("FIRST.TEST.")
+        assert second.request_text("https://first.test/job", exact_host="first.test") == "ok"
+
+    assert sends == [("first.test", 100.0), ("second.test", 110.0), ("first.test", 120.0), ("first.test", 125.0)]
+
+
+def test_scoped_vendor_registration_charges_vendor_and_host_budgets_across_clients():
+    budget = VendorBudget(max_requests=1, max_requests_per_host=3)
+    shared = {"gate": HostGate(), "vendor_budget": budget}
+
+    with (
+        make_client(lambda _: httpx.Response(200, text="ok"), **shared) as first,
+        make_client(lambda _: pytest.fail("exhausted vendor reached the transport"), **shared) as second,
+    ):
+        first.register_scoped_vendor("FIRST.test.", "custom")
+        first.register_scoped_vendor("second.test", "custom")
+        assert second.vendor_for("first.test") == "custom"
+        assert second.vendor_for("sub.first.test") is None
+        with pytest.raises(URLRejected, match="scoped_host_required"):
+            second.get_text("https://first.test/job")
+        assert first.request_text("https://first.test/robots.txt", exact_host="first.test") == "ok"
+        with pytest.raises(RequestBudgetExceeded) as error:
+            second.request_text("https://second.test/robots.txt", exact_host="second.test")
+        assert (error.value.scope, error.value.vendor) == ("vendor", "custom")
+        assert first.requests_by_vendor() == {"custom": 1}
+        assert budget.host_requests == {"first.test": 1}
+
+
+def test_scoped_vendor_breaker_blocks_another_registered_host():
+    budget = VendorBudget(max_requests=10, block_threshold=1)
+    shared = {"gate": HostGate(), "vendor_budget": budget}
+
+    with (
+        make_client(lambda _: httpx.Response(429), **shared) as first,
+        make_client(lambda _: pytest.fail("blocked vendor reached the transport"), **shared) as second,
+    ):
+        first.register_scoped_vendor("first.test", "custom")
+        second.register_scoped_vendor("second.test", "custom")
+        with pytest.raises(HttpError, match="HTTP 429"):
+            first.request_text("https://first.test/robots.txt", exact_host="first.test")
+        with pytest.raises(VendorBlocked) as error:
+            second.request_text("https://second.test/robots.txt", exact_host="second.test")
+        assert (error.value.vendor, error.value.host) == ("custom", "second.test")
+        assert budget.requests == {"custom": 1}
 
 
 def test_context_manager():

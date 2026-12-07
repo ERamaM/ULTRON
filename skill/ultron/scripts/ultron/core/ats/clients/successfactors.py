@@ -15,7 +15,7 @@ from protego import Protego
 from ultron.core.ats.board_policy import VendorScopedClient
 from ultron.core.ats.clients.base import AtsClientError, AtsPosting
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
-from ultron.infra.net import USER_AGENT, HttpClient
+from ultron.infra.net import USER_AGENT, HostBlocked, HttpClient, HttpError
 from ultron.infra.urlpolicy import URLRejected
 
 _ROBOTS_BYTES = 512_000
@@ -121,7 +121,12 @@ class SuccessFactorsPages:
             cached = self._boards.get(key)
         if cached is None:
             scoped = VendorScopedClient(client, SUCCESSFACTORS_VENDOR, board=host)
-            cached = (scoped, _listings(scoped, None))
+            try:
+                cached = (scoped, _listings(scoped, None))
+            except HostBlocked:
+                raise
+            except HttpError as exc:
+                raise AtsClientError("successfactors_board_unavailable", status_code=exc.status_code) from exc
             with self._lock:
                 if len(self._boards) >= _MAX_CACHED_BOARDS:
                     self._boards.pop(next(iter(self._boards)))

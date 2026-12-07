@@ -61,6 +61,7 @@ class VendorScopedClient:
             self.exact_host = host
             if isinstance(client, HttpClient):
                 client.require_scoped_hosts((host,))
+                client.register_scoped_vendor(host, SUCCESSFACTORS_VENDOR)
         self._json_max_bytes = _DESCRIPTION_HEAVY_BOARD_MAX_BYTES if vendor in {"ashby", "lever"} else None
         self.allowed_domains = (self.exact_host,) if self.exact_host else vendor_domains(vendor)
 

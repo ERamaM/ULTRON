@@ -14,7 +14,6 @@ from contextlib import ExitStack
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
-from math import isfinite
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urljoin, urlsplit
@@ -23,6 +22,7 @@ import httpcore
 import httpx
 
 from ultron import __version__
+from ultron.infra.host_gate import HostGate, normalize_host
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import Resolver, URLRejected, admit_url, resolve_public_addresses
 
@@ -446,33 +446,6 @@ def top_hosts(*counts: Mapping[str, int], limit: int = TOP_HOSTS_REPORTED) -> li
     return [{"host": host, "requests": requests} for host, requests in ranked[:limit]]
 
 
-class HostGate:
-    """Shared by clients running in parallel threads: one request at a time per host, spaced across all of them.
-
-    The gate enforces spacing across clients and shares adaptive vendor delays under the vendor key's lock.
-    """
-
-    def __init__(self) -> None:
-        self._guard = threading.Lock()
-        self._locks: dict[str, threading.Lock] = {}
-        self._last: dict[str, float] = {}
-        self.vendor_delays: dict[str, float] = {}
-
-    def lock_for(self, host: str) -> threading.Lock:
-        """The lock of ``host`` (created on first use)."""
-        with self._guard:
-            return self._locks.setdefault(host, threading.Lock())
-
-    def space(self, host: str, interval: float, clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
-        """Wait until ``interval`` seconds have passed since the last request to ``host`` by any client."""
-        last = self._last.get(host)
-        if last is not None and interval > 0:
-            wait = interval - (clock() - last)
-            if wait > 0:
-                sleep(wait)
-        self._last[host] = clock()
-
-
 class HttpClient:
     """SSRF-guarded, budget-limited HTTP client wrapping a pinned transport."""
     def __init__(
@@ -522,6 +495,7 @@ class HttpClient:
         self.require_https = require_https
         self.min_interval_per_host = min_interval_per_host
         self._gate = gate
+        self._host_policies = gate if gate is not None else HostGate()
         self.requests_made = 0
         self._resolver = resolver
         self._sleep = sleep
@@ -530,9 +504,6 @@ class HttpClient:
         self._per_host: dict[str, int] = {}
         self._last_request: dict[str, float] = {}
         self._host_delay: dict[str, float] = {}
-        self._scoped_hosts: set[str] = set()
-        self._host_interval_floors: dict[str, float] = {}
-        self._host_interval_lock = threading.Lock()
         self._block_streak: dict[str, int] = {}
         self._validated: dict[str, tuple[str, ...]] = {}  # hostname -> addresses validated for the current hop
         # Vendor level (``vendor_of`` maps a host to its ATS vendor, or None): the run-wide ``vendor_budget`` caps and
@@ -634,7 +605,13 @@ class HttpClient:
 
     def vendor_for(self, host: str) -> str | None:
         """The ATS vendor ``host`` belongs to, when a vendor budget applies to this client."""
-        return self._vendor_of(host) if self._vendor_of is not None and self.vendor_budget is not None else None
+        if self.vendor_budget is None:
+            return None
+        return self._host_policies.scoped_vendor(host) or (self._vendor_of(host) if self._vendor_of is not None else None)
+
+    def register_scoped_vendor(self, host: str, vendor: str) -> None:
+        """Apply vendor pacing, budgets and breakers to an exact DNS-verified hostname."""
+        self._host_policies.register_scoped_vendor(host, vendor)
 
     def vendor_allowance(self, vendor: str) -> int | None:
         """Requests this client may still send to ``vendor`` (``None``: no vendor budget applies).
@@ -665,15 +642,15 @@ class HttpClient:
 
     def require_scoped_hosts(self, hosts: Iterable[str]) -> None:
         """Require an explicit, exact host scope before requesting these hosts."""
-        self._scoped_hosts.update(host.strip().lower().rstrip(".") for host in hosts)
+        self._host_policies.require_scoped_hosts(hosts)
+
+    def requires_scoped_host(self, host: str) -> bool:
+        """Return whether this exact hostname requires an explicit scope."""
+        return self._host_policies.requires_scoped_host(host)
 
     def require_host_interval(self, host: str, interval: float) -> None:
-        """Raise the minimum request spacing for an exact hostname in this client."""
-        if not isfinite(interval) or interval < 0:
-            raise ValueError("host interval must be finite and non-negative")
-        host = host.strip().lower().rstrip(".")
-        with self._host_interval_lock:
-            self._host_interval_floors[host] = max(interval, self._host_interval_floors.get(host, 0.0))
+        """Raise the exact hostname's request spacing in this client's policy."""
+        self._host_policies.require_host_interval(host, interval)
 
     def host_delay(self, host: str) -> float:
         """Current minimum spacing between requests to ``host`` (adapts to 429 and 2xx responses)."""
@@ -688,7 +665,7 @@ class HttpClient:
     def _base_interval(self, key: str) -> float:
         if key.startswith(_VENDOR_KEY):
             return self._vendor_intervals.get(key[len(_VENDOR_KEY):], self.min_interval_per_vendor)
-        return max(self.min_interval_per_host, self._host_interval_floors.get(key, 0.0))
+        return max(self.min_interval_per_host, self._host_policies.host_interval_floor(key))
 
     def block_streak(self, host: str) -> int:
         """Consecutive 403/429 responses from ``host``, counting every attempt (retries included)."""
@@ -787,10 +764,9 @@ class HttpClient:
         if self.block_threshold is not None and self.block_streak(host) >= self.block_threshold:
             raise HostBlocked(host)
         client = self._get_proxy_client() if use_proxy else self._client
+        keys = (host, _VENDOR_KEY + vendor) if vendor is not None else (host,)
         if self._gate is not None:
-            self._gate.space(host, self.host_delay(host), self._clock, self._budget_sleep)
-            if vendor is not None:
-                key = _VENDOR_KEY + vendor
+            for key in keys:
                 self._gate.space(key, self.host_delay(key), self._clock, self._budget_sleep)
         # The local budgets come first: the request gate may claim a persistent per-source quota, which only an
         # attempt that is actually sent may use.
@@ -801,11 +777,9 @@ class HttpClient:
         if vendor is not None:
             self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
             self.vendor_budget.charge(vendor, host=host if self._interactive_budget is not None else None)
-            self._throttle(host, _VENDOR_KEY + vendor)
-        else:
-            if self._interactive_budget is not None:
-                self._interactive_budget.charge_host(host)
-            self._throttle(host)
+        elif self._interactive_budget is not None:
+            self._interactive_budget.charge_host(host)
+        self._throttle(*keys)
         kwargs: dict[str, Any] = {"timeout": self._remaining(timeout)}
         if not use_proxy:
             kwargs["extensions"] = {PINNED_ADDRESSES: self._validated.get(host, ())}
@@ -814,6 +788,8 @@ class HttpClient:
         if headers:
             kwargs["headers"] = dict(headers)
         try:
+            if self._gate is not None:
+                self._gate.mark_sent(keys, self._clock())
             with client.stream(method, url, **kwargs) as response:
                 status = response.status_code
                 blocked = status in (403, 429)
@@ -867,7 +843,7 @@ class HttpClient:
     ) -> tuple[int, str, str]:
         effective_timeout = self.timeout if timeout is None else timeout
         byte_limit = self.max_bytes if max_bytes is None else max_bytes
-        exact_host = exact_host.strip().lower().rstrip(".")
+        exact_host = normalize_host(exact_host)
         current = url
         first_origin: tuple[str, str, int | None] | None = None
         for _hop in range(MAX_REDIRECTS + 1):
@@ -878,10 +854,10 @@ class HttpClient:
             request_url, connect_host = _wire_target(admitted.url)
             # Every per-host rule (deny list, budgets, request gate, pinned addresses) applies to the host HTTPX
             # contacts: a host written with a Unicode dot (U+3002) is sent as "linkedin.com", so it is denied too.
-            host = connect_host.lower().rstrip(".")
+            host = normalize_host(connect_host)
             if self._is_denied(host):
                 raise URLRejected("blocked_source")
-            if (exact_host or host in self._scoped_hosts) and host != exact_host:
+            if (exact_host or self.requires_scoped_host(host)) and host != exact_host:
                 raise URLRejected("scoped_host_required")
             if self._interactive_budget is not None:
                 self._interactive_budget.check_host(host)

@@ -615,11 +615,16 @@ class HttpClient:
         else:
             raise RequestBudgetExceeded("request time budget exhausted while waiting for the host")
 
-    def _charge(self, host: str) -> None:
+    def _check_budget(self, host: str) -> None:
+        """Refuse an attempt this client's global, per-host or interactive host budget has no room for."""
         if self.requests_made >= self.max_requests:
             raise RequestBudgetExceeded(f"global request budget of {self.max_requests} exhausted", scope="global")
         if self._per_host.get(host, 0) >= self.max_requests_per_host:
             raise RequestBudgetExceeded(f"request budget of {self.max_requests_per_host} exhausted for {host}", scope="host", host=host)
+        if self._interactive_budget is not None:
+            self._interactive_budget.check_host(host)
+
+    def _charge(self, host: str) -> None:
         self.requests_made += 1
         self._per_host[host] = self._per_host.get(host, 0) + 1
 
@@ -765,6 +770,9 @@ class HttpClient:
             if vendor is not None:
                 key = _VENDOR_KEY + vendor
                 self._gate.space(key, self.host_delay(key), self._clock, self._budget_sleep)
+        # The local budgets come first: the request gate may claim a persistent per-source quota, which only an
+        # attempt that is actually sent may use.
+        self._check_budget(host)
         if self._request_gate is not None:
             self._request_gate(url)
         self._charge(host)

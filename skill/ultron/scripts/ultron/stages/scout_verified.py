@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from ultron.core.extractors.posting_date import iso_vacancy_date
-from ultron.core.feeds.attribution import credited_source
+from ultron.core.feeds.attribution import credited_source, listing_url
 from ultron.core.models import Eligibility, FinalRow, RemotePolicy
 from ultron.core.ranker.final_rows import VERIFIED_FOUND_BY
 from ultron.core.text_clean import clean_text
@@ -125,13 +125,14 @@ def exported_count(verified: dict[str, dict]) -> int:
 
 def final_row(row: dict) -> FinalRow:
     """The shortlist row of a verified ``keep`` or ``unsure`` find, exactly as the agent judged it."""
+    listing = listing_url(row.get("listing_url"))  # only a credited source's own listing page is shown as one
     return FinalRow(
         title=row["title"], company=row["company"], apply_url=row["apply_url"],
         posting_url=row.get("posting_url", ""), location=row["location"],
         remote_policy=row["remote_policy"], eligibility=row["eligibility"],
         eligibility_evidence=row["eligibility_evidence"], fit_signals=row["fit_signals"], freshness="",
         evaluation_verdict=row["verdict"], source_type=row["source_type"], source_key=row.get("source_key", ""),
-        source_label=credited_source(row.get("listing_url")) or "Agent find", listing_url=row.get("listing_url", ""),
+        source_label=credited_source(listing) or "Agent find", listing_url=listing,
         salary=row.get("salary", ""), published_at=row.get("published_at"),
         updated_at=row.get("updated_at"), unverified_date=row.get("unverified_date"),
         priority=row["priority"], found_by=VERIFIED_FOUND_BY,

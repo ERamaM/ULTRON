@@ -28,6 +28,18 @@ REMOTIVE = "https://remotive.com/remote-jobs/software-dev/ml-engineer-1"
     ("https://www.adzuna.com.au/details/1", "Adzuna"),
     ("https://adzuna-fake.example/x", ""),
     ("https://adzuna.evil.example/x", ""),
+    # Codex review: only the sources' own registrable domains and their subdomains earn credit.
+    ("https://adzuna.xyz/details/5", ""),
+    ("https://www.adzuna.com.xyz/details/5", ""),
+    ("https://adzuna.co.evil/details/5", ""),
+    ("https://adzuna.net/details/5", ""),
+    ("https://remotive.com.evil.example/x", ""),
+    ("https://evilremotive.com/x", ""),
+    ("https://himalayas.app.evil.example/jobs/ml", ""),
+    ("https://remotive.co.uk/x", ""),
+    ("https://jobs.adzuna.de/details/5", "Adzuna"),
+    ("https://adzuna.com/details/5", "Adzuna"),
+    ("https://WWW.Himalayas.App./companies/acme/jobs/ml", "Himalayas"),
     ("ftp://remotive.com/x", ""),
     ("https://[broken/x", ""),
     (None, ""),
@@ -76,6 +88,19 @@ def _verified(**extra) -> dict:
 def test_shortlist_rows_name_the_credited_source():
     assert scout_verified.final_row(_verified(listing_url=REMOTIVE)).source_label == "Remotive"
     assert scout_verified.final_row(_verified()).source_label == "Agent find"
+
+
+@pytest.mark.parametrize("lookalike", ["https://adzuna.xyz/details/5", "https://www.adzuna.com.xyz/details/5",
+                                       "https://remotive.com.evil.example/remote-jobs/1"])
+def test_a_lookalike_listing_host_earns_no_credit_anywhere(lookalike):
+    row = {"title": "ML Engineer", "company_name": "Acme", "url": lookalike}
+    candidate = feeds._candidate({"id": "role_adzuna"}, row, feeds._posting_like(row), urls=[GREENHOUSE])
+    assert candidate.listing_url == "" and candidate.source_label == "Feed role_adzuna"
+    found = web_candidate(GREENHOUSE, {"listing_url": lookalike}, "scout:001")
+    assert found.listing_url == "" and found.source_label == "Web search"
+    final = scout_verified.final_row(_verified(listing_url=lookalike))
+    assert final.source_label == "Agent find" and final.listing_url == ""
+    assert "Source: <a" not in render_html({}, {"rows": [{**_report_row(), "listing_url": lookalike}]}, [])
 
 
 def test_results_markdown_shows_the_source_beside_its_link():

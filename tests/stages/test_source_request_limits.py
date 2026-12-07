@@ -12,7 +12,7 @@ import pytest
 
 from ultron.core.feeds.role_search import SOURCES
 from ultron.infra import home
-from ultron.infra.net import HttpClient
+from ultron.infra.net import HttpClient, RequestBudgetExceeded
 from ultron.stages import feeds, http_factory, request_limits, role_feeds
 
 REMOTIVE = next(source for source in SOURCES if source.name == "remotive")
@@ -89,6 +89,24 @@ def test_a_redirect_to_a_unicode_dot_alias_of_a_limited_host_is_refused():
     with client, pytest.raises(request_limits.RateLimited):
         client.request_json("https://jobs.example.com/feed")
     assert hosts == ["jobs.example.com"]
+
+
+@pytest.mark.parametrize(("total", "per_host"), [(1, 50), (50, 1)])
+def test_an_exhausted_client_claims_no_source_quota(total, per_host):
+    asked: list[str] = []
+    client = HttpClient(max_requests=total, max_requests_per_host=per_host,
+                        transport=httpx.MockTransport(lambda request: asked.append(str(request.url))
+                                                      or httpx.Response(200, json={"jobs": []})),
+                        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0,
+                        request_gate=request_limits.charge_api_request)
+    with client:
+        client.request_json("https://remotive.com/api/remote-jobs?search=ml")
+        for _ in range(2):  # Codex review: refused before sending, so neither attempt takes a Remotive slot
+            with pytest.raises(RequestBudgetExceeded):
+                client.request_json("https://remotive.com/api/remote-jobs?search=ml")
+    assert len(asked) == 1
+    assert len(json.loads(_log_path().read_text(encoding="utf-8"))["remotive.com"]["sent"]) == 1
+    assert request_limits.claim_request("remotive.com")  # the second slot of the minute is still free
 
 
 def test_requests_older_than_the_window_no_longer_count():

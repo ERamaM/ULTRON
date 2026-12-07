@@ -10,9 +10,8 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from ultron.core.feeds.urls import COUNTRY_SLDS
-
-# Listing host (without ``www.``) -> the name the source's terms ask outputs to show.
+# The registrable domain of each credited source's listing site -> the name its terms ask outputs to show. Only
+# these exact domains and their subdomains earn credit: a lookalike (``adzuna.xyz``, ``adzuna.com.xyz``) never does.
 SOURCE_CREDITS = {
     "remotive.com": "Remotive",
     "remoteok.com": "Remote OK",
@@ -20,15 +19,23 @@ SOURCE_CREDITS = {
     "jobicy.com": "Jobicy",
     "arbeitnow.com": "Arbeitnow",
 }
-ADZUNA = "Adzuna"  # its country sites: adzuna.es, adzuna.co.uk, adzuna.com.au, ...
+ADZUNA = "Adzuna"
+# Adzuna's country sites, one per country its API serves (``ADZUNA_COUNTRIES`` of ``role_search``).
+ADZUNA_DOMAINS = frozenset({
+    "adzuna.at", "adzuna.be", "adzuna.ca", "adzuna.ch", "adzuna.co.nz", "adzuna.co.uk", "adzuna.co.za", "adzuna.com",
+    "adzuna.com.au", "adzuna.com.br", "adzuna.com.mx", "adzuna.de", "adzuna.es", "adzuna.fr", "adzuna.in",
+    "adzuna.it", "adzuna.nl", "adzuna.pl", "adzuna.sg",
+})
+CREDITED_DOMAINS = {**SOURCE_CREDITS, **dict.fromkeys(ADZUNA_DOMAINS, ADZUNA)}
 # Sources whose terms ask for their application link to be used exactly as given.
 UNCHANGED_LINK_SOURCES = frozenset({"Himalayas"})
 
 
-def _is_adzuna(host: str) -> bool:
-    name, _, rest = host.partition(".")
-    labels = rest.split(".")
-    return name == "adzuna" and bool(rest) and (len(labels) == 1 or (len(labels) == 2 and labels[0] in COUNTRY_SLDS))
+def _credited_host(host: str) -> str:
+    """The credited source of ``host`` when it is one of ``CREDITED_DOMAINS`` or a subdomain of one, else ``""``."""
+    labels = host.lower().rstrip(".").split(".")
+    return next((CREDITED_DOMAINS[domain] for domain in (".".join(labels[i:]) for i in range(len(labels)))
+                 if domain in CREDITED_DOMAINS), "")
 
 
 def credited_source(url: object) -> str:
@@ -37,12 +44,10 @@ def credited_source(url: object) -> str:
     if not text.startswith(("https://", "http://")):
         return ""
     try:
-        host = (urlsplit(text).hostname or "").rstrip(".").removeprefix("www.")
+        host = urlsplit(text).hostname or ""
     except ValueError:
         return ""
-    if host in SOURCE_CREDITS:
-        return SOURCE_CREDITS[host]
-    return ADZUNA if _is_adzuna(host) else ""
+    return _credited_host(host)
 
 
 def listing_url(*urls: object) -> str:

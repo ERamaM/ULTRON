@@ -429,6 +429,24 @@ def test_an_inspected_listing_keeps_its_credit_when_saved_by_id():
     assert [(row["source_label"], row["listing_url"]) for row in rows] == [("Remotive", listing)]
 
 
+def test_an_inspected_himalayas_link_that_redirects_keeps_its_credit_when_saved_by_id():
+    def redirecting(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "hico.example":  # the application link redirects to the employer's ATS posting
+            return httpx.Response(302, headers={"Location": POSTING})
+        return handler(request)
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(redirecting), resolver=lambda h, p: ["93.184.216.34"],
+                                    sleep=lambda s: None, min_interval_per_host=0.0)
+    listed = next(d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "Himalayas")
+    out = inspect.inspect_jobs(SLUG, [HIMALAYAS_LINK])
+    read = next(d for d in out["dossiers"] if d.get("found_at") == HIMALAYAS_LINK)
+    assert read["id"] != listed["id"] and read["url"] != HIMALAYAS_LINK  # Codex review: two identities
+    saved = shortlist.save_shortlist(SLUG, [{"id": read["id"], "verdict": "keep"}])
+    rows = json.loads(Path(saved["outputs"]["results_json"]).read_text("utf-8"))["rows"]
+    assert [(row["source_label"], row["listing_url"]) for row in rows] == [("Himalayas", HIMALAYAS_PAGE)]
+    assert HIMALAYAS_LINK in {rows[0].get("apply_url"), rows[0].get("application_url")}
+
+
 def test_watch_postings_keep_their_credited_listing(capsys):
     assert main(["watch", "--profile", SLUG]) == 0
     capsys.readouterr()

@@ -162,8 +162,10 @@ class InspectionSession:
                  gate: HostGate | None = None, vendor_budget: VendorBudget | None = None,
                  skip_identity: Callable[[str], bool] | None = None,
                  max_fallbacks: int | None = None, deadline: float | None = None,
-                 expand_workday: bool = True) -> None:
+                 expand_workday: bool = True, cached: dict[str, dict] | None = None) -> None:
         self.run, self.detail = run, detail
+        # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
+        self.cached = cached or {}
         self.context = ProfileContext(run["profile_snapshot"], run["profile_slug"])
         self.skip_identity = skip_identity
         self.max_fallbacks, self.deadline = max_fallbacks, deadline
@@ -306,6 +308,7 @@ class InspectionSession:
         # The posting's identity is the URL actually read after HTTP redirects, the one ``save`` records. A page's
         # own canonical link is page-controlled, so it never decides which posting's memory this is.
         read_url = result.final_url or found.url
+        requested = identity
         if read_url != candidate.normalized_url:
             candidate = inspection_candidate(read_url, candidate.source_type, self.boards)
             identity = candidate_identity(candidate.model_dump())
@@ -319,9 +322,16 @@ class InspectionSession:
         if url != read_url:
             dossier["found_at"] = url
         row = cache_row(identity, status, candidate, result.job.model_dump(mode="json"), read_url)
+        return dossier, self._credit(row, url, requested)
+
+    def _credit(self, row: dict, url: str, requested: str) -> dict:
+        """``row`` crediting the source ``url`` was listed on: ``url`` itself when it is a credited listing, else the
+        listing and unchanged application link cached under ``requested``, the identity of the link before it
+        redirected to the posting read (another identity, so the cache would never merge the two)."""
         if listing := listing_url(url):
-            row["listing_url"] = listing  # a credited source's listing, kept for the shortlist's credit
-        return dossier, row
+            return {**row, "listing_url": listing}  # a credited source's listing, kept for the shortlist's credit
+        earlier = self.cached.get(requested) if requested != row["identity_key"] else None
+        return _credited(row, earlier) if earlier else row
 
     def inspect(self, targets: list[tuple[str, str]], companies: Iterable[str] = ()) -> InspectionBatch:
         """Inspect a bounded batch and collect facts without writing the shortlist cache."""
@@ -506,7 +516,8 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     run = run_context(profile_slug, preset)
     cache = cached_postings(profile_slug)
     detail = detail or compact
-    inspector = InspectionSession(run, detail, board_aliases(cache), deadline=deadline, vendor_budget=vendor_budget)
+    inspector = InspectionSession(run, detail, board_aliases(cache), deadline=deadline, vendor_budget=vendor_budget,
+                                  cached=cache)
     recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)
     available = recent if detail and not refresh else {}
     reused, targets = cached_detail(as_targets(urls), available, run["profile_snapshot"])

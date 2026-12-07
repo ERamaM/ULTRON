@@ -169,7 +169,7 @@ def test_only_a_posting_response_can_confirm_closure(verify_dns, missing_path, r
             return httpx.Response(200, text=ROBOTS)
         if request.url.path == "/sitemap.xml":
             return httpx.Response(200, text=_sitemap(JOB))
-        pytest.fail("unlisted job request")
+        raise AssertionError("unlisted job request")
 
     seed = AtsBoardSeed(seed_id=f"{SUCCESSFACTORS_VENDOR}:{HOST}", company="Example",
                         ats=SUCCESSFACTORS_VENDOR, board_identifier=HOST)

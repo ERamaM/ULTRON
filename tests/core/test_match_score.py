@@ -49,7 +49,7 @@ def _evaluation(**overrides):
 
 
 def test_score_v1_strong_match_is_versioned_and_explainable():
-    score = compute_match_score(_evaluation(), STRICT)
+    score = compute_match_score(_evaluation(eligibility="confirmed"), STRICT)
     assert score.value == 100
     assert score.band == "strong"
     assert score.version == SCORE_VERSION
@@ -113,7 +113,7 @@ def test_confirmed_remote_contradiction_and_eligibility_levels():
     assert medium.dimensions["eligibility"].state == "unknown"
     assert medium.dimensions["eligibility"].evidence == "Remote EMEA"
     assert compute_match_score(_evaluation(eligibility="high"), STRICT).dimensions["eligibility"].state == "matched"
-    assert SCORE_VERSION == "score-v4"
+    assert SCORE_VERSION == "score-v5"
 
 
 @pytest.mark.parametrize(
@@ -300,3 +300,40 @@ def test_uninterpreted_additional_context_is_unknown_and_retains_evidence(extra)
         apply_url="https://example.test/job", domain="example.test", remote_text=evidence, body_text=evidence
     )
     assert _compute_match_score(evaluation, STRICT, source=complete).dimensions["remote"].state == "missing"
+
+
+def _scored(title: str, eligibility: str = "confirmed"):
+    source = ExtractedJob(apply_url="https://example.test/job", domain="example.test", title=title)
+    return _compute_match_score(_evaluation(eligibility=eligibility), STRICT, source=source)
+
+
+def test_indirect_evidence_spreads_the_score_within_its_band():
+    # Issue #216: every dimension matched, so rows saturated at 100. A level named in the title and a confirmed
+    # eligibility now earn more than a level read from the body and an eligibility rated high.
+    direct = _scored("Senior Backend Engineer")
+    body_level = _scored("Backend Engineer")
+    high = _scored("Senior Backend Engineer", eligibility="high")
+    both = _scored("Backend Engineer", eligibility="high")
+    assert direct.value == 100
+    assert 100 > high.value > both.value and 100 > body_level.value > both.value
+    assert body_level.dimensions["seniority"].strength == 0.7
+    assert high.dimensions["eligibility"].strength == 0.85
+    assert {score.band for score in (direct, body_level, high, both)} == {"strong"}
+    assert both.matched_requirements == direct.matched_requirements
+
+
+def test_band_reads_states_only_so_grading_never_moves_a_row_across_bands():
+    # 86 by states (eligibility unknown) stays strong although the graded value falls below 85.
+    criteria = {**STRICT, "location_scope": {"preferred": ["Remote LATAM"]}}
+    source = ExtractedJob(apply_url="https://example.test/job", domain="example.test", title="Backend Engineer")
+    score = _compute_match_score(_evaluation(eligibility=None, eligibility_evidence=""), criteria, source=source)
+    assert score.value < 90 and score.band == "strong"
+
+
+def test_seniority_is_not_graded_without_a_title_or_level_terms():
+    no_title = _compute_match_score(_evaluation(eligibility="confirmed"), STRICT, source=None)
+    assert no_title.value == 100
+    no_terms = _compute_match_score(
+        _evaluation(eligibility="confirmed"), {**STRICT, "seniority": {"required": True}},
+        source=ExtractedJob(apply_url="https://example.test/job", domain="example.test", title="Backend Engineer"))
+    assert no_terms.dimensions["seniority"].strength == 1.0

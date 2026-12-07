@@ -73,7 +73,7 @@ def test_exclusions_lower_score_without_changing_verdict_or_hard_incompatibiliti
     assert penalized.missing_requirements == ["exclusions"]
     assert not penalized.hard_incompatibilities
     assert penalized.band != "ineligible"
-    assert penalized.version == "score-v4"
+    assert penalized.version == "score-v5"
     assert evaluation["verdict"] == "keep" and evaluation["keep"]
 
 

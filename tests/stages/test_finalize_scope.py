@@ -312,6 +312,8 @@ def test_an_agent_keep_whose_body_says_where_the_hire_may_work_stays(capsys):
     ("You can work remotely from anywhere in the UK or the Netherlands.", False),
     ("We are a globally distributed team with engineering based in Europe and New York.", False),
     ("Helping thousands of companies worldwide stop fraud.", False),
+    ("This role is remote and can be executed globally.", True),
+    ("You can work remotely from anywhere in the world.", True),
     ("", False),
 ])
 def test_body_states_open_eligibility(body, expected):
@@ -340,3 +342,13 @@ def test_spellings_of_one_country_count_once(capsys):
     rows = _run(capsys, [("Senior Machine Learning Engineer", location, "Remote", ML_BODY)],
                 verdicts={location: "keep"})
     assert location not in rows
+
+
+def test_an_agent_keep_open_worldwide_by_its_body_stays(capsys):
+    # Codex review of #209: explicit worldwide statements open a posting whose location field names one country.
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Germany", "Remote", ML_BODY + " This role is remote and can be executed globally."),
+        ("Senior ML Engineer", "Poland", "Remote", ML_BODY + " You can work remotely from anywhere in the world."),
+    ], verdicts={"Germany": "keep", "Poland": "keep"})
+    assert rows["Germany"]["evaluation_verdict"] == "keep"
+    assert rows["Poland"]["evaluation_verdict"] == "keep"

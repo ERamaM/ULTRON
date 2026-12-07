@@ -626,9 +626,13 @@ _LOOSE_REGION_WORDS = frozenset({"anywhere", "global", "international"})
 
 
 def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | None) -> bool:
-    """Whether a sentence of the body says the hire may work in a wide region or one of the profile's homes."""
+    """Whether the body says the hire may work worldwide ("can be executed globally", "anywhere in the world"), or a
+    sentence of it says they may work in a wide region or one of the profile's homes."""
+    body = _bounded_body(body_text)
+    if find_terms(_place_text(body), _OPEN_SCOPE_PHRASES):
+        return True
     homes = _home_terms(criteria)
-    for sentence in _SENTENCE_BOUNDARY.sub("\n", _bounded_body(body_text)).splitlines():
+    for sentence in _SENTENCE_BOUNDARY.sub("\n", body).splitlines():
         if not _ELIGIBILITY_SENTENCE_RE.search(sentence):
             continue
         if names_wide_region(_place_text(sentence), ignore=_LOOSE_REGION_WORDS) or (

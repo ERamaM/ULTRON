@@ -18,6 +18,7 @@ from typing import Any
 
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.job_identity import final_row_identity
+from ultron.core.reporting.export import UNVERIFIED_EMPLOYER_LABEL
 from ultron.exports import sanitize, view_model
 from ultron.exports.html_assets import CSP, REPORT_CSS, REPORT_JS
 from ultron.infra.fs import atomic_write_text
@@ -123,6 +124,7 @@ def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
         "remote_label": remote_label, "signals": signals, "monogram": view_model.company_monogram(company),
         "eligibility": _clean(row.get("eligibility")), "evidence": _clean(row.get("eligibility_evidence")),
         "source": credited_source(listing), "listing_url": listing,
+        "unverified_employer": row.get("unverified_employer") is True,
         "freshness": _clean(row.get("freshness")) if not date else "",
         "date_evidence": [(label, _clean(row.get(key))) for key, label in (
             ("published_at", "Published"), ("updated_at", "Updated"), ("first_seen", "First seen"),
@@ -190,6 +192,8 @@ def _pills(job: dict) -> str:
     pills = []
     if job["band"] in _BAND_LABELS:
         pills.append(f'<li class="pill b-{job["band"]}">{_BAND_LABELS[job["band"]]} match</li>')
+    if job["unverified_employer"]:
+        pills.append(f'<li class="pill b-borderline">{UNVERIFIED_EMPLOYER_LABEL}</li>')
     if job["new"]:
         pills.append('<li class="pill new">New</li>')
     eligibility = job["eligibility"]
@@ -242,7 +246,8 @@ def _table(jobs: list[dict], mode: str) -> str:
         score = job["score"]
         values = (
             _priority_badge(job) if score is None else str(score),
-            _t(job["company"]), _t(job["title"]), _t(job["location"]), _t(job["remote_label"]),
+            _t(job["company"]) + (f"<br>{UNVERIFIED_EMPLOYER_LABEL}" if job["unverified_employer"] else ""),
+            _t(job["title"]), _t(job["location"]), _t(job["remote_label"]),
             _t(job["salary"]), _t(job["date"].get("iso")), _triage(job), _apply_link(job) + _source_credit(job),
         )
         cells = "".join(f"<td>{value}</td>" for value in values)

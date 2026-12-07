@@ -17,6 +17,7 @@ from ultron.exports.web_watch import read_closed_watch
 from ultron.infra import home
 from ultron.infra.fs import is_link
 from ultron.profiles.families import load_profile_families
+from ultron.storage.ledger import occurrence_details
 from ultron.storage.review import STATES
 from ultron.storage.runs import RUN_ID_RE
 
@@ -85,23 +86,30 @@ def _read_occurrences(conn: sqlite3.Connection, tables: set[str]) -> tuple[dict[
     cols = _columns(conn, "job_occurrences")
     select_is_new = "is_new" if "is_new" in cols else "0 AS is_new"
     select_seen_at = "seen_at" if "seen_at" in cols else "NULL AS seen_at"
+    select_details = "details_json" if "details_json" in cols else "NULL AS details_json"
     scope_table = "run_scopes" if "run_scopes" in tables else "runs"
     profiles_by_run = {}
     if scope_table in tables and "profile_slug" in _columns(conn, scope_table):
         profiles_by_run = dict(conn.execute(f"SELECT run_id, profile_slug FROM {scope_table}"))
-    sql = f"SELECT identity_key, run_id, {select_is_new}, {select_seen_at} FROM job_occurrences ORDER BY rowid DESC"
+    sql = (f"SELECT identity_key, run_id, {select_is_new}, {select_seen_at}, {select_details}"
+           " FROM job_occurrences ORDER BY rowid DESC")
     for row in conn.execute(sql):
         key = sanitize.clean_text(row["identity_key"])
         run_id = sanitize.clean_text(row["run_id"])
         is_new = bool(row["is_new"])
         if not key or not run_id:
             continue
+        try:
+            ownership = occurrence_details(row["details_json"]).get("unverified_employer") is True
+        except (ValueError, TypeError):
+            ownership = False
         by_job.setdefault(key, []).append(
             {
                 "run_id": run_id,
                 "profile_slug": sanitize.clean_text(profiles_by_run.get(row["run_id"])) or None,
                 "is_new": is_new,
                 "seen_at": sanitize.clean_text(row["seen_at"]) or None,
+                **({"unverified_employer": True} if ownership else {}),
             }
         )
         if is_new:
@@ -161,6 +169,7 @@ def _read_jobs(
                 "location": sanitize.clean_text(row["location"]),
                 "source_type": sanitize.clean_text(row["source_type"]),
                 "source_key": sanitize.clean_text(row["source_key"]),
+                "unverified_employer": bool(occ and occ[0].get("unverified_employer")),
                 "first_seen": sanitize.clean_text(row["first_seen"]),
                 "last_seen": sanitize.clean_text(row["last_seen"]),
                 **{field: sanitize.clean_text(row[field]) or None

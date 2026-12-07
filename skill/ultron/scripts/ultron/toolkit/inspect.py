@@ -35,6 +35,7 @@ from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostGate, RequestBudgetExceeded, VendorBlocked, VendorBudget
 from ultron.profiles import store as profile_store
+from ultron.seeds.inventory import is_unconfirmed, load_inventory
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import seed_key
 from ultron.stages.fetch import fetch_posting, posting_status, successfactors_pages_for_inventory
@@ -166,6 +167,8 @@ class InspectionSession:
         self.run, self.detail = run, detail
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
+        self.unconfirmed_boards = {seed_key(seed) for seed in load_inventory(None) if is_unconfirmed(seed)}
+        self.unverified_identities = unverified_posting_identities(self.cached)
         self.context = ProfileContext(run["profile_snapshot"], run["profile_slug"])
         self.skip_identity = skip_identity
         self.max_fallbacks, self.deadline = max_fallbacks, deadline
@@ -209,7 +212,8 @@ class InspectionSession:
             postings = list_board(seed, client, self.timeout)
         except NETWORK_ERRORS + PAYLOAD_ERRORS as exc:
             return [failed_dossier(seed_key(seed), "failed", type(exc).__name__)], []
-        return board_dossiers(seed, postings, self.context, detail=self.detail, skip=skip)
+        return board_dossiers(seed, postings, self.context, detail=self.detail, skip=skip,
+                              unverified_employer=seed_key(seed) in self.unconfirmed_boards)
 
     def _board_postings(self, unit: _Work, client) -> tuple[list[dict], list[dict]]:
         """Postings of one ATS board, with up to ``MAX_SAME_BOARD`` of its other postings that match the profile.
@@ -228,7 +232,8 @@ class InspectionSession:
         except NETWORK_ERRORS + PAYLOAD_ERRORS:
             postings = []
         on_board, board_cache = board_dossiers(seed, postings, self.context, detail=self.detail,
-                                               keep_all=seed.ats in TEXT_VENDORS)
+                                               keep_all=seed.ats in TEXT_VENDORS,
+                                               unverified_employer=seed_key(seed) in self.unconfirmed_boards)
         # Matched by posting identity, which is the same for boards., job-boards. and .eu. Greenhouse URLs.
         by_id = {d["id"]: (d, row) for d, row in zip(on_board, board_cache, strict=True)}
         url_ids = {normalize_url(d["url"]): d["id"] for d in on_board}
@@ -295,8 +300,9 @@ class InspectionSession:
                 if company:
                     dossier["company"] = company
                 return dossier, None
-        candidate = inspection_candidate(found.url, found.source_type or "web_search", self.boards)
+        candidate = self._candidate(found.url, found.source_type or "web_search")
         identity = candidate_identity(candidate.model_dump())
+        candidate.unverified_employer |= identity in self.unverified_identities
         if self.skip_identity is not None and self.skip_identity(identity):
             return failed_dossier(found.url, "skipped_memory", identity_key=identity), None
         try:
@@ -311,8 +317,11 @@ class InspectionSession:
         read_url = result.final_url or found.url
         requested = identity
         if read_url != candidate.normalized_url:
-            candidate = inspection_candidate(read_url, candidate.source_type, self.boards)
+            was_unverified = candidate.unverified_employer
+            candidate = self._candidate(read_url, candidate.source_type)
+            candidate.unverified_employer |= was_unverified
             identity = candidate_identity(candidate.model_dump())
+            candidate.unverified_employer |= identity in self.unverified_identities
         if company and not result.job.company:
             result.job.company = company
         dossier = posting_dossier(result.job, identity, status, detail=self.detail, profile=self.context.profile)
@@ -322,8 +331,18 @@ class InspectionSession:
             dossier["apply_url"] = result.job.apply_url
         if url != read_url:
             dossier["found_at"] = url
+        if candidate.unverified_employer:
+            dossier["unverified_employer"] = True
         row = cache_row(identity, status, candidate, result.job.model_dump(mode="json"), read_url)
         return dossier, self._credit(row, url, requested)
+
+    def _candidate(self, url: str, source_type: str):
+        candidate = inspection_candidate(url, source_type, self.boards)
+        board = candidate.source_key if candidate.source_type == "ats_api" else ""
+        if not board and self.unconfirmed_boards and (seed := extract_seed_from_url(url, "")):
+            board = seed_key(seed)
+        candidate.unverified_employer = board in self.unconfirmed_boards
+        return candidate
 
     def _credit(self, row: dict, url: str, requested: str) -> dict:
         """``row`` crediting the source ``url`` was listed on: ``url`` itself when it is a credited listing, else the
@@ -348,6 +367,10 @@ class InspectionSession:
                 cache.extend(unit_cache)
                 misses.extend(unit_misses)
                 requests += unit_requests
+        for rows, key in ((dossiers, "id"), (cache, "identity_key")):
+            for row in rows:
+                if row.get(key) in self.unverified_identities:
+                    row["unverified_employer"] = True
         return InspectionBatch(_unique(dossiers), cache, misses, requests)
 
 
@@ -364,6 +387,19 @@ class InspectionBatch:
 def board_aliases(cache: dict[str, dict]) -> dict[str, str]:
     """Posting URLs a board listed, mapped to that board's ``vendor:board`` key (from the inspect cache)."""
     return {row["url"]: row["source_key"] for row in cache.values() if row.get("source_key") and row.get("url")}
+
+
+def unverified_posting_identities(cache: dict[str, dict]) -> frozenset[str]:
+    """Return canonical identities for warned cache postings and their trusted link aliases."""
+    identities = set()
+    for identity, row in cache.items():
+        if row.get("unverified_employer") is not True:
+            continue
+        identities.add(identity)
+        for field in ("url", "application_url"):
+            if url := row.get(field):
+                identities.add(canonical_job_identity(url).identity_key)
+    return frozenset(identities)
 
 
 def gather_metadata_path(profile_slug: str) -> Path:
@@ -426,6 +462,11 @@ def with_application_link(row: dict, link: object, listing: object) -> dict:
     return credited
 
 
+def _with_employer_marker(row: dict, other: dict) -> dict:
+    """Keep the employer warning when merging trusted evidence about one posting."""
+    return {**row, "unverified_employer": True} if other.get("unverified_employer") is True else row
+
+
 def _credited(row: dict, other: dict) -> dict:
     """``row``, keeping the credited listing and unchanged application link ``other`` recorded for the posting."""
     if row.get("listing_url") or not other.get("listing_url"):
@@ -449,10 +490,10 @@ def cached_postings(profile_slug: str) -> dict[str, dict]:
         previous = cached.get(identity)
         if previous is None:
             cached[identity] = row
-        elif row.get("status") == "listed" and previous.get("status") in {None, "open"}:
-            cached[identity] = _credited(previous, row)
         else:
-            cached[identity] = _credited(row, previous)
+            if row.get("status") == "listed" and previous.get("status") in {None, "open"}:
+                row, previous = previous, row
+            cached[identity] = _with_employer_marker(_credited(row, previous), previous)
     return cached
 
 
@@ -477,8 +518,12 @@ def _unique(dossiers: list[dict]) -> list[dict]:
         key = dossier.get("id")
         if key is None:
             rest.append(dossier)
-        elif key not in seen or _strength(dossier) < _strength(seen[key]):
+        elif (previous := seen.get(key)) is None:
             seen[key] = dossier
+        else:
+            if _strength(dossier) >= _strength(previous):
+                dossier, previous = previous, dossier
+            seen[key] = _with_employer_marker(dossier, previous)
     return [*seen.values(), *rest]
 
 

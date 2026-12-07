@@ -1,3 +1,5 @@
+export const UNVERIFIED_EMPLOYER_LABEL = "Unverified employer";
+
 export const BANDS = [
   { key: "strong", label: "Strong" },
   { key: "good", label: "Good" },

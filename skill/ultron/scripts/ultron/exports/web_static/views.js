@@ -1,4 +1,4 @@
-import {$, button, createExternalLink, createScoreRing, el, formatDate, monogram, safeHttpUrl} from "./dom.js";
+import {$, UNVERIFIED_EMPLOYER_LABEL, button, createExternalLink, createScoreRing, el, formatDate, monogram, safeHttpUrl} from "./dom.js";
 import {quickActions, reviewForms, stateSelect} from "./actions.js";
 
 const priorityLabels = {1: "P1 \u00b7 Apply first", 2: "P2 \u00b7 Strong", 3: "P3 \u00b7 Backup"};
@@ -21,6 +21,7 @@ function jobPills(job, context) {
   add(job.review_state, "pill-review-state");
   if (context.isNew(job)) add("New", "pill-new");
   if (job.is_closed_watch) add("Closed", "pill-warning");
+  if (job.unverified_employer === true) add(UNVERIFIED_EMPLOYER_LABEL, "pill-warning");
   add(job.remote_label);
   add(job.best_date?.label);
   if (job.eligibility) add("Eligibility: " + job.eligibility);
@@ -96,9 +97,11 @@ export function renderTable(container, jobs, context) {
   for (const job of jobs) {
     const tr = el("tr");
     selection(tr, job, context);
+    const company = el("div", "", job.company || "Unknown");
+    if (job.unverified_employer === true) company.append(el("p", "pill pill-warning", UNVERIFIED_EMPLOYER_LABEL));
     const cells = [
       priority(job) || "", job.match_score ?? "", button(job.title, () => context.open(job), "job-title-btn"),
-      job.company || "Unknown", context.actions.editable() ? stateSelect(job, context.actions) : job.review_state,
+      company, context.actions.editable() ? stateSelect(job, context.actions) : job.review_state,
       job.salary, job.best_date?.iso || "", job.remote_label,
       createExternalLink(job.canonical_url, "Open \u2197", "btn btn-secondary"),
     ];

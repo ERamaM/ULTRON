@@ -160,6 +160,8 @@ def _pending(profile_slug: str, profile: dict) -> list[dict]:
                    "source": "watch"}
         if row.get("source_type") == "ats_api" and row.get("source_key"):
             dossier["board"] = row["source_key"]
+        if row.get("unverified_employer") is True:
+            dossier["unverified_employer"] = True
         if listing := listing_url(row.get("listing_url")):
             dossier["listing_url"] = listing  # the credited job source the watch found it on
             if link := row.get("application_url") or unchanged_application_url(listing, row.get("source_url")):
@@ -219,6 +221,8 @@ def listed_cache_row(dossier: dict, boards: set[str]) -> dict:
     url = dossier["url"] if keeps_application_link(listing) else normalize_url(dossier["url"])
     row = {"identity_key": dossier["id"], "status": dossier["status"], "url": url,
            "source_type": "ats_api" if board else "web_search", "source_key": board, "job": job}
+    if dossier.get("unverified_employer") is True:
+        row["unverified_employer"] = True
     if listing:
         row["listing_url"] = listing  # the source's own listing, credited when the posting is saved
     return row

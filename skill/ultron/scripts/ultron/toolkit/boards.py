@@ -41,7 +41,8 @@ PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 def cache_row(identity: str, status: str, candidate, job: dict, url: str) -> dict:
     """One inspect cache row: the posting's identity, the URL it was read at, its board and its facts."""
     return {"identity_key": identity, "status": status, "url": url, "source_type": candidate.source_type,
-            "source_key": candidate.source_key if candidate.source_type == "ats_api" else "", "job": job}
+            "source_key": candidate.source_key if candidate.source_type == "ats_api" else "", "job": job,
+            **({"unverified_employer": True} if candidate.unverified_employer else {})}
 
 
 def board_job(seed: AtsBoardSeed, posting: AtsPosting) -> ExtractedJob:
@@ -70,11 +71,13 @@ def list_board(seed: AtsBoardSeed, client, timeout: int) -> list[AtsPosting]:
 
 def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: ProfileContext, *,
                    detail: bool = False, skip: set[str] = frozenset(),
-                   keep_all: bool = False, limit: int | None = MAX_LISTED_PER_BOARD) -> tuple[list[dict], list[dict]]:
+                   keep_all: bool = False, limit: int | None = MAX_LISTED_PER_BOARD,
+                   unverified_employer: bool = False) -> tuple[list[dict], list[dict]]:
     """``(dossiers, cache rows)`` of a board's postings that match the profile, leaving out ``skip`` identities.
 
     With ``keep_all`` every posting of the board comes back (so a requested posting is found even when its title
-    does not match the profile); those that do not match carry ``matches: False``.
+    does not match the profile); those that do not match carry ``matches: False``. Callers that know a
+    dynamically discovered board has unconfirmed ownership can pass ``unverified_employer``.
     """
     dossiers, cache = [], []
     matching = profile_matches(postings, context.profile)
@@ -84,6 +87,7 @@ def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: Prof
         candidate = posting_candidate(seed, posting)
         if candidate is None:
             continue
+        candidate.unverified_employer |= unverified_employer
         identity = candidate_identity(candidate.model_dump())
         if identity in skip:
             continue
@@ -98,6 +102,8 @@ def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: Prof
             job = {"apply_url": candidate.normalized_url, "title": posting.title, "company": seed.company,
                    "location": posting.location}
             cache.append(cache_row(identity, "listed", candidate, job, candidate.normalized_url))
+        if candidate.unverified_employer:
+            dossier["unverified_employer"] = True
         if keep_all and id(posting) not in matched:
             dossier["matches"] = False
         dossiers.append(dossier)
@@ -170,7 +176,7 @@ def company_dossiers(name: str, client, timeout: int, context: ProfileContext, *
         return [], [], {"company": name, "status": "no_board"}
     if confirmed and context.profile_slug:
         remember_board(seed, context)
-    dossiers, cache = board_dossiers(seed, postings, context, detail=detail)
+    dossiers, cache = board_dossiers(seed, postings, context, detail=detail, unverified_employer=not confirmed)
     if not dossiers:
         return [], [], {"company": name, "status": "no_match", "board": seed_key(seed), "listed": len(postings)}
     if not confirmed:

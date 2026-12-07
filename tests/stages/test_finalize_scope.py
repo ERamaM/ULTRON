@@ -340,6 +340,15 @@ def test_an_agent_keep_whose_body_says_where_the_hire_may_work_stays(capsys):
     ("Helping thousands of companies worldwide stop fraud.", False),
     ("This role is remote and can be executed globally.", True),
     ("You can work remotely from anywhere in the world.", True),
+    ("Fully remote team - choose where you live.", True),
+    ("We're a remote-first company operating across Europe, so you can work from wherever you feel most comfortable.",
+     True),
+    ("You can work from wherever you like in Germany.", False),
+    ("You can work from wherever you like in Spain.", True),
+    ("Our products are created by a fully remote team distributed across the globe and stretching ten timezones.",
+     False),
+    ("Work From Anywhere: Fully remote. Choose the environment where you do your best work.", False),
+    ("100% Remote, dein Setup, deine Wahl.", False),
     ("", False),
 ])
 def test_body_states_open_eligibility(body, expected):
@@ -421,3 +430,48 @@ def test_a_mid_level_profile_keeps_rows_asking_mid_level_years(capsys):
     rows = _run(capsys, [("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " 3+ years of experience.")],
                 mid, verdicts={"Remote - Spain": "keep"})
     assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_agent_rows_whose_body_leaves_the_place_to_the_hire_stay(capsys):
+    # Campaigns C26 and C27: a per-country location field ("Munich | Germany", "Germany (Remote)") with a body that
+    # leaves the place to the hire. An explicit "Germany Only" field, or a blurb naming Europe, is still limited.
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Munich | Germany", "Remote",
+         ML_BODY + " Fully remote team - choose where you live."),
+        ("Senior ML Engineer", "Germany (Remote)", "Remote",
+         ML_BODY + " We're a remote-first company operating across Europe, so you can work from wherever you feel"
+                   " most comfortable."),
+        ("Staff ML Engineer", "Remote - Germany Only", "Remote", ML_BODY + " 100% Remote. Our teams work across Europe."),
+    ], verdicts={"Munich | Germany": "keep", "Germany (Remote)": "unsure", "Remote - Germany Only": "unsure"})
+    assert rows["Munich | Germany"]["evaluation_verdict"] == "keep"
+    assert rows["Germany (Remote)"]["evaluation_verdict"] == "unsure"
+    assert "Remote - Germany Only" not in rows
+
+
+def test_a_location_limit_names_every_listed_country(capsys):
+    # Campaign C26: "United Kingdom; Portugal" was reported as "limited to portugal".
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "United Kingdom; Portugal", "Remote", ML_BODY)],
+                verdicts={"United Kingdom; Portugal": "keep"})
+    assert rows == {}
+    [run_id] = [run["run_id"] for run in runs.list_runs()]
+    details = [d["detail"] for d in runs.read_jsonl(runs.run_dir(run_id) / "finalize_discards.jsonl")
+               if d["reason"] == "location_limited"]
+    assert details == ["limited to portugal, united kingdom"]
+
+
+def test_a_structured_country_requirement_with_a_worldwide_blurb_stays_limited():
+    # Campaign C27: a posting whose structured location requirement names Norway, with a company blurb about a team
+    # "distributed across the globe", is limited to Norway for a Spain-based profile.
+    from ultron.core.rules.geography import (
+        body_states_open_eligibility,
+        other_country_restriction,
+        restricted_countries_label,
+    )
+
+    criteria = PROFILE["criteria"]
+    remote = "Remote | NO | Remote | Norway | Fully remote"
+    body = ML_BODY + " Our products are created by a fully remote team distributed across the globe."
+    limited_to = other_country_restriction("Remote", remote, criteria, body, body_lifts=False)
+    assert limited_to == "norway"
+    assert not body_states_open_eligibility(body, criteria)
+    assert restricted_countries_label(limited_to, "Remote", remote) == "norway"

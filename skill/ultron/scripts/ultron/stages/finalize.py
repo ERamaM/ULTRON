@@ -19,6 +19,7 @@ from ultron.core.rules.geography import (
     names_open_country_list,
     open_region_includes,
     other_country_restriction,
+    restricted_countries_label,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
 from ultron.core.rules.seniority_levels import (
@@ -110,29 +111,34 @@ def finalize(run_id: str) -> dict:
         # (often the company blurb, "teams across Europe") no longer lifts the limit. Campaign C20: 5 of the 8
         # invalid unsure rows were limited this way ("Berlin, Remote in Germany", "Remote, Canada; Remote, Poland").
         # An agent keep is checked the same way, on its location fields, unless they list many countries ("& 13
-        # other countries") or a body sentence about where the hire may work names a region or a home ("This role
-        # can be based remotely within the EU"). Campaign C24 had 6 invalid agent keeps limited to one or a few
+        # other countries"). For a row the agent kept or left unsure, the limit is also lifted when a body sentence
+        # about where the hire may work names a region or a home ("This role can be based remotely within the EU")
+        # or leaves the place to the hire ("Fully remote team - choose where you live"); an unsure row stays unsure.
+        # A long country list does not lift an unsure row: the agent saw the list and still doubted it (campaign C24:
+        # Anyone AI's ten countries leave out Spain). Campaign C24 had 6 invalid agent keeps limited to one or a few
         # countries outside the profile ("Remote - The Netherlands", "Berlin, Remote in Germany") whose body named
-        # Europe only in a company blurb.
+        # Europe only in a company blurb; campaigns C26 and C27 dropped rows whose body said "choose where you live" or "remote-first company
+        # operating across Europe, so you can work from wherever you feel most comfortable".
         agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
         agent_keep = key in agent and evaluation.verdict == "keep"
         limited_to = other_country_restriction(
             job.location, job.remote_text, criteria, job.body_text,
             remote_job=is_full_remote_only(job.remote_text, job.body_text), body_lifts=not agent_read,
         )
-        if agent_keep and limited_to and (names_open_country_list(job.location, job.remote_text)
-                                          or body_states_open_eligibility(job.body_text, criteria)):
+        if limited_to and ((agent_keep and names_open_country_list(job.location, job.remote_text))
+                           or (agent_read and body_states_open_eligibility(job.body_text, criteria))):
             limited_to = None
         # Every listed country counts: "Canada; Portugal" is still open to a profile that takes jobs across Europe.
         open_country = limited_to and any(
             open_region_includes(criteria, country)
             for country in {limited_to, *listed_countries(job.location, job.remote_text)})
+        place = limited_to and restricted_countries_label(limited_to, job.location, job.remote_text)
         if limited_to and (evaluation.verdict == "unsure" or agent_keep) and not open_country:
-            record(discard_record(job, "location_limited", f"limited to {limited_to}"), key, "post_eval_geo")
+            record(discard_record(job, "location_limited", f"limited to {place}"), key, "post_eval_geo")
             continue
         if limited_to:
             evaluation = evaluation.model_copy(update={"verdict": "unsure", "keep": False, "eligibility": "unknown"})
-            geo_risk_note = f"location limited to {limited_to}"
+            geo_risk_note = f"location limited to {place}"
         row = _assemble_final_row(
             job, evaluation,
             heur_remote_policy=geography.remote_policy,

@@ -627,22 +627,39 @@ _ELIGIBILITY_SENTENCE_RE = re.compile(
 )
 # "anywhere in the UK" names one country: these words open a region only on their own.
 _LOOSE_REGION_WORDS = frozenset({"anywhere", "global", "international"})
+# A sentence leaving the choice of place to the hire ("Fully remote team - choose where you live", "so you can work
+# from wherever you feel most comfortable") is open unless it names a country outside the profile's homes ("work
+# from wherever you like in Germany"). Campaigns C26 and C27: such postings were dropped as limited to the country
+# of a per-country location field ("Munich | Germany", "Germany (Remote)").
+_FREE_PLACE_RE = re.compile(
+    r"\bchoose\s+where\s+(?:you|to)\s+live\b|\b(?:work|live)\s+from\s+wherever\b|\blive\s+wherever\b", re.IGNORECASE
+)
 
 
 def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | None) -> bool:
-    """Whether the body says the hire may work worldwide ("can be executed globally", "anywhere in the world"), or a
+    """Whether the body says the hire may work worldwide ("can be executed globally", "choose where you live"), or a
     sentence of it says they may work in a wide region or one of the profile's homes."""
     body = _bounded_body(body_text)
     if find_terms(_place_text(body), _OPEN_SCOPE_PHRASES):
         return True
     homes = _home_terms(criteria)
     for sentence in _SENTENCE_BOUNDARY.sub("\n", body).splitlines():
-        if not _ELIGIBILITY_SENTENCE_RE.search(sentence):
+        free_place = bool(_FREE_PLACE_RE.search(sentence))
+        if not (free_place or _ELIGIBILITY_SENTENCE_RE.search(sentence)):
             continue
-        if names_wide_region(_place_text(sentence), ignore=_LOOSE_REGION_WORDS) or (
-                homes and _names_home(sentence, homes)):
+        place = _place_text(sentence)
+        if names_wide_region(place, ignore=_LOOSE_REGION_WORDS) or (homes and _names_home(sentence, homes)):
+            return True
+        if free_place and not find_terms(place, COUNTRY_TERMS):
             return True
     return False
+
+
+def restricted_countries_label(limited_to: str, location: str, remote_text: str = "") -> str:
+    """Every country a limited posting's location fields name, sorted and comma-joined ("portugal, united kingdom"),
+    not only the one ``other_country_restriction`` returned."""
+    countries = {_country_spellings(limited_to)[0], *listed_countries(location, remote_text)}
+    return ", ".join(sorted(countries))
 
 
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".

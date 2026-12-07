@@ -391,3 +391,33 @@ def test_an_agent_keep_listing_a_city_in_an_open_region_is_not_dropped(capsys):
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Canada; Paris", "On-site", ML_BODY)],
                 profile, verdicts={"Canada; Paris": "keep"})
     assert rows["Canada; Paris"]["evaluation_verdict"] == "unsure"
+
+
+def test_a_senior_profile_drops_untitled_rows_asking_only_mid_level_years(capsys):
+    # Campaign C24 and six earlier labelled runs: 21 such rows, 13 invalid, 8 uncertain, none valid.
+    rows = _run(capsys, [
+        ("AI Engineer", "Remote - Spain", "Remote", ML_BODY + " 4+ years of backend engineering."),
+        ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Entre 3 y 5 años de experiencia."),
+        ("Senior ML Engineer", "Spain - Remote", "Remote", ML_BODY + " 4+ years of backend engineering."),
+        ("ML Engineer", "Remote", "Remote", ML_BODY + " 7+ years of experience."),
+    ], verdicts={"Remote - Spain": "keep", "Spain": "unsure", "Spain - Remote": "keep", "Remote": "keep"})
+    assert "Remote - Spain" not in rows and "Spain" not in rows
+    assert rows["Spain - Remote"]["evaluation_verdict"] == "keep"
+    assert rows["Remote"]["evaluation_verdict"] == "keep"
+
+
+def test_an_optional_senior_level_keeps_mid_level_rows(capsys):
+    optional = json.loads(json.dumps(PROFILE))
+    optional["criteria"]["seniority"]["required"] = False
+    rows = _run(capsys, [("AI Engineer", "Remote - Spain", "Remote", ML_BODY + " 4+ years of backend engineering.")],
+                optional, verdicts={"Remote - Spain": "keep"})
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_a_mid_level_profile_keeps_rows_asking_mid_level_years(capsys):
+    # Codex review of #210: only a senior-only profile drops untitled mid-level rows.
+    mid = json.loads(json.dumps(PROFILE))
+    mid["criteria"]["seniority"] = {"required": True, "preferred_terms": ["mid", "intermediate"], "excluded_terms": []}
+    rows = _run(capsys, [("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " 3+ years of experience.")],
+                mid, verdicts={"Remote - Spain": "keep"})
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"

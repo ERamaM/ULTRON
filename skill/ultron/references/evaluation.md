@@ -25,6 +25,10 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
    (e.g. senior, staff, principal, lead). Without a matching title, require explicit evidence of
    equivalent experience and ownership (years, scope, leading projects). `seniority.excluded_terms`
    (intern, junior, graduate...) mean discard with `seniority`.
+   For a senior-only profile (`preferred_terms` name only senior levels such as senior, staff, principal or lead),
+   a posting whose title names none of them and whose every stated requirement is mid-level ("3-5 years",
+   "4+ years of backend engineering", "entre 3 y 5 años") is a discard with `seniority`, not `unsure`; the CLI
+   drops such rows at finalize too. A profile that also names a mid or junior level keeps these postings.
    For an early-career profile (`preferred_terms` name only levels such as junior, graduate or entry level),
    read it the other way round: a posting that names a mid or experienced level ("Intermediate", "II",
    "Expert") or asks for more years than the profile accepts (the profile prompt says how many; 2 or more

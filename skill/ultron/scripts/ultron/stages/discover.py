@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from collections import deque
 from collections.abc import Mapping
 from contextlib import closing
@@ -285,6 +286,21 @@ def _defer_paused(client, vendor: str, seed, deferred: set[str]) -> bool:
         return False
     deferred.add(seed.seed_id)
     return True
+
+
+# A deferred board waits out at most this much of its vendor's pause before its one retry (campaign C25: Workable's
+# second pause, 260 s, was still running when its 25 deferred boards came back, so all were skipped unqueried).
+MAX_PAUSE_WAIT_SECONDS = 300.0
+
+
+def wait_out_pause(client, vendor: str, seed, deferred: set[str]) -> None:
+    """Before the retry of a deferred board, sleep through what is left of its vendor's pause when that is short."""
+    budget = client.vendor_budget
+    if budget is None or seed.seed_id not in deferred:
+        return
+    remaining = budget.pause_remaining(vendor)
+    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS:
+        time.sleep(remaining)
 
 
 def related_profile_sectors(profile_slug: str, profile: dict | None) -> dict[str, frozenset[str]]:
@@ -642,6 +658,7 @@ def discover_ats(run_id: str) -> dict:
     deferred: set[str] = set()
     while queue:
         seed, _group = queue.popleft()
+        wait_out_pause(client, seed.ats, seed, deferred)
         if seed.seed_id in prefetched:
             queried += 1
             postings = prefetched[seed.seed_id]

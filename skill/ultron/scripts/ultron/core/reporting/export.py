@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ultron.core.models import DiscardRecord, FinalRow, RunSummary
 
-TABLE_HEADER = "| title | company | apply_url | location | remote_policy | eligibility | eligibility_evidence | fit_signals | freshness | match_score | match_band | matched | missing | uncertain | published | updated | first seen |"
-TABLE_SEP = "|" + "---|" * 17
+TABLE_HEADER = "| title | company | apply_url | location | remote_policy | eligibility | eligibility_evidence | fit_signals | freshness | match_score | match_band | matched | missing | uncertain | published | updated | first seen | source |"
+TABLE_SEP = "|" + "---|" * 18
 
 
 def escape_markdown_cell(value: str) -> str:
@@ -22,6 +23,42 @@ def escape_markdown_cell(value: str) -> str:
     text = str(redact(text))
     text = text.replace("\\", "\\\\").replace("|", "\\|").replace("[", "\\[").replace("]", "\\]")
     return text.replace("<", "&lt;").replace(">", "&gt;").strip()
+
+
+# Characters that would end a Markdown link target or a table cell, percent-encoded inside the link.
+_LINK_ESCAPES = str.maketrans({"(": "%28", ")": "%29", "|": "%7C", "<": "%3C", ">": "%3E", "\\": "%5C"})
+
+
+def markdown_link_target(url: object) -> str:
+    """``url`` redacted and ready for a Markdown link target when it is an ``http(s)`` URL with a host, else ``""``.
+
+    Sensitive query values (``token``, ``api_key``...) are redacted with the export boundary's policy, as in the
+    application-link column and ``results.json``.
+    """
+    from ultron.core.privacy import redact
+
+    text = str(redact(str(url or "").strip()))
+    if not text or any(ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in text):
+        return ""
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return ""
+    return text.translate(_LINK_ESCAPES)
+
+
+def source_cell(row: FinalRow) -> str:
+    """Where the posting came from, escaped for a Markdown cell; a credited job source links its listing.
+
+    The source's name links to its listing page (``[Remotive](https://remotive.com/...)``) whenever the row has a
+    valid ``http(s)`` listing URL, even when it is also the application link, so every renderer shows the credit
+    as a link. Other values are plain escaped text.
+    """
+    label = escape_markdown_cell(row.source_label)
+    target = markdown_link_target(row.listing_url)
+    return f"[{label}]({target})" if label and target else label
 
 
 def render_results_markdown(rows: list[FinalRow]) -> str:
@@ -50,6 +87,7 @@ def render_results_markdown(rows: list[FinalRow]) -> str:
                     escape_markdown_cell(row.published_at or ""),
                     escape_markdown_cell(row.updated_at or ""),
                     escape_markdown_cell(row.first_seen or ""),
+                    source_cell(row),
                 ]
             )
             + " |"

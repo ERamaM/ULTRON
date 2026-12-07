@@ -283,6 +283,29 @@ def test_finalize_preserves_agent_high_eligibility_when_heur_remote_policy_none(
     assert row.eligibility == "high"
 
 
+def test_a_sweep_row_shows_the_application_link_its_source_asks_to_keep():
+    from ultron.core.final_row import _assemble_final_row
+    from ultron.core.models import CandidateUrl, ExtractedJob, JobEvaluation
+
+    link = "https://jobs.ashbyhq.com/hico/1?utm_source=himalayas"
+    job = ExtractedJob(title="ML Engineer", company="Hico", location="Remote", remote_text="Remote",
+                       body_text="Remote ML role.", apply_url="https://jobs.ashbyhq.com/hico/1",
+                       domain="jobs.ashbyhq.com")
+    ev = JobEvaluation(verdict="keep", keep=True, is_senior=True, is_allowed_family=True, is_full_remote=True,
+                       eligibility="high", eligibility_evidence="Remote", open_status_ok=True)
+
+    def row(application_url: str):
+        candidate = CandidateUrl(query_id="q1", query="", source_url=job.apply_url, normalized_url=job.apply_url,
+                                 domain=job.domain, application_url=application_url)
+        return _assemble_final_row(job, ev, heur_remote_policy=None, heur_eligibility=None, geo_red_flags=False,
+                                   geo_risk_note="", candidate=candidate, geo="eu")
+
+    assert row(link).apply_url == link
+    assert row("").apply_url == job.apply_url
+    assert row(link).posting_url == job.apply_url  # identity stays on the page read
+    assert row("").posting_url == ""
+
+
 def test_finalize_preserves_distinct_vacancy_dates_and_first_seen(capsys):
     from contextlib import closing
 

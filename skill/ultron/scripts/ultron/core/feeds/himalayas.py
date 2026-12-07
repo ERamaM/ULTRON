@@ -1,0 +1,76 @@
+"""Himalayas job fields, shared by its bundled feed and its role search so both keep the links its terms ask for.
+
+Himalayas asks for its ``applicationLink`` unchanged and a visible link to the posting on Himalayas (``guid``).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from ultron.core.feeds.attribution import listing_url
+
+# Where a Himalayas job carries its application link, in order of preference; ``guid`` (its Himalayas page) last.
+URL_FIELDS = ("applicationLink", "url", "applyUrl", "applicationUrl", "guid")
+
+
+def _text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _company(item: dict) -> str:
+    name = _text(item.get("companyName") or item.get("company_name"))
+    company = item.get("company")
+    if name or not company:
+        return name
+    return _text(company.get("name")) if isinstance(company, dict) else _text(company)
+
+
+def _location(item: dict) -> str:
+    places = item.get("locationRestrictions")
+    if isinstance(places, list):
+        return ", ".join(_text(place) for place in places if _text(place))
+    return _text(places or item.get("location"))
+
+
+def _posted(value: object) -> str:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(value, UTC).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return ""
+    return _text(value)[:10]
+
+
+def himalayas_job_fields(item: dict) -> dict | None:
+    """One Himalayas job's fields (``url`` is its application link as given), or ``None`` without a link.
+
+    ``listing_url`` is the job's page on Himalayas when it has one.
+    """
+    url = next((link for field in URL_FIELDS if (link := _text(item.get(field)))), "")
+    if not url:
+        return None
+    fields = {"title": _text(item.get("title") or item.get("jobTitle")), "company_name": _company(item), "url": url,
+              "location": _location(item), "description": _text(item.get("excerpt") or item.get("description")),
+              "posted": _posted(item.get("pubDate"))}
+    if listing := listing_url(item.get("guid")):
+        fields["listing_url"] = listing
+    return fields
+
+
+def himalayas_jobs(payload: object) -> list[dict]:
+    """The job objects of a Himalayas payload (``{"jobs": [...]}`` or a bare list)."""
+    items = payload.get("jobs") if isinstance(payload, dict) else payload
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def rows_from_himalayas_payload(payload: dict | list) -> list[dict]:
+    """Parse a Himalayas feed payload into feed rows that keep its application link and its listing."""
+    rows: list[dict] = []
+    for fields in filter(None, map(himalayas_job_fields, himalayas_jobs(payload))):
+        row = {"title": fields["title"], "company_name": fields["company_name"], "url": fields["url"],
+               "source": "himalayas"}
+        for key in ("location", "listing_url"):
+            if fields.get(key):
+                row[key] = fields[key]
+        rows.append(row)
+    return rows

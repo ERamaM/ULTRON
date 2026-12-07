@@ -39,21 +39,7 @@ allowed_ats_domains:
   - occupop.com
   - candidatemanager.net
   - wellfound.com
-  - arbeitsagentur.de
   - nofluffjobs.com
-  # Recruiter and local job sites asked as role sources (issue #174).
-  - michaelpage.es
-  - michaelpage.co.uk
-  - michaelpage.fr
-  - michaelpage.de
-  - michaelpage.it
-  - michaelpage.pt
-  - michaelpage.nl
-  - michaelpage.ie
-  - michaelpage.be
-  - michaelpage.ch
-  - tecnoempleo.com
-  - amazon.jobs
 blocked_final_domains:
   - linkedin.com
   - www.linkedin.com
@@ -65,6 +51,44 @@ blocked_final_domains:
   - simplyhired.com
   - jobsora.com
   - monster.com
+  # Their terms or robots.txt forbid automated access: Michael Page (scraping ban), Tecnoempleo (AI agents
+  # blocked) and the Bundesagentur fuer Arbeit job search (robots ban).
+  - michaelpage.com
+  - michaelpage.es
+  - michaelpage.co.uk
+  - michaelpage.fr
+  - michaelpage.de
+  - michaelpage.it
+  - michaelpage.pt
+  - michaelpage.nl
+  - michaelpage.ie
+  - michaelpage.be
+  - michaelpage.ch
+  - michaelpage.com.au
+  - michaelpage.ca
+  - tecnoempleo.com
+  - arbeitsagentur.de
+  # Country sites of Indeed and Glassdoor (same terms as the .com sites).
+  - indeed.es
+  - indeed.co.uk
+  - indeed.de
+  - indeed.fr
+  - indeed.it
+  - indeed.nl
+  - indeed.ie
+  - indeed.pt
+  - indeed.ca
+  - indeed.com.mx
+  - glassdoor.es
+  - glassdoor.co.uk
+  - glassdoor.de
+  - glassdoor.fr
+  - glassdoor.ca
+  - glassdoor.ie
+  # Sources retired by the owner because their terms were unclear: Working Nomads, Reed and Amazon Jobs.
+  - workingnomads.com
+  - reed.co.uk
+  - amazon.jobs
 aggregator_domains:
   - indeed.com
   - glassdoor.com

@@ -401,6 +401,19 @@ def _retry_after(response: httpx.Response, now: float, *, cap: float = MAX_RETRY
     return min(value, cap)
 
 
+def _wire_target(url: str) -> tuple[httpx.URL, str]:
+    """The URL HTTPX sends for ``url`` and the ASCII host it connects to and sends as SNI/Host.
+
+    The host is IDNA2008-encoded ("xn--fa-hia.de", not Python's "fass.de") with Unicode dots (U+3002, U+FF0E,
+    U+FF61) mapped to ASCII ones; ``URLRejected`` when HTTPX refuses the host.
+    """
+    try:
+        request_url = httpx.URL(url)
+        return request_url, request_url.raw_host.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError) as exc:
+        raise URLRejected("invalid_url") from exc
+
+
 def _decode_body(raw: bytes, declared: str | None) -> str:
     """UTF-8 strict first (a wrong declared charset must not produce mojibake), then the declared one, then cp1252."""
     try:
@@ -489,10 +502,17 @@ class HttpClient:
         proxy_ca_file: str | None = None,
         proxy_fallback_hosts: Collection[str] = (),
         proxy_resolver: Resolver | None = None,
+        denied_domains: Collection[str] = (),
+        request_gate: Callable[[str], None] | None = None,
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
         self.block_threshold = block_threshold
+        # Hosts (and their subdomains) this client never contacts, on the first request or on any redirect hop.
+        self._denied_domains = tuple(d.strip().lower().rstrip(".") for d in denied_domains if d.strip())
+        # Called with the URL before every attempt (each retry and redirect hop included), right before it is sent:
+        # it may raise to refuse the attempt (per-source request limits kept outside this module).
+        self._request_gate = request_gate
         self.max_requests = max_requests
         self.max_requests_per_host = max_requests_per_host
         self.max_bytes = max_bytes
@@ -595,11 +615,16 @@ class HttpClient:
         else:
             raise RequestBudgetExceeded("request time budget exhausted while waiting for the host")
 
-    def _charge(self, host: str) -> None:
+    def _check_budget(self, host: str) -> None:
+        """Refuse an attempt this client's global, per-host or interactive host budget has no room for."""
         if self.requests_made >= self.max_requests:
             raise RequestBudgetExceeded(f"global request budget of {self.max_requests} exhausted", scope="global")
         if self._per_host.get(host, 0) >= self.max_requests_per_host:
             raise RequestBudgetExceeded(f"request budget of {self.max_requests_per_host} exhausted for {host}", scope="host", host=host)
+        if self._interactive_budget is not None:
+            self._interactive_budget.check_host(host)
+
+    def _charge(self, host: str) -> None:
         self.requests_made += 1
         self._per_host[host] = self._per_host.get(host, 0) + 1
 
@@ -745,6 +770,11 @@ class HttpClient:
             if vendor is not None:
                 key = _VENDOR_KEY + vendor
                 self._gate.space(key, self.host_delay(key), self._clock, self._budget_sleep)
+        # The local budgets come first: the request gate may claim a persistent per-source quota, which only an
+        # attempt that is actually sent may use.
+        self._check_budget(host)
+        if self._request_gate is not None:
+            self._request_gate(url)
         self._charge(host)
         if vendor is not None:
             self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
@@ -813,22 +843,23 @@ class HttpClient:
         for _hop in range(MAX_REDIRECTS + 1):
             self._remaining(effective_timeout)
             admitted = admit_url(current, allowed_domains=allowed_domains)
+            if self._is_denied(admitted.hostname):
+                raise URLRejected("blocked_source")
+            request_url, connect_host = _wire_target(admitted.url)
+            # Every per-host rule (deny list, budgets, request gate, pinned addresses) applies to the host HTTPX
+            # contacts: a host written with a Unicode dot (U+3002) is sent as "linkedin.com", so it is denied too.
+            host = connect_host.lower().rstrip(".")
+            if self._is_denied(host):
+                raise URLRejected("blocked_source")
             if self._interactive_budget is not None:
-                self._interactive_budget.check_host(admitted.hostname)
-            origin = (urlsplit(admitted.url).scheme, admitted.hostname, admitted.port)
+                self._interactive_budget.check_host(host)
+            origin = (request_url.scheme, host, admitted.port)
             if self.require_https and origin[0] != "https":
                 raise URLRejected("https_required")
             # Resolve once per hop; the transport connects only to these validated addresses (no second lookup).
-            # Resolve the ASCII host HTTPX connects to and sends as SNI/Host (IDNA2008, e.g. "xn--fa-hia.de"),
-            # not the Unicode name, which Python's resolver would encode differently ("fass.de").
-            try:
-                request_url = httpx.URL(admitted.url)
-                connect_host = request_url.raw_host.decode("ascii")
-            except (httpx.InvalidURL, UnicodeError) as exc:
-                raise URLRejected("invalid_url") from exc
             use_proxy = False
             try:
-                self._validated[admitted.hostname] = self._resolve(connect_host, admitted.port)
+                self._validated[host] = self._resolve(connect_host, admitted.port)
             except URLRejected as exc:
                 if not (
                     exc.reason == "dns_resolution_failed" and self._proxy_url
@@ -845,11 +876,11 @@ class HttpClient:
             # Request headers (credentials) go only to the origin they were meant for (scheme, host and port), never
             # to a redirect target on another host or downgraded to plain HTTP.
             hop_headers = headers if origin == first_origin else None
-            vendor = self.vendor_for(admitted.hostname)
+            vendor = self.vendor_for(host)
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 try:
                     status, response_headers, text = self._send_once(
-                        method, current, admitted.hostname, effective_timeout, json_body, byte_limit, hop_headers,
+                        method, str(request_url), host, effective_timeout, json_body, byte_limit, hop_headers,
                         use_proxy=use_proxy,
                     )
                 except HttpError as exc:
@@ -872,6 +903,9 @@ class HttpClient:
                 continue
             return status, current, text
         raise HttpError(f"too many redirects (max {MAX_REDIRECTS})")
+
+    def _is_denied(self, host: str) -> bool:
+        return any(host == d or host.endswith(f".{d}") for d in self._denied_domains)
 
     # -- public API ------------------------------------------------------
 

@@ -33,7 +33,7 @@ Four outputs, each usable on its own from the CLI and through an MCP server.
 
 - Sources with no infrastructure of ULTRON's own:
   - the profile's watchlist and its seed inventory, queried through the ATS clients;
-  - public job APIs that take a role query: those already in `core/feeds` (Remotive, Jobicy, Himalayas, Arbeitnow, Hacker News "Who is hiring") with a keyword where the API accepts one, and keyed APIs (Adzuna, Jooble, Reed) only when the user sets their keys in the environment.
+  - public job APIs that take a role query: those already in `core/feeds` (Remotive, Jobicy, Himalayas, Arbeitnow, Hacker News "Who is hiring") with a keyword where the API accepts one, and keyed APIs (Adzuna, Jooble) only when the user sets their keys in the environment.
 - Results are ranked lexically against the profile's titles and focus terms, flagged against memory and returned as `listed` dossiers. Pending watch postings are served first and marked queued.
 - Option 1 (a published index of thousands of boards) needs infrastructure outside the repository and is out of scope.
 
@@ -46,10 +46,9 @@ Feasibility of option 2, from the sources' own documentation (read 2026-11-25):
 | Jobicy | `tag` (title) on `/api/jobs` | none | implemented; at most one automated pass an hour (1 h cache) |
 | Arbeitnow, Hacker News | not documented | none | existing collectors, filtered locally (6 h cache) |
 | Adzuna | `what` | `app_id`/`app_key` in the query | implemented, opt-in; personal job search is a permitted use; the country comes from `ADZUNA_COUNTRY` |
-| Reed | `keywords` | Basic auth | implemented, opt-in; UK postings |
 | Jooble | not documented publicly | key | not implemented: the API page shows no endpoint or parameters |
 
-Verdict: partly feasible. Three keyless role-searchable APIs and two keyed ones cover remote and some national markets; national coverage elsewhere depends on keys the user provides.
+Verdict: partly feasible. Three keyless role-searchable APIs and one keyed one cover remote and some national markets; national coverage elsewhere depends on keys the user provides.
 
 ### C. Three tools, no state machine
 

@@ -134,3 +134,12 @@ def test_wording_open_to_every_level_is_an_early_career_signal(title, body):
     from ultron.core.rules.seniority_levels import shows_early_career_signal
 
     assert shows_early_career_signal(title, body)
+
+
+# Codex review of #210: ranges joined by "and"/"y" that start at zero stay an early-career signal.
+@pytest.mark.parametrize("body", ["between 0 and 1 years of experience", "entre 0 y 1 años de experiencia",
+                                  "0-2 years of experience"])
+def test_zero_based_ranges_with_any_separator_are_an_early_career_signal(body):
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    assert shows_early_career_signal("Software Engineer", body)

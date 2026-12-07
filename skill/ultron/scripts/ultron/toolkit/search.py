@@ -27,6 +27,7 @@ from typing import Any
 
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
+from ultron.core.feeds.attribution import keeps_application_link, listing_url, unchanged_application_url
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
@@ -38,7 +39,6 @@ from ultron.stages.role_feeds import (
     known_resolutions,
     local_feed_rows,
     local_feeds,
-    query_level,
     query_terms,
     relevance,
     role_source_rows,
@@ -65,6 +65,8 @@ def listed(identity: str, row: dict, source: str) -> dict[str, Any]:
                                "title": str(row.get("title") or "")[:200],
                                "company": employer_name(row.get("company_name", ""), row["url"]),
                                "location": str(row.get("location") or "")[:200], "source": source}
+    if row.get("listing_url"):
+        dossier["listing_url"] = row["listing_url"]
     if row.get("posted"):
         dossier["posted"] = str(row["posted"])[:10]
     if text := row.get("description"):
@@ -104,12 +106,8 @@ class _Searcher:
         """One role API; ``(name, status, dossiers)``."""
         with self._client() as client:
             country = profile_home_country(self.profile.get("criteria")) or ""
-            status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country,
-                                            level=query_level(self.profile))
+            status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country)
         found = matching_rows(rows, self.profile, source.label)
-        if not source.names_employer:
-            for dossier in found:
-                dossier["via_recruiter"] = True
         return source.name, {**status, "results": len(found)} if rows else status, found, []
 
     def local_feed(self, source: dict) -> tuple[str, dict, list[dict], list[dict]]:
@@ -162,6 +160,10 @@ def _pending(profile_slug: str, profile: dict) -> list[dict]:
                    "source": "watch"}
         if row.get("source_type") == "ats_api" and row.get("source_key"):
             dossier["board"] = row["source_key"]
+        if listing := listing_url(row.get("listing_url")):
+            dossier["listing_url"] = listing  # the credited job source the watch found it on
+            if link := row.get("application_url") or unchanged_application_url(listing, row.get("source_url")):
+                dossier["url"] = link  # the link as its source gave it (Himalayas)
         out.append(dossier)
     return out
 
@@ -213,8 +215,13 @@ def listed_cache_row(dossier: dict, boards: set[str]) -> dict:
     board = dossier.get("board") or (dossier["source"] if dossier["source"] in boards else "")
     job = {"apply_url": dossier["url"], "title": dossier["title"], "company": dossier["company"],
            "location": dossier["location"]}
-    return {"identity_key": dossier["id"], "status": dossier["status"], "url": normalize_url(dossier["url"]),
-            "source_type": "ats_api" if board else "web_search", "source_key": board, "job": job}
+    listing = listing_url(dossier.get("listing_url"), dossier["url"])
+    url = dossier["url"] if keeps_application_link(listing) else normalize_url(dossier["url"])
+    row = {"identity_key": dossier["id"], "status": dossier["status"], "url": url,
+           "source_type": "ats_api" if board else "web_search", "source_key": board, "job": job}
+    if listing:
+        row["listing_url"] = listing  # the source's own listing, credited when the posting is saved
+    return row
 
 
 def flag_memory(profile_slug: str, dossiers: list[dict]) -> None:
@@ -242,8 +249,7 @@ def _rank(dossiers: list[dict], terms: list[str]) -> list[dict]:
     seen_roles: set[tuple[str, str]] = set()
     out = []
     for dossier in ordered:
-        # A recruiter row names the recruiter, not the client: the same title may be another vacancy.
-        role = ("" if dossier.get("via_recruiter") else dossier["company"].casefold(), dossier["title"].casefold())
+        role = (dossier["company"].casefold(), dossier["title"].casefold())
         if dossier["id"] in seen_ids or (role[0] and role in seen_roles):
             continue
         seen_ids.add(dossier["id"])

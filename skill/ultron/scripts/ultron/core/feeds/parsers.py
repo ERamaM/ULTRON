@@ -350,36 +350,3 @@ def extract_company_names_from_remotifyeurope_html(html: str, location_names: It
             names.append(candidate)
 
     return names[:80]
-
-
-def rows_from_himalayas_payload(payload: dict | list) -> list[dict]:
-    """Parse a Himalayas JSON payload into normalized feed rows."""
-    jobs: list[dict] = []
-    if isinstance(payload, dict):
-        raw_jobs = payload.get("jobs")
-        if isinstance(raw_jobs, list):
-            jobs = [item for item in raw_jobs if isinstance(item, dict)]
-    elif isinstance(payload, list):
-        jobs = [item for item in payload if isinstance(item, dict)]
-    rows: list[dict] = []
-    for item in jobs:
-        title = str(item.get("title") or item.get("jobTitle") or "").strip()
-        company = str(item.get("companyName") or item.get("company_name") or "").strip()
-        if not company:
-            company_obj = item.get("company")
-            if isinstance(company_obj, dict):
-                company = str(company_obj.get("name") or "").strip()
-            elif isinstance(company_obj, str):
-                company = company_obj.strip()
-        url = str(item.get("url") or item.get("applyUrl") or item.get("applicationUrl") or "").strip()
-        if url:
-            row = {"title": title, "company_name": company, "url": url, "source": "himalayas"}
-            loc_raw = item.get("locationRestrictions")
-            if isinstance(loc_raw, list):
-                loc = ", ".join(str(x).strip() for x in loc_raw if str(x or "").strip())
-            else:
-                loc = str(loc_raw or item.get("location") or "").strip()
-            if loc:
-                row["location"] = loc
-            rows.append(row)
-    return rows

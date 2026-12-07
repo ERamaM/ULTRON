@@ -53,7 +53,6 @@ def make_handler(*, overrides: dict | None = None):
             "remotive.com": "remotive.json",
             "remoteok.com": "remoteok.json",
             "www.themuse.com": "themuse.json",
-            "www.workingnomads.com": "workingnomads.json",
             "remotifyeurope.com": "remotifyeurope.html",
         }
         if host in table:
@@ -88,7 +87,7 @@ def test_discover_feeds_cli_writes_candidates_seeds_and_hints(capsys):
     run_id = _new_run(make_handler(overrides={"www.themuse.com": lambda r: pytest.fail("The Muse is disabled")}))
     assert main(["discover", "feeds", "--run", run_id]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["sources_failed"] == 0 and out["sources_ok"] == 13
+    assert out["sources_failed"] == 0 and out["sources_ok"] == 12
     assert out["candidates"] >= 1 and out["seeds_added"] >= 1 and out["company_hints"] >= 1
     d = runs.run_dir(run_id)
     rows = runs.read_jsonl(d / "candidates.jsonl")
@@ -105,7 +104,7 @@ def test_feed_failure_isolated(capsys):
     run_id = _new_run(make_handler(overrides={"remotive.com": lambda r: httpx.Response(500)}))
     assert main(["discover", "feeds", "--run", run_id]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["sources_failed"] == 1 and out["sources_ok"] == 12
+    assert out["sources_failed"] == 1 and out["sources_ok"] == 11
     d = runs.run_dir(run_id)
     rows = runs.read_jsonl(d / "candidates.jsonl")
     assert rows and not any(r["source_type"] == "feed:remotive" for r in rows)
@@ -189,7 +188,7 @@ def test_unattended_runs_feeds_first():
     result = run_unattended(profiles.EXAMPLE_SLUG, "balanced")
     done = runs.load_run(result["run_id"])["stages_done"]
     assert done == ["new", "discover_feeds", "discover_ats", "fetch", "filter", "finalize"]
-    assert result["stages"]["discover_feeds"]["sources_ok"] == 13
+    assert result["stages"]["discover_feeds"]["sources_ok"] == 12
     assert result["stages"]["feed_companies"]["tried"] >= 1
 
 

@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.job_identity import canonical_job_identity, final_row_identity
 from ultron.core.models import FinalRow, RunSummary
 from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
@@ -478,7 +478,7 @@ def _record_occurrences(
     result: dict[str, bool] = {}
     now = _now()
     for row in rows:
-        ident = canonical_job_identity(row.apply_url, source_type=row.source_type, source_key=row.source_key)
+        ident = final_row_identity(row)
         key = ident.identity_key
         if key in result:
             continue

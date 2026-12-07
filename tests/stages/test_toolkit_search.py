@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import sqlite3
 from contextlib import closing
@@ -21,7 +20,7 @@ from ultron.profiles import store as profiles
 from ultron.stages import discover, http_factory, role_feeds, watch_boards
 from ultron.stages.watch import latest_shortlist
 from ultron.storage import ledger, watchlist
-from ultron.toolkit import search, shortlist
+from ultron.toolkit import inspect, search, shortlist
 
 SLUG = profiles.EXAMPLE_SLUG
 REMOTIVE = {"jobs": [
@@ -32,15 +31,15 @@ REMOTIVE = {"jobs": [
     {"title": "Senior Frontend Engineer", "company_name": "Remco", "url": "https://remotive.com/remote-jobs/3",
      "candidate_required_location": "Europe"},
 ]}
-HIMALAYAS = {"jobs": [{"title": "ML Engineer", "companyName": "Hico", "applicationLink": "https://hico.example/jobs/9",
-                       "locationRestrictions": [], "pubDate": 1795000000}]}
+HIMALAYAS_PAGE = "https://himalayas.app/companies/hico/jobs/ml-engineer"
+HIMALAYAS_LINK = "https://hico.example/Jobs/9?utm_source=himalayas&ref=feed"
+HIMALAYAS = {"jobs": [{"title": "ML Engineer", "companyName": "Hico", "applicationLink": HIMALAYAS_LINK,
+                       "guid": HIMALAYAS_PAGE, "locationRestrictions": [], "pubDate": 1795000000}]}
 JOBICY = {"jobs": [{"jobTitle": "Machine Learning Engineer", "companyName": "Acme", "url": "https://jobicy.com/jobs/7",
                     "jobGeo": "EMEA", "pubDate": "2026-11-21"}]}
 ADZUNA = {"results": [{"title": "Senior Machine Learning Engineer", "company": {"display_name": "Adco"},
                        "location": {"display_name": "Madrid"}, "redirect_url": "https://www.adzuna.es/details/5",
                        "created": "2026-11-22T00:00:00Z"}]}
-REED = {"results": [{"jobId": 77, "jobTitle": "Machine Learning Engineer", "employerName": "Reedco",
-                     "locationName": "Remote", "jobUrl": "https://www.reed.co.uk/jobs/77"}]}
 SEEN: list[httpx.Request] = []
 
 
@@ -59,8 +58,6 @@ def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=JOBICY)
     if host == "api.adzuna.com":
         return httpx.Response(200, json=ADZUNA)
-    if host == "www.reed.co.uk":
-        return httpx.Response(200, json=REED)
     if "greenhouse" in host and path.startswith("/v1/boards/acme"):
         return httpx.Response(200, content=GH_BOARD)
     if host == "boards.greenhouse.io":
@@ -73,7 +70,7 @@ def _offline(tmp_path, monkeypatch):
     empty = tmp_path / "no_packs"
     empty.mkdir()
     monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: empty)
-    for name in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "ADZUNA_COUNTRY", "REED_API_KEY"):
+    for name in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "ADZUNA_COUNTRY"):
         monkeypatch.delenv(name, raising=False)
     SEEN.clear()
     http_factory.set_test_overrides(
@@ -86,7 +83,7 @@ def _offline(tmp_path, monkeypatch):
 def test_search_queries_keyless_role_apis_and_ranks_by_title():
     out = search.search_jobs(SLUG)
     assert out["queries"] and out["sources"]["remotive"]["status"] == "ok"
-    assert out["sources"]["adzuna"] == {"status": "not_configured"} and out["sources"]["reed"]["status"] == "not_configured"
+    assert out["sources"]["adzuna"] == {"status": "not_configured"}
     titles = [d["title"] for d in out["dossiers"]]
     assert "Office Manager" not in titles  # does not match the profile's role family
     assert {d["source"] for d in out["dossiers"]} >= {"Remotive", "Himalayas", "Jobicy"}
@@ -106,14 +103,13 @@ def test_keyed_sources_send_their_keys_only_to_their_hosts(monkeypatch):
     monkeypatch.setenv("ADZUNA_APP_ID", "id-1")
     monkeypatch.setenv("ADZUNA_APP_KEY", "secret-key")
     monkeypatch.setenv("ADZUNA_COUNTRY", "es")
-    monkeypatch.setenv("REED_API_KEY", "reed-key")
     out = search.search_jobs(SLUG, "machine learning engineer")
-    assert out["sources"]["adzuna"]["status"] == "ok" and out["sources"]["reed"]["status"] == "ok"
-    reed = next(r for r in SEEN if r.url.host == "www.reed.co.uk")
-    assert reed.headers["authorization"] == "Basic " + base64.b64encode(b"reed-key:").decode()
-    assert all("authorization" not in r.headers for r in SEEN if r.url.host != "www.reed.co.uk")
+    assert out["sources"]["adzuna"]["status"] == "ok"
+    adzuna = [r for r in SEEN if r.url.host == "api.adzuna.com"]
+    assert adzuna and all(r.url.params["app_key"] == "secret-key" for r in adzuna)
+    assert not [r for r in SEEN if r.url.host != "api.adzuna.com" and "secret-key" in str(r.url)]
     assert "secret-key" not in json.dumps(out)
-    assert {"Adzuna", "Reed"} <= {d["source"] for d in out["dossiers"]}
+    assert "Adzuna" in {d["source"] for d in out["dossiers"]}
 
 
 def test_failed_sources_are_reported_without_stopping(monkeypatch):
@@ -128,7 +124,6 @@ def test_failed_sources_are_reported_without_stopping(monkeypatch):
 def test_parsers_skip_rows_without_a_link():
     assert role_search._jobicy_rows({"jobs": [{"jobTitle": "x", "url": "ftp://bad"}]}) == []
     assert role_search._remotive_rows({"jobs": "not a list"}) == []
-    assert role_search._reed_rows({"results": [{"jobId": 5, "jobTitle": "ML"}]})[0]["url"].endswith("/5")
     assert role_search._himalayas_rows(HIMALAYAS)[0]["posted"].startswith("20")
 
 
@@ -237,9 +232,9 @@ def test_pending_postings_follow_an_explicit_query(capsys):
     assert [d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "watch"]  # still pending
 
 
-def test_keyed_sources_are_aggregators():
+def test_the_keyed_source_is_an_aggregator():
     from ultron.core.feeds.urls import is_aggregator_host
-    assert is_aggregator_host("www.adzuna.es") and is_aggregator_host("www.reed.co.uk")
+    assert is_aggregator_host("www.adzuna.es")
 
 
 def test_pending_postings_keep_their_remote_hint():
@@ -402,3 +397,61 @@ def test_blocked_boards_without_ledger_or_with_unreadable_schema(monkeypatch):
     with closing(ledger.connect()):
         monkeypatch.setattr(ledger, "connect", corrupt)
         assert watch_boards.blocked_seed_keys(SLUG) == set()
+
+
+def test_saved_role_api_postings_credit_their_source_next_to_its_listing():
+    found = search.search_jobs(SLUG)
+    himalayas = next(d for d in found["dossiers"] if d["source"] == "Himalayas")
+    remotive = next(d for d in found["dossiers"] if d["source"] == "Remotive")
+    # Himalayas: applicationLink unchanged, plus a visible link to the posting on Himalayas.
+    assert himalayas["url"] == HIMALAYAS_LINK and himalayas["listing_url"] == HIMALAYAS_PAGE
+    out = shortlist.save_shortlist(SLUG, [{"id": himalayas["id"], "verdict": "keep"},
+                                          {"id": remotive["id"], "verdict": "keep"}])
+    assert out["saved"]["keep"] == 2, out
+    run_dir = Path(out["outputs"]["results_json"]).parent
+    rows = {row["source_label"]: row for row in json.loads((run_dir / "results.json").read_text("utf-8"))["rows"]}
+    assert rows["Himalayas"]["apply_url"] == HIMALAYAS_LINK  # byte for byte, never normalized
+    assert rows["Himalayas"]["listing_url"] == HIMALAYAS_PAGE
+    # Remotive's listing page led to the employer's posting; the Remotive URL stays credited beside it.
+    assert rows["Remotive"]["apply_url"] == POSTING
+    assert rows["Remotive"]["listing_url"] == remotive["url"]
+    markdown = (run_dir / "results.md").read_text("utf-8")
+    assert f"[Himalayas]({HIMALAYAS_PAGE})" in markdown and f"[Remotive]({remotive['url']})" in markdown
+    assert f"| {HIMALAYAS_LINK} |" in markdown
+
+
+def test_an_inspected_listing_keeps_its_credit_when_saved_by_id():
+    listing = REMOTIVE["jobs"][0]["url"]
+    out = inspect.inspect_jobs(SLUG, [listing])
+    read = next(d for d in out["dossiers"] if d.get("found_at") == listing)
+    saved = shortlist.save_shortlist(SLUG, [{"id": read["id"], "verdict": "keep"}])
+    rows = json.loads(Path(saved["outputs"]["results_json"]).read_text("utf-8"))["rows"]
+    assert [(row["source_label"], row["listing_url"]) for row in rows] == [("Remotive", listing)]
+
+
+def test_an_inspected_himalayas_link_that_redirects_keeps_its_credit_when_saved_by_id():
+    def redirecting(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "hico.example":  # the application link redirects to the employer's ATS posting
+            return httpx.Response(302, headers={"Location": POSTING})
+        return handler(request)
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(redirecting), resolver=lambda h, p: ["93.184.216.34"],
+                                    sleep=lambda s: None, min_interval_per_host=0.0)
+    listed = next(d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "Himalayas")
+    out = inspect.inspect_jobs(SLUG, [HIMALAYAS_LINK])
+    read = next(d for d in out["dossiers"] if d.get("found_at") == HIMALAYAS_LINK)
+    assert read["id"] != listed["id"] and read["url"] != HIMALAYAS_LINK  # Codex review: two identities
+    saved = shortlist.save_shortlist(SLUG, [{"id": read["id"], "verdict": "keep"}])
+    rows = json.loads(Path(saved["outputs"]["results_json"]).read_text("utf-8"))["rows"]
+    assert [(row["source_label"], row["listing_url"]) for row in rows] == [("Himalayas", HIMALAYAS_PAGE)]
+    assert HIMALAYAS_LINK in {rows[0].get("apply_url"), rows[0].get("application_url")}
+
+
+def test_watch_postings_keep_their_credited_listing(capsys):
+    assert main(["watch", "--profile", SLUG]) == 0
+    capsys.readouterr()
+    watched = [d for d in search.search_jobs(SLUG)["dossiers"] if d["source"] == "watch"]
+    served = [d for d in watched if d["url"] == POSTING]
+    assert served and served[0]["listing_url"].startswith("https://remotive.com/remote-jobs/")
+    himalayas = [d for d in watched if d.get("listing_url") == HIMALAYAS_PAGE]
+    assert himalayas and himalayas[0]["url"] == HIMALAYAS_LINK

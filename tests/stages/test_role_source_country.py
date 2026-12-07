@@ -13,14 +13,14 @@ GERMANY = {"criteria": {"location_scope": {"preferred": ["Germany", "Berlin"]},
 
 
 def _capture(seen):
-    def fake(source, terms, client, timeout, *, country="", level=""):
+    def fake(source, terms, client, timeout, *, country=""):
         seen.append(country)
         return {"ok": True}, []
     return fake
 
 
 # Codex review (PR #170): `ultron search` and the watch called the role sources without a country, so the
-# Bundesagentur source (Germany only) never ran there.
+# sources that filter by country (Himalayas) were never narrowed there.
 def test_the_watch_passes_the_home_country(monkeypatch):
     seen: list[str] = []
     monkeypatch.setattr(watch_stage, "keyless_sources", lambda: SOURCES[:1])

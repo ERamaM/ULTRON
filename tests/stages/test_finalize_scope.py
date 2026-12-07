@@ -248,6 +248,32 @@ def test_an_agent_unsure_row_still_gets_a_limit_the_body_adds(capsys):
     assert "Remote" not in rows
 
 
+def test_finalize_publishes_a_row_whose_kept_application_link_redirected(capsys):
+    # Codex review of #208: a Himalayas link that redirected to an ATS posting keys the row by the posting read in
+    # the ledger, publication and the run summary alike (it used to raise KeyError and roll back publication).
+    profiles.install_example()
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    run = runs.load_run(run_id)
+    run["profile_snapshot"] = PROFILE
+    runs._write_run(run_id, run)
+    posting = "https://boards.greenhouse.io/example/jobs/77"
+    link = "https://hico.example/careers/apply/77?utm_source=himalayas"
+    job = {"title": "Senior Machine Learning Engineer", "company": "Hico", "location": "Remote - Spain",
+           "remote_text": "Remote", "body_text": ML_BODY, "apply_url": posting, "domain": "boards.greenhouse.io",
+           "apply_available": True, "is_open_hint": True}
+    candidate = {"query_id": "", "query": "", "source_url": posting, "normalized_url": posting,
+                 "domain": "boards.greenhouse.io", "source_type": "feed:himalayas", "source_key": "",
+                 "application_url": link, "listing_url": "https://himalayas.app/companies/hico/jobs/ml-engineer"}
+    runs.write_jsonl(runs.run_dir(run_id) / "postings.jsonl", [{"candidate": candidate, "job": job, "identity_key": "id:0"}])
+    runs.mark_stage(run_id, "fetch")
+    assert main(["filter", "--run", run_id]) == 0
+    assert main(["finalize", "--run", run_id]) == 0
+    capsys.readouterr()
+    payload = json.loads((runs.run_dir(run_id) / "results.json").read_text(encoding="utf-8"))
+    [row] = payload["rows"]
+    assert row["apply_url"] == link and row["is_new"] is True
+
+
 def test_an_agent_keep_limited_to_a_few_other_countries_by_its_fields_is_dropped(capsys):
     # Campaign C24: 6 agent keeps were limited to countries outside the profile ("Remote - The Netherlands",
     # "Berlin, Remote in Germany") while the body's company blurb named Europe.
@@ -365,3 +391,33 @@ def test_an_agent_keep_listing_a_city_in_an_open_region_is_not_dropped(capsys):
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Canada; Paris", "On-site", ML_BODY)],
                 profile, verdicts={"Canada; Paris": "keep"})
     assert rows["Canada; Paris"]["evaluation_verdict"] == "unsure"
+
+
+def test_a_senior_profile_drops_untitled_rows_asking_only_mid_level_years(capsys):
+    # Campaign C24 and six earlier labelled runs: 21 such rows, 13 invalid, 8 uncertain, none valid.
+    rows = _run(capsys, [
+        ("AI Engineer", "Remote - Spain", "Remote", ML_BODY + " 4+ years of backend engineering."),
+        ("Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY + " Entre 3 y 5 años de experiencia."),
+        ("Senior ML Engineer", "Spain - Remote", "Remote", ML_BODY + " 4+ years of backend engineering."),
+        ("ML Engineer", "Remote", "Remote", ML_BODY + " 7+ years of experience."),
+    ], verdicts={"Remote - Spain": "keep", "Spain": "unsure", "Spain - Remote": "keep", "Remote": "keep"})
+    assert "Remote - Spain" not in rows and "Spain" not in rows
+    assert rows["Spain - Remote"]["evaluation_verdict"] == "keep"
+    assert rows["Remote"]["evaluation_verdict"] == "keep"
+
+
+def test_an_optional_senior_level_keeps_mid_level_rows(capsys):
+    optional = json.loads(json.dumps(PROFILE))
+    optional["criteria"]["seniority"]["required"] = False
+    rows = _run(capsys, [("AI Engineer", "Remote - Spain", "Remote", ML_BODY + " 4+ years of backend engineering.")],
+                optional, verdicts={"Remote - Spain": "keep"})
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_a_mid_level_profile_keeps_rows_asking_mid_level_years(capsys):
+    # Codex review of #210: only a senior-only profile drops untitled mid-level rows.
+    mid = json.loads(json.dumps(PROFILE))
+    mid["criteria"]["seniority"] = {"required": True, "preferred_terms": ["mid", "intermediate"], "excluded_terms": []}
+    rows = _run(capsys, [("ML Engineer", "Remote - Spain", "Remote", ML_BODY + " 3+ years of experience.")],
+                mid, verdicts={"Remote - Spain": "keep"})
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"

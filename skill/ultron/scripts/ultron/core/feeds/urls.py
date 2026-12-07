@@ -101,9 +101,10 @@ AGGREGATOR_DOMAINS = {
     "jobs.creandum.com",
     "jobs.atomico.com",
     "jobs.eqtventures.com",
-    # Keyed role sources of ``ultron search``: their links are listing pages (adzuna.es, adzuna.co.uk, ...).
+    # Adzuna, the keyed role source of ``ultron search``: its links are listing pages (adzuna.es, adzuna.co.uk, ...).
     "adzuna.com",
     "www.adzuna.com",
+    # Job boards whose pages list other employers' postings.
     "reed.co.uk",
     "www.reed.co.uk",
     # Job boards and listing sites that web searches return; their pages copy or list other employers' postings.

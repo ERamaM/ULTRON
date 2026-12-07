@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.job_identity import final_row_identity
 from ultron.exports import sanitize
 from ultron.storage.watch_digests import latest_closures
 
@@ -19,7 +19,9 @@ def read_closed_watch(folder: Path, jobs: list[dict[str, Any]]) -> list[dict[str
         for row in rows:
             if not isinstance(row, dict) or not (url := sanitize.safe_http_url(row.get("apply_url"))):
                 continue
-            identity = canonical_job_identity(url)
+            # A kept application link is keyed by the posting read behind it, as in the ledger.
+            identity = final_row_identity({"apply_url": url,
+                                           "posting_url": sanitize.safe_http_url(row.get("posting_url")) or ""})
             key = (identity.identity_key if identity.identity_key in known_keys else
                    by_url.get(identity.canonical_url, by_url.get(url, "")))
             alerts.setdefault((profile, key or url), {

@@ -13,11 +13,11 @@ from collections.abc import Callable
 from functools import partial
 from urllib.parse import urlsplit
 
+from ultron.core.feeds.himalayas import rows_from_himalayas_payload
 from ultron.core.feeds.parsers import (
     extract_company_entries_from_remote_es_markdown,
     extract_company_names_from_remotifyeurope_html,
     extract_company_names_from_weworkremotely_top_html,
-    rows_from_himalayas_payload,
     rows_from_jobicy_api_payload,
     rows_from_remoteok_payload,
     rows_from_rss_payload,
@@ -25,33 +25,6 @@ from ultron.core.feeds.parsers import (
 )
 from ultron.core.feeds.urls import extract_urls_from_text
 from ultron.infra.net import RequestBudgetExceeded
-
-
-def collect_workingnomads_urls(timeout: int, *, api_url: str, request_json) -> tuple[list[dict], list[dict]]:
-    """Collect candidate job rows from the WorkingNomads JSON API."""
-    try:
-        payload = request_json(api_url, timeout=timeout)
-    except RequestBudgetExceeded:
-        raise
-    except Exception as exc:
-        return [], [{"url": api_url, "reason": "ats_seed_discovery_api_error", "detail": f"workingnomads:{exc}"}]
-    if not isinstance(payload, list):
-        return [], []
-    rows: list[dict] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        company = str(item.get("company_name") or "").strip()
-        title = str(item.get("title") or "").strip()
-        url = str(item.get("url") or "").strip()
-        if not company and not url:
-            continue
-        row = {"title": title, "company_name": company, "url": url, "source": "workingnomads"}
-        loc = str(item.get("location") or "").strip()
-        if loc:
-            row["location"] = loc
-        rows.append(row)
-    return rows, []
 
 
 def collect_remotive_urls(timeout: int, *, api_url: str, request_json) -> tuple[list[dict], list[dict]]:
@@ -380,10 +353,6 @@ def _c_rss(client, source, timeout):
     )
 
 
-def _c_workingnomads(client, source, timeout):
-    return collect_workingnomads_urls(timeout, api_url=source["url"], request_json=client.request_json)
-
-
 def _c_jobicy_api(client, source, timeout):
     return collect_jobicy_api_urls(timeout, api_url=source["url"], request_json=client.request_json)
 
@@ -425,7 +394,6 @@ COLLECTORS: dict[str, Callable] = {
     "remoteok": _c_remoteok,
     "themuse": _c_themuse,
     "rss": _c_rss,
-    "workingnomads": _c_workingnomads,
     "jobicy_api": _c_jobicy_api,
     "weworkremotely_top": _c_wwr_top,
     "remote_es_remotes": _c_remote_es,

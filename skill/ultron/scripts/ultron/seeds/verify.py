@@ -14,7 +14,6 @@ from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_
 from ultron.core.ats.vendors import SUPPORTED_ATS_DOMAINS
 from ultron.core.feeds.urls import AGGREGATOR_DOMAINS, fetch_page_links, looks_like_company_jobs_url
 from ultron.core.models import AtsBoardSeed
-from ultron.core.rules.term_matching import normalize_text
 from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
@@ -136,23 +135,11 @@ def guessed_board_ownership(p: Proposal, board: str, jobs) -> Literal["owned", "
     return "owned" if lists_title(jobs, p.title) else "ownership_unknown"
 
 
-# Separators ignored when comparing titles; ``+`` and ``#`` stay, so "C++", "C#" and "C" differ.
-_NON_WORD = re.compile(r"[^\w+#]+|_+")
-
-
-def _title_key(title: str) -> str:
-    """``title`` with case (full Unicode folding: "ß" is "ss"), accents, punctuation and spacing ignored."""
-    return " ".join(_NON_WORD.sub(" ", normalize_text(title).casefold()).split())
-
-
 def lists_title(jobs, title: str) -> bool:
-    """Whether one of the board's postings has ``title`` (case, accents, punctuation and spacing ignored).
-
-    A portal or feed often retypes the title: "Programador Junior - Automatizacion de Procesos" on LinkedIn is
-    "Programador Junior – Automatización de Procesos" on the employer's board (campaign C22).
-    """
-    wanted = _title_key(title)
-    return bool(wanted) and any(_title_key(str(getattr(job, "title", "") or "")) == wanted for job in jobs)
+    """Whether one of the board's postings has ``title`` (case and spacing ignored)."""
+    wanted = " ".join(title.casefold().split())
+    return bool(wanted) and any(" ".join(str(getattr(job, "title", "") or "").casefold().split()) == wanted
+                                for job in jobs)
 
 
 def _is_short_name(company: str) -> bool:

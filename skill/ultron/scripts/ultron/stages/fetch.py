@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import html as html_lib
 import json
 import re
@@ -11,7 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-import yaml
 from bs4 import BeautifulSoup
 
 from ultron.core.ats.board_policy import vendor_domains
@@ -26,12 +24,11 @@ from ultron.core.ats.clients.smartrecruiters import smartrecruiters_location, sm
 from ultron.core.ats.clients.workable import workable_locations
 from ultron.core.ats.clients.workday import posting_hints_from_url
 from ultron.core.ats.registry import board_company_hint
-from ultron.core.data_paths import data_dir
 from ultron.core.decision.unit import load_allowed_domains
+from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint
-from ultron.core.feeds import bundesagentur
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
@@ -397,22 +394,6 @@ def _workday_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> t
     }), True
 
 
-def _bundesagentur_api_enrich(job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:
-    """A Bundesagentur posting page is a single-page app: its title, employer and text come from the detail API."""
-    reference = bundesagentur.posting_reference(job.apply_url)
-    if not reference:
-        return job, False
-    try:
-        payload = client.request_json(bundesagentur.detail_url(reference), allowed_domains=(bundesagentur.API_HOST,),
-                                      headers=dict(bundesagentur.HEADERS))
-    except (RequestBudgetExceeded, HttpError, URLRejected, ValueError, TypeError):
-        return job, False
-    api_job = bundesagentur.job_from_detail(payload, bundesagentur.posting_url(reference))
-    if api_job is None:
-        return job, False
-    return api_job.model_copy(update={"remote_text": job.remote_text}), True
-
-
 def _bamboohr_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:
     body = (job.body_text or "").strip()
     if len(body) >= _SPA_BODY_MIN_CHARS:
@@ -512,12 +493,6 @@ def page_canonical_url(html: str, base_url: str) -> str | None:
         return None
 
 
-@functools.cache
-def _blocked_final_domains() -> tuple[str, ...]:
-    rules = yaml.safe_load((data_dir() / "domain_rules.yaml").read_text(encoding="utf-8")) or {}
-    return tuple(str(domain) for domain in rules.get("blocked_final_domains") or [])
-
-
 def _allowlist_url(raw_url: str, candidate: CandidateUrl, allowed_domains: list[str]) -> str:
     """``raw_url`` normalized; a custom-domain ``?gh_jid=`` URL of a known Greenhouse board becomes its board URL."""
     source_key = str(candidate.source_key or "")
@@ -536,7 +511,7 @@ def resolve_apply_url(
     would merge every posting of the board into one identity).
     """
     final_host = domain_of(normalize_url(final_url))
-    if is_aggregator_host(final_host) or is_domain_allowed(final_host, list(_blocked_final_domains())):
+    if is_aggregator_host(final_host) or is_blocked_host(final_host):
         return normalize_url(final_url)  # stays discardable by the filter, whatever the page links to
     for raw_url, page_controlled in ((final_url, False), (canonical_url, True), (candidate.normalized_url, False)):
         if not raw_url:
@@ -650,6 +625,8 @@ def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -
     ``VendorBlocked`` and ``RequestBudgetExceeded`` propagate: the caller decides how its budgets react.
     """
     url = candidate.normalized_url
+    if is_blocked_source(url):  # never requested: the site's terms forbid automated access
+        return PostingFetch(error={"url": url, "error": "blocked_source"})
     parsed = urlsplit(url)
     try:
         if _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
@@ -746,8 +723,7 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     if not wd_enriched:
         _spell_workday_url(job, url)
     job, bamboo_enriched = _bamboohr_api_enrich(candidate, job, client)
-    job, ba_enriched = _bundesagentur_api_enrich(job, client)
-    enriched = gh_enriched or workable_enriched or sr_described or wd_enriched or bamboo_enriched or ba_enriched
+    enriched = gh_enriched or workable_enriched or sr_described or wd_enriched or bamboo_enriched
     if job.apply_url == normalize_url(final_url):  # an enricher's posting URL is kept as is
         job.apply_url = resolve_apply_url(candidate, final_url, page.canonical_url, allowed_domains)
         job.domain = domain_of(job.apply_url)

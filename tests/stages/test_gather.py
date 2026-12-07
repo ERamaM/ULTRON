@@ -55,7 +55,7 @@ def _setup_transport(monkeypatch, handler):
         transport=httpx.MockTransport(handler), resolver=lambda _h, _p: ["93.184.216.34"],
         sleep=lambda _s: None, min_interval_per_host=0.0,
     )
-    for name in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "REED_API_KEY"):
+    for name in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -316,8 +316,6 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
     ("https://news.example.org/finance/market-analysis", "rejected"),
     ("https://example.org/news/finance-jobs-market-analysis", "rejected"),
     ("https://careers.example.org/jobs", "rejected"),
-    ("https://www.michaelpage.es/jobs/analista-financiero", "rejected"),
-    ("https://www.michaelpage.es/job-detail/analista-financiero/ref/123", "employer_page"),
     ("https://www.spainjobs.io/es/empleos/t/analista-financiero", "rejected"),
     ("https://example.org/careers/vacancies", "rejected"),
     ("https://careers.example.org/jobs/financial-analyst-181", "employer_page"),
@@ -336,6 +334,21 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
 ])
 def test_web_results_require_vacancy_intent(url, kind):
     assert gather._classify(url, web_result=True) == kind
+
+@pytest.mark.parametrize("url", [
+    "https://www.michaelpage.es/job-detail/analista-financiero/ref/jn-122025-1",
+    "https://www.tecnoempleo.com/ingeniero-datos-madrid/python/rf-1234",
+    "https://www.arbeitsagentur.de/jobsuche/jobdetail/10000-1",
+    "https://www.simplyhired.com/job/abc123",
+    "https://es.talent.com/view?id=1",
+    "https://www.linkedin.com/jobs/view/1",
+    "https://es.indeed.com/viewjob?jk=1",
+    "https://www.workingnomads.com/jobs/ml-engineer-1",
+])
+def test_web_results_on_blocked_sources_are_rejected(url):
+    assert gather._classify(url, web_result=True) == "rejected"
+    assert gather._classify(url) == "rejected"
+
 
 def test_gather_reads_spanish_employer_posting_without_requesting_portal_categories(monkeypatch):
     employer = "https://example.org/oferta-de-empleo/ingeniero-datos-33"

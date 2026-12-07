@@ -27,7 +27,8 @@
      follow-up in the same search. When a host is unavailable, continue with the other sources.
 4. **Save and summarize.** Pass all judged keeps, unsures and discards, best first, to `save_shortlist`
    or `ultron shortlist save --profile <slug> --from <file>`. In the user's language report three blocks.
-   - **Results:** ranked links, uncertainties, main discard reasons, and the `results.md` path.
+   - **Results:** ranked links, uncertainties, main discard reasons, and the `results.md` path. Show a
+     row's credited source and its listing link (`Remotive: <url>`) next to the posting's link.
    - **Coverage:** Quick search, web queries and unique URLs, boards queried (watched and inventory),
      feeds checked and postings skipped by memory. Use the saved `coverage` fields.
    - **Next steps:** offer the local dashboard (Cards, Table, Kanban, Salaries, Watchlist), Excel or
@@ -81,19 +82,19 @@ returned when it returned one. Sources:
 - `watch`: postings `ultron watch` found since the last session. They are served once.
 - a `vendor:board` key: watched boards and matching inventory boards.
 - `Remotive`, `Himalayas`, `Jobicy`: public job APIs searched by role, with no key.
-- `Michael Page`, `Tecnoempleo`, `Amazon Jobs`: recruiter and local job sites searched by role, only for a
-  profile whose home country they serve. Michael Page rows name the recruiter, not the hiring client.
-  An early-career profile also asks Michael Page and Tecnoempleo for its level word ("junior"), and reads
-  Tecnoempleo's first pages of roles asking at most one year of experience.
 - `arbeitnow`, `hn_who_is_hiring`: keyless feeds filtered by the profile.
-- `Adzuna`, `Reed`: only when the user sets `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_COUNTRY`, or
-  `REED_API_KEY`, in the environment. Never ask the user to paste a key into the conversation.
+- `Adzuna`: only when the user sets `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_COUNTRY` in the
+  environment. Never ask the user to paste a key into the conversation.
 
 `--query <text>` searches a role other than the profile's target titles; `--new-only` drops postings the profile
 has seen; `--limit` caps the results (60 by default). `sources` reports each source's status (`ok`, `cached`,
-`failed`, `not_configured`). Answers are cached for an hour or more, as the sources ask. Name the source when you
-show its postings. Remotive and Jobicy postings link to the aggregator's own page: inspect them before
-saving, and `inspect` follows them to the employer's posting. Save a `listed` posting by its `id`.
+`partial`, `failed`, `not_configured`, `rate_limited`). Answers are cached for an hour or more, and each source
+gets no more API requests than its terms allow (Remotive two a minute, Jobicy one pass an hour): a source past its limit
+reports `rate_limited` and serves only its cached answers until the limit clears. Name the source when you
+show its postings, and link a `listing_url` when the dossier has one (the posting's page on Himalayas).
+Remotive and Jobicy postings link to the aggregator's own page: inspect them before saving, and `inspect`
+follows them to the employer's posting. Save a `listed` posting by its `id`, so the shortlist keeps the
+source's credit and listing link.
 
 ## Inspecting
 

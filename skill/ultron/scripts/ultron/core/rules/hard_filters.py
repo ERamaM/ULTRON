@@ -242,6 +242,21 @@ def body_offers_remote_option(body_text: str) -> bool:
         _has_contextual_hybrid_conflict(low))
 
 
+def remote_label_conflict(remote_text: str, body_text: str = "") -> bool:
+    """True when the remote field names a hybrid or on-site work mode that nothing overrides.
+
+    A strong remote term in the same field ("Hybrid or fully remote") overrides it, and so does a body that says
+    this role may be done remotely (a structured "Hybrid" label next to "can be based remotely", issue #217).
+    Shared by the hard filters, the pre-filter and the classification signals so they agree.
+    """
+    remote_low = normalize_text(remote_text)
+    return (
+        contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS)
+        and not contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS)
+        and not body_offers_remote_option(body_text)
+    )
+
+
 def is_full_remote_only(remote_text: str, body_text: str = "") -> bool:
     """Return True if posting signals strict full-remote eligibility without onsite conflict."""
     remote_low = normalize_text(remote_text)
@@ -251,12 +266,9 @@ def is_full_remote_only(remote_text: str, body_text: str = "") -> bool:
     # "This role can be based remotely" is a remote hint too, though it never says "remote".
     if not signals.has_remote_work_hint(full_text) and not signals.states_remote_option(body_low):
         return False
-    # If the remote_text field explicitly says hybrid/onsite, reject.
+    # If the remote_text field explicitly says hybrid/onsite, reject unless the label is overridden.
     if contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS):
-        # But allow if strong remote-positive terms are also present in remote_text, or the body says this role
-        # may be done remotely (a structured "Hybrid" label next to "can be based remotely", issue #217).
-        return bool(contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS)) or (
-            body_offers_remote_option(body_low))
+        return not remote_label_conflict(remote_low, body_low)
     # Strong remote signals in remote_text override body-text conflicts.
     if contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS):
         return True
@@ -459,11 +471,9 @@ def pre_filter_candidate(
 
     # Only reject remote policy when the remote_text field explicitly says hybrid/onsite.
     # Don't scan body_text — ATS listings often have boilerplate that triggers false positives.
-    remote_low = normalize_text(job.remote_text)
-    explicit_remote_conflict = contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS)
-    # Strong positive overrides (e.g. "remote-first", "fully remote") cancel out conflict terms.
-    if explicit_remote_conflict and contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS):
-        explicit_remote_conflict = False
+    # Strong positive overrides (e.g. "remote-first", "fully remote") and a body that offers remote work cancel out
+    # conflict terms.
+    explicit_remote_conflict = remote_label_conflict(job.remote_text, job.body_text)
     if remote_required and (explicit_remote_conflict or remote_conflict is True):
         if recall_mode_active:
             if soft_reasons is not None:

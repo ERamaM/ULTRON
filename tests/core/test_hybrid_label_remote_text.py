@@ -104,3 +104,46 @@ def test_hard_filters_keep_a_hybrid_label_with_role_level_remote_text():
 def test_a_remote_option_without_the_word_remote_is_a_remote_hint():
     assert h.is_full_remote_only("", "This role can be based remotely anywhere in the EU.")
     assert not h.is_full_remote_only("", "This role is based in our Madrid office.")
+
+
+@pytest.mark.parametrize("text", [
+    "Two days a week, you can work remotely.",
+    "You can work remotely on Fridays.",
+    "You may work remotely for 40% of your time.",
+])
+def test_part_week_qualifiers_anywhere_in_the_sentence_do_not_count(text):
+    assert not states_remote_option(text)
+    assert not h.is_full_remote_only("Hybrid", text)
+
+
+def test_remote_label_conflict_is_shared_by_the_classification_signals():
+    from ultron.core.rules.classification_signals import build_classification_signals
+
+    def conflict(body: str):
+        job = ExtractedJob(apply_url="https://jobs.ashbyhq.com/examplecorp/1", domain="jobs.ashbyhq.com",
+                           title="Senior ML Engineer", company="Examplecorp", location="London",
+                           remote_text="Hybrid", body_text=body)
+        return build_classification_signals(job).remote_conflict
+
+    assert h.remote_label_conflict("Hybrid", BLURB)
+    assert not h.remote_label_conflict("Hybrid", ROLE_TEXT)
+    assert not h.remote_label_conflict("Hybrid, fully remote possible", BLURB)
+    assert conflict(BLURB) is True
+    assert conflict(ROLE_TEXT) is False
+
+
+def test_pipeline_keeps_a_hybrid_label_whose_text_offers_remote_work():
+    from ultron.core.decision.unit import characterize_job, load_allowed_domains
+
+    body = ("Senior role. You will train and evaluate LLM agents for code generation and ship them to production. "
+            "Open to candidates across Europe. ")
+
+    def reason(text: str) -> str | None:
+        job = ExtractedJob(apply_url="https://jobs.ashbyhq.com/examplecorp/1", domain="jobs.ashbyhq.com",
+                           title="Senior Machine Learning Engineer", company="Examplecorp",
+                           location="London; Europe; Paris", remote_text="Hybrid", body_text=body + text)
+        result = characterize_job(job, store.load_profile(store.EXAMPLE_SLUG), load_allowed_domains())
+        return result["pipeline_characterization"]["reason"]
+
+    assert reason(BLURB) == "hybrid_or_not_explicit_remote"
+    assert reason(ROLE_TEXT) != "hybrid_or_not_explicit_remote"

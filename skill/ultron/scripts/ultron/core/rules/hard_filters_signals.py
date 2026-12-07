@@ -124,14 +124,27 @@ _REMOTE_OPTION_RE = re.compile(
     r"|work\s+(?:fully\s+)?remotely)\b"
     r"|\bno\s+minimum\s+(?:in-office|in\s+office|office)\b"
 )
-_PART_TIME_REMOTE_AFTER_RE = re.compile(
-    r"[^.;!?\n]{0,40}?\b(?:days?|occasionally|sometimes|up\s+to|per\s+week|a\s+week|each\s+week)\b"
+# A part-week qualifier anywhere in the sentence ("Two days a week, you can work remotely", "you can work remotely
+# on Fridays", "up to 40% of the time") makes the remote statement hybrid.
+_PART_TIME_REMOTE_RE = re.compile(
+    r"\b(?:days?|weekly|occasionally|sometimes|up\s+to|per\s+week|a\s+week|each\s+week|part\s+of\s+the\s+week"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b|%"
 )
+_SENTENCE_BREAK_RE = re.compile(r"[.;!?\n]")
+
+
+def _sentence_around(text: str, start: int, end: int, reach: int = 300) -> str:
+    """The sentence holding ``text[start:end]``, at most ``reach`` characters on each side."""
+    window_start, window_end = max(0, start - reach), min(len(text), end + reach)
+    breaks_before = [found.end() for found in _SENTENCE_BREAK_RE.finditer(text, window_start, start)]
+    after = _SENTENCE_BREAK_RE.search(text, end, window_end)
+    return text[breaks_before[-1] if breaks_before else window_start:after.start() if after else window_end]
 
 
 def states_remote_option(text: str) -> bool:
     """True when ``text`` says this role may be done remotely (see ``_REMOTE_OPTION_RE``), not part of the week."""
     low = normalize_text(text)
     return any(
-        not _PART_TIME_REMOTE_AFTER_RE.match(low, match.end()) for match in _REMOTE_OPTION_RE.finditer(low)
+        not _PART_TIME_REMOTE_RE.search(_sentence_around(low, match.start(), match.end()))
+        for match in _REMOTE_OPTION_RE.finditer(low)
     )

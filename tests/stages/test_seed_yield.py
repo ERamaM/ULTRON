@@ -71,7 +71,7 @@ def test_no_history_keeps_static_priority_order(pack_dir):
     _write_pack(pack_dir, ["a", "b", "c", "d"])
     selected, _counts, stats = _select(10, {})
     assert _boards(selected) == ["a", "b", "c", "d"]
-    assert stats == {"deprioritized": 0, "exploration_reserved": 0}
+    assert stats == {"deprioritized": 0, "exploration_reserved": 0, "tail_reserved": 0}
 
 
 def test_seeds_with_keeps_rank_by_keep_ratio(pack_dir):
@@ -246,3 +246,57 @@ def test_backup_and_restore_keep_seed_yields(capsys):
         conn.execute("DELETE FROM seed_yield_runs")
     maintenance.restore(target, yes=True)
     assert _yields() == {"lever:ghost": (1, 0)}
+
+
+# --- tail reserve (issue #213) -------------------------------------------------------------------------
+
+
+def _tail_seeds(prefix: str, count: int, source_type: str, ats: str) -> None:
+    seeds.add_seeds([
+        AtsBoardSeed(seed_id=f"{ats}:{prefix}{i}", company=f"{prefix}{i}", ats=ats, board_identifier=f"{prefix}{i}",
+                     source_type=source_type, profiles=[SLUG], priority=900)
+        for i in range(count)
+    ], profile_slug=SLUG)
+
+
+def test_tail_reserve_gives_starved_tail_groups_a_few_slots(pack_dir):
+    _write_pack(pack_dir, [f"p{i:02d}" for i in range(60)])
+    _tail_seeds("guess", 3, "guessed_unconfirmed", "greenhouse")
+    _tail_seeds("feed", 3, "feed_discovered", "ashby")
+    selected, counts, stats = _select(50, {}, per_host=100)
+    names = _boards(selected)
+    # int(4% of 50) = 2 slots, alternating between the two starved groups, queried first.
+    assert names[:2] == ["guess0", "feed0"] and names[2:] == [f"p{i:02d}" for i in range(48)]
+    assert stats["tail_reserved"] == 2 and stats["exploration_reserved"] == 0
+    assert counts["other"]["capped"] == 2 and counts["feed"]["capped"] == 2 and counts["pack"]["capped"] == 12
+    plain, _counts, plain_stats = _select_seeds(SLUG, ["technology"], 50, 100, yields={}, tail_reserve=False)
+    assert _boards(plain) == [f"p{i:02d}" for i in range(50)] and plain_stats["tail_reserved"] == 0
+
+
+def test_tail_reserve_skips_measured_seeds_without_keeps(pack_dir):
+    _write_pack(pack_dir, [f"p{i:02d}" for i in range(60)])
+    _tail_seeds("guess", 3, "guessed_unconfirmed", "greenhouse")
+    yields = {"greenhouse:guess0": (3, 0), "greenhouse:guess1": (4, 0), "greenhouse:guess2": (2, 1)}
+    selected, _counts, stats = _select(50, yields, per_host=100)
+    # guess2 already kept a posting; guess0 and guess1 were tried three times or more for nothing.
+    assert _boards(selected)[:1] == ["guess2"] and "guess0" not in _boards(selected)
+    assert stats["tail_reserved"] == 1
+
+
+def test_tail_reserve_only_serves_groups_left_without_a_slot(pack_dir):
+    _write_pack(pack_dir, [f"p{i:02d}" for i in range(49)])
+    _tail_seeds("guess", 3, "guessed_unconfirmed", "greenhouse")
+    _tail_seeds("feed", 3, "feed_discovered", "ashby")
+    selected, _counts, stats = _select(50, {}, per_host=100)
+    names = _boards(selected)
+    # The plain order already gives "other" one slot: both reserved slots go to the feed group.
+    assert names[:2] == ["feed0", "feed1"] and "guess0" not in names
+    assert stats["tail_reserved"] == 2
+
+
+def test_no_tail_reserve_for_small_limits_or_when_everything_fits(pack_dir):
+    _write_pack(pack_dir, [f"p{i:02d}" for i in range(30)])
+    _tail_seeds("guess", 2, "guessed_unconfirmed", "greenhouse")
+    assert _select(20, {}, per_host=100)[2]["tail_reserved"] == 0  # int(4% of 20) = 0
+    selected, _counts, stats = _select(40, {}, per_host=100)
+    assert stats["tail_reserved"] == 0 and len(selected) == 32

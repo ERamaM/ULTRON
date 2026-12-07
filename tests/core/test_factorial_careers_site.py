@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from ultron.core.ats.board_policy import vendor_domains
 from ultron.core.ats.clients import factorial
 from ultron.core.ats.registry import extract_seed_from_url
+from ultron.infra.urlpolicy import domain_is_allowed
 
 _SITE = """
 <ul>
@@ -67,3 +69,47 @@ def test_careers_site_url_rejects_unsafe_slugs():
     assert factorial.careers_site_url("acme") == "https://acme.factorialhr.com/"
     assert factorial.careers_site_url("evil.com/x") == ""
     assert factorial.careers_site_url("") == ""
+
+
+# Issue #201: since the rebrand, careers sites without a country domain redirect to "<slug>.factorial.com".
+def test_factorial_com_careers_sites_are_factorial_boards():
+    for url, board in (("https://irisai.factorial.com/", "irisai"),
+                       ("https://irisai.factorial.com/job_posting/senior-researcher-267398", "irisai")):
+        seed = extract_seed_from_url(url, "")
+        assert seed is not None and (seed.ats, seed.board_identifier) == ("factorial", board)
+    for marketing in ("https://factorial.com/", "https://www.factorial.com/pricing", "https://api.factorial.com/x"):
+        seed = extract_seed_from_url(marketing, "")
+        assert seed is None or seed.ats != "factorial"
+
+
+def test_factorial_com_is_a_vendor_host_and_other_hosts_are_not():
+    allowed = vendor_domains("factorial")
+    assert domain_is_allowed("irisai.factorial.com", allowed)
+    assert not domain_is_allowed("factorial.com.evil.example", allowed)
+    assert not domain_is_allowed("evilfactorial.com", allowed)
+
+
+def test_parse_careers_site_keeps_factorial_com_postings():
+    html = _SITE.replace("acme.factorial.es", "acme.factorial.com")
+    assert [j.apply_url for j in factorial.parse_careers_site(html)] == [
+        "https://acme.factorial.com/job_posting/senior-accountant-1",
+        "https://acme.factorial.com/job_posting/product-owner-2",
+    ]
+
+
+def test_company_page_without_postings_is_an_empty_board_with_no_legacy_requests():
+    empty_page = (
+        "<html><script src='https://assets.factorialhr.com/ats/packs/js/CompanyPages/index-1.js'></script>"
+        "<div class='relative bg-gray-25 z-30' id='jobs'></div></html>"
+    )
+    client = _Client({"https://acme.factorialhr.com/": empty_page})
+    assert factorial.fetch_factorial_jobs("acme", client=client) == []
+    assert client.calls == ["https://acme.factorialhr.com/"]
+
+
+def test_unreachable_careers_site_still_tries_the_legacy_board():
+    legacy = '<a class="job-card__title" href="https://jobs.factorialhr.com/acme/job/1">Legacy role</a>'
+    client = _Client({"https://jobs.factorialhr.com/acme": legacy})
+    jobs = factorial.fetch_factorial_jobs("acme", client=client)
+    assert [j.apply_url for j in jobs] == ["https://jobs.factorialhr.com/acme/job/1"]
+    assert client.calls[0] == "https://acme.factorialhr.com/"

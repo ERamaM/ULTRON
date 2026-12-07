@@ -50,6 +50,8 @@ def cached_detail(targets: list[tuple[str, str]], available: dict[str, dict], pr
             dossier["apply_url"] = job.apply_url
         if row.get("source_key"):
             dossier["board"] = row["source_key"]
+        if row.get("unverified_employer") is True:
+            dossier["unverified_employer"] = True
         dossier["via"] = "gather_cache"
         dossiers.append(dossier)
     return dossiers, pending

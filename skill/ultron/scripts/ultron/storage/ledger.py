@@ -417,7 +417,7 @@ _SET_DETAILS = ", ".join(f"{column} = ?" for column in _JOB_DETAILS)
 
 
 def _expand_snapshot(payload: str) -> list:
-    values = json.loads(payload)
+    values = json.loads(payload)[:len(_JOB_DETAILS)]
     return values + [None] * (len(_JOB_DETAILS) - len(values))
 
 
@@ -433,7 +433,8 @@ def occurrence_details(payload: str | None) -> dict:
     """Decode a vacancy occurrence snapshot using its original field order."""
     if not payload:
         return {}
-    return dict(zip(_JOB_DETAILS, json.loads(payload), strict=False))
+    fields = (*_JOB_DETAILS, "unverified_employer")
+    return dict(zip(fields, json.loads(payload), strict=False))
 
 
 def _remove_occurrence(conn: sqlite3.Connection, run_id: str, key: str) -> None:
@@ -487,7 +488,8 @@ def _record_occurrences(
             row.match_score, row.match_band, profile_slug,
             row.published_at, row.updated_at, row.unverified_date,
         )
-        snapshot = json.dumps(details, ensure_ascii=False)
+        # Older snapshots lack the appended flag. It is not a jobs-table column.
+        snapshot = json.dumps((*details, row.unverified_employer), ensure_ascii=False)
         if key in previous:
             result[key] = bool(previous[key])
             conn.execute(

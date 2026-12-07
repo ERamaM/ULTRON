@@ -11,6 +11,7 @@ from ultron.core.models import DiscardRecord, FinalRow, RunSummary
 
 TABLE_HEADER = "| title | company | apply_url | location | remote_policy | eligibility | eligibility_evidence | fit_signals | freshness | match_score | match_band | matched | missing | uncertain | published | updated | first seen | source |"
 TABLE_SEP = "|" + "---|" * 18
+UNVERIFIED_EMPLOYER_LABEL = "Unverified employer"
 
 
 def escape_markdown_cell(value: str) -> str:
@@ -58,7 +59,9 @@ def source_cell(row: FinalRow) -> str:
     """
     label = escape_markdown_cell(row.source_label)
     target = markdown_link_target(row.listing_url)
-    return f"[{label}]({target})" if label and target else label
+    source = f"[{label}]({target})" if label and target else label
+    warning = UNVERIFIED_EMPLOYER_LABEL if row.unverified_employer else ""
+    return " / ".join(part for part in (source, warning) if part)
 
 
 def render_results_markdown(rows: list[FinalRow]) -> str:

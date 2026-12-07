@@ -23,6 +23,7 @@ from ultron.core.text_clean import clean_text
 from ultron.infra import home
 from ultron.infra.net import VendorBudget
 from ultron.seeds import Proposal, load_inventory
+from ultron.seeds.inventory import is_unconfirmed, make_seed_id
 from ultron.stages import scout_verified
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run
@@ -91,7 +92,9 @@ class _Batch:
         self.run, self.out_dir = run, runs.run_dir(run_id)
         self.candidates = runs.read_jsonl(self.out_dir / "candidates.jsonl")
         self.by_identity = {candidate_identity(row): row for row in self.candidates}
-        self.known = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
+        inventory = load_inventory(run["profile_slug"])
+        self.known = {seed_identity(seed.ats, seed.board_identifier) for seed in inventory}
+        self.unconfirmed = {make_seed_id(seed.ats, seed.board_identifier) for seed in inventory if is_unconfirmed(seed)}
         self.proposed = {(r.get("ats"), r.get("board"))
                          for r in runs.read_jsonl(self.out_dir / "seed_proposals_from_search.jsonl")}
         self.added = 0
@@ -103,6 +106,8 @@ class _Batch:
         """Add ``candidate`` unless the run has it; a verified find marks an existing one as judged."""
         existing = self.by_identity.get(identity)
         if existing is not None:
+            if candidate.unverified_employer:
+                existing["unverified_employer"] = True
             if judged:
                 existing["search_pass"] = scout_verified.JUDGED_PASS
             return False
@@ -117,6 +122,7 @@ class _Batch:
 
 def _first_pass(
     rows: list, run: dict, batch: _Batch, boards: dict[str, str], vendor_budget: VendorBudget | None,
+    unverified_urls: frozenset[str],
 ) -> list[dict]:
     """Validate, resolve and identify every row; nothing is written yet.
 
@@ -151,8 +157,14 @@ def _first_pass(
             )
             if board := boards.get(item["_candidate"].normalized_url):
                 item["_candidate"].source_type, item["_candidate"].source_key = "ats_api", board
-            item["identity_key"] = candidate_identity(item["_candidate"].model_dump())
-            item["canonical_url"] = item["_candidate"].normalized_url
+            candidate = item["_candidate"]
+            item["identity_key"] = identity = candidate_identity(candidate.model_dump())
+            existing = batch.by_identity.get(identity, {})
+            if not board and batch.unconfirmed and (seed := extract_seed_from_url(result.url, "")):
+                board = make_seed_id(seed.ats, seed.board_identifier)
+            candidate.unverified_employer = (candidate.normalized_url in unverified_urls or board in batch.unconfirmed
+                                             or existing.get("unverified_employer") is True)
+            item["canonical_url"] = candidate.normalized_url
         items.append(item)
     return items
 
@@ -176,7 +188,8 @@ def _store(item: dict, batch: _Batch) -> None:
     posting = candidate.source_url if candidate.application_url else ""
     batch.verified.append({**judgment, "identity_key": identity, "apply_url": link, "posting_url": posting,
                            "source_type": candidate.source_type, "source_key": board, "memory": flag,
-                           "listing_url": candidate.listing_url})
+                           "listing_url": candidate.listing_url,
+                           "unverified_employer": candidate.unverified_employer})
     item.update(outcome="verified", judged=True)
 
 
@@ -194,7 +207,7 @@ def _summary(items: list[dict], batch: _Batch, verified: dict[str, dict]) -> dic
 
 def add_scout_finds(
     run_id: str, run: dict, rows: list, *, boards: dict[str, str] | None = None,
-    vendor_budget: VendorBudget | None = None,
+    vendor_budget: VendorBudget | None = None, unverified_urls: frozenset[str] = frozenset(),
 ) -> dict:
     """Resolve the agent's finds in a scout run and report the outcome and memory flag of every row.
 
@@ -203,9 +216,10 @@ def add_scout_finds(
     as before. Aggregator finds that do not resolve go to ``unresolved_finds.jsonl`` and are never exported.
     Every new supported board is proposed as a seed (never one of a staffing agency) for ``discover ats``.
     ``boards`` (trusted posting URL -> ``vendor:board``) keeps the board identity of postings ULTRON listed.
+    The trusted cache may also supply URLs from boards with unconfirmed ownership.
     """
     batch = _Batch(run_id, run)
-    items = _first_pass(rows, run, batch, boards or {}, vendor_budget)
+    items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_urls)
     flags = memory_flags(run["profile_slug"], [item["identity_key"] for item in items if "identity_key" in item])
     for item in items:
         if "identity_key" in item:

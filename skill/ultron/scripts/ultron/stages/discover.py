@@ -567,6 +567,7 @@ def posting_candidate(seed, posting, *, search_pass: str = "") -> CandidateUrl |
         source_type="ats_api",
         source_key=source_key,
         source_label=f"{seed.company} ({seed.ats})",
+        unverified_employer=seed_store.is_unconfirmed(seed),
         hit_title=posting.title,
         snippet=snippet,
         matched_vendor=seed.ats,

@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core import presets
+from ultron.core.discovery.url_filter import normalize_url
 from ultron.infra.net import VendorBudget
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import SEED_ATTEMPTS_FILE
@@ -108,7 +109,10 @@ def save_shortlist(
     run_id = runs.new_run(profile_slug, preset, mode="scout")
     run = runs.load_run(run_id)
     # Board context comes only from ULTRON's own cache, never from the rows, so a row cannot claim an identity.
-    added = add_scout_finds(run_id, run, rows, boards=board_aliases(cache), vendor_budget=vendor_budget)
+    unverified_urls = frozenset(normalize_url(row["url"]) for row in cache.values()
+                                if row.get("url") and row.get("unverified_employer") is True)
+    added = add_scout_finds(run_id, run, rows, boards=board_aliases(cache), vendor_budget=vendor_budget,
+                            unverified_urls=unverified_urls)
     not_saved = [row for row in added["rows"] if row["outcome"] != "verified"] + over
     if not sum(added["verified"].values()):
         maintenance.delete_run(run_id, yes=True)

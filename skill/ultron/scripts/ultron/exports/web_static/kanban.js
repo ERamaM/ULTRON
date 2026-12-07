@@ -1,4 +1,4 @@
-import {STATES, button, el} from "./dom.js";
+import {STATES, UNVERIFIED_EMPLOYER_LABEL, button, el} from "./dom.js";
 import {stateSelect} from "./actions.js";
 
 export function renderKanban(container, jobs, context) {
@@ -33,6 +33,7 @@ function kanbanCard(job, context) {
   if (context.selected === job.identity_key) card.classList.add("is-current");
   card.append(button(job.title, () => context.open(job), "job-title-btn"),
               el("p", "job-org", job.company || "Unknown company"));
+  if (job.unverified_employer === true) card.append(el("span", "pill pill-warning", UNVERIFIED_EMPLOYER_LABEL));
   if (job.priority) card.append(el("span", "pill", "P" + job.priority));
   if (job.salary) card.append(el("p", "job-org", job.salary));
   if (context.actions.editable()) {

@@ -133,6 +133,7 @@ def final_row(row: dict) -> FinalRow:
         eligibility_evidence=row["eligibility_evidence"], fit_signals=row["fit_signals"], freshness="",
         evaluation_verdict=row["verdict"], source_type=row["source_type"], source_key=row.get("source_key", ""),
         source_label=credited_source(listing) or "Agent find", listing_url=listing,
+        unverified_employer=row.get("unverified_employer") is True,
         salary=row.get("salary", ""), published_at=row.get("published_at"),
         updated_at=row.get("updated_at"), unverified_date=row.get("unverified_date"),
         priority=row["priority"], found_by=VERIFIED_FOUND_BY,

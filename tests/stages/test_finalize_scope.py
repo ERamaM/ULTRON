@@ -345,6 +345,8 @@ def test_an_agent_keep_whose_body_says_where_the_hire_may_work_stays(capsys):
      True),
     ("You can work from wherever you like in Germany.", False),
     ("Our team operates across Europe, but you can work from wherever you like in Germany.", False),
+    ("You can work from wherever you like in England.", False),
+    ("Our platform enables our customers to work from wherever they want.", False),
     ("You can work from wherever you like in Spain.", True),
     ("Our products are created by a fully remote team distributed across the globe and stretching ten timezones.",
      False),
@@ -476,3 +478,16 @@ def test_a_structured_country_requirement_with_a_worldwide_blurb_stays_limited()
     assert limited_to == "norway"
     assert not body_states_open_eligibility(body, criteria)
     assert restricted_countries_label(limited_to, "Remote", remote) == "norway"
+
+
+def test_an_agent_unsure_on_site_row_in_another_country_stays_dropped(capsys):
+    # Codex review of #221: hiring globally does not make an on-site role in France doable from Spain.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    body = ML_BODY + " This is an on-site position in France. We hire globally."
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Lyon, France", "On-site", body),
+        ("Senior Machine Learning Engineer", "Madrid, Spain", "On-site", body),
+    ], profile, verdicts={"Lyon, France": "unsure", "Madrid, Spain": "unsure"})
+    assert "Lyon, France" not in rows
+    assert rows["Madrid, Spain"]["evaluation_verdict"] == "unsure"

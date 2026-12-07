@@ -648,9 +648,13 @@ def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | N
         if not (free_place or _ELIGIBILITY_SENTENCE_RE.search(sentence)):
             continue
         place = _place_text(sentence)
-        if names_wide_region(place, ignore=_LOOSE_REGION_WORDS) or (homes and _names_home(sentence, homes)):
+        if homes and _names_home(sentence, homes):
             return True
-        if free_place and not find_terms(place, COUNTRY_TERMS):
+        # A free-place sentence naming another country is limited to it, whatever region the sentence also names
+        # ("Our team operates across Europe, but you can work from wherever you like in Germany").
+        if free_place and find_terms(place, COUNTRY_TERMS):
+            continue
+        if free_place or names_wide_region(place, ignore=_LOOSE_REGION_WORDS):
             return True
     return False
 

@@ -344,6 +344,7 @@ def test_an_agent_keep_whose_body_says_where_the_hire_may_work_stays(capsys):
     ("We're a remote-first company operating across Europe, so you can work from wherever you feel most comfortable.",
      True),
     ("You can work from wherever you like in Germany.", False),
+    ("Our team operates across Europe, but you can work from wherever you like in Germany.", False),
     ("You can work from wherever you like in Spain.", True),
     ("Our products are created by a fully remote team distributed across the globe and stretching ten timezones.",
      False),

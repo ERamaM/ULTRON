@@ -215,6 +215,8 @@ def _inherit_sources(rows: list[dict], by_url: dict[str, dict]) -> None:
             row["source"] = origin["source"]
             if listing := listing_url(origin.get("listing_url"), origin["url"]):
                 row.update(with_application_link({**row, "listing_url": listing}, origin["url"], listing))
+                if row.get("found_at") == row["url"]:
+                    del row["found_at"]  # the application link is the URL shown, so nothing else was read
             if origin["url"] != row["url"] and not row.get("found_at"):
                 row["found_at"] = origin["url"]
 
@@ -227,7 +229,7 @@ def _persist(profile: str, returned: list[dict], caches: list[dict], boards: set
         row = cache.get(key)
         if row is not None and dossier.get("listing_url"):
             row = {**row, "listing_url": dossier["listing_url"]}  # the credited source it was found on
-            row = with_application_link(row, dossier["url"], dossier["listing_url"])
+            row = with_application_link(row, dossier.get("application_url") or dossier["url"], dossier["listing_url"])
         rows.append(row if row is not None else listed_cache_row(dossier, boards))
     cache_postings(profile, rows)
 

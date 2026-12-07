@@ -103,6 +103,16 @@ def test_claims_dated_in_the_future_still_count():
     assert all(stamp <= time.time() for stamp in state["sent"])  # they expire one window from now, not later
 
 
+def test_a_room_check_also_repairs_claims_dated_in_the_future():
+    _write_log({"himalayas.app": [time.time() + 3600] * 20})
+    assert not request_limits.has_room("himalayas.app")
+    state = json.loads(_log_path().read_text(encoding="utf-8"))["himalayas.app"]
+    assert len(state["sent"]) == 20 and all(stamp <= time.time() for stamp in state["sent"])
+    _write_log({"himalayas.app": [time.time() - 5]})
+    assert request_limits.has_room("himalayas.app")
+    assert json.loads(_log_path().read_text(encoding="utf-8")) == {"himalayas.app": [pytest.approx(time.time() - 5, abs=2)]}
+
+
 def test_hosts_without_a_limit_are_never_counted():
     assert all(request_limits.claim_request("www.arbeitnow.com") for _ in range(50))
     assert not _log_path().exists()

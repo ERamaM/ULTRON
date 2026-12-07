@@ -46,7 +46,8 @@ def web_candidate(url: str, row: dict, query_id: str, source_type: str = "web_se
         query_id=query_id, query=str(row.get("query") or "").strip(), source_url=url, normalized_url=normalized,
         domain=domain_of(normalized), ats_title=title, ats_company=company, ats_location=clean_text(row.get("location")),
         source_type=source_type, source_key=source_type, source_label=label, hit_title=title, company_hint=company,
-        search_pass=search_pass, listing_url=listing, application_url=unchanged_application_url(listing, url),
+        search_pass=search_pass, listing_url=listing,
+        application_url=unchanged_application_url(listing, row.get("application_url") or url),
     )
 
 

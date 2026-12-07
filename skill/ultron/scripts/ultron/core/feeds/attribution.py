@@ -56,6 +56,11 @@ def keeps_application_link(listing: object) -> bool:
 
 
 def unchanged_application_url(listing: object, url: object) -> str:
-    """``url`` as given when the source of ``listing`` asks for its application link unchanged, else ``""``."""
+    """``url`` as given when the source of ``listing`` asks for its application link unchanged, else ``""``.
+
+    A page on a credited source's own site (a Himalayas listing given in place of an application link) is never one.
+    """
     link = str(url or "").strip()
-    return link if link.startswith(("https://", "http://")) and keeps_application_link(listing) else ""
+    if not link.startswith(("https://", "http://")) or credited_source(link):
+        return ""
+    return link if keeps_application_link(listing) else ""

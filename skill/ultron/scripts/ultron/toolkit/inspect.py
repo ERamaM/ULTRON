@@ -398,19 +398,28 @@ def cache_postings(profile_slug: str, rows: list[dict]) -> None:
 
 
 def with_application_link(row: dict, link: object, listing: object) -> dict:
-    """``row`` with ``link`` as its URL and ``listing`` credited, when the listing's source asks for its application
-    link unchanged (Himalayas) and ``link`` is the same posting as ``row``'s URL; else ``row`` as it is."""
+    """``row`` crediting ``listing`` and keeping ``link`` as given, when the listing's source asks for its application
+    link unchanged (Himalayas); else ``row`` as it is. The caller vouches that ``link`` led to ``row``'s posting.
+
+    ``link`` becomes the row's URL when it is that URL before normalization; otherwise (the link redirected to the
+    posting read) the row keeps the URL it was read at and shows ``link`` as its ``application_url``.
+    """
     link = unchanged_application_url(listing, link)
-    if not link or normalize_url(link) != normalize_url(str(row.get("url") or "")):
+    if not link:
         return row
-    return {**row, "url": link, "listing_url": str(listing).strip()}
+    credited = {**row, "listing_url": str(listing).strip()}
+    if normalize_url(link) == normalize_url(str(row.get("url") or "")):
+        credited["url"] = link
+    else:
+        credited["application_url"] = link
+    return credited
 
 
 def _credited(row: dict, other: dict) -> dict:
     """``row``, keeping the credited listing and unchanged application link ``other`` recorded for the posting."""
     if row.get("listing_url"):
         return row
-    return with_application_link(row, other.get("url"), other.get("listing_url"))
+    return with_application_link(row, other.get("application_url") or other.get("url"), other.get("listing_url"))
 
 
 def cached_postings(profile_slug: str) -> dict[str, dict]:

@@ -178,9 +178,34 @@ def test_an_inspected_read_keeps_the_himalayas_link_it_was_listed_with():
     assert cached_postings("p")["k"] == {**read, "url": HICO, "listing_url": HICO_LISTING}
     cache_postings("q", [read, listed])  # the listing found later still credits the earlier read
     assert cached_postings("q")["k"]["url"] == HICO and cached_postings("q")["k"]["job"] == {"title": "ML"}
-    other = {**read, "url": "https://boards.greenhouse.io/other/jobs/1"}
-    cache_postings("r", [listed, other])  # another posting never takes the link
-    assert cached_postings("r")["k"] == other
+    redirected = {**read, "url": "https://boards.greenhouse.io/hico/jobs/10"}
+    cache_postings("r", [listed, redirected])  # the link redirected: the read URL stays, the link is kept beside it
+    assert cached_postings("r")["k"] == {**redirected, "application_url": HICO, "listing_url": HICO_LISTING}
+    remotive = {**listed, "url": GREENHOUSE, "listing_url": REMOTIVE}
+    cache_postings("s", [remotive, read])  # Remotive asks for credit, not for its link unchanged
+    assert cached_postings("s")["k"] == read
+
+
+def test_only_an_application_link_off_the_source_site_is_kept():
+    from ultron.core.feeds.attribution import unchanged_application_url
+
+    assert unchanged_application_url(HICO_LISTING, HICO) == HICO
+    assert unchanged_application_url(HICO_LISTING, HICO_LISTING) == ""  # a guid-only row has no application link
+    assert unchanged_application_url(REMOTIVE, GREENHOUSE) == "" and unchanged_application_url(HICO_LISTING, "x") == ""
+    row = {"title": "ML Engineer", "company_name": "Hico", "url": HICO_LISTING, "listing_url": HICO_LISTING}
+    candidate = feeds._candidate({"id": "himalayas"}, row, feeds._posting_like(row), urls=[GREENHOUSE])
+    assert candidate.source_url == GREENHOUSE and candidate.application_url == ""
+
+
+def test_shortlist_rows_take_the_application_link_only_from_the_cache():
+    from ultron.toolkit.shortlist import _with_cache
+
+    cached = {"k": {"url": GREENHOUSE, "application_url": HICO, "listing_url": HICO_LISTING, "job": {}}}
+    spoofed = {"id": "k", "application_url": "https://evil.example/apply"}
+    assert _with_cache([spoofed], cached)[0]["application_url"] == HICO
+    assert "application_url" not in _with_cache([{"url": GREENHOUSE, "application_url": HICO}], cached)[0]
+    candidate = web_candidate(GREENHOUSE, {"listing_url": HICO_LISTING, "application_url": HICO}, "q")
+    assert candidate.application_url == HICO and candidate.normalized_url == GREENHOUSE
 
 
 def test_gather_keeps_the_himalayas_link_from_dossier_to_cache(monkeypatch):
@@ -200,3 +225,15 @@ def test_gather_keeps_the_himalayas_link_from_dossier_to_cache(monkeypatch):
     gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": normalize_url(HICO), "job": {}}],
                     set())
     assert saved[0]["url"] == HICO and saved[0]["listing_url"] == HICO_LISTING
+
+
+def test_gather_keeps_a_redirected_himalayas_link_beside_the_posting_read(monkeypatch):
+    from ultron.toolkit import gather
+
+    rows = [{"url": GREENHOUSE, "found_at": HICO, "id": "k", "status": "open"}]
+    gather._inherit_sources(rows, {HICO: {"url": HICO, "listing_url": HICO_LISTING, "source": "himalayas"}})
+    assert rows[0]["url"] == GREENHOUSE and rows[0]["application_url"] == HICO and rows[0]["found_at"] == HICO
+    saved: list[dict] = []
+    monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
+    gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
+    assert saved[0]["url"] == GREENHOUSE and saved[0]["application_url"] == HICO

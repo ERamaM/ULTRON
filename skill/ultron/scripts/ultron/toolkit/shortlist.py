@@ -54,6 +54,7 @@ def _with_cache(rows: list, cache: dict[str, dict]) -> list:
         if not isinstance(row, dict):
             filled.append(row)
             continue
+        row = {key: value for key, value in row.items() if key != "application_url"}  # only ULTRON's cache sets it
         cached = cache.get(str(row.get("id") or ""))
         if cached is None:
             filled.append(row)
@@ -65,6 +66,8 @@ def _with_cache(rows: list, cache: dict[str, dict]) -> list:
         merged = {**defaults, **{key: value for key, value in row.items() if value not in (None, "")}}
         if cached.get("listing_url"):  # ULTRON's own record of the credited listing wins over the row
             merged["listing_url"] = cached["listing_url"]
+        if cached.get("application_url"):  # the link its source asks to keep, which redirected to this posting
+            merged["application_url"] = cached["application_url"]
         if "published_at" not in row:
             if job.get("posting_date_verified") is True:
                 merged["published_at"] = job.get("posting_date")

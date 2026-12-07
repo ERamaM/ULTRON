@@ -27,7 +27,7 @@ from typing import Any
 
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
-from ultron.core.feeds.attribution import keeps_application_link, listing_url
+from ultron.core.feeds.attribution import keeps_application_link, listing_url, unchanged_application_url
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
@@ -162,8 +162,8 @@ def _pending(profile_slug: str, profile: dict) -> list[dict]:
             dossier["board"] = row["source_key"]
         if listing := listing_url(row.get("listing_url")):
             dossier["listing_url"] = listing  # the credited job source the watch found it on
-            if row.get("application_url"):
-                dossier["url"] = row["application_url"]  # the link as its source gave it (Himalayas)
+            if link := row.get("application_url") or unchanged_application_url(listing, row.get("source_url")):
+                dossier["url"] = link  # the link as its source gave it (Himalayas)
         out.append(dossier)
     return out
 

@@ -102,6 +102,12 @@ def _host_state(entry: object, now: float) -> tuple[float | None, list[float]]:
     return min(float(opened), now), sent
 
 
+def _dated_after(entry: object, now: float) -> bool:
+    """Whether a valid host entry holds a time after ``now`` (the clock was set back since it was written)."""
+    stamps = entry if isinstance(entry, list) else [entry.get("pass") or 0, *(entry.get("sent") or [])]
+    return any(stamp > now for stamp in stamps)
+
+
 def _admit(limit: tuple[int, float, float], opened: float | None, stamps: list[float], now: float,
            count: int) -> dict | None:
     """The host's new entry when ``count`` requests fit now, else ``None``."""
@@ -141,9 +147,11 @@ def _decide(path: Path, key: str, count: int, *, record: bool) -> bool:
         atomic_write_text(path, json.dumps({**log, key: _saturated(limit, now)}))
         return False
     entry = _admit(limit, opened, stamps, now, count)
-    if record and (entry is not None or opened is not None):
-        # A refusal keeps the host's state too, with claims dated after a clock change set back to now.
-        kept = entry or {"pass": opened, "sent": [stamp for stamp in stamps if now - stamp < limit[1]]}
+    if record and entry is not None:
+        atomic_write_text(path, json.dumps({**log, key: entry}))
+    elif opened is not None and (record or _dated_after(log.get(key), now)):
+        # The host's state is kept with claims dated after a clock change set back to now, so they expire.
+        kept = {"pass": opened, "sent": [stamp for stamp in stamps if now - stamp < limit[1]]}
         atomic_write_text(path, json.dumps({**log, key: kept}))
     return entry is not None
 

@@ -120,7 +120,7 @@ GRADUATE_INVITE_TERMS = ("new grad", "new graduates", "recent grad", "recent gra
                          "recien graduados", "jeunes diplomes", "berufseinsteiger")
 # A zero-year requirement ("0 years", "0+ years") or a zero-based range ("0-2 years", "0 – 1 años", "0 to 2 years"),
 # which ``max_experience_years`` skips, or a one-year requirement in words.
-_ZERO_BASED_RANGE_RE = re.compile(r"(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a)\s?[12])?\s+(?:years?|a[ñn]os)\b")
+_ZERO_BASED_RANGE_RE = re.compile(r"(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a|y|and)\s?[12])?\s+(?:years?|a[ñn]os)\b")
 LOW_EXPERIENCE_TERMS = ("un ano de experiencia", "one year of experience")
 
 

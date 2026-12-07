@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.job_identity import canonical_job_identity, final_row_identity
 from ultron.core.privacy import redact
 from ultron.core.rules.term_matching import normalize_text
 from ultron.salary.disclosure import detect_geo_hint, extract_salaries_from_text, salary_markets
@@ -52,9 +52,8 @@ def _kept_keys_for_run(run_folder: Path) -> set[str]:
 
             rows = json.loads(results_path.read_text(encoding="utf-8")).get("rows") or []
             for row in rows:
-                url = str(row.get("apply_url") or "")
-                if url:
-                    kept.add(canonical_job_identity(url, source_type=str(row.get("source_type") or ""), source_key=str(row.get("source_key") or "")).identity_key)
+                if isinstance(row, dict) and (row.get("posting_url") or row.get("apply_url")):
+                    kept.add(final_row_identity(row).identity_key)
         except (OSError, ValueError):
             # Ignore unreadable or malformed results.json and fall back to kept.jsonl below.
             pass

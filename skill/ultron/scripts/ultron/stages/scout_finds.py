@@ -172,7 +172,9 @@ def _store(item: dict, batch: _Batch) -> None:
     board = candidate.source_key if candidate.source_type == "ats_api" else ""  # only ever set from trusted records
     # A source that asks for its application link unchanged (Himalayas) keeps the link as given.
     link = candidate.application_url or candidate.normalized_url
-    batch.verified.append({**judgment, "identity_key": identity, "apply_url": link,
+    # The posting read keys the find (``identity``); a kept link stores it beside, so the ledger keys it the same.
+    posting = candidate.source_url if candidate.application_url else ""
+    batch.verified.append({**judgment, "identity_key": identity, "apply_url": link, "posting_url": posting,
                            "source_type": candidate.source_type, "source_key": board, "memory": flag,
                            "listing_url": candidate.listing_url})
     item.update(outcome="verified", judged=True)

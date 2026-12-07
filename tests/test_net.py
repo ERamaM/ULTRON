@@ -454,7 +454,7 @@ def test_unicode_host_resolves_the_ascii_name_httpx_connects_to():
     client = make_client(lambda r: httpx.Response(200, text="ok"), resolver=resolver)
     assert client.get_text("https://faß.de/")[0] == 200
     assert asked == ["xn--fa-hia.de"]
-    assert client._validated["faß.de"] == ("93.184.216.34",)
+    assert client._validated["xn--fa-hia.de"] == ("93.184.216.34",)
 
 
 def test_request_headers_never_follow_a_redirect_to_another_host():

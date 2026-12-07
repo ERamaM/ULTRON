@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -322,8 +323,16 @@ def canonical_job_identity(url: str, *, source_type: str = "", source_key: str =
 __all__ = ["CanonicalJobIdentity", "canonical_job_identity"]
 
 
+def _row_field(row: Any, name: str) -> str:
+    value = row.get(name) if isinstance(row, Mapping) else getattr(row, name, "")
+    return str(value or "").strip()
+
+
 def final_row_identity(row: Any) -> CanonicalJobIdentity:
-    """Identity of a final row: from the posting page read (``posting_url``) when its ``apply_url`` is a link a
-    source asks to keep unchanged, so ledger, publication and finalize key the row the same way."""
-    url = getattr(row, "posting_url", "") or row.apply_url
-    return canonical_job_identity(url, source_type=row.source_type, source_key=row.source_key)
+    """Identity of a final row (a ``FinalRow`` or its exported mapping): from the posting page read
+    (``posting_url``) when its ``apply_url`` is a link a source asks to keep unchanged, so ledger, publication,
+    finalize and the exports key the row the same way."""
+    url = _row_field(row, "posting_url") or _row_field(row, "apply_url")
+    return canonical_job_identity(
+        url, source_type=_row_field(row, "source_type"), source_key=_row_field(row, "source_key"),
+    )

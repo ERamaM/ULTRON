@@ -30,8 +30,14 @@ _LINK_ESCAPES = str.maketrans({"(": "%28", ")": "%29", "|": "%7C", "<": "%3C", "
 
 
 def markdown_link_target(url: object) -> str:
-    """``url`` ready for a Markdown link target when it is an ``http(s)`` URL with a host, else ``""``."""
-    text = str(url or "").strip()
+    """``url`` redacted and ready for a Markdown link target when it is an ``http(s)`` URL with a host, else ``""``.
+
+    Sensitive query values (``token``, ``api_key``...) are redacted with the export boundary's policy, as in the
+    application-link column and ``results.json``.
+    """
+    from ultron.core.privacy import redact
+
+    text = str(redact(str(url or "").strip()))
     if not text or any(ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in text):
         return ""
     try:

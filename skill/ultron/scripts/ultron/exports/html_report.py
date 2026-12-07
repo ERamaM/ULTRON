@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ultron.core.feeds.attribution import credited_source
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.job_identity import final_row_identity
 from ultron.exports import sanitize, view_model
 from ultron.exports.html_assets import CSP, REPORT_CSS, REPORT_JS
 from ultron.infra.fs import atomic_write_text
@@ -87,11 +87,18 @@ def _discard_section(discards: list[dict]) -> str:
 
 
 def _identity(row: dict, url: str | None) -> str:
+    """The ledger identity of a report row: its ``identity_key``, else the final-row identity of its safe URLs.
+
+    A kept application link (``apply_url``) is only for navigation; the posting page read (``posting_url``) keys
+    the job, so the report's state and note commands target the ledger entry.
+    """
     explicit = _clean(row.get("identity_key"))
     if explicit or not url:
         return explicit
-    identity = canonical_job_identity(url, source_type=_clean(row.get("source_type")),
-                                      source_key=_clean(row.get("source_key")))
+    identity = final_row_identity({
+        "apply_url": url, "posting_url": sanitize.safe_http_url(row.get("posting_url")) or "",
+        "source_type": _clean(row.get("source_type")), "source_key": _clean(row.get("source_key")),
+    })
     return _clean(identity.identity_key)
 
 

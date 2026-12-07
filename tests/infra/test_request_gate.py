@@ -39,3 +39,25 @@ def test_a_refused_attempt_is_not_sent_nor_retried():
     with _client(handler, gate) as client, pytest.raises(Refused):
         client.request_text("https://example.com/a")
     assert sent == [] and client.requests_made == 0
+
+
+def test_the_gate_sees_the_ascii_host_httpx_contacts():
+    gated: list[str] = []
+    sent: list[str] = []
+
+    def handler(request):
+        sent.append(request.url.host)
+        return httpx.Response(200, text="ok")
+
+    with _client(handler, gated.append) as client:
+        assert client.request_text("https://Remotive．Com/api/remote-jobs") == "ok"
+    assert gated == ["https://remotive.com/api/remote-jobs"] and sent == ["remotive.com"]
+
+
+def test_an_invalid_idna_host_is_rejected_before_the_gate():
+    from ultron.infra.urlpolicy import URLRejected
+
+    gated: list[str] = []
+    with _client(lambda request: httpx.Response(200), gated.append) as client, pytest.raises(URLRejected):
+        client.request_text("https://Ａcme.com/a")
+    assert gated == []

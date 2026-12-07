@@ -41,6 +41,31 @@ def test_redirect_to_a_denied_host_is_not_followed():
     assert seen == ["jobs.example.com"]
 
 
+@pytest.mark.parametrize("dot", ["。", "．", "｡"])
+def test_a_unicode_dot_alias_of_a_denied_host_is_never_requested(dot):
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        return httpx.Response(200, text="ok")
+
+    with _client(handler) as client, pytest.raises(URLRejected, match="blocked_source"):
+        client.get_text(f"https://www.linkedin{dot}com/jobs/view/1")
+    assert seen == []
+
+
+def test_a_redirect_to_a_unicode_dot_alias_of_a_denied_host_is_not_followed():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://linkedin。com/jobs/view/2".encode()})
+
+    with _client(handler) as client, pytest.raises(URLRejected, match="blocked_source"):
+        client.get_text("https://jobs.example.com/apply/1")
+    assert seen == ["jobs.example.com"]
+
+
 def test_other_hosts_are_unaffected():
     with _client(lambda request: httpx.Response(200, text="hello")) as client:
         assert client.get_text("https://linkedin.com.example.org/x")[2] == "hello"

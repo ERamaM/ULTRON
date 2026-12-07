@@ -126,7 +126,8 @@ def exported_count(verified: dict[str, dict]) -> int:
 def final_row(row: dict) -> FinalRow:
     """The shortlist row of a verified ``keep`` or ``unsure`` find, exactly as the agent judged it."""
     return FinalRow(
-        title=row["title"], company=row["company"], apply_url=row["apply_url"], location=row["location"],
+        title=row["title"], company=row["company"], apply_url=row["apply_url"],
+        posting_url=row.get("posting_url", ""), location=row["location"],
         remote_policy=row["remote_policy"], eligibility=row["eligibility"],
         eligibility_evidence=row["eligibility_evidence"], fit_signals=row["fit_signals"], freshness="",
         evaluation_verdict=row["verdict"], source_type=row["source_type"], source_key=row.get("source_key", ""),

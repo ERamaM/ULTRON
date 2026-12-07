@@ -66,6 +66,15 @@ def test_remotive_gets_at_most_two_requests_a_minute():
     assert len(json.loads(_log_path().read_text(encoding="utf-8"))["remotive.com"]["sent"]) == 2
 
 
+@pytest.mark.parametrize("dot", ["。", "．", "｡"])
+def test_a_unicode_dot_alias_of_a_limited_host_is_charged_and_refused(dot):
+    asked: list[str] = []
+    assert request_limits.claim_request("remotive.com", 2)
+    with _client(asked) as client, pytest.raises(request_limits.RateLimited):
+        client.request_json(f"https://remotive{dot}com/api/remote-jobs?search=ml")
+    assert asked == []
+
+
 def test_requests_older_than_the_window_no_longer_count():
     _write_log({"remotive.com": [time.time() - 61, time.time() - 70]})
     assert request_limits.claim_request("remotive.com") and request_limits.claim_request("remotive.com")

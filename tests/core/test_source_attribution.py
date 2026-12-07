@@ -100,6 +100,15 @@ def test_results_markdown_link_cannot_break_out_of_its_target():
     assert source_cell(row) == r"[Remo\[tive\]\|](https://remotive.com/x%29%7Cy%28%3Cz%3E)"
 
 
+def test_results_markdown_link_redacts_sensitive_query_values():
+    listing = "https://remotive.com/remote-jobs/1?token=s3cr3tvalue&ref=feed"
+    row = scout_verified.final_row(_verified(listing_url=REMOTIVE)).model_copy(update={"listing_url": listing})
+    cell = source_cell(row)
+    assert "s3cr3tvalue" not in cell
+    assert cell == "[Remotive](https://remotive.com/remote-jobs/1?token=[REDACTED]&ref=feed)"
+    assert "s3cr3tvalue" not in render_results_markdown([row])
+
+
 def _report_row(**extra) -> dict:
     return scout_verified.final_row(_verified(**extra)).model_dump(mode="json")
 

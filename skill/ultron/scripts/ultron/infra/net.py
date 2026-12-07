@@ -401,6 +401,19 @@ def _retry_after(response: httpx.Response, now: float, *, cap: float = MAX_RETRY
     return min(value, cap)
 
 
+def _wire_target(url: str) -> tuple[httpx.URL, str]:
+    """The URL HTTPX sends for ``url`` and the ASCII host it connects to and sends as SNI/Host.
+
+    The host is IDNA2008-encoded ("xn--fa-hia.de", not Python's "fass.de") with Unicode dots (U+3002, U+FF0E,
+    U+FF61) mapped to ASCII ones; ``URLRejected`` when HTTPX refuses the host.
+    """
+    try:
+        request_url = httpx.URL(url)
+        return request_url, request_url.raw_host.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError) as exc:
+        raise URLRejected("invalid_url") from exc
+
+
 def _decode_body(raw: bytes, declared: str | None) -> str:
     """UTF-8 strict first (a wrong declared charset must not produce mojibake), then the declared one, then cp1252."""
     try:
@@ -824,22 +837,21 @@ class HttpClient:
             admitted = admit_url(current, allowed_domains=allowed_domains)
             if self._is_denied(admitted.hostname):
                 raise URLRejected("blocked_source")
+            request_url, connect_host = _wire_target(admitted.url)
+            # Every per-host rule (deny list, budgets, request gate, pinned addresses) applies to the host HTTPX
+            # contacts: a host written with a Unicode dot (U+3002) is sent as "linkedin.com", so it is denied too.
+            host = connect_host.lower().rstrip(".")
+            if self._is_denied(host):
+                raise URLRejected("blocked_source")
             if self._interactive_budget is not None:
-                self._interactive_budget.check_host(admitted.hostname)
-            origin = (urlsplit(admitted.url).scheme, admitted.hostname, admitted.port)
+                self._interactive_budget.check_host(host)
+            origin = (request_url.scheme, host, admitted.port)
             if self.require_https and origin[0] != "https":
                 raise URLRejected("https_required")
             # Resolve once per hop; the transport connects only to these validated addresses (no second lookup).
-            # Resolve the ASCII host HTTPX connects to and sends as SNI/Host (IDNA2008, e.g. "xn--fa-hia.de"),
-            # not the Unicode name, which Python's resolver would encode differently ("fass.de").
-            try:
-                request_url = httpx.URL(admitted.url)
-                connect_host = request_url.raw_host.decode("ascii")
-            except (httpx.InvalidURL, UnicodeError) as exc:
-                raise URLRejected("invalid_url") from exc
             use_proxy = False
             try:
-                self._validated[admitted.hostname] = self._resolve(connect_host, admitted.port)
+                self._validated[host] = self._resolve(connect_host, admitted.port)
             except URLRejected as exc:
                 if not (
                     exc.reason == "dns_resolution_failed" and self._proxy_url
@@ -856,11 +868,11 @@ class HttpClient:
             # Request headers (credentials) go only to the origin they were meant for (scheme, host and port), never
             # to a redirect target on another host or downgraded to plain HTTP.
             hop_headers = headers if origin == first_origin else None
-            vendor = self.vendor_for(admitted.hostname)
+            vendor = self.vendor_for(host)
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 try:
                     status, response_headers, text = self._send_once(
-                        method, current, admitted.hostname, effective_timeout, json_body, byte_limit, hop_headers,
+                        method, str(request_url), host, effective_timeout, json_body, byte_limit, hop_headers,
                         use_proxy=use_proxy,
                     )
                 except HttpError as exc:

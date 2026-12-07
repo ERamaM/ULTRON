@@ -261,6 +261,15 @@ wheels = [
 ]
 
 [[package]]
+name = "dnspython"
+version = "2.9.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/49/900383b471c645a3c397f47b3211d1fcecb3a540c98f683494cdf86b33de/dnspython-2.9.2.tar.gz", hash = "sha256:8d4d39a513e649d634004ce4d39ade2352efcea472a0247535a5c2d18a9d7ba9", size = 455484, upload-time = "2026-11-03T23:56:53.601Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1e/0c/5346358b3a20275d256978c35203ddc2c8617f78c1b23795b79ba22ced6d/dnspython-2.9.2-py3-none-any.whl", hash = "sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8", size = 360455, upload-time = "2026-11-03T23:56:52.088Z" },
+]
+
+[[package]]
 name = "et-xmlfile"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -637,6 +646,15 @@ wheels = [
 ]
 
 [[package]]
+name = "protego"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7a/d9/5026b9e75db1172f02441a84eaf42efb199b4cea14dda7651a620d1acd40/protego-0.7.0.tar.gz", hash = "sha256:2c032d9736a1f4f0c4318f3558353ae34da5cd038f1a5e064ded7548df315e5a", size = 3144321, upload-time = "2026-09-21T10:54:00.107Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c0/20/e4382a85e4cf4746d11746481f83360b990165725dd36ba73d55e029e6a9/protego-0.7.0-py3-none-any.whl", hash = "sha256:944638aaee608f6c83fcad442695f3f9381a60be8d5007248f46b00f201fa5fc", size = 13714, upload-time = "2026-09-21T10:53:58.812Z" },
+]
+
+[[package]]
 name = "pydantic"
 version = "2.14.3"
 source = { registry = "https://pypi.org/simple" }
@@ -929,7 +947,9 @@ source = { editable = "skill/ultron/scripts" }
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "defusedxml" },
+    { name = "dnspython" },
     { name = "httpx" },
+    { name = "protego" },
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
@@ -950,8 +970,10 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = "<5" },
     { name = "ddgs", marker = "extra == 'search'", specifier = ">=8,<10" },
     { name = "defusedxml", specifier = "<1" },
+    { name = "dnspython", specifier = "<3" },
     { name = "httpx", specifier = "<1" },
     { name = "openpyxl", marker = "extra == 'xlsx'", specifier = "<4" },
+    { name = "protego", specifier = "<1" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "pypdf", marker = "extra == 'cv'", specifier = "<8" },
     { name = "pyyaml", specifier = "<7" },

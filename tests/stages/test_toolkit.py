@@ -421,3 +421,28 @@ def test_unrelated_shortlist_does_not_inherit_abandoned_gather():
     assert result["coverage"]["dossiers_opened"] == 1
     assert result["coverage"]["web_search"] is None
     assert not inspect.gather_metadata_path(SLUG).exists()
+
+
+def test_inspect_uses_one_sap_page_reader_for_known_host(monkeypatch):
+    host = "jobs.example.net"
+    urls = [f"https://{host}/job/engineer/{job_id}" for job_id in (101, 102)]
+    readers, checked = [], []
+
+    class Reader:
+        known_hosts = frozenset({host})
+
+        def request(self, board, url, _client):
+            checked.append((board, url))
+            return url, EMPLOYER_PAGE_HTML
+
+    def make_reader():
+        reader = Reader()
+        readers.append(reader)
+        return reader
+
+    monkeypatch.setattr(inspect, "successfactors_pages_for_inventory", make_reader)
+    results = inspect.inspect_jobs(SLUG, urls, show_all=True)
+    assert len(readers) == 1
+    assert checked == [(host, url) for url in urls]
+    assert results["requests"] == 0
+    assert {row["url"] for row in results["dossiers"]} == set(urls)

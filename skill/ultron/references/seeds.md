@@ -26,7 +26,7 @@ this profile, so later runs reuse them.
   profile's own regions (regional tech employers, international companies hiring remotely there),
   not European ones.
 - Outside technology (healthcare, public sector, retail...) many employers use careers systems outside
-  the 21 supported vendors, so fewer proposals verify. Still propose the full number: large employers
+  the 22 supported vendors, so fewer proposals verify. Still propose the full number: large employers
   (hospital groups, universities, retailers) often use Workday or iCIMS, which you can propose with
   their careers URL. Search by sector and place ("<role> jobs <city> <employer type>", "<employer> careers")
   rather than by remote or technology terms.
@@ -96,6 +96,10 @@ Workable `apply.workable.com/<board>`, Recruitee `<board>.recruitee.com`, Teamta
 `<board>.jobs.personio.com`. When unsure of the identifier, give the board URL as `careers_url`
 instead of `ats` + `board`.
 
+For SAP SuccessFactors, set `"ats": "sap_successfactors"` and name the exact career hostname in `board`
+or give its HTTPS URL in `careers_url`. Do not guess a slug. ULTRON verifies a bounded DNS CNAME chain
+ending under `jobs2web.com` and only reads the site's robots-permitted sitemap and listed job pages.
+
 Verify:
 
 ```
@@ -128,13 +132,13 @@ stored under `stored_as`. Giving `domain` gets the company's own board verified 
 
 ## Supported job boards
 
-21 ATS vendors are supported. Two groups:
+22 ATS vendors are supported. Two groups:
 
 - **Probed by slug** (the CLI guesses boards from the company name/domain, in this order):
   greenhouse, lever, ashby, recruitee, teamtailor, personio, pinpoint,
   homerun, breezy, jobvite, bamboohr, jazzhr, factorial.
 - **Only via `careers_url` or an explicit `ats` + `board`** (the board needs a host or a vendor-specific
-  locator that cannot be guessed, or guessing would cost too many requests): comeet, workday, icims, taleo,
+  locator that cannot be guessed, or guessing would cost too many requests): comeet, workday, sap_successfactors, icims, taleo,
   hirehive, occupop, candidatemanager, and workable (guessed Workable accounts make it rate-limit every
   account for the rest of the run, so give `ats: workable` + `board` when you know the board). A HireHive board is the tenant's own subdomain
   (`https://<board>.hirehive.com/`), often linked from a small employer's careers page; propose it as

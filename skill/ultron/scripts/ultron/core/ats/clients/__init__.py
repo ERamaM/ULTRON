@@ -21,6 +21,7 @@ from ultron.core.ats.clients.occupop import fetch_occupop_jobs
 from ultron.core.ats.clients.personio import fetch_personio_jobs
 from ultron.core.ats.clients.pinpoint import fetch_pinpoint_jobs
 from ultron.core.ats.clients.recruitee import fetch_recruitee_jobs
+from ultron.core.ats.clients.successfactors import fetch_successfactors_jobs
 from ultron.core.ats.clients.taleo import fetch_taleo_jobs
 from ultron.core.ats.clients.teamtailor import fetch_teamtailor_jobs
 from ultron.core.ats.clients.workable import fetch_workable_jobs
@@ -44,6 +45,7 @@ FETCHERS: dict[str, Callable] = {
     "personio": fetch_personio_jobs,
     "pinpoint": fetch_pinpoint_jobs,
     "recruitee": fetch_recruitee_jobs,
+    "sap_successfactors": fetch_successfactors_jobs,
     "taleo": fetch_taleo_jobs,
     "teamtailor": fetch_teamtailor_jobs,
     "workable": fetch_workable_jobs,
@@ -64,7 +66,7 @@ def fetch_vendor_jobs(
         raise AtsClientError("vendor_not_supported_yet")
     if not board_is_valid(vendor, board):
         raise AtsClientError("invalid_board")
-    scoped_client = VendorScopedClient(client, vendor)
+    scoped_client = VendorScopedClient(client, vendor, board=board)
     if vendor == "workday":
         return fetcher(
             board, timeout, client=scoped_client,
@@ -98,6 +100,7 @@ __all__ = [
     "fetch_personio_jobs",
     "fetch_pinpoint_jobs",
     "fetch_recruitee_jobs",
+    "fetch_successfactors_jobs",
     "fetch_taleo_jobs",
     "fetch_teamtailor_jobs",
     "fetch_vendor_jobs",

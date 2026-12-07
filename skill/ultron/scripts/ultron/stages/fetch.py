@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from ultron.core.ats.board_policy import vendor_domains
+from ultron.core.ats.clients import AtsClientError
 from ultron.core.ats.clients.bamboohr import bamboohr_workplace
 from ultron.core.ats.clients.occupop import (
     occupop_detail_url,
@@ -20,21 +21,32 @@ from ultron.core.ats.clients.occupop import (
     occupop_job_ref,
     occupop_posting_url,
 )
+from ultron.core.ats.clients.successfactors import SuccessFactorsPages
 from ultron.core.ats.clients.workable import workable_locations
 from ultron.core.ats.clients.workday import posting_hints_from_url
 from ultron.core.ats.registry import board_company_hint
+from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
-from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint
+from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint, parse_generic
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
 from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.core.text_clean import clean_text
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
+from ultron.infra.net import (
+    HostBlocked,
+    HttpClient,
+    HttpError,
+    RequestBudgetExceeded,
+    URLRejected,
+    VendorBlocked,
+    top_hosts,
+)
 from ultron.infra.urlpolicy import admit_url
+from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
@@ -355,9 +367,25 @@ def _bamboohr_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> 
     return job, False
 
 
+def successfactors_posting_host(client, url: str) -> str:
+    """Return the registered exact SAP host of a URL, if a client recognises it."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return ""
+    return host if isinstance(client, HttpClient) and client.requires_scoped_host(host) else ""
+
+
 def get_posting_page(client, url: str) -> tuple[int, str, str]:
     """``(status, final_url, body)`` of a posting. An Occupop posting link answers a redirect to a script-only page
-    on another host, so its body is the vendor's job JSON instead (requested on the vendor's domain only)."""
+    on another host, so its body is the vendor's job JSON instead (requested on the vendor's domain only).
+    A registered SAP host uses its exact-host sitemap policy even without candidate provenance."""
+    if host := successfactors_posting_host(client, url):
+        try:
+            final_url, html = SuccessFactorsPages().request(host, normalize_url(url), client)
+        except AtsClientError as exc:
+            raise HttpError(str(exc)) from exc
+        return 200, final_url, html
     if ref := occupop_job_ref(url):
         return client.get_text(occupop_detail_url(ref), allowed_domains=vendor_domains("occupop"))
     return client.get_text(url)
@@ -535,7 +563,40 @@ def _workable_error_landing(candidate: CandidateUrl, client, status: int) -> Pos
     return PostingFetch(error={"url": url, "error": "inaccessible: workable error landing", "status": status})
 
 
-def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -> PostingFetch:
+def successfactors_pages_for_inventory() -> SuccessFactorsPages:
+    """Apply the sitemap policy even to web and saved URLs on previously stored SAP boards."""
+    return SuccessFactorsPages(successfactors_inventory_hosts())
+
+
+def _fetch_successfactors(candidate: CandidateUrl, board: str, client, pages: SuccessFactorsPages) -> PostingFetch:
+    url = candidate.normalized_url
+    try:
+        final_url, html = pages.request(board, url, client)
+    except VendorBlocked:
+        raise
+    except HostBlocked:
+        return PostingFetch(error={"url": url, "error": "host_blocked"}, sent=False)
+    except HttpError as exc:
+        error = "expired_or_closed" if exc.status_code in {404, 410} else f"http_error: {exc}"
+        return PostingFetch(error={"url": url, "error": error, "status": exc.status_code})
+    except (AtsClientError, URLRejected) as exc:
+        return PostingFetch(error={"url": url, "error": str(exc)})
+    page = JobRawPage(url=url, final_url=final_url, status_code=200, html=html)
+    try:
+        job = parse_generic(page, ats_hints={"company": candidate.ats_company})
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return PostingFetch(error={"url": url, "error": f"extract_failed: {exc!r}"})
+    if reason := unusable_page_reason(html, job):
+        return PostingFetch(error={"url": url, "error": reason, "status": 200})
+    job.apply_url = normalize_url(final_url)
+    job.domain = domain_of(job.apply_url)
+    return PostingFetch(job=job, ats_fingerprint=True, final_url=job.apply_url)
+
+
+def fetch_posting(
+    candidate: CandidateUrl, client, allowed_domains: list[str], *,
+    successfactors_pages: SuccessFactorsPages | None = None,
+) -> PostingFetch:
     """Fetch and extract one candidate posting, with the vendor API enrichers and fallbacks ``fetch`` uses.
 
     ``VendorBlocked`` and ``RequestBudgetExceeded`` propagate: the caller decides how its budgets react.
@@ -544,6 +605,14 @@ def fetch_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -
     if is_blocked_source(url):  # never requested: the site's terms forbid automated access
         return PostingFetch(error={"url": url, "error": "blocked_source"})
     parsed = urlsplit(url)
+    vendor, _, board = candidate.source_key.partition(":")
+    host = (parsed.hostname or "").rstrip(".")
+    known_sap_host = successfactors_pages is not None and host in successfactors_pages.known_hosts
+    if (vendor.lower() == SUCCESSFACTORS_VENDOR or candidate.matched_vendor == SUCCESSFACTORS_VENDOR
+            or known_sap_host or _host_is(host, "jobs2web.com")):
+        if vendor.lower() != SUCCESSFACTORS_VENDOR:
+            board = host if known_sap_host else ""
+        return _fetch_successfactors(candidate, board, client, successfactors_pages or SuccessFactorsPages())
     try:
         if _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
             # Try the job API after the first 429, before an HTML retry can trip the vendor breaker.
@@ -691,6 +760,7 @@ def fetch(run_id: str) -> dict:
     # Per-host caps limit seeds per API host in discovery, not page fetching: shared ATS hosts are bounded by max_pages.
     client = client_for_run(run, max_requests_per_host=max_pages, block_threshold=HOST_BLOCK_THRESHOLD)
     allowed_domains = load_allowed_domains()
+    successfactors_pages = successfactors_pages_for_inventory()
 
     unique: list[tuple[CandidateUrl, str]] = []
     seen: set[str] = set()
@@ -747,7 +817,7 @@ def fetch(run_id: str) -> dict:
             _wait_out_pause(client, vendor, waited)
         attempted += 1
         try:
-            result = fetch_posting(candidate, client, allowed_domains)
+            result = fetch_posting(candidate, client, allowed_domains, successfactors_pages=successfactors_pages)
         except VendorBlocked as exc:
             # Any tenant of this vendor answered 429/403 too often in this run: no request was sent.
             slots -= 1

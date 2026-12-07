@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
+from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, proves_successfactors_host, successfactors_host
 from ultron.core.ats.vendors import VENDOR_DATA_BY_NAME, domain_matches
+from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.infra.net import HttpClient
-from ultron.infra.urlpolicy import admit_url
+from ultron.infra.urlpolicy import URLRejected, admit_url
 
 # These APIs include both HTML and plaintext descriptions for every job in the board.
 _DESCRIPTION_HEAVY_BOARD_MAX_BYTES = 20_000_000
@@ -30,6 +33,8 @@ def board_is_valid(vendor: str, board: str) -> bool:
     domains = vendor_domains(vendor)
     if not domains or not isinstance(board, str) or ".." in board:
         return False
+    if vendor == SUCCESSFACTORS_VENDOR:
+        return successfactors_host(board) is not None
     if vendor not in HOST_STYLE_VENDORS:
         return bool(_SLUG_RE.fullmatch(board))
     host, _, path = board.partition("/")
@@ -44,23 +49,47 @@ class VendorScopedClient:
     """Client view for one vendor: every request (and, on ``HttpClient``, every redirect hop) must stay on
     the vendor's host suffixes. Budgets and throttling are the wrapped client's."""
 
-    def __init__(self, client, vendor: str) -> None:
+    def __init__(self, client, vendor: str, *, board: str = "") -> None:
         self._client = client
+        self.exact_host = ""
+        if vendor == SUCCESSFACTORS_VENDOR:
+            host = successfactors_host(board)
+            if host is not None and is_blocked_host(host):
+                raise URLRejected("blocked_source")
+            if host is None or not proves_successfactors_host(host):
+                raise URLRejected("unverified_successfactors_host")
+            self.exact_host = host
+            if isinstance(client, HttpClient):
+                client.require_scoped_hosts((host,))
+                client.register_scoped_vendor(host, SUCCESSFACTORS_VENDOR)
         self._json_max_bytes = _DESCRIPTION_HEAVY_BOARD_MAX_BYTES if vendor in {"ashby", "lever"} else None
-        self.allowed_domains = vendor_domains(vendor)
+        self.allowed_domains = (self.exact_host,) if self.exact_host else vendor_domains(vendor)
 
     def _admit(self, url: str) -> dict:
-        admit_url(url, allowed_domains=self.allowed_domains)  # no DNS here; the real client resolves
+        # The real client resolves and validates every address before sending.
+        admitted = admit_url(url, allowed_domains=self.allowed_domains)
+        if self.exact_host and (admitted.hostname != self.exact_host or admitted.port != 443
+                                or urlsplit(admitted.url).scheme != "https"):
+            raise URLRejected("successfactors_origin_not_allowed")
         return {"allowed_domains": self.allowed_domains} if isinstance(self._client, HttpClient) else {}
 
     def request_json(self, url: str, method: str = "GET", json_body=None, timeout: float | None = None):
         """Admit ``url`` against vendor domains and delegate a JSON request."""
+        if self.exact_host:
+            raise URLRejected("unsupported_successfactors_request")
         extra = self._admit(url)
         if extra and self._json_max_bytes is not None:
             extra["max_bytes"] = self._json_max_bytes
         return self._client.request_json(url, method=method, json_body=json_body, timeout=timeout, **extra)
 
-    def request_text(self, url: str, timeout: float | None = None) -> str:
+    def require_host_interval(self, interval: float) -> None:
+        """Keep the exact board host within its published request rate."""
+        if self.exact_host and isinstance(self._client, HttpClient):
+            self._client.require_host_interval(self.exact_host, interval)
+
+    def request_text(self, url: str, timeout: float | None = None, *, max_bytes: int | None = None) -> str:
         """Admit ``url`` against vendor domains and delegate a text request."""
         extra = self._admit(url)
+        if extra and self.exact_host:
+            extra.update(follow_redirects=False, max_bytes=max_bytes, require_complete=True, exact_host=self.exact_host)
         return self._client.request_text(url, timeout=timeout, **extra)

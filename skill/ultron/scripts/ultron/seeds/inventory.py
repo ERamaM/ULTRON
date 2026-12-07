@@ -14,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from ultron.core.ats.identity import seed_identity
+from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
 from ultron.core.ats.vendors import SUPPORTED_ATS_NAMES
 from ultron.core.models import AtsBoardSeed
 from ultron.core.sectors import seed_sector_values
@@ -166,6 +167,13 @@ def load_inventory(
     for seed in inventory_rows(profile_slug, related, retired=retired):
         out.setdefault(seed_identity(seed.ats, seed.board_identifier), seed)
     return list(out.values())
+
+
+def successfactors_inventory_hosts() -> frozenset[str]:
+    """Read the exact hosts of enabled SAP seeds saved by verification."""
+    return frozenset(host for seed in read_yaml_seeds(auto_seeds_path())
+                     if seed.enabled and seed.ats == SUCCESSFACTORS_VENDOR
+                     and (host := successfactors_host(seed.board_identifier)))
 
 
 # Seeds stored without confirmed ownership of the board.

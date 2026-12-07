@@ -550,6 +550,7 @@ VENDOR_SPECS: tuple[AtsVendorSpec, ...] = (
         _pinpoint_seed,
     ),
     AtsVendorSpec(VENDOR_DATA_BY_NAME["comeet"], _comeet_seed),
+    AtsVendorSpec(VENDOR_DATA_BY_NAME["sap_successfactors"], None),
     AtsVendorSpec(
         VENDOR_DATA_BY_NAME["workday"],
         _workday_seed,

@@ -17,6 +17,7 @@ from typing import Any
 from ultron.core import presets
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.base import AtsPosting
+from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.prefilter import is_clearly_ineligible_at_discovery, passes_coarse_prefilter
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
@@ -33,7 +34,7 @@ from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLR
 from ultron.profiles import store as profile_store
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import clean_posting, posting_candidate, seed_key
-from ultron.stages.fetch import fetch_posting, posting_status
+from ultron.stages.fetch import fetch_posting, posting_status, successfactors_pages_for_inventory
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run
 from ultron.stages.role_feeds import (
     keyless_sources,
@@ -146,13 +147,22 @@ def latest_shortlist(profile_slug: str) -> list[dict]:
 def recheck_closed(profile_slug: str, client) -> tuple[list[dict], set[str]]:
     """Return confirmed closures and canonical URLs that could not be confirmed either way."""
     allowed = load_allowed_domains()
+    successfactors_pages = successfactors_pages_for_inventory()
     closed, unconfirmed = [], set()
     for row in latest_shortlist(profile_slug)[:RECHECK_MAX]:
         url = str(row.get("apply_url") or "")
         if not url:
             continue
+        source_key = str(row.get("source_key") or "")
+        if source_key.partition(":")[0].lower() == SUCCESSFACTORS_VENDOR:
+            posting_url = str(row.get("posting_url") or url)
+            candidate = web_candidate(posting_url, {}, "recheck", "ats_api")
+            candidate.source_key = source_key
+        else:
+            candidate = web_candidate(url, {}, "recheck")
         try:
-            status = posting_status(fetch_posting(web_candidate(url, {}, "recheck"), client, allowed))
+            result = fetch_posting(candidate, client, allowed, successfactors_pages=successfactors_pages)
+            status = posting_status(result)
         except (HostBlocked, RequestBudgetExceeded):
             status = "unconfirmed"
         if status == "closed":

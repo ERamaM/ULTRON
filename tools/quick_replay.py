@@ -78,7 +78,7 @@ def _no_dns(_host: str, _port: int) -> list[str]:
     raise AssertionError("offline replay attempted DNS resolution")
 
 
-def _missing_body(candidate, _client, _allowed_domains) -> PostingFetch:
+def _missing_body(candidate, _client, _allowed_domains, **_options) -> PostingFetch:
     return PostingFetch(error={"url": candidate.normalized_url, "error": "inaccessible: body not in snapshot"},
                         sent=False)
 

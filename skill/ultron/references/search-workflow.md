@@ -169,7 +169,7 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked":
 
 You can call `candidates add` several times; it appends.
 
-## 5. Query ATS boards (21 vendors)
+## 5. Query ATS boards (22 vendors)
 
 ```
 ultron discover ats --run <run_id>
@@ -189,7 +189,7 @@ Workday verification samples up to two pages, so discovery queries those boards 
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.
 
-Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Order: companies you
+Seeds can be on any of the 22 supported ATS vendors (`references/seeds.md`). Order: companies you
 verified for the profile (and ATS boards discovered via web search) first, then bundled pack seeds in
 the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
 family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds

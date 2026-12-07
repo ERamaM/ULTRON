@@ -113,14 +113,14 @@ See [Getting Started — Updating ULTRON](docs/guide/getting-started.md#updating
 
 ```mermaid
 flowchart LR
-    P["1. Profile"] --> G["2. Gather (Keyless Web + 21 ATS + Feeds)"]
+    P["1. Profile"] --> G["2. Gather (Keyless Web + 22 ATS + Feeds)"]
     G --> J["3. Agent Judges Factual Dossiers"]
     J --> S["4. Save Shortlist & Watchlist"]
     S --> W["5. Day-2 Watch (0 Tokens)"]
 ```
 
 1. **Profile:** Draft a search profile from a PDF, Word, LaTeX source (`.tex`), or text CV with `ultron cv extract`, build one by answering a few questions, or adapt the bundled template. Refine it in chat ("no management roles", "add Rust"): every change is previewed as a diff and can be undone.
-2. **Gather (`ultron gather` / MCP `gather_candidates`):** In one call at zero LLM tokens, ULTRON runs keyless web searches (auto-starting a pinned loopback-only local SearXNG container via Docker when installed, or falling back to optional `ddgs` / built-in DuckDuckGo HTML/Lite), checks pending watch postings, queries watched/seed ATS boards across 21 vendors and keyless role feeds, pre-skips `rejected`/`applied` memory, resolves aggregators, inspects live postings in parallel, and lexically pre-ranks up to 60 factual `open` dossiers.
+2. **Gather (`ultron gather` / MCP `gather_candidates`):** In one call at zero LLM tokens, ULTRON runs keyless web searches (auto-starting a pinned loopback-only local SearXNG container via Docker when installed, or falling back to optional `ddgs` / built-in DuckDuckGo HTML/Lite), checks pending watch postings, queries watched/seed ATS boards across 22 vendors and keyless role feeds, pre-skips `rejected`/`applied` memory, resolves aggregators, inspects live postings in parallel, and lexically pre-ranks up to 60 factual `open` dossiers.
 3. **Judge in one pass:** Your agent evaluates the factual dossiers (title, location, work-mode excerpt, salary, and role excerpt) against the profile criteria in a single pass. For a high-priority truncated posting, it calls `ultron inspect --detail` (MCP `inspect_jobs`); if strong matches fall short or web search degrades, it runs at most one targeted follow-up pass.
 4. **Save, remember & export (`ultron shortlist save` / MCP `save_shortlist`):** Saves your ranked `keep`, `unsure`, and `discard` decisions to `$ULTRON_HOME`, records discards in profile memory so they never reappear, adds kept employers' boards to the profile watchlist, and writes `results.md` and `results.json` — ready for Excel (`.xlsx`), offline HTML triage, or the local web ledger & Kanban (`ultron export web`).
 5. **Day 2+ at zero tokens (`ultron watch`):** Re-queries watched boards and keyless role APIs without an agent, queues unseen postings for the next `gather`, and reports previously shortlisted roles that have closed.
@@ -131,7 +131,7 @@ ULTRON also exposes `gather_candidates`, `inspect_jobs`, `search_jobs`, and `sav
 
 ULTRON queries job boards directly through vendor-scoped clients (preventing SSRF and tracking per-vendor rate limits) and enriches runs with public job feeds:
 
-`Ashby` · `BambooHR` · `Breezy` · `CandidateManager` · `Comeet` · `Factorial` · `Greenhouse` · `HireHive` · `Homerun` · `iCIMS` · `JazzHR` · `Jobvite` · `Lever` · `Occupop` · `Personio` · `Pinpoint` · `Recruitee` · `Taleo` · `Teamtailor` · `Workable` · `Workday`
+`Ashby` · `BambooHR` · `Breezy` · `CandidateManager` · `Comeet` · `Factorial` · `Greenhouse` · `HireHive` · `Homerun` · `iCIMS` · `JazzHR` · `Jobvite` · `Lever` · `Occupop` · `Personio` · `Pinpoint` · `Recruitee` · `SAP SuccessFactors` · `Taleo` · `Teamtailor` · `Workable` · `Workday`
 
 Interactive `gather` / `search` and `watch` query keyless role APIs (`Remotive`, `Himalayas`, `Jobicy`, `Arbeitnow`, `Hacker News`) plus opt-in `Adzuna` only when the user sets its environment keys. Public structured feed and curated remote-company list endpoints for planned and unattended sweeps live in `skill/ultron/data/feeds.yaml` and are executed by `discover feeds`.
 

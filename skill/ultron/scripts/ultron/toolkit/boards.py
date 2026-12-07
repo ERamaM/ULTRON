@@ -23,7 +23,7 @@ from ultron.seeds.naming import company_key, slug_candidates
 from ultron.seeds.store import SeedFileError, add_seeds
 from ultron.seeds.verify import Proposal, guessed_board_ownership
 from ultron.stages.candidates import candidate_identity
-from ultron.stages.discover import clean_posting, posting_candidate, seed_key
+from ultron.stages.discover import clean_posting, posting_candidate, profile_seed_scope, seed_key
 from ultron.stages.watch import profile_matches
 from ultron.toolkit.dossier import ProfileContext, listed_dossier, posting_dossier
 
@@ -103,11 +103,13 @@ def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: Prof
     return dossiers, cache
 
 
-def remember_board(seed: AtsBoardSeed, profile_slug: str) -> None:
-    """Add a board proven to be the company's to the profile's seed inventory (best effort)."""
+def remember_board(seed: AtsBoardSeed, context: ProfileContext) -> None:
+    """Add a board proven to be the company's to the profile's seed inventory (best effort), stored with the
+    profile's region (``profile_seed_scope``) like boards verified during a run."""
+    slug = context.profile_slug
     try:
-        add_seeds([seed.model_copy(update={"profiles": [profile_slug], "source_type": "toolkit_company_lookup"})],
-                  profile_slug=profile_slug)
+        add_seeds([seed.model_copy(update={"profiles": [slug], "source_type": "toolkit_company_lookup"})],
+                  profile_slug=slug, country_scope=profile_seed_scope(context.profile))
     except (OSError, ValueError, SeedFileError):
         return
 
@@ -163,7 +165,7 @@ def company_dossiers(name: str, client, timeout: int, context: ProfileContext, *
     if seed is None:
         return [], [], {"company": name, "status": "no_board"}
     if confirmed and context.profile_slug:
-        remember_board(seed, context.profile_slug)
+        remember_board(seed, context)
     dossiers, cache = board_dossiers(seed, postings, context, detail=detail)
     if not dossiers:
         return [], [], {"company": name, "status": "no_match", "board": seed_key(seed), "listed": len(postings)}

@@ -302,3 +302,15 @@ def test_salary_scans_a_bounded_prefix(monkeypatch):
     monkeypatch.setattr(dossier, "extract_salaries_from_text", lambda text: seen.append(len(text)) or [])
     dossier.salary("x" * 1_000_000)
     assert seen == [dossier.SALARY_SCAN_CHARS]
+
+
+def test_a_board_found_by_company_lookup_is_stored_with_the_profile_region():
+    from ultron import seeds
+    from ultron.core.models import AtsBoardSeed
+    from ultron.toolkit import boards
+    seed = AtsBoardSeed(seed_id="greenhouse:acme", company="Acme", ats="greenhouse", board_identifier="acme")
+    latam = {"criteria": {"location_scope": {"preferred": ["Remote LATAM", "Brazil"]}}}
+    boards.remember_board(seed, dossier.ProfileContext(latam, SLUG))
+    stored = next(s for s in seeds.load_inventory(SLUG) if s.board_identifier == "acme")
+    assert stored.country_scope == "LATAM" and stored.source_type == "toolkit_company_lookup"
+    assert SLUG in stored.profiles

@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from math import ceil
 from urllib.parse import urlparse
 
@@ -51,6 +52,12 @@ FEED_SOURCE_TYPES = {"feed_discovered", "feed_company"}
 NON_FEED_RESERVE = 0.5
 # Share of seed slots kept for seeds without enough history, so new boards still get explored (at least 1 when capped).
 EXPLORATION_RESERVE = 0.1
+# Share of seed slots (rounded down) kept for the tail groups (``other``, ``feed``) when the plain order gives them no
+# slot. Campaigns C24 and C26 filled all 400 slots before both groups, so Kimchi's guessed board, stored from a feed
+# posting that fit the profile, was never queried and its two valid roles were missed (issue #213). Only tail seeds
+# without a measured zero-keep history take it, so it rotates through the tail as boards get measured.
+TAIL_GROUPS = ("other", "feed")
+TAIL_RESERVE = 0.04
 # Seeds this run requested (failures included, budget skips excluded); finalize turns them into yield rows.
 SEED_ATTEMPTS_FILE = "seed_attempts.jsonl"
 # Per queried board: postings the vendor listed, those that matched the profile, and those the per-board cap cut.
@@ -373,6 +380,7 @@ def _select_seeds(
     profile_slug: str, profile_sectors, limit: int, per_host: int, *, geo: GeoScope = "eu",
     yields: dict[str, tuple[int, int]] | None = None, profile: dict | None = None,
     exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None, wide_scope: bool = True,
+    tail_reserve: bool = True,
 ) -> tuple[list[tuple[object, str]], dict[str, dict[str, int]], dict[str, int]]:
     """Curated seeds first, then ``limit`` with a non-feed reserve, then the MARK III per-host cap.
 
@@ -382,14 +390,16 @@ def _select_seeds(
     zero-postings flag and ``priority`` order (stable). With no history this is the plain group/priority order.
     When eligible seeds exceed ``limit``, ``EXPLORATION_RESERVE`` of it (at least 1) is kept for unmeasured
     seeds: when the plain order would leave them out, the best-ranked ones are picked first (taking host and
-    feed slots before the rest). Feed seeds may take at most ``limit`` minus the reserved share
+    feed slots before the rest). When the plain order leaves a ``TAIL_GROUPS`` group without a slot,
+    ``TAIL_RESERVE`` of ``limit`` (rounded down) goes the same way to its seeds that are not measured without keeps
+    (``tail_reserve=False`` turns it off). Feed seeds may take at most ``limit`` minus the reserved share
     (``NON_FEED_RESERVE`` of ``limit``, or fewer when fewer non-feed seeds fit under the host cap). Host slots
     are counted only for seeds actually selected, so a seed dropped by the feed cap leaves its host slot to a
     later seed, and a host-capped seed does not use a seed slot. Boards stored for another region
     (``WIDE_SCOPE_RANK``) are picked in a second pass with only the seed and host capacity the fitting boards
     left; ``wide_scope=False`` leaves them out (seed-round coverage counts fitting boards only). Returns the
     selected ``(seed, group)`` pairs in query order, per-group counts (``host_capped``, ``capped``) and yield
-    stats (``deprioritized``, ``exploration_reserved``).
+    stats (``deprioritized``, ``exploration_reserved``, ``tail_reserved``).
     """
     sectors = profile_sector_values(profile_sectors)
     region_text = _profile_region_text(profile)
@@ -421,24 +431,48 @@ def _select_seeds(
     counts = {g: {"queried": 0, "failed": 0, "skipped": 0, "host_capped": 0, "capped": 0} for g in GROUPS}
     hosts = dict(occupied_hosts or {})
     fitting = [item for item in ranked if item[1] < WIDE_SCOPE_RANK]
-    selected, reserved = _pick(fitting, limit, max(1, per_host), hosts, stat, counts)
+    selected, reserved, tail_reserved = _pick(fitting, limit, max(1, per_host), hosts, stat, counts,
+                                              tail_reserve=tail_reserve)
     wide = [item for item in ranked if item[1] == WIDE_SCOPE_RANK]
     if wide:
         for seed, _group in selected:
             host = seed_request_host(seed)
             hosts[host] = hosts.get(host, 0) + 1
-        more, more_reserved = _pick(wide, limit - len(selected), max(1, per_host), hosts, stat, counts)
+        more, more_reserved, _tail = _pick(wide, limit - len(selected), max(1, per_host), hosts, stat, counts,
+                                           tail_reserve=False)
         selected, reserved = [*selected, *more], reserved + more_reserved
     stats = {
         "deprioritized": sum(1 for seed, _order, _group in ranked if stat(seed).deprioritized),
         "exploration_reserved": reserved,
+        "tail_reserved": tail_reserved,
     }
     return selected, counts, stats
 
 
+def _tail_reserve(ranked: list, plain: set[int], limit: int, stat) -> tuple[list[int], int]:
+    """``(candidates, slots)`` of the tail reserve: the groups of ``TAIL_GROUPS`` the plain order left without a slot.
+
+    Candidates are their seeds that are not measured without keeps, alternating between the starved groups in ranked
+    order, so one group cannot take every reserved slot.
+    """
+    if len(ranked) <= limit:
+        return [], 0
+    served = {ranked[i][2] for i in plain}
+    queues = [
+        [i for i, (seed, _order, group) in enumerate(ranked) if group == tail and stat(seed).rank()[0] < 2]
+        for tail in TAIL_GROUPS if tail not in served
+    ]
+    candidates = [i for row in zip_longest(*queues) for i in row if i is not None]
+    return candidates, min(int(limit * TAIL_RESERVE), len(candidates))
+
+
 def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int], stat,
-          counts: dict[str, dict[str, int]]) -> tuple[list[tuple[object, str]], int]:
-    """One selection pass of ``_select_seeds`` over ``ranked``; adds capped counts, returns pairs and reserved."""
+          counts: dict[str, dict[str, int]], *,
+          tail_reserve: bool = True) -> tuple[list[tuple[object, str]], int, int]:
+    """One selection pass of ``_select_seeds`` over ``ranked``; adds capped counts.
+
+    Returns the picked pairs, the seeds only the exploration reserve brought in, and those only the tail reserve did.
+    """
     # Non-feed seeds that would fit under the host cap on their own: the size of the reserve.
     hosts = dict(occupied_hosts)
     non_feed = 0
@@ -451,8 +485,8 @@ def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int
     unmeasured = [i for i, (seed, _order, _group) in enumerate(ranked) if not stat(seed).measured]
     reserve = min(max(1, ceil(limit * EXPLORATION_RESERVE)), len(unmeasured)) if len(ranked) > limit else 0
 
-    def fill(explore: list[int], wanted: int) -> tuple[list[int], dict[int, str]]:
-        """Pick up to ``wanted`` of ``explore`` first, then fill the remaining slots in ranked order."""
+    def fill(*quotas: tuple[list[int], int]) -> tuple[list[int], dict[int, str]]:
+        """Pick up to ``wanted`` of each ``(explore, wanted)`` quota first, then fill the rest in ranked order."""
         hosts = dict(occupied_hosts)
         chosen: list[int] = []
         reason: dict[int, str] = {}
@@ -474,29 +508,38 @@ def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int
             reason.pop(i, None)
             return True
 
-        picked = 0
-        for i in explore:
-            if picked >= wanted:
-                break
-            picked += consider(i)
+        for explore, wanted in quotas:
+            picked = 0
+            for i in explore:
+                if picked >= wanted:
+                    break
+                picked += i not in chosen and consider(i)
         taken = set(chosen)
         for i in range(len(ranked)):
             if i not in taken:
                 consider(i)
         return chosen, reason
 
-    chosen, reason = fill([], 0)
+    chosen, reason = fill()
     plain = set(chosen)
     # Exploration reserve: when the plain order gives unmeasured seeds fewer slots than the reserve, pick the
-    # best-ranked unmeasured seeds first (they take host and feed slots before the rest), then refill.
+    # best-ranked unmeasured seeds first (they take host and feed slots before the rest), then refill. The tail
+    # reserve then keeps its slots for the starved tail groups the same way.
+    quotas = []
     if reserve > len(plain.intersection(unmeasured)):
-        chosen, reason = fill(unmeasured, reserve)
-    reserved = len(set(chosen).intersection(unmeasured) - plain)
+        quotas.append((unmeasured, reserve))
+    tail, tail_slots = _tail_reserve(ranked, plain, limit, stat) if tail_reserve else ([], 0)
+    if tail_slots:
+        quotas.append((tail, tail_slots))
+    if quotas:
+        chosen, reason = fill(*quotas)
+    reserved = len(set(chosen).intersection(unmeasured) - plain - set(tail))
+    tail_reserved = len(set(chosen).intersection(tail) - plain)
     for i, why in reason.items():
         counts[ranked[i][2]][why] += 1
     # Query in pick order: reserved exploration seeds first, so a higher-ranked board on the same host cannot
     # spend the shared host request budget before them; without a reserve this is the ranked order.
-    return [(ranked[i][0], ranked[i][2]) for i in chosen], reserved
+    return [(ranked[i][0], ranked[i][2]) for i in chosen], reserved, tail_reserved
 
 
 def clean_posting(posting):
@@ -790,6 +833,7 @@ def discover_ats(run_id: str) -> dict:
         "seed_groups": groups,
         "seeds_deprioritized": yield_stats["deprioritized"],
         "seeds_exploration_reserved": yield_stats["exploration_reserved"],
+        "seeds_tail_reserved": yield_stats["tail_reserved"],
         "search_proposals_verified": search_verified,
         "search_proposals_added": search_added,
     }

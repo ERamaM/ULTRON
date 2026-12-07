@@ -76,3 +76,17 @@ def test_run_view_falls_back_to_ats_candidates_without_a_board_report():
                                           "source_type": "ats_api"}])}
     view = at.RunView(texts)
     assert view.outcome({at._identity(_url(2))}, "Expanded Co", top_n=25) == "employer_queried_job_missing"
+
+
+def test_run_view_excludes_skipped_boards_from_query_attribution():
+    texts = {
+        "board_report.jsonl": _jsonl([
+            {"seed_key": "smartrecruiters:retired", "company": "Retired Co", "listed": 0,
+             "skipped": True, "reason": "vendor_disabled"},
+            {"seed_key": "greenhouse:empty", "company": "Queried Co", "listed": 0},
+        ]),
+    }
+    view = at.RunView(texts)
+    keys = {at._identity(_url(1))}
+    assert view.outcome(keys, "Retired Co", top_n=25) == "employer_never_queried"
+    assert view.outcome(keys, "Queried Co", top_n=25) == "employer_queried_job_missing"

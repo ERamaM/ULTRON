@@ -317,7 +317,8 @@ def verify_proposal(
             passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
         for slugs in passes:
             pairs.extend((vendor, slug) for vendor in PROBE_VENDORS for slug in slugs)
-    stop_on = _guess_stops(p, own_slug="" if has_explicit else domain_slug(p.domain), explicit=has_explicit)
+    own_label = "" if has_explicit else domain_slug(p.domain)
+    stop_on = _guess_stops(p, own_slug=own_label, explicit=has_explicit)
 
     unsupported = invalid = unparseable = host_budget = vendor_budget = budget_spent = rate_limited = False
     # (verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.
@@ -383,7 +384,8 @@ def verify_proposal(
                             verdict, {"ats": ats, "board": board, "postings": len(jobs)},
                             unconfirmed_seed(p, ats, board, jobs, verdict),
                         )
-                    if mode == "guess" and verdict in stop_on:
+                    # The domain slug is probed on every vendor even when one of its tenants names another company.
+                    if mode == "guess" and verdict in stop_on and board != own_label:
                         return None
                     continue
             try:

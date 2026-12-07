@@ -375,3 +375,9 @@ def test_a_tenant_at_the_domain_label_never_preempts_the_name_slug_board():
     jobs = [SimpleNamespace(title="Engineer", raw_payload=named_other[0])]
     assert seeds.guessed_board_ownership(Proposal("Example Labs", domain=domain), "lifeatexamplelabs",
                                          jobs) == "wrong_tenant"
+
+
+def test_a_short_names_domain_slug_is_probed_past_a_tenant_naming_another_company():
+    boards = {("greenhouse", "acme"): gh_jobs("acme", "Other Corp"), ("lever", "acme"): lever_jobs("acme")}
+    res = verify_proposal(Proposal("Acme", domain="acme.com"), client=recording_client(boards), timeout=5)
+    assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("lever", "acme")

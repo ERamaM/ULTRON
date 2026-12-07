@@ -298,8 +298,10 @@ def wait_out_pause(client, vendor: str, seed, deferred: set[str]) -> None:
         return
     remaining = budget.pause_remaining(vendor)
     allowance = client.vendor_allowance(vendor)
-    # A vendor whose allowance is spent cannot be queried after the pause: no wait (Codex review of #211).
-    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS and (allowance is None or allowance > 0):
+    # No request can follow the pause when the vendor's allowance or the client's global budget is spent: no wait
+    # (Codex review of #211).
+    spent = client.requests_made >= client.max_requests or (allowance is not None and allowance <= 0)
+    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS and not spent:
         client.wait(remaining)
 
 
@@ -647,7 +649,6 @@ def discover_ats(run_id: str) -> dict:
     deferred: set[str] = set()
     while queue:
         seed, _group = queue.popleft()
-        wait_out_pause(client, seed.ats, seed, deferred)
         if seed.seed_id in prefetched:
             queried += 1
             postings = prefetched[seed.seed_id]
@@ -655,6 +656,7 @@ def discover_ats(run_id: str) -> dict:
             if budget_spent:
                 errors.append({"seed_id": seed.seed_id, "error": "request_budget_exhausted", "skipped": True})
                 continue
+            wait_out_pause(client, seed.ats, seed, deferred)
             queried += 1
             try:
                 options = {}

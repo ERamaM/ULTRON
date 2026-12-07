@@ -170,3 +170,18 @@ def test_a_vendor_with_no_allowance_left_is_not_waited_for(monkeypatch):
     monkeypatch.setattr(HttpClient, "vendor_allowance", lambda self, vendor: 0)
     _out, _hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
     assert slept == []
+
+
+def test_no_wait_when_the_global_request_budget_is_spent(monkeypatch):
+    # Codex review of #211: with the global budget spent the deferred board is skipped anyway.
+    from ultron.infra.net import HttpClient
+
+    real_init = HttpClient.__init__
+
+    def spent_after_two(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        self.max_requests = 2  # the two rate-limited requests spend the whole budget
+
+    monkeypatch.setattr(HttpClient, "__init__", spent_after_two)
+    _out, _hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    assert slept == []

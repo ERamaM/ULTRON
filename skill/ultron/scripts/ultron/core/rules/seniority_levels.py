@@ -97,8 +97,10 @@ OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "
                         # "We do not require any formal experience".
                         # A bare "all seniority levels" is not one: "mentor engineers across all seniority levels".
                         "roles and seniority levels", "hiring at all seniority levels", "hiring across all seniority levels",
-                        "open to all seniority levels", "do not require any formal experience",
-                        "don't require any formal experience", "no formal experience required")
+                        # A waiver counts only when it is general, not for one skill ("formal experience with
+                        # Kubernetes", Codex review of #211).
+                        "open to all seniority levels", "do not require any formal experience, certifications",
+                        "don't require any formal experience, certifications", "no formal experience required")
 
 
 # A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").

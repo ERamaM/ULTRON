@@ -128,7 +128,7 @@ def test_shows_early_career_signal(title, body, expected):
     ("Linux Devices Software Engineer", "We are hiring at all seniority levels for low-level systems teams."),
     ("Linux Software Engineer - Ubuntu (multiple roles and seniority levels)", ""),
     ("Full-Stack Engineer", "We do not require any formal experience, certifications, or degrees."),
-    ("Full-Stack Engineer", "We don't require any formal experience."),
+    ("Full-Stack Engineer", "We don't require any formal experience, certifications or degrees."),
 ])
 def test_wording_open_to_every_level_is_an_early_career_signal(title, body):
     from ultron.core.rules.seniority_levels import shows_early_career_signal
@@ -150,4 +150,12 @@ def test_mentoring_across_all_seniority_levels_is_no_invitation():
     from ultron.core.rules.seniority_levels import shows_early_career_signal
 
     body = "Proven experience building production APIs is required. You will mentor engineers across all seniority levels."
+    assert not shows_early_career_signal("Backend Engineer", body)
+
+
+def test_a_waiver_for_one_skill_is_no_invitation():
+    # Codex review of #211: a waiver for one technology does not override a general experience requirement.
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    body = "Proven experience building production APIs is required. We do not require any formal experience with Kubernetes."
     assert not shows_early_career_signal("Backend Engineer", body)

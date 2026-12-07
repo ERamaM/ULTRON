@@ -4,7 +4,13 @@ import pytest
 
 from ultron.core.models import FinalRow
 from ultron.core.ranker import dedupe_final_rows, normalize_title_for_dedup
-from ultron.core.ranker.final_rows import RoleIdentityIndex
+from ultron.core.ranker.final_rows import (
+    VERIFIED_FOUND_BY,
+    RoleIdentityIndex,
+    merge_cross_board_copies,
+    same_posting_text,
+)
+from ultron.core.rules.geography import home_match_rank
 
 
 def _row(**kw):
@@ -190,7 +196,7 @@ def test_remote_variants_merge_for_a_profile_that_takes_any_work_mode():
     assert len(dedupe_final_rows([row.model_copy() for row in rows])[0]) == 3  # not known to be remote
     kept, dupes = dedupe_final_rows(rows, remote_rows={id(row) for row in rows})
     assert [row.apply_url for row in kept] == ["https://x.com/j/9"]
-    assert kept[0].location == "Germany; Spain; Portugal"
+    assert kept[0].location == "Spain; Germany; Portugal"
     assert len(dupes) == 2
 
 def test_the_merged_row_is_the_same_whatever_order_the_cities_arrive_in():
@@ -231,7 +237,89 @@ def test_location_variant_at_a_home_place_represents_the_merged_row():
         _row(location="Madrid, Spain", apply_url="https://x.com/j/2", source_key="greenhouse:acme",
              source_type="ats_api"),
     ]
-    kept, dupes = dedupe_final_rows(rows, merge_locations=True, at_home=lambda row: "Spain" in row.location)
+    kept, dupes = dedupe_final_rows(rows, merge_locations=True,
+                                    home_rank=lambda row: (int("Spain" not in row.location),))
     assert [row.apply_url for row in kept] == ["https://x.com/j/2"]
-    assert kept[0].location == "Lisbon, Portugal; Madrid, Spain"
+    assert kept[0].location == "Madrid, Spain; Lisbon, Portugal"
     assert [row.apply_url for row in dupes] == ["https://x.com/j/1"]
+
+
+def test_copy_naming_only_the_home_country_beats_one_that_also_names_another():
+    # Issue #215 (campaign C26): "Remote - Portugal" listed "Spain; Portugal" and won over "Remote - Spain" on its
+    # smaller URL, as both named Spain. The copy whose title and location name no other country leads the row.
+    criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"]}}
+    rows = [
+        _row(title="LLM Engineer (Remote - Portugal)", location="Spain; Portugal", apply_url="https://x.com/j/1",
+             source_key="ashby:acme", source_type="ats_api"),
+        _row(title="LLM Engineer (Remote - Spain)", location="Spain", apply_url="https://x.com/j/2",
+             source_key="ashby:acme", source_type="ats_api"),
+        _row(title="LLM Engineer (Remote - Europe)", location="Europe", apply_url="https://x.com/j/0",
+             source_key="ashby:acme", source_type="ats_api"),
+    ]
+    kept, dupes = dedupe_final_rows(rows, merge_locations=True,
+                                    home_rank=lambda row: home_match_rank(row.location, row.title, criteria))
+    assert [row.title for row in kept] == ["LLM Engineer (Remote - Spain)"]
+    assert kept[0].location == "Spain; Portugal; Europe"
+    assert len(dupes) == 2
+
+
+@pytest.mark.parametrize(("location", "title", "rank"), [
+    ("Spain", "Engineer (Remote - Spain)", (0, 0, 0)),
+    ("Spain; Portugal", "Engineer (Remote - Portugal)", (0, 0, 1)),
+    ("Yerevan; Spain; Serbia", "Engineer", (0, 1, 2)),
+    ("Europe", "Engineer", (1, 1, 0)),
+    ("Lisbon, Portugal", "Engineer", (1, 1, 1)),
+])
+def test_home_match_rank_orders_copies_by_home_fit(location, title, rank):
+    criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"]}}
+    assert home_match_rank(location, title, criteria) == rank
+
+
+_SHARED_BODY = "\n".join(f"Line {n}: we are building an agent-native search platform, the web access layer for AI systems."
+                         for n in range(6))
+
+
+def _board_row(company: str, url: str, **kw):
+    return _row(company=company, title="Staff Applied AI Researcher (Agentic Search)", apply_url=url,
+                location="Amsterdam, Netherlands; Remote - Europe", source_type="ats_api",
+                source_key=f"greenhouse:{company.lower()}", **kw)
+
+
+def test_one_posting_on_two_employers_boards_is_one_row():
+    # Issue #215 (campaign C26): Nebius and its subsidiary Tavily listed the same job on both boards.
+    rows = [_board_row("Tavily", "https://job-boards.greenhouse.io/tavily/jobs/2"),
+            _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/1"),
+            _row(title="Other role", apply_url="https://x.com/j/9")]
+    bodies = {id(rows[0]): "Tavily intro\n" + _SHARED_BODY, id(rows[1]): "About Nebius\n" + _SHARED_BODY + "\nPerks"}
+    kept, dupes = merge_cross_board_copies(rows, lambda row: bodies.get(id(row), ""))
+    assert [row.company for row in kept] == ["Nebius", "Acme"]  # the better (smaller URL) copy, first position
+    assert [row.company for row in dupes] == ["Tavily"]
+
+
+@pytest.mark.parametrize("change", ["web_copy", "other_location", "other_text", "same_employer", "both_verified"])
+def test_rows_that_are_not_one_posting_on_two_boards_never_merge(change):
+    first = _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/1")
+    second = _board_row("Tavily", "https://job-boards.greenhouse.io/tavily/jobs/2")
+    bodies = {id(first): _SHARED_BODY, id(second): _SHARED_BODY}
+    if change == "web_copy":
+        second = second.model_copy(update={"source_type": "web_search", "source_key": "web_search"})
+    elif change == "other_location":
+        second = second.model_copy(update={"location": "London, United Kingdom"})
+    elif change == "other_text":
+        bodies[id(second)] = "\n".join(f"Line {n}: a different description of a different job at another firm, long."
+                                       for n in range(6))
+    elif change == "same_employer":
+        second = second.model_copy(update={"company": "Nebius", "source_key": "greenhouse:nebius"})
+    else:
+        first = first.model_copy(update={"found_by": VERIFIED_FOUND_BY})
+        second = second.model_copy(update={"found_by": VERIFIED_FOUND_BY})
+    bodies.setdefault(id(first), _SHARED_BODY)
+    bodies.setdefault(id(second), _SHARED_BODY)
+    kept, dupes = merge_cross_board_copies([first, second], lambda row: bodies.get(id(row), ""))
+    assert kept == [first, second] and dupes == []
+
+
+def test_same_posting_text_needs_most_of_the_shorter_body():
+    assert same_posting_text("intro\n" + _SHARED_BODY, _SHARED_BODY + "\nmore")
+    assert not same_posting_text(_SHARED_BODY.split("\n", 3)[0], _SHARED_BODY)  # fewer than three shared lines
+    assert not same_posting_text("", "")

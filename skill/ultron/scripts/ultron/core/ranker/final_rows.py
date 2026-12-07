@@ -119,7 +119,7 @@ def _duplicate_quality(row: FinalRow) -> tuple[int, int, int, int, float, bool]:
 
 def dedupe_final_rows(
     rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
-    at_home: Callable[[FinalRow], bool] | None = None,
+    home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None,
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
@@ -128,8 +128,9 @@ def dedupe_final_rows(
     The location variants of one posting (same company, title and board, one listing per city or country)
     also collapse into one row that lists every location when they are remote postings (``remote_rows`` holds
     their ``id()``), or for any posting with ``merge_locations`` (remote-only profiles). Otherwise each city of
-    an on-site job stays a row. Among variants of equal quality, one ``at_home`` (it names a home place of the
-    profile) represents the group, so its own location and link lead the row.
+    an on-site job stays a row. Among variants of equal quality, the one with the lowest ``home_rank`` (the best
+    match for the profile's homes, such as the "Remote - Germany" copy for a Germany profile) represents the group, so
+    its own title, location and link lead the row.
     """
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
@@ -151,7 +152,7 @@ def dedupe_final_rows(
         else:
             duplicates.append(row)
     kept, merged = _merge_location_variants(kept, lambda row: merge_locations or id(row) in remote_rows,
-                                            at_home or (lambda _row: False))
+                                            home_rank or (lambda _row: ()))
     duplicates.extend(merged)
     return kept, duplicates
 
@@ -179,18 +180,24 @@ def _posting_key(row: FinalRow) -> tuple[str, str, str] | None:
     return (*role, source)
 
 
-def _listed_locations(rows: list[FinalRow]) -> str:
-    locations = list(dict.fromkeys(
-        str(row.location).strip() for row in rows if str(row.location or "").strip() not in {"", LOCATION_NOT_SHOWN}
-    ))
+def _listed_locations(best: FinalRow, rows: list[FinalRow]) -> str:
+    """Every distinct place of the variants, the representative's first ("Germany; Austria" and "Germany" list
+    Germany once)."""
+    places: dict[str, str] = {}
+    for row in (best, *rows):
+        for part in str(row.location or "").split(";"):
+            place = part.strip()
+            if place and place != LOCATION_NOT_SHOWN:
+                places.setdefault(place.casefold(), place)
+    locations = list(places.values())
     if not locations:
-        return rows[0].location
+        return best.location
     extra = len(locations) - _MAX_LISTED_LOCATIONS
     return "; ".join(locations[:_MAX_LISTED_LOCATIONS]) + (f" (+{extra} more)" if extra > 0 else "")
 
 
 def _merge_location_variants(
-    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], at_home: Callable[[FinalRow], bool],
+    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], home_rank: Callable[[FinalRow], tuple[int, ...]],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
@@ -210,17 +217,90 @@ def _merge_location_variants(
             kept.append(rows[item])
             continue
         members = groups[item]
-        # Ties go to a variant at one of the profile's homes, then the smallest apply_url, not the first arrival,
-        # so the same row represents the posting in every run whatever order the board lists the cities in (the
-        # ledger tracks it as one job).
-        best = min(members, key=lambda member: (_duplicate_quality(member), not at_home(member),
+        # Ties go to the variant that best matches the profile's homes, then the smallest apply_url, not the first
+        # arrival, so the same row represents the posting in every run whatever order the board lists the cities
+        # in (the ledger tracks it as one job). Campaign C26: "Remote - Portugal" (location "Spain; Portugal") won
+        # over "Remote - Spain" on the URL alone, as both named Spain.
+        best = min(members, key=lambda member: (_duplicate_quality(member), home_rank(member),
                                                 str(member.apply_url)))
         if len(members) > 1:
             # In place: callers track rows by identity (finalize maps each row back to its posting).
-            best.location = _listed_locations(members)
+            best.location = _listed_locations(best, members)
         kept.append(best)
         duplicates.extend(member for member in members if member is not best)
     return kept, duplicates
+
+
+# Two bodies are one posting's text when they share at least this many long lines, and at least half of the
+# shorter body's long lines. Only this much of each body is read.
+_SHARED_LINE_MIN_CHARS = 80
+_SHARED_LINES_MIN = 3
+_BODY_SCAN_CHARS = 20_000
+
+
+def _long_lines(body: str) -> frozenset[str]:
+    """The body's lines of at least ``_SHARED_LINE_MIN_CHARS`` characters, whitespace collapsed and casefolded."""
+    lines = (" ".join(line.split()).casefold() for line in str(body or "")[:_BODY_SCAN_CHARS].splitlines())
+    return frozenset(line for line in lines if len(line) >= _SHARED_LINE_MIN_CHARS)
+
+
+def same_posting_text(body: str, other: str) -> bool:
+    """Whether two posting bodies carry the same job description (most of the shorter one's long lines)."""
+    lines, other_lines = _long_lines(body), _long_lines(other)
+    shared = len(lines & other_lines)
+    return shared >= _SHARED_LINES_MIN and 2 * shared >= min(len(lines), len(other_lines))
+
+
+def merge_cross_board_copies(
+    rows: list[FinalRow], body_of: Callable[[FinalRow], str],
+) -> tuple[list[FinalRow], list[FinalRow]]:
+    """``(kept, duplicates)``: one row for a posting that two employers' boards carry with the same text.
+
+    A parent company and its subsidiary can list one job on both boards (campaign C26: Nebius and Tavily, same
+    title and locations, the subsidiary's description inside the parent's page). Rows merge only when a vendor's
+    API listed both, their employers differ, their titles and locations match, and their bodies share the description
+    (``same_posting_text``); copies of one employer are ``dedupe_final_rows``' job. The better row represents the
+    posting, in the first copy's position. Two verified finds of the agent are never merged.
+    """
+    kept: list[FinalRow] = []
+    duplicates: list[FinalRow] = []
+    seen: dict[tuple[str, str], list[int]] = {}  # (title, location) -> positions in ``kept``
+    for row in rows:
+        key = _cross_board_key(row)
+        at = next((position for position in seen.get(key, ()) if _cross_board_copy(row, kept[position], body_of)),
+                  None) if key else None
+        if at is None:
+            if key:
+                seen.setdefault(key, []).append(len(kept))
+            kept.append(row)
+        elif (_duplicate_quality(row), str(row.apply_url)) < (_duplicate_quality(kept[at]), str(kept[at].apply_url)):
+            duplicates.append(kept[at])
+            kept[at] = row
+        else:
+            duplicates.append(row)
+    return kept, duplicates
+
+
+def _cross_board_key(row: FinalRow) -> tuple[str, str] | None:
+    """Normalized title and location of a vendor-API row, else ``None``.
+
+    Like ``_posting_key``, only a row a vendor's own API listed for a verified board may merge, so a copied web
+    page cannot displace a real posting. A row without a known employer, title or location never merges.
+    """
+    _url, role, location = RoleIdentityIndex._keys(row)
+    source = str(row.source_key or "").strip()
+    if role is None or location in {"", LOCATION_NOT_SHOWN} or row.source_type != "ats_api" or ":" not in source:
+        return None
+    return role[1], location
+
+
+def _cross_board_copy(row: FinalRow, other: FinalRow, body_of: Callable[[FinalRow], str]) -> bool:
+    """``row`` and ``other`` are one posting on two employers' boards."""
+    if row.company.strip().casefold() == other.company.strip().casefold():
+        return False
+    if row.found_by == VERIFIED_FOUND_BY and other.found_by == VERIFIED_FOUND_BY:
+        return False
+    return same_posting_text(body_of(row), body_of(other))
 
 
 _BAND_RANK = {"strong": 0, "good": 1, "borderline": 2, "ineligible": 3, None: 2}

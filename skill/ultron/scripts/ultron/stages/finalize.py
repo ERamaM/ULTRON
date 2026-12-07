@@ -9,13 +9,14 @@ from ultron.core.decision.heuristics import HeuristicConfig
 from ultron.core.final_row import _assemble_final_row, fallback_fit_signals, prepare_geography
 from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluation, RunSummary
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
+from ultron.core.ranker.final_rows import merge_cross_board_copies
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
 from ultron.core.rules.geography import (
     body_states_open_eligibility,
     geo_scope,
+    home_match_rank,
     listed_countries,
-    names_home_place,
     names_open_country_list,
     open_region_includes,
     other_country_restriction,
@@ -69,6 +70,7 @@ def finalize(run_id: str) -> dict:
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
+    bodies: dict[int, str] = {}  # id() of a row -> its posting's body
     remote_rows: set[int] = set()  # id() of rows whose posting is fully remote
     stage_discards: list[dict] = []
 
@@ -148,16 +150,20 @@ def finalize(run_id: str) -> dict:
         if limited_to:
             row.eligibility = "unknown"
         row_keys[id(row)] = key
+        bodies[id(row)] = job.body_text
         if is_full_remote_only(job.remote_text, job.body_text):
             remote_rows.add(id(row))
         raw_rows.append(row)
 
     # A remote posting listed once per city or country is one row; so is any such posting for a remote-only
     # profile, which can work any listed city. An on-site job keeps one row per city.
-    deduped, duplicates = dedupe_final_rows(
+    # One posting on two employers' boards (a parent and its subsidiary) is one row too.
+    raw_rows, duplicates = merge_cross_board_copies(raw_rows, lambda row: bodies.get(id(row), ""))
+    deduped, same_employer = dedupe_final_rows(
         raw_rows, merge_locations=is_remote_required(criteria), remote_rows=remote_rows,
-        at_home=lambda row: names_home_place(row.location, "", criteria),
+        home_rank=lambda row: home_match_rank(row.location, row.title, criteria),
     )
+    duplicates.extend(same_employer)
     for row in duplicates:
         record(DiscardRecord(
             apply_url=row.apply_url, reason="duplicate_role",

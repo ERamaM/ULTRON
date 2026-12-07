@@ -97,3 +97,32 @@ def strip_page_title_suffix(title: str, *, anchors: Iterable[str], site_names: I
                 return prefix
     return clean
 
+
+
+# A URL path segment that spells a title: "GlobantAcademyJuniorJavaDeveloperMadrid" or "junior-java-developer-madrid".
+_SLUG_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]{12,120}")
+_MAX_SLUG_LINES = 80
+
+
+def _alnum_key(value: str) -> str:
+    return "".join(ch for ch in value.casefold() if ch.isalnum())
+
+
+def url_slug_title_line(page_url: str, lines: Iterable[str]) -> str:
+    """The page line the URL's path spells, letter for letter, or ``""``.
+
+    Campaign C25: a careers site titled every posting "Join now our Globant team"; its URL path
+    "job/GlobantAcademyJuniorJavaDeveloperMadrid/79133" spells the body line "Globant Academy - Junior Java Developer -
+    Madrid", the real title. Only the first lines are read and a segment needs a letter and 12 characters or more.
+    """
+    path = page_url.split("?", 1)[0].split("#", 1)[0].split("://", 1)[-1].partition("/")[2]
+    keys = {_alnum_key(segment) for segment in path.split("/")
+            if _SLUG_SEGMENT_RE.fullmatch(segment) and any(ch.isalpha() for ch in segment)}
+    keys.discard("")
+    if not keys:
+        return ""
+    for line in islice(lines, _MAX_SLUG_LINES):
+        text = clean_text(line)
+        if 4 <= len(text) <= 120 and _alnum_key(text) in keys:
+            return text
+    return ""

@@ -84,7 +84,11 @@ OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "
                         "not a senior engineer yet", "no experience required", "recent graduates", "new grads",
                         "graduates welcome", "graduate program", "graduate programme", "entry level", "entry-level",
                         "early career", "todos los niveles", "sin experiencia", "recien titulado", "recien titulada",
-                        "recien graduado", "recien graduada")
+                        "recien graduado", "recien graduada",
+                        # Campaign C25: "across all seniority levels", "multiple roles and seniority levels",
+                        # "We do not require any formal experience".
+                        "all seniority levels", "roles and seniority levels", "do not require any formal experience",
+                        "don't require any formal experience", "no formal experience required")
 
 
 # A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").

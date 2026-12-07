@@ -8,6 +8,7 @@ from collections.abc import Callable, Collection
 
 from ultron.core.models import COMPANY_NOT_FOUND, LOCATION_NOT_SHOWN, TITLE_NOT_FOUND, FinalRow
 from ultron.core.rules.geo_eu import EU_COUNTRY_TERMS, SPAIN_LOCALITY_TERMS, US_CITY_TERMS
+from ultron.core.rules.term_matching import find_terms
 
 _TITLE_NOISE_RE = re.compile(r"\(([^)]*)\)|\[([^\]]*)\]")
 _TITLE_MODE_RE = re.compile(r"\b(remote|remoto|hybrid|hibrido|teletrabajo)\b")
@@ -231,61 +232,64 @@ def _merge_location_variants(
     return kept, duplicates
 
 
-# Two bodies are one posting's text when they share at least this many long lines, and at least half of the
-# shorter body's long lines. Only this much of each body is read.
-_SHARED_LINE_MIN_CHARS = 80
-_SHARED_LINES_MIN = 3
+# Two bodies carry one posting's text when the lines they share hold this share of the shorter body's text,
+# short lines (bullets) included, so shared recruitment boilerplate alone never makes two vacancies one. A
+# shorter body under the minimum never matches. Only this much of each body is read.
+_SAME_TEXT_SHARE = 0.8
+_SAME_TEXT_MIN_CHARS = 400
 _BODY_SCAN_CHARS = 20_000
+# An employer name shorter than this is not looked for in a body: it would match ordinary words.
+_EMPLOYER_NAME_MIN_CHARS = 3
 
 
-def _long_lines(body: str) -> frozenset[str]:
-    """The body's lines of at least ``_SHARED_LINE_MIN_CHARS`` characters, whitespace collapsed and casefolded."""
+def _body_lines(body: str) -> frozenset[str]:
+    """The body's non-empty lines, whitespace collapsed and casefolded."""
     lines = (" ".join(line.split()).casefold() for line in str(body or "")[:_BODY_SCAN_CHARS].splitlines())
-    return frozenset(line for line in lines if len(line) >= _SHARED_LINE_MIN_CHARS)
+    return frozenset(line for line in lines if line)
 
 
 def same_posting_text(body: str, other: str) -> bool:
-    """Whether two posting bodies carry the same job description (most of the shorter one's long lines)."""
-    lines, other_lines = _long_lines(body), _long_lines(other)
-    shared = len(lines & other_lines)
-    return shared >= _SHARED_LINES_MIN and 2 * shared >= min(len(lines), len(other_lines))
+    """Whether two posting bodies carry the same text: shared lines hold most of the shorter body's text."""
+    shorter, longer = sorted((_body_lines(body), _body_lines(other)), key=lambda lines: sum(map(len, lines)))
+    total = sum(map(len, shorter))
+    return total >= _SAME_TEXT_MIN_CHARS and sum(map(len, shorter & longer)) >= _SAME_TEXT_SHARE * total
 
 
 def merge_cross_board_copies(
     rows: list[FinalRow], body_of: Callable[[FinalRow], str],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
-    """``(kept, duplicates)``: one row for a posting that two employers' boards carry with the same text.
+    """``(kept, duplicates)``: one row for a posting a subsidiary's board copies from its parent's.
 
-    A parent company and its subsidiary can list one job on both boards (campaign C26: Nebius and Tavily, same
-    title and locations, the subsidiary's description inside the parent's page). Rows merge only when a vendor's
-    API listed both, their employers differ, their titles and locations match, and their bodies share the description
-    (``same_posting_text``); copies of one employer are ``dedupe_final_rows``' job. The better row represents the
-    posting, in the first copy's position. Two verified finds of the agent are never merged.
+    Campaign C26: Tavily's board listed the Nebius posting it belongs to, same title and locations, its page naming
+    Nebius. Two rows merge only when a vendor's API listed both, their employers differ, their titles and locations
+    match, their bodies carry the same text (``same_posting_text``) and one body names the other row's employer.
+    The named employer's row represents the posting, in the first copy's position: a board that copies a posting
+    cannot make the page it copied name it, so a copy never displaces the original. When each body names the other
+    employer, the better row represents it. Two verified finds of the agent are never merged.
     """
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
     seen: dict[tuple[str, str], list[int]] = {}  # (title, location) -> positions in ``kept``
     for row in rows:
         key = _cross_board_key(row)
-        at = next((position for position in seen.get(key, ()) if _cross_board_copy(row, kept[position], body_of)),
-                  None) if key else None
-        if at is None:
+        match = next(((position, winner) for position in seen.get(key, ())
+                      if (winner := _cross_board_winner(row, kept[position], body_of)) is not None), None)
+        if match is None:
             if key:
                 seen.setdefault(key, []).append(len(kept))
             kept.append(row)
-        elif (_duplicate_quality(row), str(row.apply_url)) < (_duplicate_quality(kept[at]), str(kept[at].apply_url)):
-            duplicates.append(kept[at])
-            kept[at] = row
-        else:
-            duplicates.append(row)
+            continue
+        position, winner = match
+        duplicates.append(row if winner is kept[position] else kept[position])
+        kept[position] = winner
     return kept, duplicates
 
 
 def _cross_board_key(row: FinalRow) -> tuple[str, str] | None:
     """Normalized title and location of a vendor-API row, else ``None``.
 
-    Like ``_posting_key``, only a row a vendor's own API listed for a verified board may merge, so a copied web
-    page cannot displace a real posting. A row without a known employer, title or location never merges.
+    Like ``_posting_key``, only a row a vendor's own API listed for a verified board may merge, so a web page
+    cannot displace a posting. A row without a known employer, title or location never merges.
     """
     _url, role, location = RoleIdentityIndex._keys(row)
     source = str(row.source_key or "").strip()
@@ -294,13 +298,25 @@ def _cross_board_key(row: FinalRow) -> tuple[str, str] | None:
     return role[1], location
 
 
-def _cross_board_copy(row: FinalRow, other: FinalRow, body_of: Callable[[FinalRow], str]) -> bool:
-    """``row`` and ``other`` are one posting on two employers' boards."""
+def _names_employer(body: str, company: str) -> bool:
+    """Whether ``body`` names the employer ``company`` as a whole word."""
+    name = company.strip()
+    return len(name) >= _EMPLOYER_NAME_MIN_CHARS and bool(find_terms(body[:_BODY_SCAN_CHARS], [name]))
+
+
+def _cross_board_winner(row: FinalRow, other: FinalRow, body_of: Callable[[FinalRow], str]) -> FinalRow | None:
+    """The row that represents ``row`` and ``other`` when they are one posting on two employers' boards, else None."""
     if row.company.strip().casefold() == other.company.strip().casefold():
-        return False
+        return None
     if row.found_by == VERIFIED_FOUND_BY and other.found_by == VERIFIED_FOUND_BY:
-        return False
-    return same_posting_text(body_of(row), body_of(other))
+        return None
+    body, other_body = str(body_of(row) or ""), str(body_of(other) or "")
+    names_other, named_by_other = _names_employer(body, other.company), _names_employer(other_body, row.company)
+    if not (names_other or named_by_other) or not same_posting_text(body, other_body):
+        return None
+    if names_other != named_by_other:
+        return other if names_other else row
+    return min((row, other), key=lambda item: (_duplicate_quality(item), str(item.apply_url)))
 
 
 _BAND_RANK = {"strong": 0, "good": 1, "borderline": 2, "ineligible": 3, None: 2}

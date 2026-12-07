@@ -277,6 +277,8 @@ def test_home_match_rank_orders_copies_by_home_fit(location, title, rank):
 
 _SHARED_BODY = "\n".join(f"Line {n}: we are building an agent-native search platform, the web access layer for AI systems."
                          for n in range(6))
+_PARENT_BODY = "About Nebius\n" + _SHARED_BODY + "\nPerks"
+_SUBSIDIARY_BODY = "Tavily is part of Nebius\n" + _SHARED_BODY
 
 
 def _board_row(company: str, url: str, **kw):
@@ -285,41 +287,76 @@ def _board_row(company: str, url: str, **kw):
                 source_key=f"greenhouse:{company.lower()}", **kw)
 
 
-def test_one_posting_on_two_employers_boards_is_one_row():
-    # Issue #215 (campaign C26): Nebius and its subsidiary Tavily listed the same job on both boards.
+def _merge(rows, bodies):
+    return merge_cross_board_copies(rows, lambda row: bodies.get(id(row), ""))
+
+
+def test_a_subsidiarys_copy_of_its_parents_posting_is_one_row():
+    # Issue #215 (campaign C26): Tavily's board listed the Nebius posting, its page naming Nebius.
     rows = [_board_row("Tavily", "https://job-boards.greenhouse.io/tavily/jobs/2"),
-            _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/1"),
+            _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/9"),
             _row(title="Other role", apply_url="https://x.com/j/9")]
-    bodies = {id(rows[0]): "Tavily intro\n" + _SHARED_BODY, id(rows[1]): "About Nebius\n" + _SHARED_BODY + "\nPerks"}
-    kept, dupes = merge_cross_board_copies(rows, lambda row: bodies.get(id(row), ""))
-    assert [row.company for row in kept] == ["Nebius", "Acme"]  # the better (smaller URL) copy, first position
+    kept, dupes = _merge(rows, {id(rows[0]): _SUBSIDIARY_BODY, id(rows[1]): _PARENT_BODY})
+    assert [row.company for row in kept] == ["Nebius", "Acme"]  # the named employer, in the first copy's place
     assert [row.company for row in dupes] == ["Tavily"]
 
 
-@pytest.mark.parametrize("change", ["web_copy", "other_location", "other_text", "same_employer", "both_verified"])
-def test_rows_that_are_not_one_posting_on_two_boards_never_merge(change):
-    first = _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/1")
+def test_a_copy_never_displaces_the_posting_it_copied():
+    # Codex security review of #223: a board that copies a posting (and so names its employer) never wins, even
+    # with a better verdict or an earlier-sorting link.
+    real = _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/9", evaluation_verdict="unsure")
+    copy = _board_row("Copycat", "https://boards.greenhouse.io/aaa/jobs/1", evaluation_verdict="keep")
+    kept, dupes = _merge([copy, real], {id(copy): "Nebius\n" + _PARENT_BODY, id(real): _PARENT_BODY})
+    assert kept == [real] and dupes == [copy]
+
+
+def _bullets(topic: str) -> str:
+    return "\n".join(f"- {topic} task {n}" for n in range(40))
+
+
+def test_shared_boilerplate_never_makes_two_vacancies_one():
+    # Codex review of #223: shared equal-opportunity paragraphs with different short responsibility bullets.
+    policy = "\n".join(f"Policy {n}: we are an equal opportunity employer and welcome applicants of every background."
+                       for n in range(4))
+    first = _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/9")
     second = _board_row("Tavily", "https://job-boards.greenhouse.io/tavily/jobs/2")
-    bodies = {id(first): _SHARED_BODY, id(second): _SHARED_BODY}
+    bodies = {id(first): _bullets("Python backend") + "\n" + policy,
+              id(second): "Part of Nebius\n" + _bullets("Java cloud") + "\n" + policy}
+    assert _merge([first, second], bodies) == ([first, second], [])
+
+
+@pytest.mark.parametrize("change", ["web_copy", "other_location", "other_text", "same_employer", "both_verified",
+                                    "no_relation"])
+def test_rows_that_are_not_one_posting_on_two_boards_never_merge(change):
+    first = _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/9")
+    second = _board_row("Tavily", "https://job-boards.greenhouse.io/tavily/jobs/2")
+    bodies = {"first": _PARENT_BODY, "second": _SUBSIDIARY_BODY}
     if change == "web_copy":
         second = second.model_copy(update={"source_type": "web_search", "source_key": "web_search"})
     elif change == "other_location":
         second = second.model_copy(update={"location": "London, United Kingdom"})
     elif change == "other_text":
-        bodies[id(second)] = "\n".join(f"Line {n}: a different description of a different job at another firm, long."
-                                       for n in range(6))
+        bodies["second"] = "Part of Nebius\n" + "\n".join(
+            f"Line {n}: a different description of a different job at another firm, quite long." for n in range(6))
     elif change == "same_employer":
         second = second.model_copy(update={"company": "Nebius", "source_key": "greenhouse:nebius"})
-    else:
+    elif change == "both_verified":
         first = first.model_copy(update={"found_by": VERIFIED_FOUND_BY})
         second = second.model_copy(update={"found_by": VERIFIED_FOUND_BY})
-    bodies.setdefault(id(first), _SHARED_BODY)
-    bodies.setdefault(id(second), _SHARED_BODY)
-    kept, dupes = merge_cross_board_copies([first, second], lambda row: bodies.get(id(row), ""))
+    else:
+        bodies["second"] = _SHARED_BODY  # neither page names the other employer
+    kept, dupes = _merge([first, second], {id(first): bodies["first"], id(second): bodies["second"]})
     assert kept == [first, second] and dupes == []
+
+
+def test_when_each_page_names_the_other_the_better_row_represents_the_posting():
+    first = _board_row("Nebius", "https://boards.greenhouse.io/nebius/jobs/9", evaluation_verdict="unsure")
+    second = _board_row("Tavily", "https://job-boards.greenhouse.io/tavily/jobs/2", evaluation_verdict="keep")
+    kept, dupes = _merge([first, second], {id(first): "Tavily\n" + _PARENT_BODY, id(second): _SUBSIDIARY_BODY})
+    assert kept == [second] and dupes == [first]
 
 
 def test_same_posting_text_needs_most_of_the_shorter_body():
     assert same_posting_text("intro\n" + _SHARED_BODY, _SHARED_BODY + "\nmore")
-    assert not same_posting_text(_SHARED_BODY.split("\n", 3)[0], _SHARED_BODY)  # fewer than three shared lines
+    assert not same_posting_text(_SHARED_BODY.split("\n", 1)[0], _SHARED_BODY)  # shorter body under the minimum
     assert not same_posting_text("", "")

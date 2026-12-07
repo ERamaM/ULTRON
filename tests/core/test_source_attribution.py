@@ -183,7 +183,7 @@ def test_an_inspected_read_keeps_the_himalayas_link_it_was_listed_with():
     assert cached_postings("r")["k"] == {**redirected, "application_url": HICO, "listing_url": HICO_LISTING}
     remotive = {**listed, "url": GREENHOUSE, "listing_url": REMOTIVE}
     cache_postings("s", [remotive, read])  # Remotive asks for credit, not for its link unchanged
-    assert cached_postings("s")["k"] == read
+    assert cached_postings("s")["k"] == {**read, "listing_url": REMOTIVE}  # Codex review of #208: credit kept
 
 
 def test_only_an_application_link_off_the_source_site_is_kept():

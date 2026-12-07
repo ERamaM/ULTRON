@@ -417,9 +417,11 @@ def with_application_link(row: dict, link: object, listing: object) -> dict:
 
 def _credited(row: dict, other: dict) -> dict:
     """``row``, keeping the credited listing and unchanged application link ``other`` recorded for the posting."""
-    if row.get("listing_url"):
+    if row.get("listing_url") or not other.get("listing_url"):
         return row
-    return with_application_link(row, other.get("application_url") or other.get("url"), other.get("listing_url"))
+    linked = with_application_link(row, other.get("application_url") or other.get("url"), other.get("listing_url"))
+    # Every credited source keeps its listing link; only the application link depends on the source (Himalayas).
+    return {**linked, "listing_url": str(other["listing_url"]).strip()}
 
 
 def cached_postings(profile_slug: str) -> dict[str, dict]:

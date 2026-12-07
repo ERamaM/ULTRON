@@ -75,3 +75,16 @@ def test_a_kept_application_link_does_not_change_the_job_identity():
         second = ledger.record_occurrences(conn, "run-2", [kept_link])
         assert list(first) == list(second)
         assert list(second.values()) == [False]  # the same job, not a new one
+
+
+def test_publication_keys_a_kept_application_link_by_the_posting_read(tmp_path):
+    # Codex review of #208: publication and finalize must key rows exactly as the ledger does.
+    from ultron.core.job_identity import final_row_identity
+    from ultron.stages.final_helpers import row_identity
+
+    board = "https://boards.greenhouse.io/acme/jobs/123"
+    row = _row("https://himalayas.app/companies/acme/jobs/ml-engineer").model_copy(update={"posting_url": board})
+    with closing(ledger.connect()) as conn:
+        novelty = ledger.record_occurrences(conn, "run-1", [row])
+    assert row_identity(row) == final_row_identity(row).identity_key == next(iter(novelty))
+    assert final_row_identity(_row(board)).identity_key == row_identity(row)

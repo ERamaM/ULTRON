@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
@@ -319,3 +320,10 @@ def canonical_job_identity(url: str, *, source_type: str = "", source_key: str =
 
 
 __all__ = ["CanonicalJobIdentity", "canonical_job_identity"]
+
+
+def final_row_identity(row: Any) -> CanonicalJobIdentity:
+    """Identity of a final row: from the posting page read (``posting_url``) when its ``apply_url`` is a link a
+    source asks to keep unchanged, so ledger, publication and finalize key the row the same way."""
+    url = getattr(row, "posting_url", "") or row.apply_url
+    return canonical_job_identity(url, source_type=row.source_type, source_key=row.source_key)

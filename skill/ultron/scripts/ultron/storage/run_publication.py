@@ -10,7 +10,7 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.job_identity import final_row_identity
 from ultron.core.models import DiscardRecord, FinalRow, RunSummary
 from ultron.infra.fs import atomic_write_text
 from ultron.storage import ledger, runs, scout_memory
@@ -67,7 +67,7 @@ def publish_run(
         new_to_search = ledger.new_keys_in_saved_search(conn, run_id) if search_id else None
         annotations = []
         for row in rows:
-            key = canonical_job_identity(row.apply_url, source_type=row.source_type, source_key=row.source_key).identity_key
+            key = final_row_identity(row).identity_key
             row.first_seen = first_seen.get(key)
             flags = {"is_new": is_new[key]}
             if new_to_search is not None:

@@ -20,8 +20,11 @@ PREFILTER_TITLES = [
     "Senior Agentic Platform Engineer",
     "Member of Technical Staff, Agentic Environments",
     "Staff Agentic Engineer",
+    "Member of Technical Staff, Agent Code",  # issue #217
+    "Staff Software Engineer, Agent Infrastructure",
 ]
-ROLE_FAMILY_TITLES = ["Senior Agentic Platform Engineer", "Staff Agentic Engineer", "Senior AI Agent Engineer"]
+ROLE_FAMILY_TITLES = ["Senior Agentic Platform Engineer", "Staff Agentic Engineer", "Senior AI Agent Engineer",
+                      "Member of Technical Staff, Agent Code"]
 
 
 def _passes(title: str) -> bool:
@@ -55,6 +58,8 @@ def test_agentic_engineer_titles_stay_in_the_role_family(title):
     "Member of Technical Staff, Accounting Operations",  # no AI signal
     "Senior Platform Engineer",  # no AI signal
     "Member of Technical Staff - Inference",  # no AI signal in the title
+    "Customer Support Agent",  # an agent title without an engineering role
+    "Product Manager, Agent Harness",  # manager stays excluded
 ])
 def test_titles_without_an_ai_signal_or_with_an_excluded_term_still_fail(title):
     assert not _passes(title)

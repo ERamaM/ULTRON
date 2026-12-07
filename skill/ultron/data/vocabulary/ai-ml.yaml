@@ -111,6 +111,9 @@ coarse_signal_wb:
   - "mlops"
   - "genai"
   - "agentic"
+  # "Member of Technical Staff, Agent Code" (issue #217): a title naming agents and an engineering role.
+  - "agent"
+  - "agents"
 
 # Coarse family signal, substring match (was COARSE_AI_SIGNAL_TERMS_SUBSTR).
 coarse_signal_substr:

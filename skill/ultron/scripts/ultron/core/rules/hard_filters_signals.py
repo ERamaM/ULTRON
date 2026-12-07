@@ -114,3 +114,48 @@ def has_closed_status_phrase(text: str) -> bool:
             continue
         return True
     return False
+
+
+# A sentence saying where this hire may work ("This role can be based remotely or from one of our offices",
+# "you may work fully remotely", "there is no minimum in-office requirement"), unlike a company blurb ("we are
+# remote-friendly") or product text ("so our customers can work remotely"): the subject must be the hire or the
+# role. Part-time remote work ("can work remotely two days a week") is hybrid, not an option.
+_REMOTE_OPTION_RE = re.compile(
+    r"\b(?:you|(?:this|the)\s+(?:role|position|job|opportunity)|the\s+successful\s+(?:candidate|applicant)"
+    r"|candidates|applicants)\s+(?:can|may|could)\s+(?:also\s+)?"
+    r"(?:be\s+(?:based|located|performed|done)\s+(?:fully\s+)?remotely|work\s+(?:fully\s+)?remotely)\b"
+    r"|\bno\s+minimum\s+(?:in-office|in\s+office|office)\b"
+)
+# A part-week qualifier anywhere in the sentence ("Two days a week, you can work remotely", "you can work remotely
+# on Fridays", "up to 40% of the time") makes the remote statement hybrid. "From day one" and "every day" do not.
+_PART_TIME_REMOTE_RE = re.compile(
+    r"\b(?:(?:\d+|one|two|three|four|a\s+few|few|some|certain|several|selected)\s+days?|weekly|occasionally"
+    r"|sometimes|up\s+to|per\s+week|a\s+week|each\s+week|part\s+of\s+the\s+week"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b|%"
+)
+# A negation earlier in the same sentence ("This is not a role that can be performed remotely") denies the option.
+_NEGATION_RE = re.compile(r"\b(?:not|never|no\s+longer|cannot)\b|n't\b")
+_SENTENCE_BREAK_RE = re.compile(r"[.;!?\n]")
+
+
+def _sentence_bounds(text: str, start: int, end: int, reach: int = 300) -> tuple[int, int]:
+    """Start and end of the sentence holding ``text[start:end]``, at most ``reach`` characters on each side."""
+    window_start, window_end = max(0, start - reach), min(len(text), end + reach)
+    breaks_before = [found.end() for found in _SENTENCE_BREAK_RE.finditer(text, window_start, start)]
+    after = _SENTENCE_BREAK_RE.search(text, end, window_end)
+    return (breaks_before[-1] if breaks_before else window_start), (after.start() if after else window_end)
+
+
+def _is_remote_option(text: str, match: re.Match[str]) -> bool:
+    sentence_start, sentence_end = _sentence_bounds(text, match.start(), match.end())
+    return not (
+        _PART_TIME_REMOTE_RE.search(text, sentence_start, sentence_end)
+        or _NEGATION_RE.search(text, sentence_start, match.start())
+    )
+
+
+def states_remote_option(text: str) -> bool:
+    """True when ``text`` says this role may be done remotely (see ``_REMOTE_OPTION_RE``): not part of the week, and
+    not negated earlier in the sentence."""
+    low = normalize_text(text).translate(_TYPOGRAPHIC_APOSTROPHES)
+    return any(_is_remote_option(low, match) for match in _REMOTE_OPTION_RE.finditer(low))

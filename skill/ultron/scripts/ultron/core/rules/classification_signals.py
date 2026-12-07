@@ -7,8 +7,7 @@ from collections.abc import Iterable
 
 from ultron.core.models import ClassificationSignals, ExtractedJob, ExtractionMeta, GeoScope
 from ultron.core.rules.geography import build_geo_body_excerpt, scoped_posting_eligibility
-from ultron.core.rules.hard_filters import classify_eligibility, classify_remote_policy
-from ultron.core.rules.hard_filters_data import DISALLOWED_REMOTE_TERMS, STRONG_REMOTE_POSITIVE_TERMS
+from ultron.core.rules.hard_filters import classify_eligibility, classify_remote_policy, remote_label_conflict
 from ultron.core.rules.role_matching import (
     DEFAULT_ROLE_NEGATIVES,
     RoleNegatives,
@@ -16,7 +15,7 @@ from ultron.core.rules.role_matching import (
     score_role_family,
 )
 from ultron.core.rules.seniority_levels import asks_only_mid_level_years
-from ultron.core.rules.term_matching import find_terms, normalize_text
+from ultron.core.rules.term_matching import find_terms
 from ultron.core.vocabulary import EMPTY_PACK, VocabularyPack
 
 EXPERIENCE_SIGNAL_PATTERNS = (
@@ -63,12 +62,7 @@ def build_classification_signals(
     low_geo_text = geo_text.lower()
     low_role_text = role_text.lower()
 
-    remote_conflict = None
-    if job.remote_text:
-        remote_low = normalize_text(job.remote_text)
-        has_disallowed = any(term in remote_low for term in DISALLOWED_REMOTE_TERMS)
-        has_strong_positive = any(term in remote_low for term in STRONG_REMOTE_POSITIVE_TERMS)
-        remote_conflict = has_disallowed and not has_strong_positive
+    remote_conflict = remote_label_conflict(job.remote_text, job.body_text) if job.remote_text else None
 
     exp_signal = any(re.search(pattern, low_role_text, flags=re.IGNORECASE) for pattern in EXPERIENCE_SIGNAL_PATTERNS)
     exp_signal = exp_signal and not asks_only_mid_level_years(low_role_text)

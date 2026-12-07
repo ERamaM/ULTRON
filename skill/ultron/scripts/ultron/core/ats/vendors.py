@@ -147,7 +147,9 @@ VENDOR_DATA: tuple[AtsVendorData, ...] = (
         canonical_domain="jobs.factorialhr.com",
         # A company's careers site lives on its home-country domain ("playtomic.factorial.es"); every Factorial
         # domain redirects there (campaign E13: Nextail, Playtomic and ABA English boards were never recognised).
-        domains=("factorialhr.com", "jobs.factorialhr.com", "factorial.es", "factorialhr.es", "factorialhr.de",
+        # Since the rebrand, "factorialhr.com" redirects to "factorial.com", and so do careers sites without a
+        # country domain ("irisai.factorialhr.com" -> "irisai.factorial.com", issue #201).
+        domains=("factorialhr.com", "factorial.com", "jobs.factorialhr.com", "factorial.es", "factorialhr.es", "factorialhr.de",
                  "factorial.fr", "factorialhr.fr", "factorial.it", "factorialhr.it", "factorialhr.pt",
                  "factorial.mx", "factorialhr.mx", "factorialhr.com.br"),
         fingerprint_terms=("factorialhr.com", "jobs.factorialhr.com", "factorialhr"),

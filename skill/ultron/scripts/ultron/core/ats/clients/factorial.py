@@ -27,8 +27,9 @@ def fetch_factorial_jobs(
     """Fetch open postings from a Factorial careers site, then the legacy jobs API and page."""
     fetch_json = client.request_json
     fetch_text = client.request_text
-    if (site := careers_site_url(board_identifier)) and (out := _careers_site_postings(site, fetch_text, timeout)):
-        return out
+    site = careers_site_url(board_identifier)
+    if site and (listed := _careers_site_postings(site, fetch_text, timeout)) is not None:
+        return listed
     api_url = locator_url("jobs.factorialhr.com", board_identifier, "api", "jobs")
     try:
         payload = fetch_json(api_url, timeout=timeout)
@@ -80,15 +81,24 @@ def careers_site_url(board_identifier: str) -> str:
     return f"https://{slug}.factorialhr.com/" if _SLUG_RE.fullmatch(slug) else ""
 
 
-def _careers_site_postings(url: str, fetch_text, timeout: int) -> list[AtsPosting]:
+# Every Factorial company page loads this script bundle, whether or not it lists postings.
+_COMPANY_PAGE_MARKER = "/ats/packs/js/CompanyPages/"
+
+
+def _careers_site_postings(url: str, fetch_text, timeout: int) -> list[AtsPosting] | None:
+    """The careers site's postings when it answered with a company page, else ``None`` (try the legacy board).
+
+    A company page that lists nothing is a board with no open postings (issue #201): the legacy endpoints are not
+    asked then, since they answer 404 for current boards."""
     try:
         html = fetch_text(url, timeout=timeout)
     except UNCHECKED_ERRORS:
         raise
     except Exception as exc:
         logger.debug("factorial careers site fetch failed url=%s err=%s", url, exc)
-        return []
-    return parse_careers_site(html)
+        return None
+    postings = parse_careers_site(html)
+    return postings if postings or _COMPANY_PAGE_MARKER in (html or "") else None
 
 
 def parse_careers_site(html: str) -> list[AtsPosting]:

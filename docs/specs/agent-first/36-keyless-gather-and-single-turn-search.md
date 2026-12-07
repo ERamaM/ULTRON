@@ -100,7 +100,7 @@ One command and one MCP tool replace the multi-round search/inspect choreography
 
 1. **Profile-driven query plan (`core/web_search/query_builder.py`):**
    - Builds up to `max_queries` (default 20; capped at 10 automatically when falling back to `ddg_html` to avoid rate limits) interleaved queries from the profile (or `--query` override):
-     - **ATS-scoped queries (~60%):** `site:` queries across high-yield ATS hosts (`boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com`, `jobs.lever.co`, `apply.workable.com`, `jobs.smartrecruiters.com`, `recruitee.com`, `teamtailor.com`, `jobs.personio.de`) combined with target titles and location/work-mode terms.
+     - **ATS-scoped queries (~60%):** `site:` queries across high-yield ATS hosts (`boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com`, `jobs.lever.co`, `apply.workable.com`, `recruitee.com`, `teamtailor.com`, `jobs.personio.de`) combined with target titles and location/work-mode terms.
      - **Broad role queries (~40%):** un-scoped role + region/remote queries to surface direct employer career pages and ATS platforms outside the top hosts.
    - Respects non-European and non-remote profiles: region/work-mode qualifiers come strictly from `location_scope.preferred`, `criteria.work_mode`, and `query_templates`.
 

@@ -133,28 +133,3 @@ def test_fetch_canonicalizes_custom_domain_gh_jid_to_greenhouse():
     job = runs.read_jsonl(d / "postings.jsonl")[0]["job"]
     assert job["apply_url"] == "https://boards.greenhouse.io/acme/jobs/4012345"
     assert job["domain"] == "boards.greenhouse.io"
-
-
-def test_enricher_apply_url_is_not_overridden():
-    # SmartRecruiters' careers subdomain redirected to the employer homepage: the enricher's posting URL stays.
-    long_home = "<html><head><title>Acme</title></head><body>" + "<p>Acme builds things.</p>" * 40 + "</body></html>"
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "careers.smartrecruiters.com":
-            return httpx.Response(302, headers={"Location": "https://www.acme.test/"})
-        if request.url.host == "www.acme.test":
-            return httpx.Response(200, text=long_home)
-        if request.url.host == "api.smartrecruiters.com":
-            return httpx.Response(200, json={"name": "Senior Data Engineer", "company": {"name": "Acme"},
-                                             "jobAd": {"sections": {"jobDescription": {"text": "<p>Build data.</p>"}}}})
-        return httpx.Response(404)
-
-    run_id = _run(handler)
-    d = runs.run_dir(run_id)
-    runs.write_jsonl(d / "candidates.jsonl", [_cand("https://careers.smartrecruiters.com/Acme/7440001",
-                                                    "smartrecruiters:Acme")])
-    runs.mark_stage(run_id, "discover_ats")
-    assert fetch(run_id)["fetched"] == 1
-    job = runs.read_jsonl(d / "postings.jsonl")[0]["job"]
-    assert job["title"] == "Senior Data Engineer"
-    assert job["apply_url"] == "https://jobs.smartrecruiters.com/Acme/7440001"

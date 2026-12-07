@@ -63,7 +63,6 @@ ATS_VENDOR_HOST_LABELS = (
     "personio",
     "recruitee",
     "homerun",
-    "smartrecruiters",
     "teamtailor",
     "jobvite",
     "bamboohr",

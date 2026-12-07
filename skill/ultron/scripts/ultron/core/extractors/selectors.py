@@ -70,12 +70,6 @@ VENDOR_SELECTORS: dict[str, SelectorSet] = {
         "location": ("[data-testid='job-location']", ".job-page__location", ".job-detail-location"),
         "remote": ("[data-testid='job-workplace']", "[data-testid='job-location']", ".job-page__location"),
     },
-    "smartrecruiters": {
-        "title": ("[data-testid='job-title']", ".job-title", ".job-ad-header h1", "h1"),
-        "company": ("[data-testid='company-name']", ".company-name", ".job-ad-company"),
-        "location": ("[data-testid='job-location']", ".job-location", ".job-ad-location"),
-        "remote": ("[data-testid='job-workplace']", "[data-testid='job-location']", ".job-location"),
-    },
     "homerun": {
         "title": ("[data-test='vacancy-title']", ".vacancy__title", ".job-title", "h1"),
         "company": ("[data-test='company-name']", ".vacancy__company", ".company-name"),

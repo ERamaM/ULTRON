@@ -89,9 +89,9 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
 
 
 def test_inspection_marks_spanish_archived_posting_closed():
-    url = "https://jobs.smartrecruiters.com/Example/744000012345678-ingeniero-datos"
+    url = "https://job-boards.greenhouse.io/example/jobs/744000012345678"
     landing = (
-        "<html><head><title>Ingeniero de Datos | SmartRecruiters</title></head>"
+        "<html><head><title>Ingeniero de Datos</title></head>"
         "<body><h1>Ingeniero de Datos</h1><h2>Este empleo ya no está disponible</h2>"
         "<p>Lo sentimos, este empleo ya no está disponible.</p>"
         "<p>Comparte este empleo, copia el enlace y abre la aplicación para compartirlo.</p>"

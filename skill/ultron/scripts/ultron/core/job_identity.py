@@ -163,6 +163,7 @@ def _hosted_vendor_identity(host: str, path: str, pairs: list[tuple[str, str]]) 
     URL identity. Jobvite and JazzHR IDs are case-sensitive, so their case is kept.
     """
     low_path = path.casefold()
+    # Keep retired-board identities stable in the ledger and saved runs.
     if host in {"jobs.smartrecruiters.com", "careers.smartrecruiters.com"}:
         match = re.match(r"/([^/]+)/([0-9]{6,})(?:-[^/]*)?(?:/|$)", low_path)
         if match:

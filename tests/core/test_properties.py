@@ -15,7 +15,7 @@ from ultron.core.models import ExtractedJob
 from ultron.core.ranker.match_score import compute_match_score
 
 HOSTS = ["acme.com", "boards.greenhouse.io", "jobs.lever.co", "jobs.ashbyhq.com", "apply.workable.com",
-         "acme.wd3.myworkdayjobs.com", "acme.jobs.personio.de", "x.example.org", "jobs.smartrecruiters.com",
+         "acme.wd3.myworkdayjobs.com", "acme.jobs.personio.de", "x.example.org",
          "acme.teamtailor.com", "acme.bamboohr.com", "careers-acme.icims.com", "jobs.jobvite.com"]
 PATHS = ["", "/", "/acme/jobs/123", "/acme/11111111-2222-3333-4444-555555555555", "/acme/j/AB12CD34", "/job/987",
          "/en-US/External/job/Madrid/ML_R-2048", "/careers/a_b-c/", "/a//b/", "/Acme/744000012345678-ml",

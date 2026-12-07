@@ -30,7 +30,7 @@ _SHORT_COMPANY_KEY = 6
 
 def vendor_company_names(jobs) -> set[str]:
     """Company names the vendor reports in its postings (Greenhouse/Recruitee ``company_name``,
-    SmartRecruiters ``company.name``, ``companyName``), as company keys. Empty when it reports none."""
+    ``companyName``), as company keys. Empty when it reports none."""
     names: set[str] = set()
     for job in list(jobs)[:20]:
         names.update(company_key(v) for v in _reported_names(job))

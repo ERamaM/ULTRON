@@ -7,9 +7,7 @@ import time
 
 from ultron.core.ats.clients import workday
 from ultron.core.discovery.prefilter import _has_non_eu_title_location
-from ultron.core.extractors import smartrecruiters
 from ultron.core.feeds import parsers
-from ultron.core.models import JobRawPage
 from ultron.core.rules.title_synonyms import normalize_title_separators
 
 
@@ -74,23 +72,3 @@ def test_workday_extract_from_next_data_linear_on_pathological_scripts():
         t0 = time.perf_counter()
         assert workday._extract_from_next_data(bad_html, "wd.example") == []
         assert (time.perf_counter() - t0) < 0.5
-
-
-def test_smartrecruiters_parse_meta_date_posted_and_missing_meta():
-    page_with_date = JobRawPage(
-        url="https://jobs.smartrecruiters.com/Acme/1",
-        final_url="https://jobs.smartrecruiters.com/Acme/1",
-        status_code=200,
-        html='<html><head><meta itemprop="datePosted" content="2026-11-15"></head><body><h1>Backend Engineer</h1></body></html>',
-    )
-    job = smartrecruiters.parse(page_with_date, ats_hints={"title": "Backend Engineer"})
-    assert job.posting_date == "2026-11-15"
-
-    page_without_date = JobRawPage(
-        url="https://jobs.smartrecruiters.com/Acme/2",
-        final_url="https://jobs.smartrecruiters.com/Acme/2",
-        status_code=200,
-        html="<html><body><h1>Backend Engineer</h1></body></html>",
-    )
-    job_no_date = smartrecruiters.parse(page_without_date, ats_hints={"title": "Backend Engineer"})
-    assert job_no_date.posting_date is None

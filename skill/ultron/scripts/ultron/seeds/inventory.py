@@ -14,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from ultron.core.ats.identity import seed_identity
+from ultron.core.ats.vendors import SUPPORTED_ATS_NAMES
 from ultron.core.models import AtsBoardSeed
 from ultron.core.sectors import seed_sector_values
 from ultron.infra import home
@@ -130,11 +131,14 @@ def _read_pack_seeds() -> list[AtsBoardSeed]:
     return seeds
 
 
-def inventory_rows(profile_slug: str | None, related: Iterable[str] = ()) -> list[AtsBoardSeed]:
+def inventory_rows(
+    profile_slug: str | None, related: Iterable[str] = (), *, retired: bool = False,
+) -> list[AtsBoardSeed]:
     """Every enabled row of ``load_inventory`` in its order, before dedup: one board may appear more than once.
 
     ``discover`` ranks each row and keeps a board's best one, so a related profile's verified row (for example
     stored for Europe) is not hidden by the same board's pack row stored for another region.
+    Set retired=True to return only seeds whose vendors have been retired.
     """
     auto = [s for s in read_yaml_seeds(auto_seeds_path()) if s.enabled]
     shared: list[AtsBoardSeed] = []
@@ -143,19 +147,23 @@ def inventory_rows(profile_slug: str | None, related: Iterable[str] = ()) -> lis
         shared = [s for s in auto if profile_slug not in s.profiles and others.intersection(s.profiles)
                   and not is_unconfirmed(s)]
         auto = [s for s in auto if profile_slug in s.profiles]
-    return [*auto, *(s for s in _read_pack_seeds() if s.enabled), *shared]
+    rows = [*auto, *(s for s in _read_pack_seeds() if s.enabled), *shared]
+    return [seed for seed in rows if (seed.ats not in SUPPORTED_ATS_NAMES) == retired]
 
 
-def load_inventory(profile_slug: str | None, related: Iterable[str] = ()) -> list[AtsBoardSeed]:
+def load_inventory(
+    profile_slug: str | None, related: Iterable[str] = (), *, retired: bool = False,
+) -> list[AtsBoardSeed]:
     """Enabled seeds: auto seeds linked to the profile first, then the bundled packs, then related seeds.
 
     Related seeds are confirmed auto seeds linked to one of the ``related`` profiles (profiles of the same role
     family) and not to this one; unconfirmed (guessed) boards of other profiles stay out. Other auto seeds are
     left out. With ``profile_slug=None`` every auto seed comes first. Dedup key is ``seed_identity`` (first
     occurrence wins), so a board that is also in a pack keeps its pack row.
+    Set retired=True to return retired boards for diagnostics instead.
     """
     out: dict[tuple[str, str], AtsBoardSeed] = {}
-    for seed in inventory_rows(profile_slug, related):
+    for seed in inventory_rows(profile_slug, related, retired=retired):
         out.setdefault(seed_identity(seed.ats, seed.board_identifier), seed)
     return list(out.values())
 

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
+from ultron.core.ats.vendors import AtsVendorName
 from ultron.core.sectors import Sector
 
 # ``remote_other``: full remote outside Europe, only produced for non-European profile scopes.
@@ -98,30 +99,8 @@ class AtsBoardSeed(BaseModel):
     """Configured or discovered company ATS board seed entry."""
     seed_id: str
     company: str
-    ats: Literal[
-        "greenhouse",
-        "lever",
-        "ashby",
-        "workable",
-        "personio",
-        "recruitee",
-        "teamtailor",
-        "smartrecruiters",
-        "homerun",
-        "jobvite",
-        "bamboohr",
-        "breezy",
-        "jazzhr",
-        "factorial",
-        "pinpoint",
-        "comeet",
-        "workday",
-        "icims",
-        "taleo",
-        "hirehive",
-        "occupop",
-        "candidatemanager",
-    ]
+    # Legacy inventory rows remain readable for skip reporting.
+    ats: AtsVendorName | Literal["smartrecruiters"]
     board_identifier: str
     enabled: bool = True
     priority: int = 100

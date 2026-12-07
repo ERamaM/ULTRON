@@ -19,7 +19,6 @@ from ultron.core.ats.clients import (
     lever,
     personio,
     pinpoint,
-    smartrecruiters,
     taleo,
     workable,
     workday,
@@ -208,23 +207,6 @@ def test_lever_retries_eu_and_filters_invalid():
     assert len(jobs) == 1 and n["c"] == 2
     with pytest.raises(RuntimeError, match="down"):
         lever.fetch_lever_jobs("acme", client=FC(boom("down")))
-
-
-def test_smartrecruiters_fallback_urls():
-    page = [{"name": "Engineer", "id": "1", "location": {"city": "Madrid"}},
-            {"title": "Data", "applyUrl": "https://apply/2", "department": "ML"},
-            {"name": "Ref", "ref": "https://api/3"}, {"name": "Invalid"}]
-    r = iter([{"content": page}, {"content": []}])
-    jobs = smartrecruiters.fetch_smartrecruiters_jobs("acme", client=FC(lambda u: next(r)))
-    assert [j.apply_url for j in jobs] == [
-        "https://careers.smartrecruiters.com/acme/1", "https://apply/2", "https://api/3"]
-
-
-def test_smartrecruiters_full_page_with_malformed_row_paginates():
-    full = [{"name": f"Role {i}", "id": str(i)} for i in range(100)]
-    full.insert(0, "malformed")
-    r = iter([{"content": full}, {"content": []}])
-    assert len(smartrecruiters.fetch_smartrecruiters_jobs("acme", client=FC(lambda u: next(r)))) == 100
 
 
 def test_workable_ignores_malformed():

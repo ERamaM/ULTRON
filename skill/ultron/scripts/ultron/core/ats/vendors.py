@@ -13,7 +13,6 @@ AtsVendorName = Literal[
     "personio",
     "recruitee",
     "teamtailor",
-    "smartrecruiters",
     "homerun",
     "jobvite",
     "bamboohr",
@@ -98,13 +97,6 @@ VENDOR_DATA: tuple[AtsVendorData, ...] = (
         canonical_domain="teamtailor.com",
         domains=("teamtailor.com",),
         fingerprint_terms=("teamtailor.com", "teamtailor-widget", "data-teamtailor"),
-    ),
-    AtsVendorData(
-        name="smartrecruiters",
-        label="SmartRecruiters",
-        canonical_domain="smartrecruiters.com",
-        domains=("smartrecruiters.com",),
-        fingerprint_terms=("smartrecruiters", "smartrecruiters.com"),
     ),
     AtsVendorData(
         name="homerun",

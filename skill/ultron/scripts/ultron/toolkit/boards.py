@@ -32,7 +32,7 @@ MAX_LISTED_PER_BOARD = 25
 # Vendors whose board API returns each posting's text, so one board request reads all its postings.
 TEXT_VENDORS = frozenset({"ashby", "lever", "greenhouse"})
 # Vendors whose public board API answers in one JSON request (no HTML fallback), in probing order.
-FAST_VENDORS = ("ashby", "greenhouse", "lever", "workable", "smartrecruiters", "recruitee", "teamtailor", "personio")
+FAST_VENDORS = ("ashby", "greenhouse", "lever", "workable", "recruitee", "teamtailor", "personio")
 SLUGS_PER_COMPANY = 3
 NETWORK_ERRORS = (AtsClientError, HostBlocked, HttpError, URLRejected, RequestBudgetExceeded, VendorBlocked)
 PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)

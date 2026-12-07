@@ -478,17 +478,6 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Canva
-  ats: smartrecruiters
-  board_identifier: canva
-  enabled: true
-  priority: 126
-  tags:
-  - ml
-  - ai
-  country_scope: EU
-  sectors:
-  - technology
 - company: Notion
   ats: ashby
   board_identifier: notion
@@ -1374,19 +1363,6 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: Bosch
-  ats: smartrecruiters
-  board_identifier: BoschGroup
-  enabled: true
-  priority: 269
-  tags:
-  - ml
-  - ai
-  - autonomous
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: Luminovo
   ats: ashby
   board_identifier: luminovo
@@ -1465,19 +1441,6 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: InPost
-  ats: smartrecruiters
-  board_identifier: InPost
-  enabled: true
-  priority: 370
-  tags:
-  - ml
-  - ai
-  - nlp
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
 - company: 1KOMMA5
   ats: personio
   board_identifier: 1komma5grad
@@ -1496,18 +1459,6 @@ seeds:
   board_identifier: merantix
   enabled: true
   priority: 373
-  tags:
-  - ml
-  - ai
-  - eu
-  country_scope: EU
-  sectors:
-  - technology
-- company: DeliveryHero
-  ats: smartrecruiters
-  board_identifier: DeliveryHero
-  enabled: true
-  priority: 374
   tags:
   - ml
   - ai

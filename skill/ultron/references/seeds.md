@@ -26,7 +26,7 @@ this profile, so later runs reuse them.
   profile's own regions (regional tech employers, international companies hiring remotely there),
   not European ones.
 - Outside technology (healthcare, public sector, retail...) many employers use careers systems outside
-  the 22 supported vendors, so fewer proposals verify. Still propose the full number: large employers
+  the 21 supported vendors, so fewer proposals verify. Still propose the full number: large employers
   (hospital groups, universities, retailers) often use Workday or iCIMS, which you can propose with
   their careers URL. Search by sector and place ("<role> jobs <city> <employer type>", "<employer> careers")
   rather than by remote or technology terms.
@@ -92,7 +92,7 @@ more reliable:
 Board identifiers: the company token in the board URL, e.g. Greenhouse `boards.greenhouse.io/<board>`
 or `job-boards.greenhouse.io/<board>`, Lever `jobs.lever.co/<board>`, Ashby `jobs.ashbyhq.com/<board>`,
 Workable `apply.workable.com/<board>`, Recruitee `<board>.recruitee.com`, Teamtailor
-`<board>.teamtailor.com`, SmartRecruiters `jobs.smartrecruiters.com/<board>`, Personio
+`<board>.teamtailor.com`, Personio
 `<board>.jobs.personio.com`. When unsure of the identifier, give the board URL as `careers_url`
 instead of `ats` + `board`.
 
@@ -128,10 +128,10 @@ stored under `stored_as`. Giving `domain` gets the company's own board verified 
 
 ## Supported job boards
 
-22 ATS vendors are supported. Two groups:
+21 ATS vendors are supported. Two groups:
 
 - **Probed by slug** (the CLI guesses boards from the company name/domain, in this order):
-  greenhouse, lever, ashby, recruitee, teamtailor, smartrecruiters, personio, pinpoint,
+  greenhouse, lever, ashby, recruitee, teamtailor, personio, pinpoint,
   homerun, breezy, jobvite, bamboohr, jazzhr, factorial.
 - **Only via `careers_url` or an explicit `ats` + `board`** (the board needs a host or a vendor-specific
   locator that cannot be guessed, or guessing would cost too many requests): comeet, workday, icims, taleo,

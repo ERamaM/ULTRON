@@ -205,7 +205,7 @@ def finalize(run_id: str) -> dict:
     board_report = runs.read_jsonl(out_dir / BOARD_REPORT_FILE)
     coverage = {
         "mode": "sweep", "preset": run["preset"],
-        "boards_queried": len(board_report),
+        "boards_queried": sum(not row.get("skipped") for row in board_report),
         "boards_attempted": len(runs.read_jsonl(out_dir / SEED_ATTEMPTS_FILE)),
         "postings_fetched": len(candidates), "web_queries_with_hits": len(query_hits),
         "feed_postings_fetched": sum(

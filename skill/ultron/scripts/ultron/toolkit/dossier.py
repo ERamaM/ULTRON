@@ -25,7 +25,7 @@ DETAIL_ROLE_EXCERPT = 2500
 TEXT_LIMIT = 200
 # Company names that are the page's platform, not the employer (an ATS's own name or a board's heading).
 PLATFORM_NAMES = frozenset({"job boards", "manatal", "careers", "careers page", "jobs", "workable", "greenhouse",
-                            "lever", "ashby", "recruitee", "teamtailor", "personio", "smartrecruiters"})
+                            "lever", "ashby", "recruitee", "teamtailor", "personio"})
 _SLUG_SPLIT = re.compile(r"[-_]+")
 
 

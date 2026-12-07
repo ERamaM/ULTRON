@@ -1,4 +1,4 @@
-"""Port of MARK III test_ats_client_parsing.py for the 16 remaining vendors."""
+"""Port of MARK III test_ats_client_parsing.py for the 15 remaining vendors."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 
 from ultron.core.ats.clients import FETCHERS, AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.base import extract_between, locator_has_host, locator_url, parse_card_listings
-from ultron.core.models import AtsBoardSeed
+from ultron.core.ats.vendors import AtsVendorName
 from ultron.infra.net import RequestBudgetExceeded
 
 
@@ -41,9 +41,9 @@ def fetch(vendor, board, client):
     return fetch_vendor_jobs(vendor, board, client=client, timeout=5)
 
 
-def test_all_22_vendors_registered():
-    assert set(FETCHERS) == set(get_args(AtsBoardSeed.model_fields["ats"].annotation))
-    assert len(FETCHERS) == 22
+def test_all_supported_vendors_registered():
+    assert set(FETCHERS) == set(get_args(AtsVendorName))
+    assert len(FETCHERS) == 21
 
 
 def test_recruitee_parses_offers():
@@ -128,24 +128,6 @@ def test_workable_widget_api():
     assert client.urls == ["https://apply.workable.com/api/v1/widget/accounts/acme?details=true"]
 
 
-def test_smartrecruiters_paginates_and_builds_url():
-    page = {"content": [{"name": "AI Eng", "id": "123", "location": {"city": "Remote"}, "releasedDate": "2026-06-06"}]}
-
-    class Paged(FakeClient):
-        def request_json(self, url, method="GET", json_body=None, timeout=None):
-            self.urls.append(url)
-            return page if len(self.urls) == 1 else {"content": []}
-
-    assert _fields(fetch("smartrecruiters", "acme", Paged())) == [
-        ("AI Eng", "https://careers.smartrecruiters.com/acme/123", "Remote", "2026-06-06"),
-    ]
-
-
-def test_smartrecruiters_empty_first_page_fails_closed():
-    with pytest.raises(AtsClientError, match="board_not_found"):
-        fetch("smartrecruiters", "nonexistent-slug", FakeClient({"offset": 0, "totalFound": 0, "content": []}))
-
-
 def test_workable_merges_location_rows_for_the_same_posting():
     job = {"title": "Support Specialist", "url": "https://apply.workable.com/j/1234AB", "telecommuting": True,
            "published_on": "2026-09-16", "created_at": "2026-09-12"}
@@ -155,20 +137,6 @@ def test_workable_merges_location_rows_for_the_same_posting():
     assert (posting.location, posting.remote_hint, posting.posted_at) == (
         "Poland; United Kingdom", "Remote", "2026-09-16",
     )
-
-
-def test_smartrecruiters_uses_full_location_and_explicit_workplace():
-    rows = [
-        {"name": "Engineer", "id": "123", "location": {
-            "city": "Bundoora", "country": "au", "fullLocation": "Bundoora, Victoria, Australia", "hybrid": True,
-        }},
-        {"name": "Technician", "id": "456", "location": {"city": "Madrid", "remote": True}},
-        {"name": "Technician", "id": "678", "department": {"name": "Operations"}},
-    ]
-    postings = fetch("smartrecruiters", "acme", FakeClient({"content": rows}))
-    assert [(p.location, p.remote_hint) for p in postings] == [
-        ("Bundoora, Victoria, Australia", "Hybrid"), ("Madrid", "Remote"), ("", ""),
-    ]
 
 
 @pytest.mark.parametrize("vendor", ["recruitee", "teamtailor", "homerun", "breezy", "workable"])

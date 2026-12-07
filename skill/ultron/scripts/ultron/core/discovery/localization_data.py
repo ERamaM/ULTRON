@@ -43,7 +43,7 @@ SEARCH_TERMS = {
 
 LOCAL_ATS = (
     "factorialhr.com", "personio.de", "personio.com", "teamtailor.com", "recruitee.com",
-    "myworkdayjobs.com", "jobs.smartrecruiters.com", "boards.greenhouse.io",
+    "myworkdayjobs.com", "boards.greenhouse.io",
     "jobs.ashbyhq.com", "jobs.lever.co",
 )
 

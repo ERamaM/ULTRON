@@ -67,7 +67,6 @@ _VENDOR_HOSTS = {
     "greenhouse": "boards.greenhouse.io",
     "lever": "jobs.lever.co",
     "workable": "apply.workable.com",
-    "smartrecruiters": "jobs.smartrecruiters.com",
     "occupop": "api.occupop.com",
     "candidatemanager": "www.candidatemanager.net",
 }
@@ -677,7 +676,14 @@ def discover_ats(run_id: str) -> dict:
         settings["max_seeds_per_run"], per_host, geo=geo,
         yields=load_seed_yields(run["profile_slug"]), profile=profile,
     )
-    board_report: list[dict] = []
+    retired_seeds = load_inventory(
+        run["profile_slug"], related_profile_slugs(run["profile_slug"], profile), retired=True,
+    )
+    board_report = [
+        {"seed_key": seed_key(seed), "company": seed.company, "group": "retired",
+         "listed": 0, "matched": 0, "cut": 0, "skipped": True, "reason": "vendor_disabled"}
+        for seed in retired_seeds
+    ]
 
     candidates: list[CandidateUrl] = []
     seen_urls: set[str] = set()
@@ -824,7 +830,7 @@ def discover_ats(run_id: str) -> dict:
                            "matched": sum(b["matched"] for b in board_report),
                            "cut_by_cap": sum(b["cut"] for b in board_report)},
         "seeds_failed": len(errors) - skipped,
-        "seeds_skipped": skipped,
+        "seeds_skipped": skipped + len(retired_seeds),
         "candidates": len(candidates),
         "requests": client.requests_made + sum(verify_requests.values()),
         "requests_by_domain": top_hosts(client.requests_by_host(), verify_requests),

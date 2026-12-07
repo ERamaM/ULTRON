@@ -9,13 +9,13 @@ flowchart LR
     P["1. Profile & Plan"] --> S["2. Company Seeds"]
     S --> F1["3. Structured Feeds"]
     F1 --> W["4. Web Queries"]
-    W --> A["5. 22 ATS APIs"]
+    W --> A["5. 21 ATS APIs"]
     A --> F2["6. Fetch & Filter"]
     F2 --> E["7. Eval, Ledger & Export"]
 ```
 
 1. **Create the run (`ultron run new --profile <slug> --preset <name>`):** Loads your profile, calculates how many fitting company boards already exist in the seed inventory (`eligible_seeds` / `fitting_seeds`), and prints your query plan (`query_plan`) plus any `seed_deficit`.
-2. **Propose & verify companies (`ultron seeds plan` -> `ultron seeds verify`):** If your profile has fewer fitting company boards than the preset's `seed_target`, the agent proposes candidate employers and domains in rounds. The CLI probes public careers pages/ATS endpoints (`Greenhouse`, `Lever`, `Ashby`, `Workday`, `SmartRecruiters`, and 17 more) and persists only live, verified boards (`VendorScopedClient` prevents SSRF and tracks vendor health).
+2. **Propose & verify companies (`ultron seeds plan` -> `ultron seeds verify`):** If your profile has fewer fitting company boards than the preset's `seed_target`, the agent proposes candidate employers and domains in rounds. The CLI probes public careers pages/ATS endpoints (`Greenhouse`, `Lever`, `Ashby`, `Workday`, and 17 more) and persists only live, verified boards (`VendorScopedClient` prevents SSRF and tracks vendor health).
 3. **Structured feeds (`ultron discover feeds --run <run_id>`):** Pulls structured feeds and remote-company lists configured in [`skill/ultron/data/feeds.yaml`](../../skill/ultron/data/feeds.yaml) to extract additional candidates and seed hints.
 4. **Web discovery (`ultron candidates add --run <run_id> --from <jsonl>`):** Your agent runs the preset-capped search queries (plus ATS `site:` queries on cold-start profiles with fewer than 15 fitting seeds) and feeds discovered job links cleanly into the run.
 5. **ATS board crawl (`ultron discover ats --run <run_id>`):** Queries the live APIs/job boards of every verified company linked to the profile, respecting per-host and per-vendor rate budgets.

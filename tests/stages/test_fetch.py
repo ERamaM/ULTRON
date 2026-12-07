@@ -302,23 +302,6 @@ def test_fetch_greenhouse_board_error_param_without_a_job_redirect_is_not_closed
     )
 
 
-def test_fetch_smartrecruiters_reads_detail_page_location_and_workplace(capsys):
-    url = "https://jobs.smartrecruiters.com/Acme/1234567"
-    page = """
-    <h1>Process Engineer</h1>
-    <spl-job-location formattedAddress="Madrid, Spain" workplaceType="hybrid"></spl-job-location>
-    <meta itemprop="datePosted" content="2026-10-01">
-    <p>On-site training is available for all departments.</p>
-    """ + "<p>Coordinate manufacturing process improvement and optimize yield.</p>" * 10
-    run_id = _run(lambda request: httpx.Response(200, text=page))
-    folder = runs.run_dir(run_id)
-    runs.write_jsonl(folder / "candidates.jsonl", [_cand(url)])
-    runs.mark_stage(run_id, "discover_ats")
-    assert main(["fetch", "--run", run_id]) == 0
-    job = runs.read_jsonl(folder / "postings.jsonl")[0]["job"]
-    assert (job["location"], job["remote_text"], job["posting_date"]) == ("Madrid, Spain", "Hybrid", "2026-10-01")
-
-
 def test_fetch_greenhouse_custom_domain_spa_enriches_from_api(capsys):
     spa_html = "<html><head><title>Principal AI Engineer - Elastic</title></head><body><div id='root'>Elastic</div></body></html>"
 
@@ -359,26 +342,10 @@ def test_fetch_greenhouse_custom_domain_spa_enriches_from_api(capsys):
 
 
 @pytest.mark.parametrize("absolute", ["2026-11-04", ""])
-def test_fetch_smartrecruiters_wrapper_redirect_and_workday_spa_enrich(capsys, absolute):
-    sr_wrapper = "<html><head><title>Careers at Bosch</title></head><body><h1>Careers at Bosch</h1><p>Explore Bosch worldwide.</p></body></html>"
+def test_fetch_workday_spa_enrich(capsys, absolute):
     wd_spa = "<html><head><title></title></head><body><div id='root'></div></body></html>"
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "careers.smartrecruiters.com":
-            return httpx.Response(302, headers={"Location": "https://jobs.bosch.com/en"})
-        if request.url.host == "jobs.bosch.com":
-            return httpx.Response(200, text=sr_wrapper)
-        if request.url.host == "api.smartrecruiters.com" and "/postings/7440001" in request.url.path:
-            return httpx.Response(200, json={
-                "name": "Senior Process Engineer Polymers",
-                "company": {"name": "Bosch Group"},
-                "location": {"city": "Madrid", "country": "Spain", "remote": False},
-                "releasedDate": "2026-11-10",
-                "jobAd": {"sections": {
-                    "jobDescription": {"text": "<p>Lead polymers extrusion process scale-up in Madrid plant.</p>"},
-                    "qualifications": {"text": "<ul><li>5+ years in industrial process engineering</li></ul>"},
-                }},
-            })
         if request.url.host == "dupont.wd5.myworkdayjobs.com" and "/wday/cxs/" in request.url.path:
             return httpx.Response(200, json={
                 "jobPostingInfo": {
@@ -398,13 +365,6 @@ def test_fetch_smartrecruiters_wrapper_redirect_and_workday_spa_enrich(capsys, a
     d = runs.run_dir(run_id)
     runs.write_jsonl(d / "candidates.jsonl", [
         CandidateUrl(
-            query_id="smartrecruiters:BoschGroup", query="",
-            source_url="https://careers.smartrecruiters.com/BoschGroup/7440001",
-            normalized_url="https://careers.smartrecruiters.com/BoschGroup/7440001",
-            domain="careers.smartrecruiters.com", source_type="ats_api", source_key="smartrecruiters:BoschGroup",
-            ats_company="Bosch Group",
-        ),
-        CandidateUrl(
             query_id="workday:dupont.wd5.myworkdayjobs.com/jobs", query="",
             source_url="https://dupont.wd5.myworkdayjobs.com/jobs/job/Contern-Luxembourg/Tyvek_R-1",
             normalized_url="https://dupont.wd5.myworkdayjobs.com/jobs/job/Contern-Luxembourg/Tyvek_R-1",
@@ -415,12 +375,6 @@ def test_fetch_smartrecruiters_wrapper_redirect_and_workday_spa_enrich(capsys, a
     runs.mark_stage(run_id, "discover_ats")
     assert main(["fetch", "--run", run_id]) == 0
     by_company = {r["job"]["company"]: r for r in runs.read_jsonl(d / "postings.jsonl")}
-    sr = by_company["Bosch Group"]["job"]
-    assert sr["title"] == "Senior Process Engineer Polymers"
-    assert "Madrid" in sr["location"] and "polymers extrusion" in sr["body_text"]
-    assert sr["apply_url"] == "https://jobs.smartrecruiters.com/BoschGroup/7440001"
-    assert sr["domain"] == "jobs.smartrecruiters.com"
-    assert by_company["Bosch Group"]["identity_key"] == "smartrecruiters:boschgroup:7440001"
     wd = by_company["DuPont"]["job"]
     assert wd["title"] == "Tyvek R&D Product Development Engineer"
     assert "nonwoven Tyvek materials" in wd["body_text"]

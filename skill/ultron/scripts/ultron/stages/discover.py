@@ -15,7 +15,6 @@ from ultron import seeds as seed_store
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.ashby import ASHBY_API_HOST
 from ultron.core.ats.identity import seed_identity
-from ultron.core.discovery.portal_hints import PORTAL_SOURCE_PREFIX
 from ultron.core.discovery.prefilter import (
     is_clearly_ineligible_at_discovery,
     passes_coarse_prefilter,
@@ -532,13 +531,7 @@ def _verify_search_proposals(
     if not rows:
         return 0, 0, {}, {}, {}
     verify_client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
-    inventory = load_inventory(run["profile_slug"])
-    known = {seed_identity(s.ats, s.board_identifier) for s in inventory}
-    # A company-only proposal (a portal hint) has no board to compare: skip it once its company has a board, so
-    # a rerun does not verify it again and spend a slot of ``new_companies_per_run``.
-    # Only confirmed boards count: a guessed board stored unconfirmed keeps the proposal retryable.
-    known_companies = {seed_store.company_key(s.company) for s in inventory if not seed_store.is_unconfirmed(s)}
-    known_companies.discard("")
+    known = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
     limit = run["settings"]["new_companies_per_run"]
     verified = []
     prefetched: dict[str, list] = {}
@@ -553,8 +546,6 @@ def _verify_search_proposals(
         ats = str(row.get("ats") or "").strip().lower()
         board = str(row.get("board") or "").strip()
         if ats and board and seed_identity(ats, board) in known:
-            continue
-        if not (ats and board) and seed_store.company_key(str(row.get("company") or "")) in known_companies:
             continue
         stop = stop or ("not_tried_limit" if tried >= limit else "")
         if stop:
@@ -574,10 +565,7 @@ def _verify_search_proposals(
                 prefetched[result.seed.seed_id] = [clean_posting(p) for p in result.jobs]
             continue
         unresolved.append({"company": result.proposal.company, "reason": result.reason, "proposal": row})
-        # A portal proposal names its company from untrusted search results: an unproven guessed board under that
-        # name could impersonate the employer, so only a verified board is stored for it.
-        portal = str(row.get("source") or "").startswith(PORTAL_SOURCE_PREFIX)
-        if not portal and (unconfirmed := seed_store.stored_seed(result)) is not None:
+        if (unconfirmed := seed_store.stored_seed(result)) is not None:
             # A guessed board not proven to be the proposal's: stored tagged at low priority (seed_yield decides).
             known.add(seed_identity(unconfirmed.ats, unconfirmed.board_identifier))
             unconfirmed_seeds.append(unconfirmed)

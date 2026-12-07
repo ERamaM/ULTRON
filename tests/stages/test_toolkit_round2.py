@@ -252,7 +252,7 @@ def test_board_texts_keep_one_line_per_paragraph():
 
 def test_co_uk_employer_links_are_not_the_aggregator():
     page = _Page(["https://acme.co.uk/careers/ml-engineer"])
-    found = scout_resolve.resolve_aggregator("https://www.reed.co.uk/jobs/77", page, 5, "Acme")
+    found = scout_resolve.resolve_aggregator("https://www.adzuna.co.uk/jobs/details/77", page, 5, "Acme")
     assert found.outcome == "resolved_aggregator" and found.url == "https://acme.co.uk/careers/ml-engineer"
 
 

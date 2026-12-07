@@ -91,3 +91,31 @@ def test_incomplete_watch_preserves_only_unconfirmed_closures(capsys, monkeypatc
     assert result["closed"] == [] and result["digest"] is None
     [alert] = read_closed_watch(folder, [])
     assert alert["url"] == skipped and alert["detected_at"] == "2026-01-01T00:00:00+00:00"
+
+
+POSTING_READ = "https://boards.greenhouse.io/acme/jobs/4012345"
+KEPT_LINK = "https://hico.example/apply/9"
+
+
+def test_a_closed_kept_link_flags_the_ledger_job_of_the_posting_read():
+    from ultron.core.job_identity import canonical_job_identity
+
+    folder = home.ultron_home() / "watch"
+    ident = canonical_job_identity(POSTING_READ)
+    job = {"canonical_url": ident.canonical_url, "identity_key": ident.identity_key}
+    watch_stage._write_digest(profiles.EXAMPLE_SLUG, [], "20260101T000000", [
+        {"apply_url": KEPT_LINK, "posting_url": POSTING_READ, "title": "Engineer", "company": "Acme"},
+    ])
+    [alert] = read_closed_watch(folder, [job])
+    assert alert["identity_key"] == ident.identity_key and alert["url"] == KEPT_LINK and job["is_closed_watch"]
+
+
+def test_recheck_keeps_the_posting_read_beside_a_closed_kept_link(monkeypatch):
+    rows = [{"apply_url": KEPT_LINK, "posting_url": POSTING_READ, "title": "A", "company": "Acme"},
+            {"apply_url": POSTING_READ, "title": "B", "company": "Acme"}, {"apply_url": ""}]
+    monkeypatch.setattr(watch_stage, "latest_shortlist", lambda _slug: rows)
+    monkeypatch.setattr(watch_stage, "fetch_posting", lambda *args: None)
+    monkeypatch.setattr(watch_stage, "posting_status", lambda _result: "closed")
+    closed, unconfirmed = watch_stage.recheck_closed(profiles.EXAMPLE_SLUG, client=None)
+    assert closed[0]["posting_url"] == POSTING_READ and "posting_url" not in closed[1]
+    assert len(closed) == 2 and unconfirmed == set()

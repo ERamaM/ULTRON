@@ -248,6 +248,32 @@ def test_an_agent_unsure_row_still_gets_a_limit_the_body_adds(capsys):
     assert "Remote" not in rows
 
 
+def test_finalize_publishes_a_row_whose_kept_application_link_redirected(capsys):
+    # Codex review of #208: a Himalayas link that redirected to an ATS posting keys the row by the posting read in
+    # the ledger, publication and the run summary alike (it used to raise KeyError and roll back publication).
+    profiles.install_example()
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    run = runs.load_run(run_id)
+    run["profile_snapshot"] = PROFILE
+    runs._write_run(run_id, run)
+    posting = "https://boards.greenhouse.io/example/jobs/77"
+    link = "https://hico.example/careers/apply/77?utm_source=himalayas"
+    job = {"title": "Senior Machine Learning Engineer", "company": "Hico", "location": "Remote - Spain",
+           "remote_text": "Remote", "body_text": ML_BODY, "apply_url": posting, "domain": "boards.greenhouse.io",
+           "apply_available": True, "is_open_hint": True}
+    candidate = {"query_id": "", "query": "", "source_url": posting, "normalized_url": posting,
+                 "domain": "boards.greenhouse.io", "source_type": "feed:himalayas", "source_key": "",
+                 "application_url": link, "listing_url": "https://himalayas.app/companies/hico/jobs/ml-engineer"}
+    runs.write_jsonl(runs.run_dir(run_id) / "postings.jsonl", [{"candidate": candidate, "job": job, "identity_key": "id:0"}])
+    runs.mark_stage(run_id, "fetch")
+    assert main(["filter", "--run", run_id]) == 0
+    assert main(["finalize", "--run", run_id]) == 0
+    capsys.readouterr()
+    payload = json.loads((runs.run_dir(run_id) / "results.json").read_text(encoding="utf-8"))
+    [row] = payload["rows"]
+    assert row["apply_url"] == link and row["is_new"] is True
+
+
 def test_an_agent_keep_limited_to_a_few_other_countries_by_its_fields_is_dropped(capsys):
     # Campaign C24: 6 agent keeps were limited to countries outside the profile ("Remote - The Netherlands",
     # "Berlin, Remote in Germany") while the body's company blurb named Europe.

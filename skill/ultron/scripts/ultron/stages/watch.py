@@ -40,7 +40,6 @@ from ultron.stages.role_feeds import (
     known_resolutions,
     local_feed_rows,
     local_feeds,
-    query_level,
     query_terms,
     remember_resolutions,
     role_source_rows,
@@ -94,18 +93,18 @@ def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[
     """Matching postings of the keyless role APIs and feeds, as candidate rows, plus each source's status."""
     profile = run["profile_snapshot"]
     terms = query_terms(profile)
-    level = query_level(profile)
     country = profile_home_country(profile.get("criteria")) or ""
     statuses: dict[str, dict] = {}
     rows: list[dict] = []
     for source in keyless_sources():
-        statuses[source.name], got = role_source_rows(source, terms, client, timeout, country=country, level=level)
+        statuses[source.name], got = role_source_rows(source, terms, client, timeout, country=country)
         rows.extend(got)
     for feed in local_feeds():
         statuses[feed["id"]], got = local_feed_rows(feed, client, timeout)
         rows.extend(got)
     company = {r["url"]: r.get("company_name", "") for r in rows}
     source = {r["url"]: r.get("source", "") for r in rows}
+    listing = {r["url"]: r.get("listing_url") or r["url"] for r in rows}
     candidates, resolved, known, learned = [], 0, known_resolutions(), {}
     for posting in profile_matches(as_postings(rows), profile):
         url = posting.apply_url
@@ -124,6 +123,7 @@ def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[
                 continue
             url = known[url]
         candidate = web_candidate(url, {"title": posting.title, "company": company[posting.apply_url],
+                                        "listing_url": listing[posting.apply_url],
                                         "location": posting.location}, f"watch:{source[posting.apply_url]}")
         candidate.search_pass = WATCH_PASS
         candidates.append(candidate.model_dump(mode="json"))
@@ -156,7 +156,8 @@ def recheck_closed(profile_slug: str, client) -> tuple[list[dict], set[str]]:
         except (HostBlocked, RequestBudgetExceeded):
             status = "unconfirmed"
         if status == "closed":
-            closed.append({"title": row.get("title", ""), "company": row.get("company", ""), "apply_url": url})
+            closed.append({"title": row.get("title", ""), "company": row.get("company", ""), "apply_url": url,
+                           **({"posting_url": posting} if (posting := str(row.get("posting_url") or "")) else {})})
         elif status != "open":
             unconfirmed.add(canonical_job_identity(url).canonical_url)
     return closed, unconfirmed

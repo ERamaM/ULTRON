@@ -489,3 +489,16 @@ def test_salary_disclosure_survives_a_following_leave_allowance(text):
     assert hit["currency"] == "EUR"
     assert hit["low"] == 60_000
     assert hit["high"] == (80_000 if "80,000" in text else 60_000)
+
+
+def test_kept_keys_follow_the_posting_read_behind_a_kept_application_link(tmp_path):
+    from ultron.salary.observations import _kept_keys_for_run
+
+    rows = [
+        {"apply_url": "https://hico.example/apply/9", "posting_url": "https://boards.greenhouse.io/acme/jobs/1"},
+        {"apply_url": "https://jobs.lever.co/usco/2"},
+        {"apply_url": ""}, "not a row",
+    ]
+    (tmp_path / "results.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+    keys = _kept_keys_for_run(tmp_path)
+    assert keys == {"greenhouse:acme:1", "url://jobs.lever.co/usco/2"}

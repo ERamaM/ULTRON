@@ -86,6 +86,11 @@ class CandidateUrl(BaseModel):
     snippet: str = ""
     matched_vendor: str = ""
     company_seen_in_ats_run: bool = False
+    # The posting's page at a job source whose terms ask for credit (``core.feeds.attribution``).
+    listing_url: str = ""
+    # The application link exactly as a source that asks for it unchanged gave it (Himalayas): what outputs show.
+    # ``source_url`` and ``normalized_url`` stay the URLs ULTRON fetches and identifies the posting by.
+    application_url: str = ""
     query_yield_bucket: str = ""
 
 
@@ -240,6 +245,11 @@ class FinalRow(BaseModel):
     source_type: str = "unknown"
     source_key: str = ""
     source_label: str = ""
+    # The posting's page at a job source whose terms ask for credit; exports show it with ``source_label``.
+    listing_url: str = ""
+    # The posting page ULTRON read, when ``apply_url`` is a link its source asks to keep unchanged: job identity
+    # (dedup, new-since-last-run) comes from this page so it matches the same job found on its ATS board.
+    posting_url: str = ""
     match_score: int | None = None
     match_band: Literal["strong", "good", "borderline", "ineligible"] | None = None
     score_version: str = ""

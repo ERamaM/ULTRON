@@ -105,3 +105,30 @@ def test_dedupe_groups_stay_aligned_after_verified_postings_kept_apart():
     kept, dropped = dedupe_final_rows([base, a2, b1, b2])
     assert [row.apply_url for row in kept] == [EMPLOYER, EMPLOYER + "-2", "https://x.example/b2"]
     assert dropped == [b1]
+
+
+def test_a_kept_application_link_is_keyed_by_the_posting_read(monkeypatch):
+    from contextlib import closing
+
+    from ultron.core.job_identity import final_row_identity
+    from ultron.storage import ledger, runs
+
+    hico, listing = "https://hico.example/apply/9", "https://himalayas.app/companies/acme/jobs/ml"
+    cache = {"k": {"url": POSTING, "application_url": hico, "listing_url": listing, "job": {}}}
+    monkeypatch.setattr(shortlist, "cached_postings", lambda _slug: cache)
+    out = shortlist.save_shortlist(SLUG, [{**KEEP, "id": "k", "url": ""}])
+    found = next(iter(scout_verified.load_verified(runs.run_dir(out["run_id"])).values()))
+    assert found["apply_url"] == hico and found["posting_url"] == POSTING
+    row = scout_verified.final_row(found)
+    assert row.apply_url == hico and final_row_identity(row).identity_key == found["identity_key"]
+    with closing(ledger.connect()) as conn:
+        keys = [key for (key,) in conn.execute("SELECT identity_key FROM jobs")]
+    assert keys == [found["identity_key"]]
+
+
+def test_a_find_without_a_kept_link_has_no_posting_url():
+    out = shortlist.save_shortlist(SLUG, [KEEP])
+    from ultron.storage import runs
+
+    found = next(iter(scout_verified.load_verified(runs.run_dir(out["run_id"])).values()))
+    assert found["posting_url"] == "" and scout_verified.final_row(found).posting_url == ""

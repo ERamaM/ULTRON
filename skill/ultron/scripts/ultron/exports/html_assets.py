@@ -51,6 +51,7 @@ font-variant-numeric:tabular-nums}
 .job h3{font:600 1.2rem/1.25 var(--serif);margin:0;overflow-wrap:anywhere}
 .org{margin:.15rem 0 .5rem;color:var(--muted);overflow-wrap:anywhere}
 .org b{color:var(--ink);font-weight:600}
+.via{margin:.35rem 0 0;color:var(--muted);font-size:.8rem}
 .pills{display:flex;flex-wrap:wrap;gap:.35rem;margin:0 0 .5rem;padding:0;list-style:none}
 .pill{font-size:.8rem;line-height:1;padding:.32rem .55rem;border-radius:1rem;font-weight:600}
 .pill.plain{background:transparent;color:var(--muted);border:1px solid var(--line);font-weight:500}

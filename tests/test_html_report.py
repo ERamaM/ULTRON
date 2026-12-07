@@ -247,3 +247,18 @@ def test_atomic_publish_failure_preserves_previous_html_report(run_id, tmp_path,
     with pytest.raises(OSError, match="replace unavailable"):
         html_report.export_run_to_html(run_id, target)
     assert target.read_bytes() == b"previous report"
+
+
+def test_a_kept_application_link_keeps_the_ledger_identity_of_the_posting_read():
+    from ultron.exports.html_report import render_html
+
+    posting, link = "https://boards.greenhouse.io/acme/jobs/4012345", "https://hico.example/apply/9"
+    page = render_html({"run_id": "r"}, {"rows": [
+        _row(url=link, posting_url=posting),
+        _row("Other", "https://example.com/job/2", posting_url="javascript:alert(1)"),
+    ]}, [])
+    from ultron.core.job_identity import canonical_job_identity
+
+    assert f'data-id="{canonical_job_identity(posting).identity_key}"' in page
+    assert f'href="{link}"' in page and f'href="{posting}"' not in page
+    assert 'data-id="url://example.com/job/2"' in page  # an unsafe posting URL falls back to the link

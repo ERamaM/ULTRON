@@ -107,12 +107,6 @@ company lists). No agent input is needed. It does three things:
   the profile's first target titles, without seniority words; Himalayas is narrowed to the profile's home
   country when it names one. Their rows go through the same steps (`source_type` `feed:role_<api>`).
   Their links are the APIs' own pages, so they mostly give company hints.
-- Recruiter and local job sites are asked the same way, only for a profile whose home country they serve:
-  Michael Page (its country sites), Tecnoempleo (Spain) and Amazon Jobs. Their posting pages are fetched
-  and judged like any other posting; a Michael Page row names the recruiter, not the hiring client. For a
-  profile whose required level is early-career (junior, graduate), Michael Page and Tecnoempleo are also
-  asked for that level word alone, because role queries carry no level. Tecnoempleo is also read for its
-  first pages of roles asking at most one year of experience; only titles that match the profile are kept.
 - Links to ATS boards found in the feeds are added to the inventory as seeds, so step 5 queries them
   (`seeds_added`), when at least one posting of that board passes the profile's title filter (boards of
   company-list feeds always count); boards seen only in other professions' postings are skipped
@@ -150,12 +144,9 @@ main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <re
 separately from the plan). Every posting URL on a new board becomes a seed proposal that step 5
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
-Collect **individual job-posting URLs** (one opening per URL), excluding portal and aggregator
-home pages. Keep posting pages on job portals ULTRON does not fetch (LinkedIn `/jobs/view/` pages,
-Welcome to the Jungle, Indeed, Glassdoor, InfoJobs) too, with the employer the result names in `company`:
-they are never fetched, but their employer becomes a company proposal whose own board step 5 verifies.
-Do not open those portal pages yourself. Write them as JSONL with the required `url`, plus `title`,
-`company` and the exact submitted `query`.
+Collect **individual job-posting URLs** (one opening per URL), excluding portals and aggregator
+home pages. Write them as JSONL with the required `url`, plus `title`, `company` and the exact
+submitted `query`.
 
 ```jsonl
 {"url": "https://jobs.lever.co/example/0b1c2d3e-4f50-6789-abcd-ef0123456789", "title": "Senior ML Engineer", "company": "Example", "query": "Senior ML Engineer Remote Europe"}
@@ -166,13 +157,11 @@ Do not open those portal pages yourself. Write them as JSONL with the required `
 ultron candidates add --run <run_id> --from <run folder>/agent_web.jsonl
 ```
 
-Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 0, "portal_hints": 4, "seed_proposals": 5}`
+Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked": 1, "seed_proposals": 2}`
 
 - `rejected`: lines without a valid http(s) `url`. `duplicates`: already in the run.
-- `portal_hints`: portal posting URLs. None is added as a candidate; each employer not yet in the
-  inventory or already proposed becomes a company proposal, counted in `seed_proposals`. Its posting
-  title is kept as `portal_title` for the search below; it is no proof of ownership, so a guessed board
-  needs the usual evidence (company name or domain) to be verified, and an unproven one is not stored.
+- `listings`: board roots or careers indexes, not postings; their boards are proposed, the pages are not read.
+- `blocked`: URLs on sites whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...); never added.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
   `seed_proposals_from_search.jsonl` in the proposal format; step 5 (`ultron discover ats`) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this
@@ -196,13 +185,6 @@ First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to
 and adds them to the profile's inventory. Discovery reuses the postings gathered during verification.
 Proposals that did not verify, or were left untried by that limit or an exhausted budget, are listed with
 their reason in `search_proposals_unresolved.jsonl`.
-
-**Portal postings without a board.** A row there whose `proposal.source` starts with `portal:` and whose
-reason is anything but `not_tried_limit` or `not_tried_budget` (for example `no_board_found`, `ownership_unknown`
-or `wrong_tenant`) names an employer whose own board was not found (it may post on its own careers site). When its `proposal.portal_title` fits the profile, search the exact title with the company name
-(`"<title>" <company>`, no `site:` operator), and add the employer's own posting URL with
-`ultron candidates add` before step 6, so `fetch` reads it. Skip rows whose only results are portal pages,
-and record how many of these searches you ran.
 Workday verification samples up to two pages, so discovery queries those boards with the normal request
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.
@@ -373,7 +355,9 @@ Output:
 Report three concise blocks in the user's language.
 
 - **Results:** roles and new roles, the best 3–5 links, uncertainties, main discard reasons and the
-  `results.md` path. Read only the part of the report needed for the summary.
+  `results.md` path. Read only the part of the report needed for the summary. When a row's `source`
+  names a job source with its listing link (`Remotive: <url>`), show both next to the posting's link:
+  the source's terms ask for that credit.
 - **Coverage:** Full sweep, attempted web queries and unique URLs from your search log, ATS boards
   queried and new boards added, feed counts, postings skipped by memory when measured, and agent versus
   heuristic judgments. Use the stage outputs and finalize's `coverage` field.

@@ -1,8 +1,10 @@
 """Role-searchable job APIs and keyless feeds, queried with a local cache: shared by ``search`` and the watch.
 
 Each source is asked once per role query and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the
-source's ``ttl_hours``, which keeps ULTRON within each source's request guidance. Rows come back normalized
-(``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys never reach error records.
+source's ``ttl_hours``. The HTTP client charges every API request to a limited source (``request_limits``), so
+ULTRON never sends more than the source's terms allow; a refused request is reported, and cached answers served.
+Rows come back normalized (``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys
+never reach error records.
 """
 
 from __future__ import annotations
@@ -16,16 +18,15 @@ from collections.abc import Callable
 from ultron.core.ats.clients import AtsClientError
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES, RoleSource
-from ultron.core.rules.seniority_levels import JUNIOR_LEVEL_TERMS, targets_junior_level
-from ultron.core.rules.term_matching import find_terms
 from ultron.infra import home
+from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.stages.feed_sources import load_sources
+from ultron.stages.request_limits import CACHE_DIR, QUOTA_STATE_ERROR, RATE_LIMITED, QuotaStateError, RateLimited
 
 LOCAL_FEEDS = ("arbeitnow", "hn_who_is_hiring")
 FEED_TTL_HOURS = 6.0
 MAX_TERMS = 3
-CACHE_DIR = ("toolkit", "cache")
 NETWORK_ERRORS = (AtsClientError, HostBlocked, HttpError, URLRejected, RequestBudgetExceeded)
 PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 _WORD_RE = re.compile(r"[a-z0-9+#&]+")
@@ -39,20 +40,6 @@ def query_terms(profile: dict, query: str = "") -> list[str]:
     titles = [str(t).strip() for t in (criteria.get("target_titles") or []) if str(t).strip()]
     focus = [str(t).strip() for t in (criteria.get("role_focus_terms") or []) if str(t).strip()]
     return list(dict.fromkeys(titles or focus))[:MAX_TERMS]
-
-
-def query_level(profile: dict) -> str:
-    """The early-career level word to ask keyword listings for ("junior"), or ``""`` for other profiles.
-
-    Role queries leave level words out, so a junior profile only got the newest postings of every level from a
-    recruiter listing: in campaign C16 three Tecnoempleo queries of about 30 rows held no junior posting, while the
-    site answers "junior" with junior roles only (live check, 2026-12-05). Only a required level counts.
-    """
-    seniority = (profile.get("criteria") or {}).get("seniority") or {}
-    preferred = [str(term).strip() for term in seniority.get("preferred_terms") or [] if str(term).strip()]
-    if seniority.get("required") is False or not targets_junior_level(preferred):
-        return ""
-    return next((term for term in preferred if find_terms(term, JUNIOR_LEVEL_TERMS)), "")
 
 
 # Seniority and filler words: role APIs match a query literally, so they are left out of what is sent.
@@ -113,57 +100,43 @@ def cached_rows(name: str, key: str, ttl_hours: float, fetch: Callable[[], list[
     if (rows := _fresh(path, ttl_hours)) is not None:
         return rows, "cached"
     rows = fetch()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"fetched_at": time.time(), "rows": rows}, ensure_ascii=False), encoding="utf-8")
+    try:
+        atomic_write_text(path, json.dumps({"fetched_at": time.time(), "rows": rows}, ensure_ascii=False))
+    except OSError:
+        pass  # an unwritable cache folder costs the cache, not the answer
     return rows, "ok"
 
 
-def _listing_text(client, url: str, timeout: int, host: str) -> str:
-    """A listing page's text; ``""`` when the site answers 404 for a query with no results (Michael Page)."""
-    try:
-        return client.request_text(url, timeout, allowed_domains=(host,))
-    except HttpError as exc:
-        if exc.status_code == 404 and not isinstance(exc, HostBlocked):
-            return ""
-        raise
+def _source_status(statuses: set[str], errors: list[str]) -> dict:
+    if not errors:
+        return {"status": "cached" if statuses == {"cached"} else "ok"}
+    if not statuses and set(errors) == {RATE_LIMITED}:
+        return {"status": RATE_LIMITED, "error": RATE_LIMITED}
+    return {"status": "partial" if statuses else "failed", "error": errors[0]}
 
 
-def _space(interval: float, last_sent: list[float]) -> None:
-    """Wait until ``interval`` seconds have passed since this source's previous request, then stamp the send."""
-    if interval > 0 and last_sent:
-        wait = interval - (time.monotonic() - last_sent[-1])
-        if wait > 0:
-            time.sleep(wait)
-    last_sent.append(time.monotonic())
-
-
-def role_source_rows(
-    source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "", level: str = "",
-) -> tuple[dict, list]:
+def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
     """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
 
-    ``country`` narrows the sources that filter by country (Himalayas). ``level`` (``query_level``) is sent as one
-    more query to a source with ``level_query``, and adds the early-career pages of a source with ``build_level``.
-    A term that fails does not cost the others: their rows are kept and
-    the source reports ``partial``.
+    ``country`` narrows the sources that filter by country (Himalayas). A term that fails does not cost the others:
+    their rows are kept and the source reports ``partial``. A request its source's limit does not allow yet is
+    not sent (``rate_limited``); cached answers are still served.
     """
-    sent = [*api_terms(terms), *([level] if level and source.level_query else [])]
-    requests = [(term, req) for term in dict.fromkeys(sent) if (req := source.build(term, country)) is not None]
-    if level and source.build_level is not None:
-        requests += [(level, req) for req in source.build_level(level, country)]
+    requests = [(term, req) for term in api_terms(terms) if (req := source.build(term, country)) is not None]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []
-    last_sent: list[float] = []
     for term, req in requests:
         def fetch(r=req) -> list[dict]:
-            _space(source.min_interval, last_sent)
-            if source.parse_html is not None:
-                return source.parse_html(_listing_text(client, r.url, timeout, r.host), r.host)
-            return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,),
-                                                    headers=r.headers))
+            return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,)))
         try:
             got, status = cached_rows(source.name, f"{req.url}|{term}", source.ttl_hours, fetch)
+        except RateLimited:
+            errors.append(RATE_LIMITED)
+            continue
+        except QuotaStateError:
+            errors.append(QUOTA_STATE_ERROR)
+            continue
         except NETWORK_ERRORS as exc:
             errors.append(type(exc).__name__)
             continue
@@ -172,9 +145,7 @@ def role_source_rows(
             continue
         rows.extend(got)
         statuses.add(status)
-    if errors:
-        return {"status": "partial" if statuses else "failed", "error": errors[0]}, rows
-    return {"status": "cached" if statuses == {"cached"} else "ok"}, rows
+    return _source_status(statuses, errors), rows
 
 
 def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
@@ -192,6 +163,10 @@ def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
         rows, status = cached_rows(source["id"], source["url"], FEED_TTL_HOURS, fetch)
     except IncompleteFetch as exc:
         return {"status": "partial" if exc.rows else "failed", "error": "feed_errors"}, exc.rows
+    except RateLimited:
+        return {"status": RATE_LIMITED, "error": RATE_LIMITED}, []
+    except QuotaStateError:
+        return {"status": "failed", "error": QUOTA_STATE_ERROR}, []
     except NETWORK_ERRORS as exc:
         return {"status": "failed", "error": type(exc).__name__}, []
     except PAYLOAD_ERRORS as exc:

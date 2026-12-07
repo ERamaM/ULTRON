@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.job_identity import final_row_identity
 from ultron.core.models import CandidateUrl, DiscardRecord, ExtractedJob, FinalRow
 from ultron.stages.discover import SEED_ATTEMPTS_FILE
 from ultron.storage import runs
@@ -72,7 +72,7 @@ def discard_record(job: ExtractedJob, reason: str, detail: str = "") -> DiscardR
 
 def row_identity(row: FinalRow) -> str:
     """The canonical identity key of a final row."""
-    return canonical_job_identity(row.apply_url, source_type=row.source_type, source_key=row.source_key).identity_key
+    return final_row_identity(row).identity_key
 
 
 def seed_kept(out_dir: Path, rows: list[FinalRow]) -> dict[str, int] | None:

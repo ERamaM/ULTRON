@@ -78,19 +78,16 @@ def lists_title(jobs, title: str) -> bool:
 def guessed_board_ownership(p: Claim, board: str, jobs) -> Ownership:
     """Whether a board found by guessing ``board`` from the proposal belongs to the proposed company.
 
-    ``owned`` when the slug is the proposal domain's registrable label, or when the board lists the posting that
-    named the company (``Proposal.title``). ``wrong_tenant`` when the vendor reports another company (checked
-    before the title). Otherwise ``name_match`` when the vendor reports the company's name, else
+    ``wrong_tenant`` when the vendor reports another company, checked first: a tenant at the domain's label that
+    names someone else is not the company's. ``owned`` when the slug is the proposal domain's registrable label,
+    or when the board lists the posting that named the company (``Proposal.title``). Otherwise ``name_match`` when the vendor reports the company's name, else
     ``ownership_unknown``: the reported name is the tenant's own claim, never proof.
     """
-    slug = board.lower().replace("-", "")
-    domain_label = domain_slug(p.domain).replace("-", "")
-    if domain_label and slug == domain_label:
-        return "owned"
     vendor_names = vendor_company_names(jobs)
     if vendor_names and not vendor_names & company_keys(p.company):
         return "wrong_tenant"
-    if lists_title(jobs, p.title):
+    domain_label = domain_slug(p.domain).replace("-", "")
+    if (domain_label and board.lower().replace("-", "") == domain_label) or lists_title(jobs, p.title):
         return "owned"
     return "name_match" if vendor_names else "ownership_unknown"
 

@@ -149,8 +149,8 @@ def test_wrong_tenant_hit_does_not_stop_the_search_for_the_owned_board():
         ("lever", "examplelabs"): lever_jobs("examplelabs"),
     }))
     res = verify_proposal(Proposal("Example Labs", domain="examplelabs.io"), client=client, timeout=5)
-    # Domain-derived slug on greenhouse is accepted first (the vendor name is only checked for name guesses).
-    assert res.status == "verified" and res.seed.ats == "greenhouse"
+    # A board at the domain's label that names another company is not the company's: lever's (no name) is.
+    assert res.status == "verified" and res.seed.ats == "lever"
     client = make_client(handler_for({
         ("greenhouse", "examplelabs"): gh_jobs("examplelabs", "Other Company"),
         ("greenhouse", "example-labs"): gh_jobs("example-labs", "Example Labs"),
@@ -352,3 +352,26 @@ def test_seeds_verify_counts_a_spoofed_name_as_ownership_unknown(capsys, tmp_pat
     assert (out["verified"], out["ownership_unknown"]) == (0, 1)
     [stored] = [s for s in load_inventory(profiles.EXAMPLE_SLUG) if s.board_identifier == "bigcorpholdings"]
     assert seeds.is_unconfirmed(stored)
+
+
+def test_a_tenant_at_the_domain_label_never_preempts_the_name_slug_board():
+    # Codex security review of #219: a feed domain such as "lifeat<company>" points at a tenant someone else holds.
+    boards = {
+        ("greenhouse", "examplelabs"): gh_jobs("examplelabs", "Example Labs"),
+        ("greenhouse", "lifeatexamplelabs"): gh_jobs("lifeatexamplelabs", "Other Corp"),
+        ("lever", "lifeatexamplelabs"): lever_jobs("lifeatexamplelabs"),
+    }
+    domain = "lifeatexamplelabs.example"
+    res = verify_proposal(Proposal("Example Labs", domain=domain, title="Engineer"),
+                          client=recording_client(boards), timeout=5)
+    assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "examplelabs")
+    seen: list[str] = []
+    res = verify_proposal(Proposal("Example Labs", domain=domain), client=recording_client(boards, seen=seen),
+                          timeout=5)
+    assert (res.reason, res.candidate["board"]) == ("ownership_unknown", "examplelabs")
+    # The guesses stop at the board named like the company; only the employer's careers page is then read.
+    assert not any("lifeatexamplelabs" in url for url in seen if "lifeatexamplelabs.example" not in url)
+    named_other = boards[("greenhouse", "lifeatexamplelabs")]["jobs"]
+    jobs = [SimpleNamespace(title="Engineer", raw_payload=named_other[0])]
+    assert seeds.guessed_board_ownership(Proposal("Example Labs", domain=domain), "lifeatexamplelabs",
+                                         jobs) == "wrong_tenant"

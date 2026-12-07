@@ -239,6 +239,23 @@ def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | N
 _DOUBT_RANK = {"wrong_tenant": 0, "ownership_unknown": 1, "name_match": 2}
 
 
+def _guess_stops(p: Proposal, *, own_slug: str, explicit: bool) -> frozenset[str]:
+    """Verdicts of a guessed board that end the guesses.
+
+    Past its domain slug, a short name's guess is never proven: the first board that answers ends them. A longer
+    name stops at a board the vendor reports under its name (the best a guess finds, as when that name was taken
+    as proof), and at one reporting no name when neither a domain slug nor a hinted title can still prove a later
+    board. A board reported under another company never stops them.
+    """
+    if explicit:
+        return frozenset()
+    if is_short_name(p.company):
+        return frozenset({"name_match", "ownership_unknown", "wrong_tenant"})
+    if own_slug or p.title:
+        return frozenset({"name_match"})
+    return frozenset({"name_match", "ownership_unknown"})
+
+
 def _outranks(verdict: Ownership, doubtful: tuple | None) -> bool:
     return doubtful is None or _DOUBT_RANK[verdict] > _DOUBT_RANK[doubtful[0]]
 
@@ -295,19 +312,12 @@ def verify_proposal(
         primary, normalized = slug_candidate_passes(p.company, p.domain)
         passes = [primary, normalized]
         own_slug = domain_slug(p.domain)
-        if own_slug:
-            # Of the name guesses, only the domain slug proves a board without a hinted title: probe it on every
-            # vendor first.
+        if own_slug and is_short_name(p.company):
+            # Only the domain slug can prove a short name's board: probe it on every vendor first.
             passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
         for slugs in passes:
             pairs.extend((vendor, slug) for vendor in PROBE_VENDORS for slug in slugs)
-    # Past its domain slug, a guess is proven only by listing the hinted title, and never for a short name: keep
-    # the first board that answers and stop (a longer name skips boards the vendor reports under another company).
-    stop_on: frozenset[str] = frozenset()
-    if not has_explicit and is_short_name(p.company):
-        stop_on = frozenset({"name_match", "ownership_unknown", "wrong_tenant"})
-    elif not has_explicit and not p.title:
-        stop_on = frozenset({"name_match", "ownership_unknown"})
+    stop_on = _guess_stops(p, own_slug="" if has_explicit else domain_slug(p.domain), explicit=has_explicit)
 
     unsupported = invalid = unparseable = host_budget = vendor_budget = budget_spent = rate_limited = False
     # (verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.

@@ -118,10 +118,12 @@ def has_closed_status_phrase(text: str) -> bool:
 
 # A sentence saying where this hire may work ("This role can be based remotely or from one of our offices",
 # "you may work fully remotely", "there is no minimum in-office requirement"), unlike a company blurb ("we are
-# remote-friendly"). Part-time remote work ("can work remotely two days a week") is hybrid, not an option.
+# remote-friendly") or product text ("so our customers can work remotely"): the subject must be the hire or the
+# role. Part-time remote work ("can work remotely two days a week") is hybrid, not an option.
 _REMOTE_OPTION_RE = re.compile(
-    r"\b(?:can|may|could)\s+(?:also\s+)?(?:be\s+(?:based|located|performed|done)\s+(?:fully\s+)?remotely"
-    r"|work\s+(?:fully\s+)?remotely)\b"
+    r"\b(?:you|(?:this|the)\s+(?:role|position|job|opportunity)|the\s+successful\s+(?:candidate|applicant)"
+    r"|candidates|applicants)\s+(?:can|may|could)\s+(?:also\s+)?"
+    r"(?:be\s+(?:based|located|performed|done)\s+(?:fully\s+)?remotely|work\s+(?:fully\s+)?remotely)\b"
     r"|\bno\s+minimum\s+(?:in-office|in\s+office|office)\b"
 )
 # A part-week qualifier anywhere in the sentence ("Two days a week, you can work remotely", "you can work remotely

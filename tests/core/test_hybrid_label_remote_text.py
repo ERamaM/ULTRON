@@ -45,6 +45,8 @@ def test_role_level_remote_statements_count(text):
     "This role cannot be based remotely.",
     "You can not work remotely.",
     "Employees can work remotely occasionally.",
+    "You will build collaboration tools so our customers can work remotely.",  # product text, not the hire
+    "Our platform means data can be located remotely.",
 ])
 def test_company_blurbs_and_part_time_remote_do_not_count(text):
     assert not states_remote_option(text)

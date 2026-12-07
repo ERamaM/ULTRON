@@ -611,6 +611,19 @@ def listed_countries(location: str, remote_text: str = "") -> frozenset[str]:
     return frozenset(named)
 
 
+def home_match_rank(location: str, title: str, criteria: Mapping[str, Any] | None) -> tuple[int, int, int]:
+    """How well one copy of a posting matches the profile's homes, lower is better.
+
+    In order: whether the location names a home place, whether its first (primary) entry does, and how many
+    countries that are no home the location and title name. Of the copies "Remote - Germany" (location "Germany")
+    and "Remote - Austria" (location "Germany; Austria"), the Germany copy ranks first for a Germany profile.
+    """
+    first = _PLACE_LIST_SPLIT.split(location or "", maxsplit=1)[0]
+    foreign = [country for country in listed_countries(location, title) if not names_home_place(country, "", criteria)]
+    return (int(not names_home_place(location, "", criteria)), int(not names_home_place(first, "", criteria)),
+            len(foreign))
+
+
 def names_open_country_list(location: str, remote_text: str = "") -> bool:
     """Whether the location fields list many countries or say there are more ("& 13 other countries")."""
     if _MORE_PLACES_RE.search(f"{location or ''}\n{remote_text or ''}"):

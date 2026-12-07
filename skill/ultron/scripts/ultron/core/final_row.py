@@ -142,6 +142,7 @@ def _assemble_final_row(
             profile_criteria,
             source=extracted,
             term_hits=collect_profile_term_hits(extracted, profile_criteria),
+            eligibility=eligibility,
         )
         if profile_criteria is not None
         else None

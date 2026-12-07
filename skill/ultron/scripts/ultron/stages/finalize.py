@@ -14,8 +14,8 @@ from ultron.core.reporting.export import write_outputs
 from ultron.core.rules.geography import (
     body_states_open_eligibility,
     geo_scope,
+    home_match_rank,
     listed_countries,
-    names_home_place,
     names_open_country_list,
     open_region_includes,
     other_country_restriction,
@@ -163,7 +163,7 @@ def finalize(run_id: str) -> dict:
     # profile, which can work any listed city. An on-site job keeps one row per city.
     deduped, duplicates = dedupe_final_rows(
         raw_rows, merge_locations=is_remote_required(criteria), remote_rows=remote_rows,
-        at_home=lambda row: names_home_place(row.location, "", criteria),
+        home_rank=lambda row: home_match_rank(row.location, row.title, criteria),
     )
     for row in duplicates:
         record(DiscardRecord(

@@ -1,4 +1,4 @@
-"""Deterministic, explainable profile-match scoring (score-v4)."""
+"""Deterministic, explainable profile-match scoring (score-v5)."""
 
 from __future__ import annotations
 
@@ -18,14 +18,18 @@ from ultron.core.rules.term_matching import find_terms
 
 DimensionState = Literal["matched", "missing", "unknown", "not_required", "penalized"]
 MatchBand = Literal["strong", "good", "borderline", "ineligible"]
-SCORE_VERSION = "score-v4"
+SCORE_VERSION = "score-v5"
 
 
 class MatchDimension(BaseModel):
-    """Single scored dimension contributing to an overall ``MatchScore``."""
+    """Single scored dimension contributing to an overall ``MatchScore``.
+
+    ``strength`` is the share of ``weight`` a matched dimension earns: 1 on direct evidence, less on indirect.
+    """
     state: DimensionState
     evidence: str = ""
     weight: int = 0
+    strength: float = 1.0
 
 
 class MatchScore(BaseModel):
@@ -42,6 +46,12 @@ class MatchScore(BaseModel):
 
 _WEIGHTS = {"role": 35, "seniority": 15, "remote": 15, "eligibility": 25, "open_status": 10, "exclusions": 20}
 _SENIOR_PREFERENCES = {"senior", "sr", "sr.", "staff", "principal", "lead", "distinguished"}
+# A matched dimension earns this share of its weight on indirect evidence: a level read from the body (required
+# years) rather than named in the title, and a row eligibility of ``high`` rather than ``confirmed``. Campaigns
+# C24, C26 and C27 showed 41 of 52, 31 of 46 and 16 of 16 rows at 100, so the score did not order the shortlist.
+# Replayed on the labelled runs C25 to C27, the graded score ranks more judge-valid rows above uncertain ones
+# with the same rows; a role term in the title was tried too and ranked worse.
+_INDIRECT_STRENGTH = {"seniority": 0.7, "eligibility": 0.85}
 
 
 def _field(value: Any, name: str, default: Any = None) -> Any:
@@ -81,8 +91,13 @@ def compute_match_score(
     *,
     source: ExtractedJob | None,
     term_hits: ProfileTermHits | None = None,
+    eligibility: str | None = None,
 ) -> MatchScore:
-    """Score an evaluation without inventing evidence or compensating hard failures."""
+    """Score an evaluation without inventing evidence or compensating hard failures.
+
+    ``eligibility`` is the row's resolved eligibility (geography rules first, then the evaluator), which grades a
+    matched eligibility; without it the evaluator's rating does.
+    """
 
     criteria = dict(criteria or {})
     seniority = criteria.get("seniority") if isinstance(criteria.get("seniority"), dict) else {}
@@ -186,22 +201,21 @@ def compute_match_score(
         if term_hits.location_eligibility:
             dimensions["eligibility"].evidence += " | Location keywords: " + ", ".join(term_hits.location_eligibility)
 
+    _grade_evidence(dimensions, eligibility or _field(evaluation, "eligibility"), source, preferred)
     matched = [name for name, item in dimensions.items() if item.state == "matched"]
     missing = [name for name, item in dimensions.items() if item.state in {"missing", "penalized"}]
     uncertain = [name for name, item in dimensions.items() if item.state == "unknown"]
     hard_codes = [f"{name}_incompatible" for name, item in dimensions.items() if item.state == "missing"]
     total_weight = sum(item.weight for item in dimensions.values())
-    earned = sum(
-        item.weight if item.state == "matched" else item.weight * 0.5 if item.state == "unknown" else 0
-        for item in dimensions.values()
-    )
-    value = round(100 * earned / total_weight) if total_weight else 50
+    # The band reads only the states, so graded evidence orders rows within a band and never moves one across.
+    states_value = _value(dimensions, total_weight, graded=False)
+    value = _value(dimensions, total_weight, graded=True)
     if hard_codes:
         value = 0
         band: MatchBand = "ineligible"
-    elif value >= 85:
+    elif states_value >= 85:
         band = "strong"
-    elif value >= 70:
+    elif states_value >= 70:
         band = "good"
     else:
         band = "borderline"
@@ -214,6 +228,33 @@ def compute_match_score(
         uncertain_requirements=uncertain,
         hard_incompatibilities=hard_codes,
     )
+
+
+def _value(dimensions: dict[str, MatchDimension], total_weight: int, *, graded: bool) -> int:
+    """The 0-100 value: a matched dimension earns its weight (times its strength when ``graded``), unknown half."""
+    if not total_weight:
+        return 50
+    earned = sum(
+        item.weight * (item.strength if graded else 1.0) if item.state == "matched"
+        else item.weight * 0.5 if item.state == "unknown" else 0
+        for item in dimensions.values()
+    )
+    return round(100 * earned / total_weight)
+
+
+def _grade_evidence(
+    dimensions: dict[str, MatchDimension], eligibility: Any, source: ExtractedJob | None, preferred: Any,
+) -> None:
+    """Lower the strength of a matched seniority or eligibility resting on indirect evidence (``_INDIRECT_STRENGTH``).
+
+    Without a title or preferred level terms the seniority is not graded: there is nothing to compare.
+    """
+    title = source.title if source is not None else ""
+    terms = [term for term in preferred if isinstance(term, str)] if isinstance(preferred, (list, tuple)) else []
+    if dimensions["seniority"].state == "matched" and title and terms and not find_terms(title, terms):
+        dimensions["seniority"].strength = _INDIRECT_STRENGTH["seniority"]
+    if dimensions["eligibility"].state == "matched" and eligibility != "confirmed":
+        dimensions["eligibility"].strength = _INDIRECT_STRENGTH["eligibility"]
 
 
 __all__ = ["SCORE_VERSION", "MatchDimension", "MatchScore", "compute_match_score"]

@@ -119,7 +119,7 @@ def _duplicate_quality(row: FinalRow) -> tuple[int, int, int, int, float, bool]:
 
 def dedupe_final_rows(
     rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
-    at_home: Callable[[FinalRow], bool] | None = None,
+    home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None,
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
@@ -128,8 +128,9 @@ def dedupe_final_rows(
     The location variants of one posting (same company, title and board, one listing per city or country)
     also collapse into one row that lists every location when they are remote postings (``remote_rows`` holds
     their ``id()``), or for any posting with ``merge_locations`` (remote-only profiles). Otherwise each city of
-    an on-site job stays a row. Among variants of equal quality, one ``at_home`` (it names a home place of the
-    profile) represents the group, so its own location and link lead the row.
+    an on-site job stays a row. Among variants of equal quality, the one with the lowest ``home_rank`` (the best
+    match for the profile's homes, such as the "Remote - Germany" copy for a Germany profile) represents the group, so
+    its own title, location and link lead the row.
     """
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
@@ -151,7 +152,7 @@ def dedupe_final_rows(
         else:
             duplicates.append(row)
     kept, merged = _merge_location_variants(kept, lambda row: merge_locations or id(row) in remote_rows,
-                                            at_home or (lambda _row: False))
+                                            home_rank or (lambda _row: ()))
     duplicates.extend(merged)
     return kept, duplicates
 
@@ -163,6 +164,10 @@ def _both_verified_apart(row: FinalRow, other: FinalRow) -> bool:
 
 
 _MAX_LISTED_LOCATIONS = 10
+# The merged list reads at most this much of each variant's location and counts at most this many places:
+# location fields come from fetched pages and are not capped at extraction (Codex security review of #223).
+_LOCATION_FIELD_CHARS = 2_000
+_MAX_COUNTED_PLACES = 200
 
 
 def _posting_key(row: FinalRow) -> tuple[str, str, str] | None:
@@ -179,18 +184,24 @@ def _posting_key(row: FinalRow) -> tuple[str, str, str] | None:
     return (*role, source)
 
 
-def _listed_locations(rows: list[FinalRow]) -> str:
-    locations = list(dict.fromkeys(
-        str(row.location).strip() for row in rows if str(row.location or "").strip() not in {"", LOCATION_NOT_SHOWN}
-    ))
+def _listed_locations(best: FinalRow, rows: list[FinalRow]) -> str:
+    """Every distinct place of the variants, the representative's first ("Germany; Austria" and "Germany" list
+    Germany once)."""
+    places: dict[str, str] = {}
+    for row in (best, *rows):
+        for part in str(row.location or "")[:_LOCATION_FIELD_CHARS].split(";"):
+            place = part.strip()
+            if place and place != LOCATION_NOT_SHOWN and len(places) < _MAX_COUNTED_PLACES:
+                places.setdefault(place.casefold(), place)
+    locations = list(places.values())
     if not locations:
-        return rows[0].location
+        return best.location
     extra = len(locations) - _MAX_LISTED_LOCATIONS
     return "; ".join(locations[:_MAX_LISTED_LOCATIONS]) + (f" (+{extra} more)" if extra > 0 else "")
 
 
 def _merge_location_variants(
-    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], at_home: Callable[[FinalRow], bool],
+    rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], home_rank: Callable[[FinalRow], tuple[int, ...]],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
@@ -210,14 +221,15 @@ def _merge_location_variants(
             kept.append(rows[item])
             continue
         members = groups[item]
-        # Ties go to a variant at one of the profile's homes, then the smallest apply_url, not the first arrival,
-        # so the same row represents the posting in every run whatever order the board lists the cities in (the
-        # ledger tracks it as one job).
-        best = min(members, key=lambda member: (_duplicate_quality(member), not at_home(member),
+        # Ties go to the variant that best matches the profile's homes, then the smallest apply_url, not the first
+        # arrival, so the same row represents the posting in every run whatever order the board lists the cities
+        # in (the ledger tracks it as one job). Campaign C26: "Remote - Portugal" (location "Spain; Portugal") won
+        # over "Remote - Spain" on the URL alone, as both named Spain.
+        best = min(members, key=lambda member: (_duplicate_quality(member), home_rank(member),
                                                 str(member.apply_url)))
         if len(members) > 1:
             # In place: callers track rows by identity (finalize maps each row back to its posting).
-            best.location = _listed_locations(members)
+            best.location = _listed_locations(best, members)
         kept.append(best)
         duplicates.extend(member for member in members if member is not best)
     return kept, duplicates

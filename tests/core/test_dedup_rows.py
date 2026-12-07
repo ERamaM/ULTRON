@@ -5,6 +5,7 @@ import pytest
 from ultron.core.models import FinalRow
 from ultron.core.ranker import dedupe_final_rows, normalize_title_for_dedup
 from ultron.core.ranker.final_rows import RoleIdentityIndex
+from ultron.core.rules.geography import home_match_rank
 
 
 def _row(**kw):
@@ -190,7 +191,7 @@ def test_remote_variants_merge_for_a_profile_that_takes_any_work_mode():
     assert len(dedupe_final_rows([row.model_copy() for row in rows])[0]) == 3  # not known to be remote
     kept, dupes = dedupe_final_rows(rows, remote_rows={id(row) for row in rows})
     assert [row.apply_url for row in kept] == ["https://x.com/j/9"]
-    assert kept[0].location == "Germany; Spain; Portugal"
+    assert kept[0].location == "Spain; Germany; Portugal"
     assert len(dupes) == 2
 
 def test_the_merged_row_is_the_same_whatever_order_the_cities_arrive_in():
@@ -231,7 +232,49 @@ def test_location_variant_at_a_home_place_represents_the_merged_row():
         _row(location="Madrid, Spain", apply_url="https://x.com/j/2", source_key="greenhouse:acme",
              source_type="ats_api"),
     ]
-    kept, dupes = dedupe_final_rows(rows, merge_locations=True, at_home=lambda row: "Spain" in row.location)
+    kept, dupes = dedupe_final_rows(rows, merge_locations=True,
+                                    home_rank=lambda row: (int("Spain" not in row.location),))
     assert [row.apply_url for row in kept] == ["https://x.com/j/2"]
-    assert kept[0].location == "Lisbon, Portugal; Madrid, Spain"
+    assert kept[0].location == "Madrid, Spain; Lisbon, Portugal"
     assert [row.apply_url for row in dupes] == ["https://x.com/j/1"]
+
+
+def test_copy_naming_only_the_home_country_beats_one_that_also_names_another():
+    # Issue #215 (campaign C26): "Remote - Portugal" listed "Spain; Portugal" and won over "Remote - Spain" on its
+    # smaller URL, as both named Spain. The copy whose title and location name no other country leads the row.
+    criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"]}}
+    rows = [
+        _row(title="LLM Engineer (Remote - Portugal)", location="Spain; Portugal", apply_url="https://x.com/j/1",
+             source_key="ashby:acme", source_type="ats_api"),
+        _row(title="LLM Engineer (Remote - Spain)", location="Spain", apply_url="https://x.com/j/2",
+             source_key="ashby:acme", source_type="ats_api"),
+        _row(title="LLM Engineer (Remote - Europe)", location="Europe", apply_url="https://x.com/j/0",
+             source_key="ashby:acme", source_type="ats_api"),
+    ]
+    kept, dupes = dedupe_final_rows(rows, merge_locations=True,
+                                    home_rank=lambda row: home_match_rank(row.location, row.title, criteria))
+    assert [row.title for row in kept] == ["LLM Engineer (Remote - Spain)"]
+    assert kept[0].location == "Spain; Portugal; Europe"
+    assert len(dupes) == 2
+
+
+@pytest.mark.parametrize(("location", "title", "rank"), [
+    ("Spain", "Engineer (Remote - Spain)", (0, 0, 0)),
+    ("Spain; Portugal", "Engineer (Remote - Portugal)", (0, 0, 1)),
+    ("Yerevan; Spain; Serbia", "Engineer", (0, 1, 2)),
+    ("Europe", "Engineer", (1, 1, 0)),
+    ("Lisbon, Portugal", "Engineer", (1, 1, 1)),
+])
+def test_home_match_rank_orders_copies_by_home_fit(location, title, rank):
+    criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"]}}
+    assert home_match_rank(location, title, criteria) == rank
+
+
+
+def test_merged_location_list_reads_bounded_fields():
+    # Codex security review of #223: a crafted board's huge location fields must not grow the merged list unbounded.
+    rows = [_row(location="; ".join(f"Place {copy}-{n}" for n in range(5000)), apply_url=f"https://x.com/j/{copy}",
+                 source_key="greenhouse:acme", source_type="ats_api") for copy in range(2)]
+    kept, _dupes = dedupe_final_rows(rows, merge_locations=True)
+    assert kept[0].location.startswith("Place 0-0; Place 0-1;")
+    assert kept[0].location.endswith(" more)") and len(kept[0].location) < 200

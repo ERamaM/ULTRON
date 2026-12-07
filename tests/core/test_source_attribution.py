@@ -42,6 +42,10 @@ REMOTIVE = "https://remotive.com/remote-jobs/software-dev/ml-engineer-1"
     ("https://WWW.Himalayas.App./companies/acme/jobs/ml", "Himalayas"),
     ("ftp://remotive.com/x", ""),
     ("https://[broken/x", ""),
+    # Codex security review of #208: browsers read another host than urlsplit for these.
+    (r"https://evil.example\@himalayas.app/jobs/ml", ""),
+    ("https://user@himalayas.app/jobs/ml", ""),
+    (r"https://himalayas.app\jobs\ml", ""),
     (None, ""),
 ])
 def test_credited_source(url, name):

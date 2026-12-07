@@ -41,11 +41,16 @@ def _credited_host(host: str) -> str:
 def credited_source(url: object) -> str:
     """The name to credit for a listing page at ``url`` (``Remotive``...), or ``""`` when its site asks for none."""
     text = str(url or "").strip()
-    if not text.startswith(("https://", "http://")):
+    # A backslash or credentials let a browser read another host than ``urlsplit`` does
+    # ("https://evil.example\@himalayas.app/" opens evil.example): such a URL is credited to no source.
+    if not text.startswith(("https://", "http://")) or "\\" in text:
         return ""
     try:
-        host = urlsplit(text).hostname or ""
+        parts = urlsplit(text)
+        host = parts.hostname or ""
     except ValueError:
+        return ""
+    if "@" in parts.netloc:
         return ""
     return _credited_host(host)
 

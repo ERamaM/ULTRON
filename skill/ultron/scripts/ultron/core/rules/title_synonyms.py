@@ -24,6 +24,13 @@ TITLE_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
         "ing. de proceso", "ing. de procesos",
     ),
     ("manufacturing engineer", "ingeniero de fabricacion", "ingeniera de fabricacion"),
+    # The top finance role goes by many names (campaign C27: "Finance Director", "Chief Financial Officer" and
+    # "Head of Strategic Finance" failed the role match of a profile listing "head of finance").
+    (
+        "head of finance", "head of strategic finance", "finance director", "director of finance",
+        "chief financial officer", "cfo", "vp finance", "vp of finance", "vice president of finance",
+        "director financiero", "directora financiera", "responsable financiero", "responsable financiera",
+    ),
 )
 
 

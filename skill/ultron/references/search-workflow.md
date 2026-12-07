@@ -157,9 +157,11 @@ submitted `query`.
 ultron candidates add --run <run_id> --from <run folder>/agent_web.jsonl
 ```
 
-Output: `{"added": 18, "duplicates": 3, "rejected": 1, "seed_proposals": 2}`
+Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked": 1, "seed_proposals": 2}`
 
 - `rejected`: lines without a valid http(s) `url`. `duplicates`: already in the run.
+- `listings`: board roots or careers indexes, not postings; their boards are proposed, the pages are not read.
+- `blocked`: URLs on sites whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...); never added.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
   `seed_proposals_from_search.jsonl` in the proposal format; step 5 (`ultron discover ats`) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this

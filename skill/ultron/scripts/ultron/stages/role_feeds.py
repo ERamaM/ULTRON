@@ -1,9 +1,10 @@
 """Role-searchable job APIs and keyless feeds, queried with a local cache: shared by ``search`` and the watch.
 
 Each source is asked once per role query and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the
-source's ``ttl_hours``. API requests to the hosts in ``REQUEST_LIMITS`` are also counted there, across runs and
-commands, so ULTRON never sends more than the source's terms allow (``claim_request``). Rows come back normalized
-(``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys never reach error records.
+source's ``ttl_hours``. The HTTP client charges every API request to a limited source (``request_limits``), so
+ULTRON never sends more than the source's terms allow; a refused request is reported, and cached answers served.
+Rows come back normalized (``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys
+never reach error records.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import threading
 import time
 from collections.abc import Callable
 
@@ -19,33 +19,17 @@ from ultron.core.ats.clients import AtsClientError
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.infra import home
+from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.stages.feed_sources import load_sources
+from ultron.stages.request_limits import CACHE_DIR, QUOTA_STATE_ERROR, RATE_LIMITED, QuotaStateError, RateLimited
 
 LOCAL_FEEDS = ("arbeitnow", "hn_who_is_hiring")
 FEED_TTL_HOURS = 6.0
 MAX_TERMS = 3
-CACHE_DIR = ("toolkit", "cache")
 NETWORK_ERRORS = (AtsClientError, HostBlocked, HttpError, URLRejected, RequestBudgetExceeded)
 PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 _WORD_RE = re.compile(r"[a-z0-9+#&]+")
-# API requests each source's terms allow: host -> (requests, window, pass), in seconds. A pass opens with the first
-# request of a window; up to ``requests`` more may follow while the pass is open, then none until the window ends.
-# Remotive: at most 2 a minute. Jobicy: one automated pass an hour, of at most 5 requests (its RSS feed, its v2
-# feed and three role queries) within 15 minutes. Himalayas allows 60 a minute with a key and fewer without one;
-# ULTRON sends none, so it stays at 20.
-REQUEST_LIMITS: dict[str, tuple[int, float, float]] = {
-    "remotive.com": (2, 60.0, 60.0),
-    "jobicy.com": (5, 3600.0, 900.0),
-    "himalayas.app": (20, 60.0, 60.0),
-}
-REQUEST_LOG = "request_log.json"
-RATE_LIMITED = "rate_limited"
-_LOG_LOCK = threading.Lock()
-
-
-class RateLimited(Exception):
-    """A request the source's limit does not allow yet: it is not sent."""
 
 
 def query_terms(profile: dict, query: str = "") -> list[str]:
@@ -116,44 +100,11 @@ def cached_rows(name: str, key: str, ttl_hours: float, fetch: Callable[[], list[
     if (rows := _fresh(path, ttl_hours)) is not None:
         return rows, "cached"
     rows = fetch()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"fetched_at": time.time(), "rows": rows}, ensure_ascii=False), encoding="utf-8")
-    return rows, "ok"
-
-
-def _limited_host(host: str) -> str:
-    return (host or "").casefold().rstrip(".").removeprefix("www.")
-
-
-def _read_log(path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def claim_request(host: str, count: int = 1) -> bool:
-    """Whether ``count`` API requests to ``host`` fit its limit now; when they do, they are recorded as sent.
-
-    They fit while the window's pass is open and has room. Hosts without a limit always fit and are not recorded. The log lives in the cache folder, so the limit holds
-    across runs, ``search``, ``gather`` and the watch.
-    """
-    key = _limited_host(host)
-    if key not in REQUEST_LIMITS:
-        return True
-    allowed, window, open_for = REQUEST_LIMITS[key]
-    path = home.ultron_home().joinpath(*CACHE_DIR, REQUEST_LOG)
-    with _LOG_LOCK:
-        log = _read_log(path)
-        now = time.time()
-        sent = [stamp for stamp in log.get(key) or [] if isinstance(stamp, int | float) and 0 <= now - stamp < window]
-        if len(sent) + count > allowed or (sent and now - min(sent) > open_for):
-            return False
-        log[key] = [*sent, *[now] * count]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(log), encoding="utf-8")
-    return True
+        atomic_write_text(path, json.dumps({"fetched_at": time.time(), "rows": rows}, ensure_ascii=False))
+    except OSError:
+        pass  # an unwritable cache folder costs the cache, not the answer
+    return rows, "ok"
 
 
 def _source_status(statuses: set[str], errors: list[str]) -> dict:
@@ -177,13 +128,14 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
     rows, statuses, errors = [], set(), []
     for term, req in requests:
         def fetch(r=req) -> list[dict]:
-            if not claim_request(r.host):
-                raise RateLimited(r.host)
             return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,)))
         try:
             got, status = cached_rows(source.name, f"{req.url}|{term}", source.ttl_hours, fetch)
         except RateLimited:
             errors.append(RATE_LIMITED)
+            continue
+        except QuotaStateError:
+            errors.append(QUOTA_STATE_ERROR)
             continue
         except NETWORK_ERRORS as exc:
             errors.append(type(exc).__name__)
@@ -211,6 +163,10 @@ def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
         rows, status = cached_rows(source["id"], source["url"], FEED_TTL_HOURS, fetch)
     except IncompleteFetch as exc:
         return {"status": "partial" if exc.rows else "failed", "error": "feed_errors"}, exc.rows
+    except RateLimited:
+        return {"status": RATE_LIMITED, "error": RATE_LIMITED}, []
+    except QuotaStateError:
+        return {"status": "failed", "error": QUOTA_STATE_ERROR}, []
     except NETWORK_ERRORS as exc:
         return {"status": "failed", "error": type(exc).__name__}, []
     except PAYLOAD_ERRORS as exc:

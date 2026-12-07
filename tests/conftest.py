@@ -23,6 +23,6 @@ def _reset_http_overrides():
 @pytest.fixture(autouse=True)
 def _no_source_request_limits(monkeypatch):
     """Lift the per-source request limits, which mock sources do not need; their own tests set them again."""
-    from ultron.stages import role_feeds
+    from ultron.stages import request_limits
 
-    monkeypatch.setattr(role_feeds, "REQUEST_LIMITS", {})
+    monkeypatch.setattr(request_limits, "REQUEST_LIMITS", {})

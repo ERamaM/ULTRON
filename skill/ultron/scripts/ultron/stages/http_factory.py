@@ -14,6 +14,7 @@ from ultron.core.ats.registry import PROXY_ATS_HOSTS
 from ultron.core.ats.vendors import match_vendor_by_domain
 from ultron.core.discovery.blocked_sources import blocked_source_domains
 from ultron.infra.net import HttpClient, VendorBudget
+from ultron.stages.request_limits import charge_api_request
 from ultron.storage import runs
 
 # Consecutive 403/429 answers after which a stage stops calling that host for the rest of its run.
@@ -167,6 +168,7 @@ def client_for_run(
         "proxy_ca_file": proxy_ca,
         "proxy_fallback_hosts": PROXY_ATS_HOSTS,
         "denied_domains": blocked_source_domains(),
+        "request_gate": charge_api_request,
     }
     if vendor_limit is not None:
         options["vendor_base"] = dict(budget.requests)

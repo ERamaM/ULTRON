@@ -13,11 +13,11 @@ from collections.abc import Callable
 from functools import partial
 from urllib.parse import urlsplit
 
+from ultron.core.feeds.himalayas import rows_from_himalayas_payload
 from ultron.core.feeds.parsers import (
     extract_company_entries_from_remote_es_markdown,
     extract_company_names_from_remotifyeurope_html,
     extract_company_names_from_weworkremotely_top_html,
-    rows_from_himalayas_payload,
     rows_from_jobicy_api_payload,
     rows_from_remoteok_payload,
     rows_from_rss_payload,

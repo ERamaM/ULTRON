@@ -162,8 +162,8 @@ def _pending(profile_slug: str, profile: dict) -> list[dict]:
             dossier["board"] = row["source_key"]
         if listing := listing_url(row.get("listing_url")):
             dossier["listing_url"] = listing  # the credited job source the watch found it on
-            if keeps_application_link(listing) and row.get("source_url"):
-                dossier["url"] = row["source_url"]
+            if row.get("application_url"):
+                dossier["url"] = row["application_url"]  # the link as its source gave it (Himalayas)
         out.append(dossier)
     return out
 

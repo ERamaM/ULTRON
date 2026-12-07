@@ -53,3 +53,9 @@ def listing_url(*urls: object) -> str:
 def keeps_application_link(listing: object) -> bool:
     """Whether the source of the listing at ``listing`` asks for its application link unchanged (Himalayas)."""
     return credited_source(listing) in UNCHANGED_LINK_SOURCES
+
+
+def unchanged_application_url(listing: object, url: object) -> str:
+    """``url`` as given when the source of ``listing`` asks for its application link unchanged, else ``""``."""
+    link = str(url or "").strip()
+    return link if link.startswith(("https://", "http://")) and keeps_application_link(listing) else ""

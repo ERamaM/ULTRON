@@ -9,8 +9,9 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ultron.core import presets
+from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import normalize_url
-from ultron.core.feeds.attribution import listing_url
+from ultron.core.feeds.attribution import keeps_application_link, listing_url
 from ultron.core.feeds.urls import has_employer_job_path, looks_like_company_jobs_url
 from ultron.core.ranker.lexical import LexicalRanker
 from ultron.core.web_search import searxng
@@ -36,6 +37,7 @@ from ultron.toolkit.inspect import (
     inspection_candidate,
     run_context,
     save_gather_metadata,
+    with_application_link,
 )
 from ultron.toolkit.search import (
     DEFAULT_LIMIT,
@@ -57,9 +59,10 @@ TOTAL_SECONDS = 60.0
 MAX_AGGREGATOR_TARGETS = 12
 MAX_AGGREGATOR_HOST_TARGETS = 3
 _SOURCE_ORDER = {"ats_posting": 0, "listed": 1, "employer_page": 2, "aggregator": 3}
+# Hosts that never hold a posting; job sites whose terms forbid automated access are rejected by
+# ``is_blocked_source`` (``blocked_final_domains``) instead.
 _NOISE_HOSTS = frozenset({
-    "linkedin.com", "facebook.com", "instagram.com", "youtube.com", "twitter.com", "x.com", "indeed.com",
-    "glassdoor.com", "glassdoor.es", "ziprecruiter.com", "jooble.org", "monster.com", "google.com",
+    "facebook.com", "instagram.com", "youtube.com", "twitter.com", "x.com", "google.com",
     "wikipedia.org", "wiktionary.org", "dictionary.com", "dictionary.cambridge.org", "collinsdictionary.com",
     "rae.es", "fundeu.es", "payscale.com",
 })
@@ -93,7 +96,7 @@ def _classify(url: str, *, web_result: bool = False) -> str:
     parts = urlsplit(url)
     host = (parts.hostname or "").rstrip(".")
     segments = unquote(parts.path).lower().strip("/").split("/")
-    if any(host == blocked or host.endswith("." + blocked) for blocked in _NOISE_HOSTS):
+    if is_blocked_source(url) or any(host == noise or host.endswith("." + noise) for noise in _NOISE_HOSTS):
         return "rejected"
     if any(segment in _NOISE_PATHS for segment in segments):
         return "rejected"
@@ -125,10 +128,12 @@ def _candidate_pool(local: list[dict], web: WebSearchResult, aliases: dict[str, 
         if (kind := _classify(url)) == "rejected":
             continue
         identity = _identity(url, aliases) if url in aliases or "id" not in row else row["id"]
+        # A source that asks for its application link unchanged (Himalayas) keeps it as given in the dossier.
+        link = row["url"] if keeps_application_link(row.get("listing_url")) else url
         if row["status"] == "open" and kind != "aggregator":
-            open_rows.setdefault(identity, {**row, "id": identity, "url": url})
+            open_rows.setdefault(identity, {**row, "id": identity, "url": link})
             continue
-        item = {**row, "id": identity, "url": url, "kind": kind}
+        item = {**row, "id": identity, "url": link, "kind": kind}
         if url not in inspect:
             inspect[url] = item
         elif row["status"] == "unread":
@@ -209,19 +214,20 @@ def _inherit_sources(rows: list[dict], by_url: dict[str, dict]) -> None:
         if origin is not None:
             row["source"] = origin["source"]
             if listing := listing_url(origin.get("listing_url"), origin["url"]):
-                row["listing_url"] = listing
+                row.update(with_application_link({**row, "listing_url": listing}, origin["url"], listing))
             if origin["url"] != row["url"] and not row.get("found_at"):
                 row["found_at"] = origin["url"]
 
 
 def _persist(profile: str, returned: list[dict], caches: list[dict], boards: set[str]) -> None:
-    cache = {(row["identity_key"], row["status"], row["url"]): row for row in caches}
+    cache = {(row["identity_key"], row["status"], normalize_url(row["url"])): row for row in caches}
     rows = []
     for dossier in returned:
-        key = (dossier["id"], dossier["status"], dossier["url"])
+        key = (dossier["id"], dossier["status"], normalize_url(dossier["url"]))
         row = cache.get(key)
         if row is not None and dossier.get("listing_url"):
             row = {**row, "listing_url": dossier["listing_url"]}  # the credited source it was found on
+            row = with_application_link(row, dossier["url"], dossier["listing_url"])
         rows.append(row if row is not None else listed_cache_row(dossier, boards))
     cache_postings(profile, rows)
 

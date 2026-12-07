@@ -19,7 +19,7 @@ from ultron.core.discovery.prefilter import (
 )
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.attribution import credited_source, listing_url
+from ultron.core.feeds.attribution import credited_source, listing_url, unchanged_application_url
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES as ROLE_SOURCES
 from ultron.core.feeds.urls import (
@@ -47,7 +47,7 @@ from ultron.seeds import (
     add_seeds,
     load_inventory,
 )
-from ultron.stages import role_feeds
+from ultron.stages import request_limits, role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_sources import load_sources
@@ -199,6 +199,7 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
         source_key=key,
         source_label=credited_source(listing) or f"Feed {source['id']}",
         listing_url=listing,
+        application_url=unchanged_application_url(listing, row.get("url")),
         hit_title=posting.title,
         snippet=snippet,
         company_hint=company,
@@ -212,14 +213,20 @@ def _error(source: dict, error: str, **extra) -> dict:
 def _collect(client, source: dict, timeout: int, errors: list[dict]) -> tuple[list[dict], str]:
     """Return ``(rows, status)`` with status ok | failed | skipped | budget_spent; never raises per-source errors.
 
-    A feed on a host with a request limit (``role_feeds.REQUEST_LIMITS``) is skipped while the limit is reached;
-    a paged feed claims all its pages up front.
+    A feed on a host with a request limit (``request_limits.REQUEST_LIMITS``) is skipped while the limit is
+    reached; a paged feed starts only when all its pages fit. The client charges each request it sends.
     """
-    if not role_feeds.claim_request(urlparse(str(source.get("url") or "")).hostname or "", int(source.get("max_pages") or 1)):
-        errors.append(_error(source, role_feeds.RATE_LIMITED, skipped=True))
-        return [], "skipped"
+    host = urlparse(str(source.get("url") or "")).hostname or ""
     try:
+        if not request_limits.has_room(host, int(source.get("max_pages") or 1)):
+            raise request_limits.RateLimited(host)
         rows, discards = COLLECTORS[source["parser"]](client, source, timeout)
+    except request_limits.RateLimited:
+        errors.append(_error(source, request_limits.RATE_LIMITED, skipped=True))
+        return [], "skipped"
+    except request_limits.QuotaStateError:
+        errors.append(_error(source, request_limits.QUOTA_STATE_ERROR))
+        return [], "failed"
     except RequestBudgetExceeded as exc:
         if exc.scope == "host":
             errors.append(_error(source, "host_budget_exhausted", host=exc.host, skipped=True))

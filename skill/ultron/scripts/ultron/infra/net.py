@@ -490,12 +490,16 @@ class HttpClient:
         proxy_fallback_hosts: Collection[str] = (),
         proxy_resolver: Resolver | None = None,
         denied_domains: Collection[str] = (),
+        request_gate: Callable[[str], None] | None = None,
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
         self.block_threshold = block_threshold
         # Hosts (and their subdomains) this client never contacts, on the first request or on any redirect hop.
         self._denied_domains = tuple(d.strip().lower().rstrip(".") for d in denied_domains if d.strip())
+        # Called with the URL before every attempt (each retry and redirect hop included), right before it is sent:
+        # it may raise to refuse the attempt (per-source request limits kept outside this module).
+        self._request_gate = request_gate
         self.max_requests = max_requests
         self.max_requests_per_host = max_requests_per_host
         self.max_bytes = max_bytes
@@ -748,6 +752,8 @@ class HttpClient:
             if vendor is not None:
                 key = _VENDOR_KEY + vendor
                 self._gate.space(key, self.host_delay(key), self._clock, self._budget_sleep)
+        if self._request_gate is not None:
+            self._request_gate(url)
         self._charge(host)
         if vendor is not None:
             self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1

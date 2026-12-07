@@ -416,7 +416,7 @@ def test_saved_role_api_postings_credit_their_source_next_to_its_listing():
     assert rows["Remotive"]["apply_url"] == POSTING
     assert rows["Remotive"]["listing_url"] == remotive["url"]
     markdown = (run_dir / "results.md").read_text("utf-8")
-    assert f"Himalayas: {HIMALAYAS_PAGE}" in markdown and f"Remotive: {remotive['url']}" in markdown
+    assert f"[Himalayas]({HIMALAYAS_PAGE})" in markdown and f"[Remotive]({remotive['url']})" in markdown
     assert f"| {HIMALAYAS_LINK} |" in markdown
 
 

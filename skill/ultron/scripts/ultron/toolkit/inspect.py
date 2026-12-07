@@ -27,7 +27,7 @@ from ultron.core import presets
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.attribution import listing_url
+from ultron.core.feeds.attribution import listing_url, unchanged_application_url
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed
 from ultron.core.text_clean import clean_text
@@ -397,17 +397,40 @@ def cache_postings(profile_slug: str, rows: list[dict]) -> None:
     runs.append_jsonl(folder / CACHE_FILE, rows)
 
 
+def with_application_link(row: dict, link: object, listing: object) -> dict:
+    """``row`` with ``link`` as its URL and ``listing`` credited, when the listing's source asks for its application
+    link unchanged (Himalayas) and ``link`` is the same posting as ``row``'s URL; else ``row`` as it is."""
+    link = unchanged_application_url(listing, link)
+    if not link or normalize_url(link) != normalize_url(str(row.get("url") or "")):
+        return row
+    return {**row, "url": link, "listing_url": str(listing).strip()}
+
+
+def _credited(row: dict, other: dict) -> dict:
+    """``row``, keeping the credited listing and unchanged application link ``other`` recorded for the posting."""
+    if row.get("listing_url"):
+        return row
+    return with_application_link(row, other.get("url"), other.get("listing_url"))
+
+
 def cached_postings(profile_slug: str) -> dict[str, dict]:
-    """Read the latest posting evidence by identity, keeping full reads over listings."""
+    """Read the latest posting evidence by identity, keeping full reads over listings.
+
+    A full read keeps the source credit and unchanged application link its listing recorded (``inspect`` of an
+    employer URL knows neither).
+    """
     path = home.ultron_home() / CACHE_DIR / profile_slug / CACHE_FILE
     # read_jsonl splits on newlines only: posting text may hold U+2028 and other line separators.
-    cached = {}
+    cached: dict[str, dict] = {}
     for row in runs.read_jsonl(path):
         identity = row["identity_key"]
         previous = cached.get(identity)
-        if row.get("status") == "listed" and previous and previous.get("status") in {None, "open"}:
-            continue
-        cached[identity] = row
+        if previous is None:
+            cached[identity] = row
+        elif row.get("status") == "listed" and previous.get("status") in {None, "open"}:
+            cached[identity] = _credited(previous, row)
+        else:
+            cached[identity] = _credited(row, previous)
     return cached
 
 

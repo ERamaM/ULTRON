@@ -88,6 +88,9 @@ class CandidateUrl(BaseModel):
     company_seen_in_ats_run: bool = False
     # The posting's page at a job source whose terms ask for credit (``core.feeds.attribution``).
     listing_url: str = ""
+    # The application link exactly as a source that asks for it unchanged gave it (Himalayas): what outputs show.
+    # ``source_url`` and ``normalized_url`` stay the URLs ULTRON fetches and identifies the posting by.
+    application_url: str = ""
     query_yield_bucket: str = ""
 
 

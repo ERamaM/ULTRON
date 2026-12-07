@@ -335,6 +335,21 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
 def test_web_results_require_vacancy_intent(url, kind):
     assert gather._classify(url, web_result=True) == kind
 
+@pytest.mark.parametrize("url", [
+    "https://www.michaelpage.es/job-detail/analista-financiero/ref/jn-122025-1",
+    "https://www.tecnoempleo.com/ingeniero-datos-madrid/python/rf-1234",
+    "https://www.arbeitsagentur.de/jobsuche/jobdetail/10000-1",
+    "https://www.simplyhired.com/job/abc123",
+    "https://es.talent.com/view?id=1",
+    "https://www.linkedin.com/jobs/view/1",
+    "https://es.indeed.com/viewjob?jk=1",
+    "https://www.workingnomads.com/jobs/ml-engineer-1",
+])
+def test_web_results_on_blocked_sources_are_rejected(url):
+    assert gather._classify(url, web_result=True) == "rejected"
+    assert gather._classify(url) == "rejected"
+
+
 def test_gather_reads_spanish_employer_posting_without_requesting_portal_categories(monkeypatch):
     employer = "https://example.org/oferta-de-empleo/ingeniero-datos-33"
     category = "https://www.infojobs.net/ofertas-trabajo/ingenieria"

@@ -17,7 +17,7 @@ from typing import Any
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.attribution import credited_source, keeps_application_link, listing_url
+from ultron.core.feeds.attribution import credited_source, listing_url, unchanged_application_url
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
@@ -46,7 +46,7 @@ def web_candidate(url: str, row: dict, query_id: str, source_type: str = "web_se
         query_id=query_id, query=str(row.get("query") or "").strip(), source_url=url, normalized_url=normalized,
         domain=domain_of(normalized), ats_title=title, ats_company=company, ats_location=clean_text(row.get("location")),
         source_type=source_type, source_key=source_type, source_label=label, hit_title=title, company_hint=company,
-        search_pass=search_pass, listing_url=listing,
+        search_pass=search_pass, listing_url=listing, application_url=unchanged_application_url(listing, url),
     )
 
 
@@ -170,7 +170,7 @@ def _store(item: dict, batch: _Batch) -> None:
     batch.add_candidate(candidate, identity, judged=True)
     board = candidate.source_key if candidate.source_type == "ats_api" else ""  # only ever set from trusted records
     # A source that asks for its application link unchanged (Himalayas) keeps the link as given.
-    link = candidate.source_url if keeps_application_link(candidate.listing_url) else candidate.normalized_url
+    link = candidate.application_url or candidate.normalized_url
     batch.verified.append({**judgment, "identity_key": identity, "apply_url": link,
                            "source_type": candidate.source_type, "source_key": board, "memory": flag,
                            "listing_url": candidate.listing_url})

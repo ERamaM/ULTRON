@@ -80,10 +80,24 @@ def test_shortlist_rows_name_the_credited_source():
 
 def test_results_markdown_shows_the_source_beside_its_link():
     row = scout_verified.final_row(_verified(listing_url=REMOTIVE))
-    assert source_cell(row) == f"Remotive: {REMOTIVE}"
-    assert source_cell(row.model_copy(update={"apply_url": REMOTIVE})) == "Remotive"
+    assert source_cell(row) == f"[Remotive]({REMOTIVE})"
+    # Also when the listing is the application link: the credit is still an explicit link.
+    assert source_cell(row.model_copy(update={"apply_url": REMOTIVE})) == f"[Remotive]({REMOTIVE})"
     markdown = render_results_markdown([row])
-    assert markdown.splitlines()[0].endswith("| source |") and f"Remotive: {REMOTIVE} |" in markdown
+    assert markdown.splitlines()[0].endswith("| source |") and f"| [Remotive]({REMOTIVE}) |" in markdown
+
+
+@pytest.mark.parametrize("listing", ["javascript:alert(1)", "ftp://remotive.com/x", "https://", "remotive.com/x",
+                                     "https://remotive.com/a b", ""])
+def test_results_markdown_links_only_http_listing_urls(listing):
+    row = scout_verified.final_row(_verified(listing_url=REMOTIVE)).model_copy(update={"listing_url": listing})
+    assert source_cell(row) == "Remotive"
+
+
+def test_results_markdown_link_cannot_break_out_of_its_target():
+    row = scout_verified.final_row(_verified(listing_url=REMOTIVE)).model_copy(
+        update={"listing_url": "https://remotive.com/x)|y(<z>", "source_label": "Remo[tive]|"})
+    assert source_cell(row) == r"[Remo\[tive\]\|](https://remotive.com/x%29%7Cy%28%3Cz%3E)"
 
 
 def _report_row(**extra) -> dict:
@@ -116,3 +130,73 @@ def test_gather_carries_the_credited_listing_to_the_inspect_cache(monkeypatch):
     monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
     gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
     assert saved[0]["listing_url"] == REMOTIVE
+
+
+HICO = "https://boards.greenhouse.io/hico/jobs/9?gh_src=himalayas"
+HICO_LISTING = "https://himalayas.app/companies/hico/jobs/ml"
+
+
+def test_bundled_himalayas_rows_keep_application_link_and_listing():
+    from ultron.core.feeds.himalayas import rows_from_himalayas_payload
+
+    payload = {"jobs": [{"title": "ML", "companyName": "Hico", "applicationLink": HICO, "guid": HICO_LISTING,
+                         "locationRestrictions": ["Spain", ""]},
+                        {"title": "Guid only", "company": {"name": "Gico"}, "guid": HICO_LISTING},
+                        {"title": "No link", "companyName": "Nico"}, "not a job"]}
+    first, second = rows_from_himalayas_payload(payload)
+    assert first == {"title": "ML", "company_name": "Hico", "url": HICO, "source": "himalayas", "location": "Spain",
+                     "listing_url": HICO_LISTING}
+    assert second["url"] == HICO_LISTING and second["company_name"] == "Gico"
+    assert rows_from_himalayas_payload([{"applicationLink": HICO, "pubDate": 10**20}])[0]["url"] == HICO
+    assert rows_from_himalayas_payload("nope") == []
+
+
+def test_a_himalayas_feed_candidate_keeps_its_application_link_apart_from_the_fetch_url():
+    row = {"title": "ML Engineer", "company_name": "Hico", "url": HICO, "listing_url": HICO_LISTING}
+    candidate = feeds._candidate({"id": "himalayas"}, row, feeds._posting_like(row), urls=[GREENHOUSE])
+    assert candidate.source_url == GREENHOUSE  # the resolved ATS posting is still what ULTRON reads
+    assert candidate.application_url == HICO and candidate.listing_url == HICO_LISTING
+    other = feeds._candidate({"id": "role_remotive"}, {**row, "listing_url": REMOTIVE},
+                             feeds._posting_like(row), urls=[GREENHOUSE])
+    assert other.application_url == ""
+
+
+def test_a_saved_himalayas_find_exports_its_application_link_unchanged():
+    candidate = web_candidate(HICO, {"title": "ML", "listing_url": HICO_LISTING}, "q")
+    assert candidate.application_url == HICO and candidate.normalized_url != HICO
+    assert web_candidate(HICO, {"title": "ML"}, "q").application_url == ""
+    assert web_candidate("javascript:alert(1)", {"listing_url": HICO_LISTING}, "q").application_url == ""
+
+
+def test_an_inspected_read_keeps_the_himalayas_link_it_was_listed_with():
+    from ultron.core.discovery.url_filter import normalize_url
+    from ultron.toolkit.inspect import cache_postings, cached_postings
+
+    listed = {"identity_key": "k", "status": "listed", "url": HICO, "listing_url": HICO_LISTING, "job": {}}
+    read = {"identity_key": "k", "status": "open", "url": normalize_url(HICO), "job": {"title": "ML"}}
+    cache_postings("p", [listed, read])
+    assert cached_postings("p")["k"] == {**read, "url": HICO, "listing_url": HICO_LISTING}
+    cache_postings("q", [read, listed])  # the listing found later still credits the earlier read
+    assert cached_postings("q")["k"]["url"] == HICO and cached_postings("q")["k"]["job"] == {"title": "ML"}
+    other = {**read, "url": "https://boards.greenhouse.io/other/jobs/1"}
+    cache_postings("r", [listed, other])  # another posting never takes the link
+    assert cached_postings("r")["k"] == other
+
+
+def test_gather_keeps_the_himalayas_link_from_dossier_to_cache(monkeypatch):
+    from ultron.core.discovery.url_filter import normalize_url
+    from ultron.core.web_search.models import WebSearchResult
+    from ultron.toolkit import gather
+
+    dossier = {"id": "k", "url": HICO, "status": "listed", "listing_url": HICO_LISTING, "title": "ML",
+               "company": "Hico", "source": "himalayas"}
+    _opened, pool = gather._candidate_pool([dossier], WebSearchResult("ok", "ddg_html", 0, 0, ()), {})
+    assert pool[0]["url"] == HICO
+    rows = [{"url": normalize_url(HICO), "found_at": HICO, "id": "k", "status": "open"}]
+    gather._inherit_sources(rows, {HICO: {**dossier}})
+    assert rows[0]["url"] == HICO and rows[0]["listing_url"] == HICO_LISTING
+    saved: list[dict] = []
+    monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
+    gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": normalize_url(HICO), "job": {}}],
+                    set())
+    assert saved[0]["url"] == HICO and saved[0]["listing_url"] == HICO_LISTING

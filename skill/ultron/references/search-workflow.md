@@ -267,7 +267,8 @@ Output (the geography rules follow the profile's scope, see `references/profile.
   your evaluation queue. It also holds borderline heuristic discards (`rescued_discards` in the
   output, at most 20 per run and one per role, so per-city copies of one role take one slot; postings
   that name one of the profile's home places come first, postings limited to another country last,
-  then highest ambiguity): postings that passed the domain, remote,
+  then highest ambiguity; one employer takes at most 3 slots unless slots are left once every
+  other candidate has one): postings that passed the domain, remote,
   geography and open-status gates but that the heuristic evaluator rejected (role family, seniority,
   remote policy) with an ambiguity score at or above the preset threshold. Their row has
   `rescued_discard: {"reason", "stage"}` and the heuristic verdict is `discard`; closed, expired,

@@ -247,3 +247,29 @@ def test_rescue_group_is_bounded_on_a_huge_title():
     group = filter_stage.rescue_group(job)
     assert time.perf_counter() - start < 1.0
     assert group is not None and "spain" not in group[1]
+
+
+def _candidate(n: int, company: str, title: str) -> tuple[int, float, int, dict, dict]:
+    job = _job(n, company=company, title=title)
+    return 0, 50.0, n, {"identity_key": f"id:{n}", "job": job}, {"identity_key": f"id:{n}"}
+
+
+def test_one_employer_takes_at_most_its_share_while_others_wait(monkeypatch):
+    # Issue #177 (campaign C27): one employer's office roles took 11 of 20 rescue slots.
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)
+    monkeypatch.setattr(filter_stage, "RESCUES_PER_EMPLOYER", 2)
+    candidates = [_candidate(n, "Fever", f"Manager {n}") for n in range(4)]
+    candidates += [_candidate(4, "Other", "Analyst"), _candidate(5, "Third", "Controller")]
+    rescued, left = filter_stage._take_rescues(candidates)
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:1", "id:4", "id:5"]
+    assert [discard["identity_key"] for discard in left] == ["id:2", "id:3"]
+
+
+def test_free_slots_still_go_to_an_employers_further_roles(monkeypatch):
+    # An employer with several good roles keeps them when few other employers compete.
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)
+    monkeypatch.setattr(filter_stage, "RESCUES_PER_EMPLOYER", 2)
+    candidates = [_candidate(n, "Canonical", f"Engineer {n}") for n in range(4)] + [_candidate(4, "Other", "Analyst")]
+    rescued, left = filter_stage._take_rescues(candidates)
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:1", "id:2", "id:4"]
+    assert [discard["identity_key"] for discard in left] == ["id:3"]

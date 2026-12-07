@@ -27,6 +27,8 @@ from ultron.storage import runs
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
 # being final, at most this many per run (highest scores first). Hard evidence is never rescued.
 MAX_RESCUED_DISCARDS = 20
+# Rescue slots one employer takes before other employers' candidates are seen (see ``_take_rescues``).
+RESCUES_PER_EMPLOYER = 3
 # A token runs to the next space or list punctuation (",;|/()"), so "c++" and "c#" stay apart from "c".
 _TOKEN_RE = re.compile(r"[^\s,;|/()]+")
 # A rescue group reads at most this much of the title and location: page fields are not capped at extraction,
@@ -118,19 +120,39 @@ def rescue_group(job: ExtractedJob) -> tuple[str, str] | None:
 
 
 def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple[list[dict], list[dict]]:
-    """``(rescued entries, discards)``: one candidate per ``rescue_group``, best first, at most the cap."""
-    rescued: list[dict] = []
-    left: list[tuple[int, dict]] = []
+    """``(rescued entries, discards)``: one candidate per ``rescue_group``, best first, at most the cap.
+
+    An employer takes at most ``RESCUES_PER_EMPLOYER`` slots while other employers' candidates wait: campaign C27
+    gave 11 of 20 slots to one employer's office roles. Slots still free after every candidate was seen go to the
+    employers' further candidates, in the same order, so an employer with several good roles still gets them when
+    few others compete.
+    """
+    rescued: list[tuple[int, dict]] = []  # (position in ``candidates``, entry)
     groups: set[tuple[str, str]] = set()
-    for _foreign, _score, order, entry, discard in candidates:
+    per_employer: Counter[str] = Counter()
+    waiting: list[int] = []
+    left: list[tuple[int, dict]] = []
+    for position, (_foreign, _score, order, entry, discard) in enumerate(candidates):
         group = rescue_group(ExtractedJob(**entry["job"]))
-        if len(rescued) < MAX_RESCUED_DISCARDS and (group is None or group not in groups):
-            if group is not None:
-                groups.add(group)
-            rescued.append(entry)
+        if len(rescued) >= MAX_RESCUED_DISCARDS or (group is not None and group in groups):
+            left.append((order, discard))
+            continue
+        if group is not None:
+            groups.add(group)
+            if per_employer[group[0]] >= RESCUES_PER_EMPLOYER:
+                waiting.append(position)
+                continue
+            per_employer[group[0]] += 1
+        rescued.append((position, entry))
+    for position in waiting:
+        _foreign, _score, order, entry, discard = candidates[position]
+        if len(rescued) < MAX_RESCUED_DISCARDS:
+            rescued.append((position, entry))
         else:
             left.append((order, discard))
-    return rescued, [discard for _order, discard in sorted(left, key=lambda item: item[0])]
+    rescued.sort(key=lambda item: item[0])
+    left.sort(key=lambda item: item[0])
+    return [entry for _position, entry in rescued], [discard for _order, discard in left]
 
 
 def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize) -> dict | None:

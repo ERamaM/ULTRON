@@ -291,3 +291,52 @@ def test_names_open_country_list(location, remote, expected):
     from ultron.core.rules.geography import names_open_country_list
 
     assert names_open_country_list(location, remote) is expected
+
+
+def test_an_agent_keep_whose_body_says_where_the_hire_may_work_stays(capsys):
+    # Campaigns C20 and C24: SEON lists "Budapest; UK - Remote" but says "This role can be based remotely within
+    # the EU" (valid both times); Reddit says "work remotely from anywhere in the UK or the Netherlands" (invalid).
+    rows = _run(capsys, [
+        ("Senior AI & ML Engineer", "Budapest; UK - Remote", "Remote", ML_BODY + " This role can be based remotely within the EU."),
+        ("Staff ML Engineer", "Remote - The Netherlands", "Remote",
+         ML_BODY + " Don't live near our office? You can work remotely from anywhere in the UK or the Netherlands."),
+    ], verdicts={"Budapest; UK - Remote": "keep", "Remote - The Netherlands": "keep"})
+    assert rows["Budapest; UK - Remote"]["evaluation_verdict"] == "keep"
+    assert "Remote - The Netherlands" not in rows
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("This role can be based remotely within the EU.", True),
+    ("We are open to candidates in Spain or Portugal.", True),
+    ("Candidates based anywhere in Europe are welcome.", True),
+    ("You can work remotely from anywhere in the UK or the Netherlands.", False),
+    ("We are a globally distributed team with engineering based in Europe and New York.", False),
+    ("Helping thousands of companies worldwide stop fraud.", False),
+    ("", False),
+])
+def test_body_states_open_eligibility(body, expected):
+    from ultron.core.rules.geography import body_states_open_eligibility
+
+    criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"], "eligibility_terms": ["spain"]}}
+    assert body_states_open_eligibility(body, criteria) is expected
+
+
+def test_an_agent_keep_listing_a_country_in_an_open_region_is_not_dropped(capsys):
+    # Codex review of #209: "Canada; Portugal" lists a country the profile's "Europe" region holds.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["location_scope"]["preferred"] = ["Spain", "Europe"]
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Canada; Portugal", "Remote", ML_BODY)],
+                profile, verdicts={"Canada; Portugal": "keep"})
+    assert rows["Canada; Portugal"]["evaluation_verdict"] == "unsure"
+
+
+def test_spellings_of_one_country_count_once(capsys):
+    # Codex review of #209: four spellings of two countries are not an open list.
+    from ultron.core.rules.geography import listed_countries, names_open_country_list
+
+    location = "Czech Republic (Czechia); Norway (Norge)"
+    assert listed_countries(location) == {"czech republic", "norway"}
+    assert not names_open_country_list(location)
+    rows = _run(capsys, [("Senior Machine Learning Engineer", location, "Remote", ML_BODY)],
+                verdicts={location: "keep"})
+    assert location not in rows

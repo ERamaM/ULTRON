@@ -186,6 +186,12 @@ COUNTRY_ALIASES = (
     ("czech republic", "czechia"),
     ("norway", "norge"),
     ("turkey", "turkiye", "turquia"),
+    ("south korea", "corea del sur"),
+    ("saudi arabia", "arabia saudi", "arabia saudita"),
+    ("malaysia", "malasia"),
+    ("thailand", "tailandia"),
+    ("south africa", "sudafrica"),
+    ("egypt", "egipto"),
 )
 _COUNTRY_NAMES = frozenset(COUNTRY_TERMS) | {name for group in COUNTRY_ALIASES for name in group}
 
@@ -595,12 +601,40 @@ _OPEN_LIST_MIN_COUNTRIES = 4
 _MORE_PLACES_RE = re.compile(r"\bother\s+(?:countries|locations)\b|\bmultiple\s+(?:countries|locations)\b", re.IGNORECASE)
 
 
+def listed_countries(location: str, remote_text: str = "") -> frozenset[str]:
+    """The distinct countries the location fields name, one spelling each ("Czech Republic (Czechia)" is one)."""
+    text = _place_text(f"{location or ''}\n{remote_text or ''}")
+    return frozenset(_country_spellings(term)[0] for term in find_terms(text, COUNTRY_TERMS))
+
+
 def names_open_country_list(location: str, remote_text: str = "") -> bool:
     """Whether the location fields list many countries or say there are more ("& 13 other countries")."""
-    fields = f"{location or ''}\n{remote_text or ''}"
-    if _MORE_PLACES_RE.search(fields):
+    if _MORE_PLACES_RE.search(f"{location or ''}\n{remote_text or ''}"):
         return True
-    return len(set(find_terms(_place_text(fields), COUNTRY_TERMS))) >= _OPEN_LIST_MIN_COUNTRIES
+    return len(listed_countries(location, remote_text)) >= _OPEN_LIST_MIN_COUNTRIES
+
+
+# A sentence about where the hire may work ("This role can be based remotely within the EU", "open to candidates
+# in Spain"), unlike a company blurb ("a globally distributed team", "clients worldwide").
+_ELIGIBILITY_SENTENCE_RE = re.compile(
+    r"\b(?:can|may|could)\s+be\s+(?:based|located)\b|\bwork\s+remotely\s+from\b"
+    r"|\bopen\s+to\s+(?:candidates|applicants)\b|\b(?:candidates|applicants)\s+(?:based|located)\b",
+    re.IGNORECASE,
+)
+# "anywhere in the UK" names one country: these words open a region only on their own.
+_LOOSE_REGION_WORDS = frozenset({"anywhere", "global", "international"})
+
+
+def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | None) -> bool:
+    """Whether a sentence of the body says the hire may work in a wide region or one of the profile's homes."""
+    homes = _home_terms(criteria)
+    for sentence in _SENTENCE_BOUNDARY.sub("\n", _bounded_body(body_text)).splitlines():
+        if not _ELIGIBILITY_SENTENCE_RE.search(sentence):
+            continue
+        if names_wide_region(_place_text(sentence), ignore=_LOOSE_REGION_WORDS) or (
+                homes and _names_home(sentence, homes)):
+            return True
+    return False
 
 
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".

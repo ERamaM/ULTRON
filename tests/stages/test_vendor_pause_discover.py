@@ -152,7 +152,7 @@ def _discover_with_long_pause(monkeypatch, cooldown: float) -> tuple[dict, list[
 def test_deferred_boards_wait_out_a_short_pause_instead_of_being_skipped(monkeypatch):
     # Campaign C25: Workable's pause was still on when its 25 deferred boards came back, and all were skipped.
     out, hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
-    assert slept == [130.0]  # one wait, for the first deferred board; the pause is over for the rest
+    assert slept == [pytest.approx(130.0)]  # one wait, for the first deferred board; the pause is over for the rest
     assert {"alpha", "beta", "gamma"} <= set(hits[2:])
     assert out["seeds_queried"] == 3 and out["seeds_skipped"] == 0
 

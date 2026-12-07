@@ -122,3 +122,66 @@ def test_deferred_workday_boards_keep_their_share_of_the_pages(monkeypatch):
     discover_ats(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {}))
     retries = [pages for board, pages in calls[len(boards):]]
     assert retries == [20, 30, 60]  # 60 pages split over the three boards still waiting, then two, then one
+
+
+def _discover_with_long_pause(monkeypatch, cooldown: float) -> tuple[dict, list[str], list[float]]:
+    """Like ``_discover`` but no time passes while the other boards run: the pause is still on at the retry."""
+    profiles.install_example()
+    seeds.add_seeds([_seed(name, "workable") for name in ("alpha", "beta", "gamma")],
+                    profile_slug=profiles.EXAMPLE_SLUG)
+    wall = [1_000.0]
+    slept: list[float] = []
+    monkeypatch.setattr(http_factory, "VENDOR_COOLDOWNS", {"workable": cooldown})
+    monkeypatch.setattr(http_factory, "VendorBudget", functools.partial(VendorBudget, clock=lambda: wall[0]))
+
+    def sleep(seconds):
+        slept.append(seconds)
+        wall[0] += seconds
+    hits: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.path.rstrip("/").split("/")[-1])
+        return httpx.Response(429) if len(hits) <= 2 else httpx.Response(200, content=WORKABLE_BOARD)
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+                                    sleep=sleep, min_interval_per_host=0.0)
+    out = discover_ats(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {}))
+    return out, hits, [seconds for seconds in slept if seconds >= 60]  # pause waits, not retry backoffs
+
+
+def test_deferred_boards_wait_out_a_short_pause_instead_of_being_skipped(monkeypatch):
+    # Campaign C25: Workable's pause was still on when its 25 deferred boards came back, and all were skipped.
+    out, hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    assert slept == [pytest.approx(130.0)]  # one wait, for the first deferred board; the pause is over for the rest
+    assert {"alpha", "beta", "gamma"} <= set(hits[2:])
+    assert out["seeds_queried"] == 3 and out["seeds_skipped"] == 0
+
+
+def test_a_pause_longer_than_the_wait_cap_still_skips_the_boards(monkeypatch):
+    out, _hits, slept = _discover_with_long_pause(monkeypatch, discover_stage.MAX_PAUSE_WAIT_SECONDS + 1)
+    assert slept == []
+    assert out["seeds_skipped"] >= 1
+
+
+def test_a_vendor_with_no_allowance_left_is_not_waited_for(monkeypatch):
+    # Codex review of #211: after the pause the boards could send nothing, so the wait only stalled discovery.
+    from ultron.infra.net import HttpClient
+
+    monkeypatch.setattr(HttpClient, "vendor_allowance", lambda self, vendor: 0)
+    _out, _hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    assert slept == []
+
+
+def test_no_wait_when_the_global_request_budget_is_spent(monkeypatch):
+    # Codex review of #211: with the global budget spent the deferred board is skipped anyway.
+    from ultron.infra.net import HttpClient
+
+    real_init = HttpClient.__init__
+
+    def spent_after_two(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        self.max_requests = 2  # the two rate-limited requests spend the whole budget
+
+    monkeypatch.setattr(HttpClient, "__init__", spent_after_two)
+    _out, _hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    assert slept == []

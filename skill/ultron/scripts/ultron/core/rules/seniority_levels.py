@@ -92,7 +92,15 @@ OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "
                         "not a senior engineer yet", "no experience required", "recent graduates", "new grads",
                         "graduates welcome", "graduate program", "graduate programme", "entry level", "entry-level",
                         "early career", "todos los niveles", "sin experiencia", "recien titulado", "recien titulada",
-                        "recien graduado", "recien graduada")
+                        "recien graduado", "recien graduada",
+                        # Campaign C25: "multiple roles and seniority levels", "hiring at all seniority levels",
+                        # "We do not require any formal experience".
+                        # A bare "all seniority levels" is not one: "mentor engineers across all seniority levels".
+                        "roles and seniority levels", "hiring at all seniority levels", "hiring across all seniority levels",
+                        # A waiver counts only when it is general, not for one skill ("formal experience with
+                        # Kubernetes", Codex review of #211).
+                        "open to all seniority levels", "do not require any formal experience, certifications",
+                        "don't require any formal experience, certifications", "no formal experience required")
 
 
 # A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").

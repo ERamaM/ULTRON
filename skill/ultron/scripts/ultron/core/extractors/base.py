@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 from ultron.core.ats.vendors import canonical_domain_for_vendor, match_vendor_by_fingerprint
 from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired
-from ultron.core.extractors.page_title import PAGE_TITLE_SOURCES, strip_page_title_suffix
+from ultron.core.extractors.page_title import PAGE_TITLE_SOURCES, strip_page_title_suffix, url_slug_title_line
 from ultron.core.extractors.posting_date import posting_date_from_text
 from ultron.core.extractors.text import (
     collapse_whitespace as clean_text,
@@ -112,6 +112,7 @@ LOCATION_COMPENSATION_OVERRIDE_RE = re.compile(
 SOURCE_PRIORITY = {
     "ats_hint": 95,
     "jsonld": 90,
+    "url_slug": 85,
     "meta_og": 75,
     "meta_twitter": 72,
     "selector": 70,
@@ -462,6 +463,7 @@ def _parse_generic_with_provenance(
         ),
         (h1_text, "h1"),
         ((soup.title.get_text(" ", strip=True) if soup.title else ""), "title_tag"),
+        (url_slug_title_line(page.final_url, lines), "url_slug"),
     ]
     title_candidates = [
         (

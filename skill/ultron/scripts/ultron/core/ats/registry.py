@@ -228,6 +228,16 @@ def _workday_tenant(board_identifier: str) -> str:
     return parts[0].split(".", 1)[0]
 
 
+# A vendor's numeric disambiguator after a name of at least four letters: "bask-health-1", "netcompany1",
+# "soprasteria1" (campaign C25). One digit only, so "plus500" or "web3" keep their numbers.
+_BOARD_SUFFIX_RE = re.compile(r"(?<=[a-z]{4})[-_]?\d$")
+
+
+def _board_slug_name(board_slug: str) -> str:
+    """A display name from a board slug, without a vendor's numeric disambiguator ("bask-health-1" → "Bask Health")."""
+    return _BOARD_SUFFIX_RE.sub("", board_slug).replace("-", " ").replace("_", " ").strip().title()
+
+
 def _simple_company(seed_company: str, board_identifier: str) -> str:
     company_hint = str(seed_company or "").strip()
     host = board_identifier.split("/", 1)[0].lower()
@@ -236,7 +246,7 @@ def _simple_company(seed_company: str, board_identifier: str) -> str:
     ):
         return _workday_site_name(board_identifier)  # a Workday host path spells no name before its site
     if not company_hint:
-        return board_identifier.replace("-", " ").replace("_", " ").title()
+        return _board_slug_name(board_identifier)
     company_slug = _slugify_company(company_hint)
     board_slug = _slugify_company(board_identifier.split("/", 1)[0])
     if (
@@ -245,7 +255,7 @@ def _simple_company(seed_company: str, board_identifier: str) -> str:
         and (company_slug == board_slug or company_slug in board_slug or board_slug in company_slug)
     ):
         return company_hint
-    return board_identifier.split("/", 1)[0].replace("-", " ").replace("_", " ").title()
+    return _board_slug_name(board_identifier.split("/", 1)[0])
 
 
 def _greenhouse_seed(url: str, company_hint: str) -> str | None:

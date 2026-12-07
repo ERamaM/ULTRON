@@ -123,6 +123,19 @@ def test_shows_early_career_signal(title, body, expected):
     assert shows_early_career_signal(title, body) is expected
 
 
+# Campaign C25: unsure rows whose bodies opened the role to every level were dropped for "no early-career signal".
+@pytest.mark.parametrize(("title", "body"), [
+    ("Linux Devices Software Engineer", "We are hiring at all seniority levels for low-level systems teams."),
+    ("Linux Software Engineer - Ubuntu (multiple roles and seniority levels)", ""),
+    ("Full-Stack Engineer", "We do not require any formal experience, certifications, or degrees."),
+    ("Full-Stack Engineer", "We don't require any formal experience, certifications or degrees."),
+])
+def test_wording_open_to_every_level_is_an_early_career_signal(title, body):
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    assert shows_early_career_signal(title, body)
+
+
 # Codex review of #210: ranges joined by "and"/"y" that start at zero stay an early-career signal.
 @pytest.mark.parametrize("body", ["between 0 and 1 years of experience", "entre 0 y 1 años de experiencia",
                                   "0-2 years of experience"])
@@ -130,3 +143,19 @@ def test_zero_based_ranges_with_any_separator_are_an_early_career_signal(body):
     from ultron.core.rules.seniority_levels import shows_early_career_signal
 
     assert shows_early_career_signal("Software Engineer", body)
+
+
+def test_mentoring_across_all_seniority_levels_is_no_invitation():
+    # Codex review of #211: the phrase describes the people mentored, not the applicants.
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    body = "Proven experience building production APIs is required. You will mentor engineers across all seniority levels."
+    assert not shows_early_career_signal("Backend Engineer", body)
+
+
+def test_a_waiver_for_one_skill_is_no_invitation():
+    # Codex review of #211: a waiver for one technology does not override a general experience requirement.
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    body = "Proven experience building production APIs is required. We do not require any formal experience with Kubernetes."
+    assert not shows_early_career_signal("Backend Engineer", body)

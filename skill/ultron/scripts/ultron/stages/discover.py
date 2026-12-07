@@ -286,6 +286,25 @@ def _defer_paused(client, vendor: str, seed, deferred: set[str]) -> bool:
     return True
 
 
+# A deferred board waits out at most this much of its vendor's pause before its one retry (campaign C25: Workable's
+# second pause, 260 s, was still running when its 25 deferred boards came back, so all were skipped unqueried).
+MAX_PAUSE_WAIT_SECONDS = 300.0
+
+
+def wait_out_pause(client, vendor: str, seed, deferred: set[str]) -> None:
+    """Before the retry of a deferred board, sleep through what is left of its vendor's pause when that is short."""
+    budget = client.vendor_budget
+    if budget is None or seed.seed_id not in deferred:
+        return
+    remaining = budget.pause_remaining(vendor)
+    allowance = client.vendor_allowance(vendor)
+    # No request can follow the pause when the vendor's allowance or the client's global budget is spent: no wait
+    # (Codex review of #211).
+    spent = client.requests_made >= client.max_requests or (allowance is not None and allowance <= 0)
+    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS and not spent:
+        client.wait(remaining)
+
+
 def related_profile_sectors(profile_slug: str, profile: dict | None) -> dict[str, frozenset[str]]:
     """Saved profiles of the same role family, whose seeds this one reuses, mapped to their sectors.
 
@@ -637,6 +656,7 @@ def discover_ats(run_id: str) -> dict:
             if budget_spent:
                 errors.append({"seed_id": seed.seed_id, "error": "request_budget_exhausted", "skipped": True})
                 continue
+            wait_out_pause(client, seed.ats, seed, deferred)
             queried += 1
             try:
                 options = {}

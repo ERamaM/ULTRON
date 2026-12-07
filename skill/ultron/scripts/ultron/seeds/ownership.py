@@ -8,12 +8,17 @@ employer's name. It can only rule a board out (it names another company) or rank
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import Literal, Protocol
 
 from ultron.seeds.naming import ascii_fold, company_key, core_company_words, domain_slug
 
-if TYPE_CHECKING:
-    from ultron.seeds.verify import Proposal
+
+class Claim(Protocol):
+    """The proposal fields ownership is judged on (``seeds.verify.Proposal`` provides them)."""
+
+    company: str
+    domain: str
+    title: str
 
 # ``owned``: proven. ``name_match``: the vendor reports the company's name, which the tenant writes (unproven).
 # ``ownership_unknown``: the vendor reports no name. ``wrong_tenant``: the vendor reports another company.
@@ -70,7 +75,7 @@ def lists_title(jobs, title: str) -> bool:
                                 for job in jobs)
 
 
-def guessed_board_ownership(p: Proposal, board: str, jobs) -> Ownership:
+def guessed_board_ownership(p: Claim, board: str, jobs) -> Ownership:
     """Whether a board found by guessing ``board`` from the proposal belongs to the proposed company.
 
     ``owned`` when the slug is the proposal domain's registrable label, or when the board lists the posting that
@@ -90,7 +95,7 @@ def guessed_board_ownership(p: Proposal, board: str, jobs) -> Ownership:
     return "name_match" if vendor_names else "ownership_unknown"
 
 
-def linked_board_ownership(p: Proposal, board: str, jobs) -> Ownership:
+def linked_board_ownership(p: Claim, board: str, jobs) -> Ownership:
     """Ownership of a board linked from a page that is not the company's own (an aggregator posting page).
 
     Such a page links other companies' boards too, and an aggregator may label a board with the tenant's own

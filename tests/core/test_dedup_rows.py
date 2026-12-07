@@ -269,3 +269,12 @@ def test_home_match_rank_orders_copies_by_home_fit(location, title, rank):
     criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"]}}
     assert home_match_rank(location, title, criteria) == rank
 
+
+
+def test_merged_location_list_reads_bounded_fields():
+    # Codex security review of #223: a crafted board's huge location fields must not grow the merged list unbounded.
+    rows = [_row(location="; ".join(f"Place {copy}-{n}" for n in range(5000)), apply_url=f"https://x.com/j/{copy}",
+                 source_key="greenhouse:acme", source_type="ats_api") for copy in range(2)]
+    kept, _dupes = dedupe_final_rows(rows, merge_locations=True)
+    assert kept[0].location.startswith("Place 0-0; Place 0-1;")
+    assert kept[0].location.endswith(" more)") and len(kept[0].location) < 200

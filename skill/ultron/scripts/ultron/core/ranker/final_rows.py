@@ -164,6 +164,10 @@ def _both_verified_apart(row: FinalRow, other: FinalRow) -> bool:
 
 
 _MAX_LISTED_LOCATIONS = 10
+# The merged list reads at most this much of each variant's location and counts at most this many places:
+# location fields come from fetched pages and are not capped at extraction (Codex security review of #223).
+_LOCATION_FIELD_CHARS = 2_000
+_MAX_COUNTED_PLACES = 200
 
 
 def _posting_key(row: FinalRow) -> tuple[str, str, str] | None:
@@ -185,9 +189,9 @@ def _listed_locations(best: FinalRow, rows: list[FinalRow]) -> str:
     Germany once)."""
     places: dict[str, str] = {}
     for row in (best, *rows):
-        for part in str(row.location or "").split(";"):
+        for part in str(row.location or "")[:_LOCATION_FIELD_CHARS].split(";"):
             place = part.strip()
-            if place and place != LOCATION_NOT_SHOWN:
+            if place and place != LOCATION_NOT_SHOWN and len(places) < _MAX_COUNTED_PLACES:
                 places.setdefault(place.casefold(), place)
     locations = list(places.values())
     if not locations:

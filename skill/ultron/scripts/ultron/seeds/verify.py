@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -21,13 +20,15 @@ from ultron.seeds.inventory import (
     UNCONFIRMED_SOURCE_TYPE,
     make_seed_id,
 )
-from ultron.seeds.naming import (
-    ascii_fold,
-    company_key,
-    core_company_words,
-    domain_slug,
-    registrable_domain,
-    slug_candidate_passes,
+from ultron.seeds.naming import domain_slug, registrable_domain, slug_candidate_passes
+from ultron.seeds.ownership import (
+    Ownership,
+    company_keys,
+    guessed_board_ownership,
+    is_short_name,
+    linked_board_ownership,
+    lists_title,
+    vendor_company_display,
 )
 
 # Vendors probed by slug, in order. The bare-slug vendors added last (jobvite, bamboohr, jazzhr, factorial) cost
@@ -89,92 +90,20 @@ class VerifyResult:
     candidate: dict | None = None
 
 
-# Trailing legal-form words that never belong in an ATS board slug ("Acme GmbH" -> "acme").
-# Only legal forms: product words such as "ai" or "labs" can name a different company's board.
-def _vendor_company_names(jobs) -> set[str]:
-    """Company names the vendor reports in its postings (Greenhouse/Recruitee ``company_name``,
-    SmartRecruiters ``company.name``, ``companyName``), as company keys. Empty when it reports none."""
-    names: set[str] = set()
-    for job in list(jobs)[:20]:
-        raw = getattr(job, "raw_payload", None)
-        if not isinstance(raw, dict):
-            continue
-        company = raw.get("company")
-        values = (
-            raw.get("company_name"),
-            raw.get("companyName"),
-            company.get("name") if isinstance(company, dict) else company,
-        )
-        names.update(company_key(v) for v in values if isinstance(v, str) and v.strip())
-    names.discard("")
-    return names
-
-
-# A name with one core word or a short key ("Acme", "Acme GmbH", "Nova") is shared by many companies: only a
-# slug taken from the company's own domain ties such a board to it.
-_SHORT_COMPANY_KEY = 6
-
-
-def guessed_board_ownership(p: Proposal, board: str, jobs) -> Literal["owned", "wrong_tenant", "ownership_unknown"]:
-    """Whether a board found by guessing ``board`` from the proposal belongs to the proposed company.
-
-    ``owned`` when the slug is the proposal domain's registrable label, or when the name has two or more core
-    words and the vendor reports the same company key. ``wrong_tenant`` when the vendor reports another company.
-    ``ownership_unknown`` otherwise (a short or one-word name without a domain slug, or no vendor name), unless
-    the board lists the posting that named the company (``Proposal.title``): then it is ``owned``.
-    """
-    slug = board.lower().replace("-", "")
-    domain_label = domain_slug(p.domain).replace("-", "")
-    if domain_label and slug == domain_label:
-        return "owned"
-    vendor_names = _vendor_company_names(jobs)
-    if vendor_names and not vendor_names & _company_keys(p.company):
-        return "wrong_tenant"
-    if not _is_short_name(p.company) and vendor_names:
-        return "owned"
-    return "owned" if lists_title(jobs, p.title) else "ownership_unknown"
-
-
-def lists_title(jobs, title: str) -> bool:
-    """Whether one of the board's postings has ``title`` (case and spacing ignored)."""
-    wanted = " ".join(title.casefold().split())
-    return bool(wanted) and any(" ".join(str(getattr(job, "title", "") or "").casefold().split()) == wanted
-                                for job in jobs)
-
-
-def _is_short_name(company: str) -> bool:
-    words = core_company_words(company)
-    return len(words) < 2 or len("".join(words)) < _SHORT_COMPANY_KEY
-
-
-def _vendor_company_display(jobs) -> str:
-    """The first company name the vendor reports in its postings, as written ("" when none)."""
-    for job in list(jobs)[:20]:
-        raw = getattr(job, "raw_payload", None)
-        if not isinstance(raw, dict):
-            continue
-        company = raw.get("company")
-        for value in (raw.get("company_name"), raw.get("companyName"),
-                      company.get("name") if isinstance(company, dict) else company):
-            if isinstance(value, str) and value.strip() and company_key(value):
-                return " ".join(value.split())
-    return ""
-
-
 # Guessed boards not proven to be the proposal's are still stored (their postings are real and every result's
 # company comes from the posting), but last in their group: seed_yield then decides whether they stay useful.
 def unconfirmed_seed(p: Proposal, ats: str, board: str, jobs, verdict: str) -> AtsBoardSeed | None:
     """Seed for a guessed board that answered without proof of ownership.
 
     ``wrong_tenant`` with a vendor-reported name: the board is stored under that company, tagged
-    ``discovered_via:<proposal>``. Otherwise (``ownership_unknown``) it keeps the proposal's name, tagged
-    ``ownership:unknown``. Both get ``UNCONFIRMED_SEED_PRIORITY``.
+    ``discovered_via:<proposal>``. Otherwise (``name_match``, ``ownership_unknown``) it keeps the proposal's
+    name, tagged ``ownership:unknown``. Both get ``UNCONFIRMED_SEED_PRIORITY``.
     """
     try:
         seed = _build_seed(p, ats, board, len(jobs))
     except ValueError:  # vendor outside the supported Literal
         return None
-    vendor_name = _vendor_company_display(jobs) if verdict == "wrong_tenant" else ""
+    vendor_name = vendor_company_display(jobs) if verdict == "wrong_tenant" else ""
     if vendor_name:
         update = {
             "company": vendor_name,
@@ -298,26 +227,45 @@ def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | N
     own = registrable_domain(p.domain)
     if own:
         return (url, reg, "company") if reg == own else None
-    if domain_slug(reg).replace("-", "") in _company_keys(p.company):
+    if domain_slug(reg).replace("-", "") in company_keys(p.company):
         return url, reg, "company"
     if explicit and looks_like_company_jobs_url(url):
         return url, reg, "aggregator"
     return None
 
 
-def _company_keys(company: str) -> set[str]:
-    """The company key with and without legal forms ("acme", "acmegmbh" for "Acme GmbH")."""
-    return {company_key(company), "".join(re.findall(r"[a-z0-9]+", ascii_fold(company)))} - {""}
+# A board the vendor reports under the company's name outranks one it reports under no name, which outranks one
+# it reports under another company.
+_DOUBT_RANK = {"wrong_tenant": 0, "ownership_unknown": 1, "name_match": 2}
 
 
-def _aggregator_board_is_company(p: Proposal, board: str, jobs) -> bool:
-    """A page that does not belong to the company links other companies' boards too: accept a board whose slug
-    is the company key or whose vendor reports the company's name, never one whose vendor names another."""
-    keys = _company_keys(p.company)
-    vendor_names = _vendor_company_names(jobs)
-    if vendor_names:
-        return bool(vendor_names & keys)
-    return board.lower().replace("-", "") in keys
+def _guess_stops(p: Proposal, *, own_slug: str, explicit: bool) -> frozenset[str]:
+    """Verdicts of a guessed board that end the guesses.
+
+    Past its domain slug, a short name's guess is never proven: the first board that answers ends them. A longer
+    name stops at a board the vendor reports under its name (the best a guess finds, as when that name was taken
+    as proof), and at one reporting no name when neither a domain slug nor a hinted title can still prove a later
+    board. A board reported under another company never stops them.
+    """
+    if explicit:
+        return frozenset()
+    if is_short_name(p.company):
+        return frozenset({"name_match", "ownership_unknown", "wrong_tenant"})
+    if own_slug or p.title:
+        return frozenset({"name_match"})
+    return frozenset({"name_match", "ownership_unknown"})
+
+
+def _outranks(verdict: Ownership, doubtful: tuple | None) -> bool:
+    return doubtful is None or _DOUBT_RANK[verdict] > _DOUBT_RANK[doubtful[0]]
+
+
+def _judge(p: Proposal, board: str, jobs, mode: str, *, explicit: bool) -> Ownership:
+    if mode == "guess":
+        return guessed_board_ownership(p, board, jobs)
+    verdict = linked_board_ownership(p, board, jobs)
+    # An explicit careers_url is the proposer's own pointer to the page, trusted like an explicit ats/board pair.
+    return "owned" if explicit and verdict == "name_match" else verdict
 
 
 def _linked_boards(links: list[str]) -> list[tuple[str, str]]:
@@ -364,17 +312,17 @@ def verify_proposal(
         primary, normalized = slug_candidate_passes(p.company, p.domain)
         passes = [primary, normalized]
         own_slug = domain_slug(p.domain)
-        if own_slug and _is_short_name(p.company):
+        if own_slug and is_short_name(p.company):
             # Only the domain slug can prove a short name's board: probe it on every vendor first.
             passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
         for slugs in passes:
             pairs.extend((vendor, slug) for vendor in PROBE_VENDORS for slug in slugs)
-    # Past its domain slug, no guess can prove a short name's board: keep the first one that answers and stop.
-    stop_at_first_hit = not has_explicit and _is_short_name(p.company)
+    own_label = "" if has_explicit else domain_slug(p.domain)
+    stop_on = _guess_stops(p, own_slug=own_label, explicit=has_explicit)
 
     unsupported = invalid = unparseable = host_budget = vendor_budget = budget_spent = rate_limited = False
-    # (reason, candidate, seed) of the best guessed board not proven owned; its seed is still stored, tagged.
-    doubtful: tuple[str, dict, AtsBoardSeed | None] | None = None
+    # (verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.
+    doubtful: tuple[Ownership, dict, AtsBoardSeed | None] | None = None
     skipped_vendors: set[str] = set()
     seen: set[tuple[str, str]] = set()
     answered: dict[tuple[str, str], list] = {}  # boards that answered, with their postings
@@ -425,20 +373,21 @@ def verify_proposal(
                 # MARK II verification_probe rule: when probing guessed slugs, an empty
                 # jobs array alone is never proof that the company owns that board.
                 continue
-            if mode == "guess":
-                verdict = guessed_board_ownership(p, board, jobs)
+            if mode in {"guess", "aggregator_page"}:
+                verdict = _judge(p, board, jobs, mode, explicit=has_explicit)
+                if mode == "aggregator_page" and verdict == "wrong_tenant":
+                    continue  # the page links another company's board
                 if verdict != "owned":
-                    # Keep probing: a later vendor or slug may hold the company's own board.
-                    if doubtful is None or (verdict == "ownership_unknown" and doubtful[0] == "wrong_tenant"):
+                    # Keep probing: a later vendor, slug or page link may hold the company's own board.
+                    if _outranks(verdict, doubtful):
                         doubtful = (
                             verdict, {"ats": ats, "board": board, "postings": len(jobs)},
                             unconfirmed_seed(p, ats, board, jobs, verdict),
                         )
-                    if stop_at_first_hit:
+                    # The domain slug is probed on every vendor even when one of its tenants names another company.
+                    if mode == "guess" and verdict in stop_on and board != own_label:
                         return None
                     continue
-            if mode == "aggregator_page" and not _aggregator_board_is_company(p, board, jobs):
-                continue
             try:
                 seed = _build_seed(p, ats, board, len(jobs))
             except ValueError:  # vendor outside the supported Literal
@@ -477,7 +426,8 @@ def verify_proposal(
             if budget_spent:
                 return budget_exhausted()
     if doubtful is not None:
-        reason, candidate, seed = doubtful
+        verdict, candidate, seed = doubtful
+        reason = "wrong_tenant" if verdict == "wrong_tenant" else "ownership_unknown"
         return VerifyResult(p, "unresolved", seed, candidate["postings"], reason, candidate=candidate)
     if invalid:
         return unresolved("invalid_board")

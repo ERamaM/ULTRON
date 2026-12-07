@@ -241,6 +241,28 @@ def test_a_stored_guessed_board_stays_unconfirmed(monkeypatch):
     assert dossiers and all(d.get("board_confirmed") is False for d in dossiers)
 
 
+def test_a_probed_board_named_by_its_tenant_stays_unconfirmed(monkeypatch):
+    # Issue #207: the vendor-reported company name is the tenant's claim, not proof the board is the company's.
+    from types import SimpleNamespace
+
+    from ultron.toolkit import boards
+    asked, remembered = [], []
+    posting = SimpleNamespace(title="Engineer", raw_payload={"company_name": "Example Labs"})
+
+    def listing(seed, _client, _timeout):
+        asked.append(seed.seed_id)
+        return [posting]
+    monkeypatch.setattr(boards, "list_board", listing)
+    seed, postings, confirmed = boards.probe_board("Example Labs", None, 5)
+    assert (seed.board_identifier, postings, confirmed) == ("examplelabs", [posting], False)
+    assert len(asked) == 1  # the best a guess can find: no further board is probed
+    monkeypatch.setattr(boards, "inventory_board", lambda name: None)
+    monkeypatch.setattr(boards, "remember_board", lambda *args: remembered.append(args))
+    monkeypatch.setattr(boards, "board_dossiers", lambda *args, **kwargs: ([{"id": "x"}], []))
+    dossiers, _cache, miss = boards.company_dossiers("Example Labs", None, 5, SimpleNamespace(profile_slug=SLUG))
+    assert miss is None and dossiers == [{"id": "x", "board_confirmed": False}] and remembered == []
+
+
 def test_board_texts_keep_one_line_per_paragraph():
     from ultron.core.ats.clients.greenhouse import _content_text
     from ultron.core.ats.clients.lever import _lever_text

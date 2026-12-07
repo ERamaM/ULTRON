@@ -29,6 +29,7 @@ from ultron.seeds.naming import (
     registrable_domain,
     slug_candidates,
 )
+from ultron.seeds.ownership import guessed_board_ownership, lists_title
 from ultron.seeds.store import (
     SEED_LOCK_TIMEOUT,
     SeedFileError,
@@ -47,8 +48,6 @@ from ultron.seeds.verify import (
     Proposal,
     VerifyResult,
     as_feed_company,
-    guessed_board_ownership,
-    lists_title,
     proposal_from_row,
     stored_seed,
     unconfirmed_seed,

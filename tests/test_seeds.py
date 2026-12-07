@@ -666,7 +666,9 @@ def test_budget_exhaustion_keeps_an_unconfirmed_board_already_found():
             return httpx.Response(200, json=GH_JOBS)
         return httpx.Response(404)
 
-    res = verify_proposal(Proposal("Acme Data Systems"), client=make_client(handler, max_requests=1), timeout=5)
+    # A hinted title the board does not list keeps the search going after the first board that answers.
+    res = verify_proposal(Proposal("Acme Data Systems", title="Staff Data Scientist"),
+                          client=make_client(handler, max_requests=1), timeout=5)
     assert res.reason == "budget_exhausted"
     stored = seeds.stored_seed(res)
     assert stored is not None and stored.board_identifier == "acmedatasystems"

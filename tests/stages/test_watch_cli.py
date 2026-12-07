@@ -114,8 +114,41 @@ def test_recheck_keeps_the_posting_read_beside_a_closed_kept_link(monkeypatch):
     rows = [{"apply_url": KEPT_LINK, "posting_url": POSTING_READ, "title": "A", "company": "Acme"},
             {"apply_url": POSTING_READ, "title": "B", "company": "Acme"}, {"apply_url": ""}]
     monkeypatch.setattr(watch_stage, "latest_shortlist", lambda _slug: rows)
-    monkeypatch.setattr(watch_stage, "fetch_posting", lambda *args: None)
+    monkeypatch.setattr(watch_stage, "fetch_posting", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(watch_stage, "posting_status", lambda _result: "closed")
     closed, unconfirmed = watch_stage.recheck_closed(profiles.EXAMPLE_SLUG, client=None)
     assert closed[0]["posting_url"] == POSTING_READ and "posting_url" not in closed[1]
     assert len(closed) == 2 and unconfirmed == set()
+
+
+def test_recheck_passes_one_sap_guard_and_preserves_only_the_sap_source_key(monkeypatch):
+    sap_host = "jobs.example.net"
+    sap_posting = f"https://{sap_host}/job/engineer/42"
+    sap_board = f"sap_successfactors:{sap_host}"
+    rows = [
+        {"apply_url": KEPT_LINK, "posting_url": sap_posting, "source_key": sap_board},
+        {"apply_url": POSTING_READ, "source_key": "greenhouse:acme"},
+    ]
+    readers, checked = [], []
+
+    def make_reader():
+        reader = object()
+        readers.append(reader)
+        return reader
+
+    def fake_fetch(candidate, _client, _allowed, *, successfactors_pages):
+        checked.append((candidate.normalized_url, candidate.source_type, candidate.source_key, successfactors_pages))
+
+    monkeypatch.setattr(watch_stage, "latest_shortlist", lambda _slug: rows)
+    monkeypatch.setattr(watch_stage, "successfactors_pages_for_inventory", make_reader)
+    monkeypatch.setattr(watch_stage, "fetch_posting", fake_fetch)
+    monkeypatch.setattr(watch_stage, "posting_status", lambda _result: "closed")
+    closed, unconfirmed = watch_stage.recheck_closed(profiles.EXAMPLE_SLUG, client=None)
+    reader, = readers
+    assert checked == [
+        (sap_posting, "ats_api", sap_board, reader),
+        (POSTING_READ, "web_search", "web_search", reader),
+    ]
+    assert [row["apply_url"] for row in closed] == [KEPT_LINK, POSTING_READ]
+    assert closed[0]["posting_url"] == sap_posting
+    assert not unconfirmed

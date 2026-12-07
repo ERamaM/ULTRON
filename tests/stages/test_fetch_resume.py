@@ -60,11 +60,11 @@ def test_a_fetch_cut_short_resumes_without_asking_finished_pages_again(monkeypat
     real = fetch_stage.fetch_posting
     calls = {"n": 0}
 
-    def stop_on_the_fourth(candidate, client, allowed):
+    def stop_on_the_fourth(candidate, client, allowed, **kwargs):
         calls["n"] += 1
         if calls["n"] == 4:
             raise KeyboardInterrupt  # the session ends mid-fetch
-        return real(candidate, client, allowed)
+        return real(candidate, client, allowed, **kwargs)
 
     monkeypatch.setattr(fetch_stage, "fetch_posting", stop_on_the_fourth)
     with pytest.raises(KeyboardInterrupt):

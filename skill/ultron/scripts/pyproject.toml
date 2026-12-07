@@ -32,6 +32,8 @@ dependencies = [
     "pyyaml<7",
     "pydantic>=2,<3",
     "defusedxml<1",
+    "dnspython<3",
+    "protego<1",
 ]
 
 [project.urls]

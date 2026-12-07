@@ -14,6 +14,7 @@ from contextlib import ExitStack
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
+from math import isfinite
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import urljoin, urlsplit
@@ -529,6 +530,9 @@ class HttpClient:
         self._per_host: dict[str, int] = {}
         self._last_request: dict[str, float] = {}
         self._host_delay: dict[str, float] = {}
+        self._scoped_hosts: set[str] = set()
+        self._host_interval_floors: dict[str, float] = {}
+        self._host_interval_lock = threading.Lock()
         self._block_streak: dict[str, int] = {}
         self._validated: dict[str, tuple[str, ...]] = {}  # hostname -> addresses validated for the current hop
         # Vendor level (``vendor_of`` maps a host to its ATS vendor, or None): the run-wide ``vendor_budget`` caps and
@@ -659,6 +663,18 @@ class HttpClient:
         """Requests charged so far, per host (a copy)."""
         return dict(self._per_host)
 
+    def require_scoped_hosts(self, hosts: Iterable[str]) -> None:
+        """Require an explicit, exact host scope before requesting these hosts."""
+        self._scoped_hosts.update(host.strip().lower().rstrip(".") for host in hosts)
+
+    def require_host_interval(self, host: str, interval: float) -> None:
+        """Raise the minimum request spacing for an exact hostname in this client."""
+        if not isfinite(interval) or interval < 0:
+            raise ValueError("host interval must be finite and non-negative")
+        host = host.strip().lower().rstrip(".")
+        with self._host_interval_lock:
+            self._host_interval_floors[host] = max(interval, self._host_interval_floors.get(host, 0.0))
+
     def host_delay(self, host: str) -> float:
         """Current minimum spacing between requests to ``host`` (adapts to 429 and 2xx responses)."""
         base = self._base_interval(host)
@@ -672,7 +688,7 @@ class HttpClient:
     def _base_interval(self, key: str) -> float:
         if key.startswith(_VENDOR_KEY):
             return self._vendor_intervals.get(key[len(_VENDOR_KEY):], self.min_interval_per_vendor)
-        return self.min_interval_per_host
+        return max(self.min_interval_per_host, self._host_interval_floors.get(key, 0.0))
 
     def block_streak(self, host: str) -> int:
         """Consecutive 403/429 responses from ``host``, counting every attempt (retries included)."""
@@ -736,22 +752,28 @@ class HttpClient:
 
     def _send_once(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
-        headers: Mapping[str, str] | None = None, *, use_proxy: bool = False,
+        headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
     ) -> tuple[int, httpx.Headers, str]:
         """Send one request; with a shared gate, never in parallel with another client's request to ``host`` or to
         another tenant of its vendor, and spaced by both intervals across clients."""
         if self._gate is None:
-            return self._send_unlocked(method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy)
+            return self._send_unlocked(
+                method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy,
+                require_complete=require_complete,
+            )
         vendor = self.vendor_for(host)
         keys = sorted({host, *((_VENDOR_KEY + vendor,) if vendor else ())})  # one lock order: no deadlock
         with ExitStack() as stack:
             for key in keys:
                 self._lock_host(stack, key)
-            return self._send_unlocked(method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy)
+            return self._send_unlocked(
+                method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy,
+                require_complete=require_complete,
+            )
 
     def _send_unlocked(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
-        headers: Mapping[str, str] | None = None, *, use_proxy: bool = False,
+        headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
     ) -> tuple[int, httpx.Headers, str]:
         self._remaining(timeout)
         vendor = self.vendor_for(host)
@@ -803,10 +825,14 @@ class HttpClient:
                 if vendor is not None:
                     self.vendor_budget.record(vendor, status)
                 body = bytearray()
+                exceeded_limit = False
                 for chunk in response.iter_bytes():
                     self._remaining(timeout)
+                    if require_complete and len(chunk) > max_bytes - len(body):
+                        exceeded_limit = True
+                        break
                     body.extend(chunk)
-                    if len(body) >= max_bytes:
+                    if not require_complete and len(body) >= max_bytes:
                         del body[max_bytes:]
                         break
                 encoding = response.charset_encoding
@@ -817,6 +843,8 @@ class HttpClient:
             raise HttpError(f"request failed: {type(exc).__name__}") from exc
         if not blocked:
             self._adapt_response_delays(host, vendor, status)
+        if exceeded_limit:
+            raise HttpError("response body exceeds byte limit")
         raw = bytes(body)
         return status, headers, _decode_body(raw, encoding)
 
@@ -835,9 +863,11 @@ class HttpClient:
         self, method: str, url: str, timeout: float | None, json_body: Any = None,
         allowed_domains: tuple[str, ...] = (), *, max_bytes: int | None = None,
         headers: Mapping[str, str] | None = None, retry_rate_limited: bool = True,
+        follow_redirects: bool = True, require_complete: bool = False, exact_host: str = "",
     ) -> tuple[int, str, str]:
         effective_timeout = self.timeout if timeout is None else timeout
         byte_limit = self.max_bytes if max_bytes is None else max_bytes
+        exact_host = exact_host.strip().lower().rstrip(".")
         current = url
         first_origin: tuple[str, str, int | None] | None = None
         for _hop in range(MAX_REDIRECTS + 1):
@@ -851,6 +881,8 @@ class HttpClient:
             host = connect_host.lower().rstrip(".")
             if self._is_denied(host):
                 raise URLRejected("blocked_source")
+            if (exact_host or host in self._scoped_hosts) and host != exact_host:
+                raise URLRejected("scoped_host_required")
             if self._interactive_budget is not None:
                 self._interactive_budget.check_host(host)
             origin = (request_url.scheme, host, admitted.port)
@@ -881,7 +913,7 @@ class HttpClient:
                 try:
                     status, response_headers, text = self._send_once(
                         method, str(request_url), host, effective_timeout, json_body, byte_limit, hop_headers,
-                        use_proxy=use_proxy,
+                        use_proxy=use_proxy, require_complete=require_complete,
                     )
                 except HttpError as exc:
                     if attempt == MAX_ATTEMPTS or not _is_transient(exc, method):
@@ -896,7 +928,7 @@ class HttpClient:
                 delay = _retry_after(httpx.Response(status, headers=response_headers), self._wall_clock())
                 self._budget_sleep(0.5 * attempt if delay is None else delay)
             location = response_headers.get("Location")
-            if status in REDIRECT_STATUSES and location:
+            if follow_redirects and status in REDIRECT_STATUSES and location:
                 current = urljoin(current, location)
                 if status in {301, 302, 303}:
                     method, json_body = "GET", None
@@ -915,10 +947,19 @@ class HttpClient:
         return self._fetch("GET", url, None, allowed_domains=allowed_domains, retry_rate_limited=retry_rate_limited)
 
     def request_text(
-        self, url: str, timeout: float | None = None, *, allowed_domains: tuple[str, ...] = ()
+        self, url: str, timeout: float | None = None, *,
+        allowed_domains: tuple[str, ...] = (), follow_redirects: bool = True,
+        max_bytes: int | None = None, require_complete: bool = False, exact_host: str = "",
     ) -> str:
-        """``allowed_domains`` (host suffixes) is enforced on every redirect hop; empty means any public host."""
-        status, final_url, text = self._fetch("GET", url, timeout, allowed_domains=allowed_domains)
+        """Fetch text with an optional byte limit and host suffix scope.
+
+        The suffix scope and optional exact host apply to every hop. Disable redirects to raise on a 3xx
+        response without visiting its target. Set require_complete to reject an oversized body.
+        """
+        status, final_url, text = self._fetch(
+            "GET", url, timeout, allowed_domains=allowed_domains, follow_redirects=follow_redirects,
+            max_bytes=max_bytes, require_complete=require_complete, exact_host=exact_host,
+        )
         if status >= 300:
             raise HttpError(f"HTTP {status} for {urlsplit(final_url).netloc}", status_code=status)
         return text

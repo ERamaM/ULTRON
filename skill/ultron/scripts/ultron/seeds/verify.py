@@ -10,10 +10,12 @@ from urllib.parse import urlparse
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
+from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.ats.vendors import SUPPORTED_ATS_DOMAINS
 from ultron.core.feeds.urls import AGGREGATOR_DOMAINS, fetch_page_links, looks_like_company_jobs_url
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
     UNCONFIRMED_SEED_PRIORITY,
@@ -297,15 +299,21 @@ def verify_proposal(
         _verdict, candidate, seed = doubtful
         return VerifyResult(p, "unresolved", seed, candidate["postings"], "budget_exhausted", candidate=candidate)
 
+    successfactors = p.ats.strip().lower() == SUCCESSFACTORS_VENDOR
     pairs: list[tuple[str, str]] = []
     has_explicit = bool((p.ats.strip() and p.board.strip()) or p.careers_url.strip())
     if p.ats and p.board:
         pairs.append((p.ats.strip().lower(), p.board.strip()))
-    if p.careers_url:
+    if successfactors and not pairs and p.careers_url:
+        try:
+            pairs.append((SUCCESSFACTORS_VENDOR, admit_url(p.careers_url).hostname))
+        except URLRejected:
+            return unresolved("invalid_board")
+    if p.careers_url and not successfactors:
         hit = extract_seed_from_url(p.careers_url, p.company)
         if hit is not None:
             pairs.append((hit.ats, hit.board_identifier))
-    if not has_explicit:
+    if not has_explicit and not successfactors:
         # Literal and domain slugs are probed on every vendor before any normalized guess, so "acme" on an
         # early vendor cannot preempt the company's literal "acmegmbh" board on a later one.
         primary, normalized = slug_candidate_passes(p.company, p.domain)
@@ -356,6 +364,8 @@ def verify_proposal(
                 budget_spent = True
                 return None
             except AtsClientError as exc:
+                if successfactors:
+                    return unresolved(str(exc))
                 unsupported = unsupported or str(exc) == "vendor_not_supported_yet"
                 invalid = invalid or str(exc) == "invalid_board"
                 unparseable = unparseable or str(exc) == "unparseable_board"
@@ -366,7 +376,11 @@ def verify_proposal(
                 if isinstance(exc, HostBlocked) or exc.status_code in (403, 429):
                     rate_limited = True
                 continue
-            except (URLRejected, ValueError, KeyError, TypeError, AttributeError):
+            except URLRejected as exc:
+                if successfactors:
+                    return unresolved(exc.reason)
+                continue
+            except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if mode in {"guess", "aggregator_page"} and not jobs:
                 # MARK II verification_probe rule: when probing guessed slugs, an empty
@@ -399,7 +413,8 @@ def verify_proposal(
         return found
     if budget_spent:
         return budget_exhausted()
-    target = _page_hop_target(p, explicit=has_explicit)
+    # A named SuccessFactors site never falls back to requesting a general careers page.
+    target = None if successfactors else _page_hop_target(p, explicit=has_explicit)
     page_skipped = False
     page_unchecked = ""  # why the careers page (or the ATS board it redirects to) was not checked
     if target is not None:

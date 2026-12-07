@@ -1,0 +1,57 @@
+"""Verify SuccessFactors custom domains from their DNS CNAME chains."""
+
+from __future__ import annotations
+
+import re
+
+import dns.exception
+import dns.name
+import dns.resolver
+
+SUCCESSFACTORS_VENDOR = "sap_successfactors"
+_SUCCESSFACTORS_SUFFIX = ".jobs2web.com"
+_MAX_CNAME_HOPS = 4
+_DNS_QUERY_TIMEOUT = 2.0
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+
+
+def successfactors_host(value: str) -> str | None:
+    """Normalize a bare ASCII DNS hostname, excluding IP addresses and URL syntax."""
+    if len(value) > 254 or not value.isascii():
+        return None
+    host = value.removesuffix(".").lower()
+    labels = host.split(".")
+    if len(host) > 253 or len(labels) < 2 or labels[-1].isdigit():
+        return None
+    return host if all(_HOST_LABEL.fullmatch(label) for label in labels) else None
+
+
+def resolve_cname(host: str) -> str | None:
+    """Query the absolute DNS name for its single direct CNAME, if present."""
+    name = dns.name.from_text(f"{host}.")
+    answer = dns.resolver.resolve(name, "CNAME", search=False, lifetime=_DNS_QUERY_TIMEOUT, raise_on_no_answer=False)
+    if answer.canonical_name != name:
+        raise ValueError("unexpected CNAME answer")
+    if answer.rrset is None:
+        return None
+    if answer.rrset.name != name or len(answer.rrset) != 1:
+        raise ValueError("unexpected CNAME answer")
+    return answer.rrset[0].target.to_text()
+
+
+def proves_successfactors_host(host: str) -> bool:
+    """Require a bounded, nonempty CNAME chain terminating below jobs2web.com."""
+    current = successfactors_host(host)
+    visited: set[str] = set()
+    for _ in range(_MAX_CNAME_HOPS + 1):
+        if current is None or current in visited:
+            return False
+        try:
+            target = resolve_cname(current)
+        except (dns.exception.DNSException, OSError, ValueError):
+            return False
+        if target is None:
+            return bool(visited) and current.endswith(_SUCCESSFACTORS_SUFFIX)
+        visited.add(current)
+        current = successfactors_host(target)
+    return False

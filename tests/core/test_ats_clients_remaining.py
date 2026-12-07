@@ -1,4 +1,4 @@
-"""Port of MARK III test_ats_client_parsing.py for the 15 remaining vendors."""
+"""Port of MARK III test_ats_client_parsing.py for the 16 remaining vendors."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def fetch(vendor, board, client):
 
 def test_all_supported_vendors_registered():
     assert set(FETCHERS) == set(get_args(AtsVendorName))
-    assert len(FETCHERS) == 21
+    assert len(FETCHERS) == 22
 
 
 def test_recruitee_parses_offers():

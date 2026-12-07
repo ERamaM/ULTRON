@@ -3,7 +3,7 @@
 **ULTRON** (**U**niversal **L**ocator & **T**riage of **R**oles, **O**penings and **N**iches) pairs an AI coding agent with a local deterministic Python CLI (`ultron`) to automate end-to-end job discovery, filtering, salary benchmarking, CV ATS optimization, and cover letter drafting.
 
 - **Your AI agent** handles judgment: drafting a profile from your CV, proposing target companies, running web queries, evaluating borderline postings, researching live salary bands, and writing tailored cover letters.
-- **The local CLI (`ultron`)** handles repeatable high-volume execution: querying 21 ATS vendor APIs and structured feeds, deduplicating openings in SQLite, applying deterministic filters, exporting Excel/HTML/Markdown reports, auditing CVs, and validating truthfulness.
+- **The local CLI (`ultron`)** handles repeatable high-volume execution: querying 22 ATS vendor APIs and structured feeds, deduplicating openings in SQLite, applying deterministic filters, exporting Excel/HTML/Markdown reports, auditing CVs, and validating truthfulness.
 
 ## Quick Start (3 Minutes)
 

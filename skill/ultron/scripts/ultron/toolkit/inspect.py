@@ -37,7 +37,7 @@ from ultron.infra.net import HostGate, RequestBudgetExceeded, VendorBlocked, Ven
 from ultron.profiles import store as profile_store
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import seed_key
-from ultron.stages.fetch import fetch_posting, posting_status
+from ultron.stages.fetch import fetch_posting, posting_status, successfactors_pages_for_inventory
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run, load_vendor_budget
 from ultron.stages.role_feeds import remember_resolutions
 from ultron.stages.scout_finds import memory_flags, web_candidate
@@ -172,6 +172,7 @@ class InspectionSession:
         self.expand_workday = expand_workday
         self.timeout = run["settings"]["ats_api_timeout"]
         self.allowed = load_allowed_domains()
+        self.successfactors_pages = successfactors_pages_for_inventory()
         self.boards = boards  # normalized posting URL -> the "vendor:board" a board listed it on
         self.gate = gate if gate is not None else HostGate()
         self.vendor_budget = vendor_budget or load_vendor_budget(run)
@@ -299,7 +300,7 @@ class InspectionSession:
         if self.skip_identity is not None and self.skip_identity(identity):
             return failed_dossier(found.url, "skipped_memory", identity_key=identity), None
         try:
-            result = fetch_posting(candidate, client, self.allowed)
+            result = fetch_posting(candidate, client, self.allowed, successfactors_pages=self.successfactors_pages)
         except (VendorBlocked, RequestBudgetExceeded) as exc:
             return failed_dossier(found.url, "failed", type(exc).__name__, identity), None
         status = posting_status(result)

@@ -22,6 +22,7 @@ AtsVendorName = Literal[
     "pinpoint",
     "comeet",
     "workday",
+    "sap_successfactors",
     "icims",
     "taleo",
     "hirehive",
@@ -159,6 +160,13 @@ VENDOR_DATA: tuple[AtsVendorData, ...] = (
         canonical_domain="comeet.com",
         domains=("comeet.com", "comeet.co"),
         fingerprint_terms=("comeet.com", "comeet.co/jobs", "comeet-host"),
+    ),
+    AtsVendorData(
+        name="sap_successfactors",
+        label="SAP SuccessFactors",
+        canonical_domain="jobs2web.com",
+        domains=("jobs2web.com",),
+        fingerprint_terms=(),
     ),
     AtsVendorData(
         name="workday",

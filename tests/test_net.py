@@ -198,6 +198,31 @@ def test_min_interval_per_host_waits():
     assert waits == [0.5]
 
 
+def test_required_host_interval_raises_the_default_for_one_exact_host():
+    waits: list[float] = []
+    clock = FakeClock()
+    with make_client(
+        lambda _: httpx.Response(200, text="ok"),
+        min_interval_per_host=0.5,
+        sleep=clock.sleep(waits),
+        clock=clock,
+    ) as client:
+        client.request_text("https://x.test/robots.txt")
+        client.require_host_interval("X.TEST.", 2.0)
+        client.require_host_interval("x.test", 1.0)
+
+        assert client.request_text("https://x.test/sitemap.xml") == "ok"
+        assert client.host_delay("x.test") == 2.0
+        assert client.host_delay("sub.x.test") == 0.5
+        assert waits == [2.0]
+
+
+@pytest.mark.parametrize("interval", [-1.0, float("inf"), float("nan")])
+def test_required_host_interval_rejects_invalid_values(interval):
+    with make_client(lambda _: httpx.Response(200)) as client, pytest.raises(ValueError, match="host interval"):
+        client.require_host_interval("x.test", interval)
+
+
 def test_context_manager():
     with make_client(lambda r: httpx.Response(200, text="x")) as client:
         assert client.get_text("https://x.test/")[0] == 200
@@ -228,6 +253,97 @@ def test_redirect_without_location_is_error_for_request_helpers():
     with pytest.raises(HttpError) as info:
         client.request_json("https://x.test/")
     assert info.value.status_code == 302
+
+
+def test_request_text_can_reject_a_redirect_before_contacting_the_target():
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/from":
+            return httpx.Response(302, headers={"Location": "/target"})
+        return httpx.Response(200, text="ok")
+
+    with make_client(handler) as client:
+        with pytest.raises(HttpError) as info:
+            client.request_text("https://x.test/from", follow_redirects=False)
+        assert info.value.status_code == 302
+        assert paths == ["/from"]
+        assert client.requests_made == 1
+
+        assert client.request_text("https://x.test/from") == "ok"
+        assert paths == ["/from", "/from", "/target"]
+
+
+def test_request_text_byte_limit_is_per_request():
+    with make_client(lambda _: httpx.Response(200, content=b"abcdefghijk"), max_bytes=8) as client:
+        assert client.request_text("https://x.test/", max_bytes=4) == "abcd"
+        assert client.request_text("https://x.test/") == "abcdefgh"
+
+
+def test_request_text_complete_mode_checks_eof_at_exact_byte_limit():
+    class Body(httpx.SyncByteStream):
+        def __init__(self, extra: bytes):
+            self.extra = extra
+
+        def __iter__(self):
+            yield b"abcd"
+            if self.extra:
+                yield self.extra
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        extra = b"\xe2\x82\xac" if request.url.path == "/overflow" else b""
+        return httpx.Response(200, stream=Body(extra))
+
+    with make_client(handler, max_bytes=4) as client:
+        assert client.request_text("https://x.test/exact", require_complete=True) == "abcd"
+        assert client.request_text("https://x.test/overflow") == "abcd"
+        with pytest.raises(HttpError, match="exceeds byte limit"):
+            client.request_text("https://x.test/overflow", require_complete=True)
+        with pytest.raises(HttpError, match="exceeds byte limit"):
+            client.request_text("https://x.test/overflow", max_bytes=6, require_complete=True)
+        assert client.requests_made == 4
+
+
+def test_registered_hosts_require_an_exact_scope_before_dns_or_http():
+    requests = []
+    resolutions = []
+
+    def resolve(host: str, port: int) -> list[str]:
+        resolutions.append(host)
+        return public_resolver(host, port)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.host)
+        if request.url.host == "public.test":
+            return httpx.Response(302, headers={"Location": "https://scoped.test/jobs"})
+        return httpx.Response(200, text="ok")
+
+    with make_client(handler, resolver=resolve) as client:
+        client.require_scoped_hosts(["SCOPED.test."])
+        with pytest.raises(URLRejected, match="scoped_host_required"):
+            client.request_text("https://scoped.test/jobs")
+        assert requests == resolutions == []
+
+        with pytest.raises(URLRejected, match="scoped_host_required"):
+            client.get_text("https://public.test/jobs")
+        assert requests == resolutions == ["public.test"]
+
+        assert client.request_text("https://scoped.test/jobs", exact_host="SCOPED.test.") == "ok"
+        assert requests == resolutions == ["public.test", "scoped.test"]
+        assert client.requests_made == 2
+
+
+def test_exact_scope_rejects_redirects_to_other_even_unregistered_hosts():
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://public.test/jobs"})
+
+    with make_client(handler) as client, pytest.raises(URLRejected, match="scoped_host_required"):
+        client.request_text("https://scoped.test/jobs", exact_host="scoped.test")
+    assert sent == ["scoped.test"]
 
 
 def test_redirect_hops_charged_to_budget():

@@ -11,7 +11,15 @@ from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluat
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
-from ultron.core.rules.geography import geo_scope, names_home_place, open_region_includes, other_country_restriction
+from ultron.core.rules.geography import (
+    body_states_open_eligibility,
+    geo_scope,
+    listed_countries,
+    names_home_place,
+    names_open_country_list,
+    open_region_includes,
+    other_country_restriction,
+)
 from ultron.core.rules.hard_filters import is_full_remote_only
 from ultron.core.rules.seniority_levels import shows_early_career_signal, targets_junior_level
 from ultron.salary.display import format_salary_disclosure
@@ -88,12 +96,25 @@ def finalize(run_id: str) -> dict:
         # before leaving a row unsure, so for that row only its location fields count: a region the body names
         # (often the company blurb, "teams across Europe") no longer lifts the limit. Campaign C20: 5 of the 8
         # invalid unsure rows were limited this way ("Berlin, Remote in Germany", "Remote, Canada; Remote, Poland").
-        agent_unsure = key in agent and evaluation.verdict == "unsure"
-        limited_to = None if key in agent and evaluation.verdict == "keep" else other_country_restriction(
+        # An agent keep is checked the same way, on its location fields, unless they list many countries ("& 13
+        # other countries") or a body sentence about where the hire may work names a region or a home ("This role
+        # can be based remotely within the EU"). Campaign C24 had 6 invalid agent keeps limited to one or a few
+        # countries outside the profile ("Remote - The Netherlands", "Berlin, Remote in Germany") whose body named
+        # Europe only in a company blurb.
+        agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
+        agent_keep = key in agent and evaluation.verdict == "keep"
+        limited_to = other_country_restriction(
             job.location, job.remote_text, criteria, job.body_text,
-            remote_job=is_full_remote_only(job.remote_text, job.body_text), body_lifts=not agent_unsure,
+            remote_job=is_full_remote_only(job.remote_text, job.body_text), body_lifts=not agent_read,
         )
-        if limited_to and evaluation.verdict == "unsure" and not open_region_includes(criteria, limited_to):
+        if agent_keep and limited_to and (names_open_country_list(job.location, job.remote_text)
+                                          or body_states_open_eligibility(job.body_text, criteria)):
+            limited_to = None
+        # Every listed country counts: "Canada; Portugal" is still open to a profile that takes jobs across Europe.
+        open_country = limited_to and any(
+            open_region_includes(criteria, country)
+            for country in {limited_to, *listed_countries(job.location, job.remote_text)})
+        if limited_to and (evaluation.verdict == "unsure" or agent_keep) and not open_country:
             record(discard_record(job, "location_limited", f"limited to {limited_to}"), key, "post_eval_geo")
             continue
         if limited_to:

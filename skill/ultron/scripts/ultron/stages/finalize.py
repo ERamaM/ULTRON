@@ -21,7 +21,7 @@ from ultron.core.rules.geography import (
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
-from ultron.core.rules.seniority_levels import shows_early_career_signal, targets_junior_level
+from ultron.core.rules.seniority_levels import is_mid_level_posting, shows_early_career_signal, targets_junior_level
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
 from ultron.stages.feeds import FEED_PREFIX
@@ -56,6 +56,10 @@ def finalize(run_id: str) -> dict:
     # Only a required level excludes postings: with ``seniority.required: false`` the level is a preference.
     seniority = criteria.get("seniority") or {}
     junior_profile = seniority.get("required") is not False and targets_junior_level(seniority.get("preferred_terms") or ())
+    # A required senior level: an untitled posting asking only mid-level years ("3-5 years", "4+ years of backend
+    # engineering") is not one, whoever kept it (campaign C24: both such rows shown to a senior profile were invalid).
+    senior_terms = () if junior_profile or seniority.get("required") is False else tuple(
+        seniority.get("preferred_terms") or ())
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
@@ -84,6 +88,9 @@ def finalize(run_id: str) -> dict:
         if junior_profile and evaluation.verdict == "unsure" and not shows_early_career_signal(
                 job.title or "", job.body_text or ""):
             record(discard_record(job, "seniority_too_high", "no early-career signal"), key, "post_eval_level")
+            continue
+        if senior_terms and is_mid_level_posting(job.title or "", job.body_text or "", senior_terms):
+            record(discard_record(job, "seniority_too_low", "asks only mid-level experience"), key, "post_eval_level")
             continue
         geography, geo_risk_note, geo_discard = prepare_geography(job, criteria, geo=geo)
         if geo_discard:

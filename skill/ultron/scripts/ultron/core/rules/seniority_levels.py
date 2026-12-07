@@ -8,9 +8,10 @@ from collections.abc import Iterable
 from ultron.core.rules.hard_filters_data import HIGH_SENIORITY_IC_TERMS, SENIOR_REQUIRED_TERMS
 from ultron.core.rules.term_matching import find_terms
 
-# A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años".
+# A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años", "entre 3 y 5 años",
+# "between 3 and 5 years".
 _YEARS_REQUIREMENT_RE = re.compile(
-    r"(?<![\d\-–—])\b(\d{1,2})\s?(?:(\+)|\s?(?:-|–|—|to|a)\s?(\d{1,2}))?\+?\s+(?:years?|a[ñn]os)\b"
+    r"(?<![\d\-–—])\b(\d{1,2})\s?(?:(\+)|\s?(?:-|–|—|to|a|y|and)\s?(\d{1,2}))?\+?\s+(?:years?|a[ñn]os)\b"
 )
 
 
@@ -39,7 +40,13 @@ _EXPERIENCE_AFTER_RE = re.compile(r"\b(?:experience|exp|experiencia|professional
 _EXPERIENCE_BEFORE_RE = re.compile(r"\b(?:experience|experiencia)\b")
 
 
+# "4+ years of backend engineering" (campaign C24): a count of years "of" a field is an experience requirement.
+_YEARS_OF_RE = re.compile(r"\s+(?:of|de)\s+[a-z]")
+
+
 def _is_experience_context(text: str, match: re.Match[str]) -> bool:
+    if _YEARS_OF_RE.match(text, match.end()):
+        return True
     return bool(_EXPERIENCE_AFTER_RE.search(text, match.end(), match.end() + 40)
                 or _EXPERIENCE_BEFORE_RE.search(text, max(0, match.start() - 30), match.start()))
 
@@ -162,3 +169,11 @@ def junior_level_unsure(title: str, body: str, preferred: Iterable[str], exclude
         return False
     years = max_experience_years(f"{title} {body}".lower())
     return years is None or years < 2
+
+
+def is_mid_level_posting(title: str, body: str, senior_terms: Iterable[str]) -> bool:
+    """Whether a posting fails a required senior level: its title names none of ``senior_terms`` and every
+    experience requirement it states is mid-level ("3-5 years", "4+ years of backend engineering")."""
+    if find_terms(title.lower(), tuple(term.lower() for term in senior_terms)):
+        return False
+    return asks_only_mid_level_years(f"{title}\n{body}".lower())

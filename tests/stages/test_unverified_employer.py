@@ -21,7 +21,7 @@ from ultron.stages.discover import posting_candidate
 from ultron.storage import runs
 from ultron.toolkit.boards import board_dossiers, board_job, company_dossiers
 from ultron.toolkit.dossier import ProfileContext
-from ultron.toolkit.inspect import cache_postings, cached_postings
+from ultron.toolkit.inspect import cache_postings, cached_postings, inspect_jobs
 from ultron.toolkit.shortlist import save_shortlist
 
 LABEL = "Unverified employer"
@@ -133,3 +133,39 @@ def test_quick_marks_new_company_probe_with_unconfirmed_ownership(monkeypatch):
     assert dossiers[0]["board_confirmed"] is False
     assert dossiers[0]["unverified_employer"] is True
     assert cache[0]["unverified_employer"] is True
+
+
+def test_quick_uses_warned_canonical_identity_for_ats_url_alias(monkeypatch):
+    profiles.install_example()
+    slug = profiles.EXAMPLE_SLUG
+    alias = "https://job-boards.greenhouse.io/acme/jobs/123"
+    probe = _seed("manual_yaml")
+    monkeypatch.setattr("ultron.toolkit.boards.inventory_board", lambda _name: None)
+    monkeypatch.setattr("ultron.toolkit.boards.probe_board", lambda *_args: (probe, [_posting()], False))
+    _, cache, _ = company_dossiers("Acme", object(), 5, ProfileContext(PROFILE, slug))
+    cache_postings(slug, cache)
+
+    saved = save_shortlist(slug, [
+        {"url": alias, "title": _posting().title, "company": "Acme", "verdict": "keep"},
+        {"url": alias.replace("/123", "/456"), "title": "Data Lead", "company": "Acme", "verdict": "keep"},
+    ])
+    rows = {row["title"]: row for row in _result(saved["run_id"])}
+    assert rows[_posting().title]["unverified_employer"] is True
+    assert rows["Data Lead"]["unverified_employer"] is False
+
+    monkeypatch.setattr("ultron.toolkit.inspect.list_board", lambda *_args: [_posting()])
+    [dossier] = inspect_jobs(slug, [alias], refresh=True)["dossiers"]
+    assert dossier["unverified_employer"] is True
+
+
+def test_quick_uses_trusted_application_url_alias():
+    profiles.install_example()
+    slug = profiles.EXAMPLE_SLUG
+    seed = _seed(UNCONFIRMED_SOURCE_TYPE)
+    _, [cached] = board_dossiers(seed, [_posting()], ProfileContext(PROFILE, slug), keep_all=True)
+    alias = "https://careers.acme.example/jobs/123"
+    cache_postings(slug, [{**cached, "application_url": alias}])
+
+    saved = save_shortlist(slug, [{"url": alias, "title": _posting().title, "company": "Acme", "verdict": "keep"}])
+    [row] = _result(saved["run_id"])
+    assert row["unverified_employer"] is True

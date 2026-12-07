@@ -18,6 +18,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.attribution import credited_source, listing_url, unchanged_application_url
+from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
@@ -122,7 +123,7 @@ class _Batch:
 
 def _first_pass(
     rows: list, run: dict, batch: _Batch, boards: dict[str, str], vendor_budget: VendorBudget | None,
-    unverified_urls: frozenset[str],
+    unverified_identities: frozenset[str],
 ) -> list[dict]:
     """Validate, resolve and identify every row; nothing is written yet.
 
@@ -162,8 +163,10 @@ def _first_pass(
             existing = batch.by_identity.get(identity, {})
             if not board and batch.unconfirmed and (seed := extract_seed_from_url(result.url, "")):
                 board = make_seed_id(seed.ats, seed.board_identifier)
-            candidate.unverified_employer = (candidate.normalized_url in unverified_urls or board in batch.unconfirmed
-                                             or existing.get("unverified_employer") is True)
+            candidate.unverified_employer = (board in batch.unconfirmed or existing.get("unverified_employer") is True
+                                             or identity in unverified_identities
+                                             or (bool(unverified_identities) and
+                                                 canonical_job_identity(item["url"]).identity_key in unverified_identities))
             item["canonical_url"] = candidate.normalized_url
         items.append(item)
     return items
@@ -207,7 +210,7 @@ def _summary(items: list[dict], batch: _Batch, verified: dict[str, dict]) -> dic
 
 def add_scout_finds(
     run_id: str, run: dict, rows: list, *, boards: dict[str, str] | None = None,
-    vendor_budget: VendorBudget | None = None, unverified_urls: frozenset[str] = frozenset(),
+    vendor_budget: VendorBudget | None = None, unverified_identities: frozenset[str] = frozenset(),
 ) -> dict:
     """Resolve the agent's finds in a scout run and report the outcome and memory flag of every row.
 
@@ -216,10 +219,10 @@ def add_scout_finds(
     as before. Aggregator finds that do not resolve go to ``unresolved_finds.jsonl`` and are never exported.
     Every new supported board is proposed as a seed (never one of a staffing agency) for ``discover ats``.
     ``boards`` (trusted posting URL -> ``vendor:board``) keeps the board identity of postings ULTRON listed.
-    The trusted cache may also supply URLs from boards with unconfirmed ownership.
+    The trusted cache may also supply canonical identities of postings with unconfirmed board ownership.
     """
     batch = _Batch(run_id, run)
-    items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_urls)
+    items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_identities)
     flags = memory_flags(run["profile_slug"], [item["identity_key"] for item in items if "identity_key" in item])
     for item in items:
         if "identity_key" in item:

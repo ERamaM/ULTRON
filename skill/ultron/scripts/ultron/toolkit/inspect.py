@@ -168,8 +168,7 @@ class InspectionSession:
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
         self.unconfirmed_boards = {seed_key(seed) for seed in load_inventory(None) if is_unconfirmed(seed)}
-        self.unverified_urls = {normalize_url(row["url"]) for row in self.cached.values()
-                                if row.get("url") and row.get("unverified_employer") is True}
+        self.unverified_identities = unverified_posting_identities(self.cached)
         self.context = ProfileContext(run["profile_snapshot"], run["profile_slug"])
         self.skip_identity = skip_identity
         self.max_fallbacks, self.deadline = max_fallbacks, deadline
@@ -302,6 +301,7 @@ class InspectionSession:
                 return dossier, None
         candidate = self._candidate(found.url, found.source_type or "web_search")
         identity = candidate_identity(candidate.model_dump())
+        candidate.unverified_employer |= identity in self.unverified_identities
         if self.skip_identity is not None and self.skip_identity(identity):
             return failed_dossier(found.url, "skipped_memory", identity_key=identity), None
         try:
@@ -320,6 +320,7 @@ class InspectionSession:
             candidate = self._candidate(read_url, candidate.source_type)
             candidate.unverified_employer |= was_unverified
             identity = candidate_identity(candidate.model_dump())
+            candidate.unverified_employer |= identity in self.unverified_identities
         if company and not result.job.company:
             result.job.company = company
         dossier = posting_dossier(result.job, identity, status, detail=self.detail, profile=self.context.profile)
@@ -339,7 +340,7 @@ class InspectionSession:
         board = candidate.source_key if candidate.source_type == "ats_api" else ""
         if not board and self.unconfirmed_boards and (seed := extract_seed_from_url(url, "")):
             board = seed_key(seed)
-        candidate.unverified_employer = board in self.unconfirmed_boards or candidate.normalized_url in self.unverified_urls
+        candidate.unverified_employer = board in self.unconfirmed_boards
         return candidate
 
     def _credit(self, row: dict, url: str, requested: str) -> dict:
@@ -365,6 +366,10 @@ class InspectionSession:
                 cache.extend(unit_cache)
                 misses.extend(unit_misses)
                 requests += unit_requests
+        for rows, key in ((dossiers, "id"), (cache, "identity_key")):
+            for row in rows:
+                if row.get(key) in self.unverified_identities:
+                    row["unverified_employer"] = True
         return InspectionBatch(_unique(dossiers), cache, misses, requests)
 
 
@@ -381,6 +386,19 @@ class InspectionBatch:
 def board_aliases(cache: dict[str, dict]) -> dict[str, str]:
     """Posting URLs a board listed, mapped to that board's ``vendor:board`` key (from the inspect cache)."""
     return {row["url"]: row["source_key"] for row in cache.values() if row.get("source_key") and row.get("url")}
+
+
+def unverified_posting_identities(cache: dict[str, dict]) -> frozenset[str]:
+    """Return canonical identities for warned cache postings and their trusted link aliases."""
+    identities = set()
+    for identity, row in cache.items():
+        if row.get("unverified_employer") is not True:
+            continue
+        identities.add(identity)
+        for field in ("url", "application_url"):
+            if url := row.get(field):
+                identities.add(canonical_job_identity(url).identity_key)
+    return frozenset(identities)
 
 
 def gather_metadata_path(profile_slug: str) -> Path:

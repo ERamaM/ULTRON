@@ -297,7 +297,9 @@ def wait_out_pause(client, vendor: str, seed, deferred: set[str]) -> None:
     if budget is None or seed.seed_id not in deferred:
         return
     remaining = budget.pause_remaining(vendor)
-    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS:
+    allowance = client.vendor_allowance(vendor)
+    # A vendor whose allowance is spent cannot be queried after the pause: no wait (Codex review of #211).
+    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS and (allowance is None or allowance > 0):
         client.wait(remaining)
 
 

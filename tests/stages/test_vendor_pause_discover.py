@@ -161,3 +161,12 @@ def test_a_pause_longer_than_the_wait_cap_still_skips_the_boards(monkeypatch):
     out, _hits, slept = _discover_with_long_pause(monkeypatch, discover_stage.MAX_PAUSE_WAIT_SECONDS + 1)
     assert slept == []
     assert out["seeds_skipped"] >= 1
+
+
+def test_a_vendor_with_no_allowance_left_is_not_waited_for(monkeypatch):
+    # Codex review of #211: after the pause the boards could send nothing, so the wait only stalled discovery.
+    from ultron.infra.net import HttpClient
+
+    monkeypatch.setattr(HttpClient, "vendor_allowance", lambda self, vendor: 0)
+    _out, _hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    assert slept == []

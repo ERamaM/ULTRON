@@ -113,14 +113,16 @@ def url_slug_title_line(page_url: str, lines: Iterable[str]) -> str:
 
     Campaign C25: a careers site titled every posting "Join now our Globant team"; its URL path
     "job/GlobantAcademyJuniorJavaDeveloperMadrid/79133" spells the body line "Globant Academy - Junior Java Developer -
-    Madrid", the real title. Only the first lines are read and a segment needs a letter and 12 characters or more.
+    Madrid", the real title. Only the first lines are read, and only the path's last segment with letters counts, when
+    it has 12 characters or more.
     """
     path = page_url.split("?", 1)[0].split("#", 1)[0].split("://", 1)[-1].partition("/")[2]
-    keys = {_alnum_key(segment) for segment in path.split("/")
-            if _SLUG_SEGMENT_RE.fullmatch(segment) and any(ch.isalpha() for ch in segment)}
-    keys.discard("")
-    if not keys:
+    # Only the last segment with letters names the posting: earlier ones are sections a breadcrumb line repeats
+    # ("/software-engineering/junior-java-developer/12345", Codex review of #211).
+    named = [segment for segment in path.split("/") if any(ch.isalpha() for ch in segment)]
+    if not named or not _SLUG_SEGMENT_RE.fullmatch(named[-1]):
         return ""
+    keys = {_alnum_key(named[-1])}
     for line in islice(lines, _MAX_SLUG_LINES):
         text = clean_text(line)
         if 4 <= len(text) <= 120 and _alnum_key(text) in keys:

@@ -33,6 +33,10 @@ def test_a_page_whose_url_spells_no_line_keeps_its_title():
     ("https://x.example/jobs/1234567890123", ["1234567890123"], ""),  # a numeric id spells no title
     ("https://x.example/jobs/short", ["short"], ""),
     (URL, ["Something else"], ""),
+    # Codex review of #211: an ancestor section a breadcrumb repeats is not the posting title.
+    ("https://x.example/software-engineering/junior-java-developer/12345",
+     ["Software Engineering", "Junior Java Developer"], "Junior Java Developer"),
+    ("https://x.example/software-engineering/12345", ["Software Engineering"], "Software Engineering"),
 ])
 def test_url_slug_title_line(url, lines, expected):
     assert url_slug_title_line(url, lines) == expected

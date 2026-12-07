@@ -93,9 +93,11 @@ OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "
                         "graduates welcome", "graduate program", "graduate programme", "entry level", "entry-level",
                         "early career", "todos los niveles", "sin experiencia", "recien titulado", "recien titulada",
                         "recien graduado", "recien graduada",
-                        # Campaign C25: "across all seniority levels", "multiple roles and seniority levels",
+                        # Campaign C25: "multiple roles and seniority levels", "hiring at all seniority levels",
                         # "We do not require any formal experience".
-                        "all seniority levels", "roles and seniority levels", "do not require any formal experience",
+                        # A bare "all seniority levels" is not one: "mentor engineers across all seniority levels".
+                        "roles and seniority levels", "hiring at all seniority levels", "hiring across all seniority levels",
+                        "open to all seniority levels", "do not require any formal experience",
                         "don't require any formal experience", "no formal experience required")
 
 

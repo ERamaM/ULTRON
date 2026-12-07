@@ -125,7 +125,7 @@ def test_shows_early_career_signal(title, body, expected):
 
 # Campaign C25: unsure rows whose bodies opened the role to every level were dropped for "no early-career signal".
 @pytest.mark.parametrize(("title", "body"), [
-    ("Linux Devices Software Engineer", "For engineering teams on low-level systems across all seniority levels."),
+    ("Linux Devices Software Engineer", "We are hiring at all seniority levels for low-level systems teams."),
     ("Linux Software Engineer - Ubuntu (multiple roles and seniority levels)", ""),
     ("Full-Stack Engineer", "We do not require any formal experience, certifications, or degrees."),
     ("Full-Stack Engineer", "We don't require any formal experience."),
@@ -143,3 +143,11 @@ def test_zero_based_ranges_with_any_separator_are_an_early_career_signal(body):
     from ultron.core.rules.seniority_levels import shows_early_career_signal
 
     assert shows_early_career_signal("Software Engineer", body)
+
+
+def test_mentoring_across_all_seniority_levels_is_no_invitation():
+    # Codex review of #211: the phrase describes the people mentored, not the applicants.
+    from ultron.core.rules.seniority_levels import shows_early_career_signal
+
+    body = "Proven experience building production APIs is required. You will mentor engineers across all seniority levels."
+    assert not shows_early_career_signal("Backend Engineer", body)

@@ -44,7 +44,6 @@ PROBE_VENDORS = (
     "ashby",
     "recruitee",
     "teamtailor",
-    "smartrecruiters",
     "personio",
     "pinpoint",
     "homerun",

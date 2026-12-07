@@ -71,7 +71,7 @@ GENERIC_BOARD_IDENTIFIERS = {
     "us",
     "default",
     # Marketing-site path segments that must never be minted as board tokens
-    # (e.g. greenhouse.io/customers, www.smartrecruiters.com/blog).
+    # (e.g. greenhouse.io/customers, www.icims.com/products).
     "customers",
     "customer-stories",
     "blog",
@@ -124,8 +124,6 @@ BOARD_IDENTIFIER_RE = re.compile(r"[^a-zA-Z0-9_.:/-]+")
 # Vendors whose hosted boards live on the vendor's www host (www.comeet.com/jobs/<slug>/...,
 # www.candidatemanager.net/cm/p/pJobs.aspx?mid=...&sid=...). Their seed extractors accept only board paths.
 _WWW_BOARD_VENDORS = frozenset({"comeet", "candidatemanager"})
-# Older SmartRecruiters posting links: www.smartrecruiters.com/<Company>/<numeric id>-<title>.
-_SMARTRECRUITERS_WWW_POSTING_RE = re.compile(r"/[^/]+/\d+(?:[-/]|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,13 +367,6 @@ def _path_seed(
     return None
 
 
-def _smartrecruiters_seed(url: str, _company_hint: str) -> str | None:
-    candidate = _path_seed(url, "", host_suffix="smartrecruiters.com", marker="company")
-    if candidate:
-        return candidate
-    return _subdomain_seed(url, "", "smartrecruiters.com")
-
-
 def _jobvite_seed(url: str, company_hint: str) -> str | None:
     parsed = urlparse(url)
     host = parsed.netloc.lower()
@@ -534,10 +525,6 @@ VENDOR_SPECS: tuple[AtsVendorSpec, ...] = (
         lambda url, hint: _subdomain_seed(url, hint, "teamtailor.com"),
     ),
     AtsVendorSpec(
-        VENDOR_DATA_BY_NAME["smartrecruiters"],
-        _smartrecruiters_seed,
-    ),
-    AtsVendorSpec(
         VENDOR_DATA_BY_NAME["homerun"],
         lambda url, hint: _subdomain_seed(url, hint, "homerun.co"),
     ),
@@ -632,13 +619,10 @@ def extract_seed_from_url(url: str, company_hint: str) -> AtsBoardSeed | None:
     parsed = urlparse(normalized_url)
     host = parsed.netloc.lower()
     spec = match_vendor_spec_by_domain(host)
-    legacy_posting = (
-        spec is not None and spec.name == "smartrecruiters" and _SMARTRECRUITERS_WWW_POSTING_RE.match(parsed.path)
-    )
-    if spec is not None and spec.name not in _WWW_BOARD_VENDORS and not legacy_posting and any(
+    if spec is not None and spec.name not in _WWW_BOARD_VENDORS and any(
         _is_marketing_vendor_host(host, domain) for domain in spec.domains if domain.count(".") == 1
     ):
-        # The vendor's own apex/www site (www.icims.com/products, smartrecruiters.com/hr-software) is marketing,
+        # The vendor's own apex/www site (www.icims.com/products) is marketing,
         # never a tenant board, whatever its path looks like.
         return None
 
@@ -692,7 +676,6 @@ def supported_ats_probe_vendors() -> tuple[AtsVendorSpec, ...]:
         "personio",
         "recruitee",
         "teamtailor",
-        "smartrecruiters",
         "homerun",
         "jobvite",
         "bamboohr",

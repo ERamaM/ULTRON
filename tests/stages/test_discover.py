@@ -28,14 +28,14 @@ def _seed(ats, board, priority=100):
                         priority=priority, profiles=[profiles.EXAMPLE_SLUG])
 
 
-def _setup(handler, seed_list):
+def _setup(handler, seed_list, *, overrides=None):
     profiles.install_example()
     seeds.add_seeds(seed_list, profile_slug=profiles.EXAMPLE_SLUG)
     http_factory.set_test_overrides(
         transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
         sleep=lambda s: None, min_interval_per_host=0.0,
     )
-    return runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    return runs.new_run(profiles.EXAMPLE_SLUG, "balanced", overrides=overrides)
 
 
 def _handler(request: httpx.Request) -> httpx.Response:
@@ -59,6 +59,41 @@ def test_discover_writes_candidates_and_survives_failing_seed(capsys):
     errors = runs.read_jsonl(d / "seed_errors.jsonl")
     assert len(errors) == 1 and errors[0]["seed_id"] == "greenhouse:ghost"
     assert "discover_ats" in runs.load_run(run_id)["stages_done"]
+
+
+
+def test_discover_reports_retired_seed_without_using_query_capacity():
+    from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE, discover_ats
+    from ultron.stages.finalize import finalize
+
+    active = _seed("greenhouse", "acme", priority=100)
+    run_id = _setup(_handler, [active], overrides={"max_seeds_per_run": 1})
+    path = seeds.auto_seeds_path()
+    stored = json.dumps({"seeds": [
+        {"ats": "smartrecruiters", "board_identifier": "old", "company": "Old",
+         "priority": 1, "profiles": [profiles.EXAMPLE_SLUG]},
+        active.model_dump(mode="json"),
+    ]})
+    path.write_text(stored, encoding="utf-8")
+
+    result = discover_ats(run_id)
+    assert result["requests"] == result["seeds_queried"] == result["seeds_skipped"] == 1
+    assert result["seeds_failed"] == 0
+    assert [s.ats for s in seeds.load_inventory(profiles.EXAMPLE_SLUG)] == ["greenhouse"]
+    assert path.read_text(encoding="utf-8") == stored
+    directory = runs.run_dir(run_id)
+    assert runs.read_jsonl(directory / SEED_ATTEMPTS_FILE) == [{"seed_key": "greenhouse:acme"}]
+    skipped, queried = runs.read_jsonl(directory / BOARD_REPORT_FILE)
+    assert skipped == {
+        "seed_key": "smartrecruiters:old", "company": "Old", "group": "retired",
+        "listed": 0, "matched": 0, "cut": 0, "skipped": True, "reason": "vendor_disabled",
+    }
+    assert queried["seed_key"] == "greenhouse:acme"
+
+    runs.mark_stage(run_id, "fetch")
+    runs.mark_stage(run_id, "filter")
+    finalize(run_id)
+    assert runs.load_run(run_id)["coverage"]["boards_queried"] == 1
 
 
 def test_discover_applies_prefilter():

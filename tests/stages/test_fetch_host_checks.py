@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ultron.core.models import CandidateUrl, ExtractedJob
-from ultron.stages.fetch import _greenhouse_api_fallback, _smartrecruiters_api_enrich
+from ultron.core.models import CandidateUrl
+from ultron.stages.fetch import _greenhouse_api_fallback
 
 
 class RecordingClient:
@@ -18,16 +18,6 @@ class RecordingClient:
 def _candidate(url: str, source_key: str = "") -> CandidateUrl:
     return CandidateUrl(query_id="q", query="", source_url=url, normalized_url=url, domain="", source_type="web",
                         source_key=source_key)
-
-
-def test_smartrecruiters_enrich_ignores_vendor_name_outside_the_host():
-    url = "https://example.com/acme/744000012345678?ref=smartrecruiters.com"
-    client = RecordingClient()
-    job = ExtractedJob(apply_url=url, domain="example.com", title="Careers", body_text="short")
-    result, changed = _smartrecruiters_api_enrich(_candidate(url), job, client)
-    assert changed is False
-    assert result is job
-    assert client.calls == []
 
 
 def test_greenhouse_fallback_uses_eu_api_only_for_eu_greenhouse_hosts():

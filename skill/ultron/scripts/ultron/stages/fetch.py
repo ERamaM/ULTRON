@@ -20,7 +20,6 @@ from ultron.core.ats.clients.occupop import (
     occupop_job_ref,
     occupop_posting_url,
 )
-from ultron.core.ats.clients.smartrecruiters import smartrecruiters_location, smartrecruiters_workplace
 from ultron.core.ats.clients.workable import workable_locations
 from ultron.core.ats.clients.workday import posting_hints_from_url
 from ultron.core.ats.registry import board_company_hint
@@ -238,91 +237,8 @@ def _greenhouse_closed_redirect(url: str, final_url: str) -> bool:
     )
 
 
-_SR_JOB_RE = re.compile(r"^/([^/]+)/([A-Za-z0-9_-]{6,})(?:/|$)")
 _BAMBOO_JOB_RE = re.compile(r"^/careers/([0-9]+)(?:/|$)", re.IGNORECASE)
-_GENERIC_PORTAL_TITLES = frozenset({"join us", "careers", "jobs", "career", "open roles"})
 _WD_LOCALE_RE = re.compile(r"^[a-z]{2}(?:-[A-Z]{2})?$")
-
-
-def _dict_or_empty(value: object) -> object:
-    """``{}`` for a missing (``None``) JSON object; every other value is returned for validation."""
-    return {} if value is None else value
-
-
-def _smartrecruiters_api_lookup(
-    candidate: CandidateUrl, job: ExtractedJob, client
-) -> tuple[ExtractedJob, bool, bool]:
-    """``(job, enriched, described)``: ``described`` is True when the API supplied a description."""
-    src = str(candidate.source_key or "").strip()
-    is_sr_domain = job.domain == "smartrecruiters.com" or job.domain.endswith(".smartrecruiters.com")
-    has_posting_url = is_sr_domain and _SR_JOB_RE.match(urlsplit(job.apply_url).path) is not None
-    low_title = (job.title or "").strip().lower()
-    looks_generic = low_title in _GENERIC_PORTAL_TITLES or low_title.startswith("careers at ")
-    if len((job.body_text or "").strip()) >= _SPA_BODY_MIN_CHARS and has_posting_url and not looks_generic:
-        return job, False, False
-    candidate_host = urlsplit(candidate.normalized_url).hostname or ""
-    if not (src.lower().startswith("smartrecruiters:") or _host_is(candidate_host, "smartrecruiters.com")):
-        return job, False, False
-    parsed = urlsplit(candidate.normalized_url)
-    board, job_id = "", ""
-    m = _SR_JOB_RE.match(parsed.path or "")
-    if m:
-        board, job_id = m.group(1), m.group(2)
-    if src.lower().startswith("smartrecruiters:"):
-        board = src.split(":", 1)[1].strip() or board
-    job_id = job_id.split("-")[0] if "-" in job_id else job_id
-    if not board or not job_id:
-        return job, False, False
-    api_url = f"https://api.smartrecruiters.com/v1/companies/{board}/postings/{job_id}"
-    try:
-        payload = client.request_json(api_url, allowed_domains=("smartrecruiters.com",))
-    except (RequestBudgetExceeded, HttpError, URLRejected, ValueError, TypeError):
-        return job, False, False
-    if not isinstance(payload, dict) or not payload.get("name"):
-        return job, False, False
-    # Only a missing (null) object defaults to {}; any other non-dict, even an empty list, is malformed.
-    job_ad = _dict_or_empty(payload.get("jobAd"))
-    sections_dict = _dict_or_empty(job_ad.get("sections")) if isinstance(job_ad, dict) else None
-    company_obj = _dict_or_empty(payload.get("company"))
-    if not isinstance(sections_dict, dict) or not isinstance(company_obj, dict):
-        return job, False, False
-    ordered = ("jobDescription", "qualifications", "additionalInformation", "companyDescription")
-    parts = [
-        _html_to_text(str((sections_dict.get(k) or {}).get("text") or ""))
-        for k in ordered
-        if isinstance(sections_dict.get(k), dict)
-    ]
-    body_text = "\n\n".join(p for p in parts if p)
-    loc_obj = payload.get("location")
-    loc_str = smartrecruiters_location(loc_obj)
-    company_name = str(company_obj.get("name") or candidate.ats_company or job.company).strip()
-    workplace = smartrecruiters_workplace(loc_obj)
-    if not workplace and "remote" in str(payload.get("workplace") or "").lower():
-        workplace = "Remote"
-    remote_text = f"{workplace} {loc_str}".strip() if workplace else job.remote_text
-    # The careers subdomain can redirect a posting to the employer's homepage.
-    apply_url = job.apply_url
-    if not has_posting_url or looks_generic:
-        apply_url = f"https://jobs.smartrecruiters.com/{board}/{job_id}"
-    return job.model_copy(update={
-        "apply_url": apply_url,
-        "domain": domain_of(apply_url),
-        "title": clean_text(payload.get("name") or candidate.ats_title or job.title),
-        "company": clean_text(company_name),
-        "location": clean_text(loc_str or candidate.ats_location or job.location),
-        "remote_text": clean_text(remote_text),
-        "body_text": body_text or job.body_text,
-        "posting_date": str(payload.get("releasedDate") or job.posting_date or "").strip() or None,
-        "posting_date_verified": bool(payload.get("releasedDate")) or job.posting_date_verified,
-        # The vendor's own word that the posting is closed (campaign E15: a Wise row with ``active: false`` was
-        # shown as open); it is read like an expired ``validThrough``.
-        "valid_through_expired": payload.get("active") is False or job.valid_through_expired,
-    }), True, bool(body_text)
-
-
-def _smartrecruiters_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:
-    job, enriched, _described = _smartrecruiters_api_lookup(candidate, job, client)
-    return job, enriched
 
 
 def _workday_cxs_detail_url(url: str) -> str | None:
@@ -717,13 +633,11 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
     job, gh_enriched = _greenhouse_api_enrich(candidate, job, client)
     workable_job = _workable_api_enrich(candidate, job, client)
     workable_enriched, job = workable_job is not job, workable_job
-    # SmartRecruiters metadata without a description keeps the page text, which still needs classifying.
-    job, sr_enriched, sr_described = _smartrecruiters_api_lookup(candidate, job, client)
     job, wd_enriched = _workday_api_enrich(candidate, job, client)
     if not wd_enriched:
         _spell_workday_url(job, url)
     job, bamboo_enriched = _bamboohr_api_enrich(candidate, job, client)
-    enriched = gh_enriched or workable_enriched or sr_described or wd_enriched or bamboo_enriched
+    enriched = gh_enriched or workable_enriched or wd_enriched or bamboo_enriched
     if job.apply_url == normalize_url(final_url):  # an enricher's posting URL is kept as is
         job.apply_url = resolve_apply_url(candidate, final_url, page.canonical_url, allowed_domains)
         job.domain = domain_of(job.apply_url)
@@ -736,7 +650,7 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
     if not enriched and is_bodiless_workday_posting(url, job):
         return PostingFetch(error={"url": url, "error": "js_shell", "status": status})
-    return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or sr_enriched or wd_enriched or bamboo_enriched
+    return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or wd_enriched or bamboo_enriched
                                                       or has_ats_fingerprint(html)))
 
 

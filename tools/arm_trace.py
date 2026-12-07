@@ -82,7 +82,9 @@ class RunView:
         # Employers whose board ``discover ats`` actually queried: the board report, else the ATS candidates.
         boards = _jsonl(texts.get("board_report.jsonl"))
         queried = boards or [c for c in candidates if c.get("source_type") == "ats_api"]
-        self.companies = {_fold(r.get("company") or r.get("ats_company")) for r in queried} - {""}
+        self.companies = {
+            _fold(row.get("company") or row.get("ats_company")) for row in queried if not row.get("skipped")
+        } - {""}
 
     def outcome(self, keys: set[str], company: str, top_n: int) -> str:
         """The furthest stage the job reached in this run."""

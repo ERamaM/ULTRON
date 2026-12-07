@@ -355,9 +355,8 @@ _LANDING_SEGMENTS = frozenset({
 _LOCALE_SEGMENT_RE = re.compile(r"[a-z]{2}(?:[-_][a-z]{2})?")
 # ATS hosts whose first path segment is the board (a posting always adds more segments).
 _PATH_BOARD_HOSTS = frozenset({
-    "apply.workable.com", "boards.greenhouse.io", "careers.smartrecruiters.com", "job-boards.greenhouse.io",
+    "apply.workable.com", "boards.greenhouse.io", "job-boards.greenhouse.io",
     "jobs.ashbyhq.com", "jobs.eu.jobvite.com", "jobs.eu.lever.co", "jobs.jobvite.com", "jobs.lever.co",
-    "jobs.smartrecruiters.com",
 })
 
 

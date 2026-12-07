@@ -11,7 +11,7 @@ DEFAULT_QUICK_QUERIES = 20
 _WORKDAY_HOST = "myworkdayjobs.com"
 ATS_HOSTS = (
     "boards.greenhouse.io", _WORKDAY_HOST, "jobs.ashbyhq.com", "jobs.lever.co", "apply.workable.com",
-    "jobs.smartrecruiters.com", "recruitee.com", "teamtailor.com", "jobs.personio.de",
+    "recruitee.com", "teamtailor.com", "jobs.personio.de",
     "job-boards.greenhouse.io",
 )
 # The English job intent; local-language queries carry their own (campaign E14: "empleo" was added to every

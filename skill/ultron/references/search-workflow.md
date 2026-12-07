@@ -139,8 +139,8 @@ you actually submitted if you stopped early.
 
 **Cold start** (`cold_start: true` in `run new`): after the plan, also search the profile's two or three
 main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <region>`, then
-`site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:apply.workable.com`,
-`site:jobs.smartrecruiters.com` and `site:*.recruitee.com` (about 10 extra queries; record them
+`site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:apply.workable.com` and
+`site:*.recruitee.com` (about 10 extra queries; record them
 separately from the plan). Every posting URL on a new board becomes a seed proposal that step 5
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
@@ -169,7 +169,7 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked":
 
 You can call `candidates add` several times; it appends.
 
-## 5. Query ATS boards (22 vendors)
+## 5. Query ATS boards (21 vendors)
 
 ```
 ultron discover ats --run <run_id>
@@ -189,7 +189,7 @@ Workday verification samples up to two pages, so discovery queries those boards 
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.
 
-Seeds can be on any of the 22 supported ATS vendors (`references/seeds.md`). Order: companies you
+Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Order: companies you
 verified for the profile (and ATS boards discovered via web search) first, then bundled pack seeds in
 the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
 family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds

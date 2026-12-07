@@ -10,7 +10,6 @@ allowed_ats_domains:
   - personio.de
   - recruitee.com
   - homerun.co
-  - smartrecruiters.com
   - teamtailor.com
   - jobvite.com
   - bamboohr.com
@@ -90,6 +89,8 @@ blocked_final_domains:
   - workingnomads.com
   - reed.co.uk
   - amazon.jobs
+  # Retired ATS. Disable automatic access across its hosts.
+  - smartrecruiters.com
 aggregator_domains:
   - indeed.com
   - glassdoor.com

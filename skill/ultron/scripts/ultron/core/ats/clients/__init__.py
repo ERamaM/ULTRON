@@ -21,7 +21,6 @@ from ultron.core.ats.clients.occupop import fetch_occupop_jobs
 from ultron.core.ats.clients.personio import fetch_personio_jobs
 from ultron.core.ats.clients.pinpoint import fetch_pinpoint_jobs
 from ultron.core.ats.clients.recruitee import fetch_recruitee_jobs
-from ultron.core.ats.clients.smartrecruiters import fetch_smartrecruiters_jobs
 from ultron.core.ats.clients.taleo import fetch_taleo_jobs
 from ultron.core.ats.clients.teamtailor import fetch_teamtailor_jobs
 from ultron.core.ats.clients.workable import fetch_workable_jobs
@@ -45,7 +44,6 @@ FETCHERS: dict[str, Callable] = {
     "personio": fetch_personio_jobs,
     "pinpoint": fetch_pinpoint_jobs,
     "recruitee": fetch_recruitee_jobs,
-    "smartrecruiters": fetch_smartrecruiters_jobs,
     "taleo": fetch_taleo_jobs,
     "teamtailor": fetch_teamtailor_jobs,
     "workable": fetch_workable_jobs,
@@ -100,7 +98,6 @@ __all__ = [
     "fetch_personio_jobs",
     "fetch_pinpoint_jobs",
     "fetch_recruitee_jobs",
-    "fetch_smartrecruiters_jobs",
     "fetch_taleo_jobs",
     "fetch_teamtailor_jobs",
     "fetch_vendor_jobs",

@@ -87,7 +87,7 @@ hypotheses are documented and do not block the end of the session.
      the same run. Pause live runs until the client or harness quarantine is fixed and verified
      offline.
   2. **Multi-vendor ATS API rate limiting:** **3 or more distinct public ATS API vendors** (such as
-     Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Teamtailor, Personio XML or
+     Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, Personio XML or
      BambooHR) return **HTTP 429** within the same run. Isolated 403s on private tenant boards or
      third-party web pages never count toward this threshold.
   3. **Widespread network block or local search outage:** **50% or more** of external registrable

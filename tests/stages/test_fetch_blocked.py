@@ -119,29 +119,6 @@ def test_challenge_words_inside_other_words_do_not_block(sentence):
     assert errors == [] and len(postings) == 1
 
 
-def test_smartrecruiters_metadata_without_description_does_not_skip_classification(monkeypatch):
-    from ultron.stages import fetch as fetch_stage
-
-    def metadata_only(candidate, job, client):
-        return job.model_copy(update={"title": "Senior Engineer", "company": "Example"}), True, False
-
-    monkeypatch.setattr(fetch_stage, "_smartrecruiters_api_lookup", metadata_only)
-    postings, errors = _fetch_single(CAPTCHA_PAGE)
-    assert postings == []
-    assert errors == [{"url": "https://careers.example.org/jobs/42", "error": "blocked", "status": 200}]
-
-
-def test_smartrecruiters_description_skips_classification_even_if_unchanged(monkeypatch):
-    from ultron.stages import fetch as fetch_stage
-
-    def described(candidate, job, client):
-        return job, True, True  # the API returned the same description extraction already found
-
-    monkeypatch.setattr(fetch_stage, "_smartrecruiters_api_lookup", described)
-    postings, errors = _fetch_single(CAPTCHA_PAGE)
-    assert errors == [] and len(postings) == 1
-
-
 # Campaign E16: with the Workday API blocked, an empty Workday posting page was shown as unsure (it was closed).
 def test_bodiless_workday_page_is_a_js_shell_failure():
     url = "https://rovi.wd3.myworkdayjobs.com/es/ROVI_Careers/job/Madrid/Accountant_JR-0000001196"
@@ -150,3 +127,11 @@ def test_bodiless_workday_page_is_a_js_shell_failure():
     postings, errors = _fetch_single(page, url)
     assert postings == []
     assert [error["error"] for error in errors] == ["js_shell"]
+
+
+@pytest.mark.parametrize("host", ["jobs", "careers", "api"])
+def test_fetch_rejects_retired_smartrecruiters_candidate_before_request(host):
+    url = f"https://{host}.smartrecruiters.com/example/123"
+    postings, errors = _fetch_single(SHORT_REAL_POSTING, url)
+    assert postings == []
+    assert errors == [{"url": url, "error": "blocked_source"}]

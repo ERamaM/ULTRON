@@ -58,7 +58,7 @@ def test_every_enabled_bundled_seed_board_is_valid():
 
 
 @pytest.mark.parametrize(("vendor", "board"), [
-    ("greenhouse", "acme"), ("lever", "acme-labs"), ("smartrecruiters", "BoschGroup"), ("personio", "acme_gmbh"),
+    ("greenhouse", "acme"), ("lever", "acme-labs"), ("personio", "acme_gmbh"),
     ("workday", "acme.wd5.myworkdayjobs.com/External"), ("workday", "acme.wd3.myworkdayjobs.com/en-US/Careers/x"),
     ("workday", "wd1.myworkdaysite.com/recruiting/acme/External"), ("icims", "careers-acme.icims.com"),
     ("taleo", "acme.taleo.net"), ("taleo", "acme.taleo.net/careersection/ex"),
@@ -82,7 +82,7 @@ def test_bad_boards_are_invalid(vendor, board):
 def test_vendor_domains_admit_the_hosts_the_clients_call():
     hosts = {
         "greenhouse": "boards-api.greenhouse.io", "lever": "api.eu.lever.co", "ashby": "jobs.ashbyhq.com",
-        "workable": "apply.workable.com", "comeet": "www.comeet.co", "smartrecruiters": "api.smartrecruiters.com",
+        "workable": "apply.workable.com", "comeet": "www.comeet.co",
         "personio": "acme.jobs.personio.de", "workday": "acme.wd5.myworkdayjobs.com", "jazzhr": "acme.applytojob.com",
     }
     for vendor, host in hosts.items():

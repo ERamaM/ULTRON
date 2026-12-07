@@ -229,8 +229,8 @@ def test_finalize_does_not_invent_remote_spain_when_remote_not_required():
         location="Vigo, Pontevedra",
         remote_text="Onsite",
         body_text="Lead industrial product development and polymers scale-up.",
-        apply_url="https://jobs.smartrecruiters.com/IndustrialCo/123",
-        domain="jobs.smartrecruiters.com",
+        apply_url="https://job-boards.greenhouse.io/industrialco/jobs/123",
+        domain="job-boards.greenhouse.io",
     )
     ev = JobEvaluation(
         verdict="keep", keep=True, is_senior=True, is_allowed_family=True, is_full_remote=False,

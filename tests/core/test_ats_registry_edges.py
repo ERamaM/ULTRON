@@ -23,7 +23,6 @@ from ultron.core.ats.registry import (
         ("https://acme.personio.de/job/1", "personio"),
         ("https://acme.recruitee.com/o/1", "recruitee"),
         ("https://acme.teamtailor.com/jobs/1", "teamtailor"),
-        ("https://careers.smartrecruiters.com/acme/company/1", "smartrecruiters"),
         ("https://acme.homerun.co/job/1", "homerun"),
         ("https://jobs.jobvite.com/acme/job/1", "jobvite"),
         ("https://acme.bamboohr.com/careers/1", "bamboohr"),
@@ -51,7 +50,6 @@ def test_extract_seed_supports_each_registered_vendor(url, vendor):
 
 def test_registry_rejects_marketing_pages_and_accepts_schemeless_urls():
     assert extract_seed_from_url("greenhouse.io/customers", "Acme") is None
-    assert extract_seed_from_url("www.smartrecruiters.com/blog", "Acme") is None
     assert extract_seed_from_url("https://hire.lever.co/auth/login", "Acme") is None
     assert extract_seed_from_url("boards.greenhouse.io/acme/jobs/1", "Acme").ats == "greenhouse"
     assert is_direct_supported_ats_host("boards.greenhouse.io") is True
@@ -65,8 +63,6 @@ def test_registry_rejects_marketing_pages_and_accepts_schemeless_urls():
     "https://www.icims.com/products",
     "https://icims.com/",
     "https://www.taleo.net/solutions",
-    "https://www.smartrecruiters.com/hr-software",
-    "https://smartrecruiters.com/recruiting-software",
     "https://www.factorialhr.com/time-tracking",
     "https://factorialhr.com/es/pricing",
     "https://www.pinpointhq.com/features",
@@ -80,13 +76,11 @@ def test_vendor_marketing_hosts_are_never_boards(url):
 @pytest.mark.parametrize(("url", "board"), [
     ("https://careers-acme.icims.com/jobs/1/job", "careers-acme.icims.com"),
     ("https://acme.taleo.net/careersection/ext/jobsearch.ftl", "acme.taleo.net/careersection/ext"),
-    ("https://jobs.smartrecruiters.com/Acme/123", "acme"),
     ("https://jobs.factorialhr.com/acme", "acme"),
     ("https://acme.factorialhr.com/", "acme"),
     ("https://acme.pinpointhq.com/postings/1", "acme"),
     ("https://acme.applytojob.com/apply/x", "acme"),
     ("https://www.comeet.com/jobs/acme/41.001", "acme"),
-    ("https://www.smartrecruiters.com/Acme/743999123456789-senior-engineer", "acme"),
 ])
 def test_tenant_hosts_next_to_marketing_hosts_still_give_boards(url, board):
     assert extract_seed_from_url(url, "Acme").board_identifier == board
@@ -136,7 +130,6 @@ def test_registry_vendor_seed_extractors_cover_marketing_and_fallback_routes():
     assert registry._subdomain_seed("https://www.personio.de/jobs", "", "personio.de") is None
     assert registry._path_seed("https://example.com/jobs/1", "", host_suffix="personio.de") is None
 
-    assert registry._smartrecruiters_seed("https://careers.smartrecruiters.com/acme/company/acme", "") == "acme"
     assert registry._jobvite_seed("https://jobvite.com/customers", "") is None
     assert registry._factorial_seed("https://acme.factorialhr.com/jobs", "") == "acme"
     assert registry._jazzhr_seed("https://applytojob.com/apply/1", "Acme Corp") == "acme-corp"

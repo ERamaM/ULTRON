@@ -9,7 +9,6 @@ from ultron.core.ats.registry import board_company_hint, extract_seed_from_url
 
 @pytest.mark.parametrize(("url", "company"), [
     ("https://apply.workable.com/bask-health-1/j/007CBE9F1D", "Bask Health"),
-    ("https://jobs.smartrecruiters.com/Netcompany1/744000153689480-junior-java-developer", "Netcompany"),
     ("https://job-boards.greenhouse.io/offerup/jobs/1", "Offerup"),
     ("https://jobs.lever.co/plus500/abc", "Plus500"),  # several digits are part of the name
     ("https://jobs.lever.co/web3/abc", "Web3"),  # a short word keeps its digit

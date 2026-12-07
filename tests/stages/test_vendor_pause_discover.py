@@ -137,8 +137,6 @@ def _discover_with_long_pause(monkeypatch, cooldown: float) -> tuple[dict, list[
     def sleep(seconds):
         slept.append(seconds)
         wall[0] += seconds
-
-    monkeypatch.setattr(discover_stage.time, "sleep", sleep)
     hits: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -146,8 +144,9 @@ def _discover_with_long_pause(monkeypatch, cooldown: float) -> tuple[dict, list[
         return httpx.Response(429) if len(hits) <= 2 else httpx.Response(200, content=WORKABLE_BOARD)
 
     http_factory.set_test_overrides(transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
-                                    sleep=lambda s: None, min_interval_per_host=0.0)
-    return discover_ats(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {})), hits, slept
+                                    sleep=sleep, min_interval_per_host=0.0)
+    out = discover_ats(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {}))
+    return out, hits, [seconds for seconds in slept if seconds >= 60]  # pause waits, not retry backoffs
 
 
 def test_deferred_boards_wait_out_a_short_pause_instead_of_being_skipped(monkeypatch):

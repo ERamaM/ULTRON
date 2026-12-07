@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import time
 from collections import deque
 from collections.abc import Mapping
 from contextlib import closing
@@ -300,7 +299,7 @@ def wait_out_pause(client, vendor: str, seed, deferred: set[str]) -> None:
         return
     remaining = budget.pause_remaining(vendor)
     if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS:
-        time.sleep(remaining)
+        client.wait(remaining)
 
 
 def related_profile_sectors(profile_slug: str, profile: dict | None) -> dict[str, frozenset[str]]:

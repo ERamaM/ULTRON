@@ -178,7 +178,7 @@ ultron discover ats --run <run_id>
 Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidates": 310, "requests": 50,
 "requests_by_domain": [{"host": "boards-api.greenhouse.io", "requests": 12}, ...],
 "seed_groups": {"agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
-"seeds_deprioritized": 3, "seeds_exploration_reserved": 1,
+"seeds_deprioritized": 3, "seeds_exploration_reserved": 1, "seeds_tail_reserved": 0,
 "search_proposals_verified": 2, "search_proposals_added": 2}`
 
 First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`)
@@ -228,7 +228,9 @@ boards measured without a kept role yet. Boards queried in 5 or more runs withou
 (`seeds_deprioritized`) go after all other seeds; they stay in the inventory and still run when slots
 remain. When there are more seeds than slots, about 10% of the slots (at least 1) go to boards with
 little history (`seeds_exploration_reserved` counts boards that got in this way), so new companies still
-get explored.
+get explored. When the `other` or `feed` group gets no slot at all, 4% of the slots (rounded down) go to its
+boards, alternating between the two groups, skipping boards already tried in 3 or more runs without a kept role
+(`seeds_tail_reserved` counts them), so boards found through feeds still get tried as the inventory grows.
 
 ## 6. Fetch postings
 

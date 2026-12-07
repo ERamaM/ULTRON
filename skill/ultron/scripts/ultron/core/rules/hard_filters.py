@@ -231,18 +231,32 @@ def _is_allowed_domain(domain: str, allowed_domains: Iterable[str]) -> bool:
     return any(normalized == d.lower() or normalized.endswith(f".{d.lower()}") for d in allowed_domains if d)
 
 
+def body_offers_remote_option(body_text: str) -> bool:
+    """True when the body says this role may be done remotely, with no on-site or hybrid duty elsewhere in it.
+
+    It outweighs a structured hybrid or on-site work-mode label, which some boards set for every role near an
+    office even when the text lets the hire work remotely.
+    """
+    low = normalize_text(body_text)
+    return signals.states_remote_option(low) and not _has_contextual_onsite_conflict(low) and not (
+        _has_contextual_hybrid_conflict(low))
+
+
 def is_full_remote_only(remote_text: str, body_text: str = "") -> bool:
     """Return True if posting signals strict full-remote eligibility without onsite conflict."""
     remote_low = normalize_text(remote_text)
     body_low = normalize_text(body_text)
     full_text = f"{remote_low}\n{body_low}"
 
-    if not signals.has_remote_work_hint(full_text):
+    # "This role can be based remotely" is a remote hint too, though it never says "remote".
+    if not signals.has_remote_work_hint(full_text) and not signals.states_remote_option(body_low):
         return False
     # If the remote_text field explicitly says hybrid/onsite, reject.
     if contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS):
-        # But allow if strong remote-positive terms are also present in remote_text.
-        return bool(contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS))
+        # But allow if strong remote-positive terms are also present in remote_text, or the body says this role
+        # may be done remotely (a structured "Hybrid" label next to "can be based remotely", issue #217).
+        return bool(contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS)) or (
+            body_offers_remote_option(body_low))
     # Strong remote signals in remote_text override body-text conflicts.
     if contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS):
         return True

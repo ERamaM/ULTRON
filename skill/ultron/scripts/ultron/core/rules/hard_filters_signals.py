@@ -114,3 +114,24 @@ def has_closed_status_phrase(text: str) -> bool:
             continue
         return True
     return False
+
+
+# A sentence saying where this hire may work ("This role can be based remotely or from one of our offices",
+# "you may work fully remotely", "there is no minimum in-office requirement"), unlike a company blurb ("we are
+# remote-friendly"). Part-time remote work ("can work remotely two days a week") is hybrid, not an option.
+_REMOTE_OPTION_RE = re.compile(
+    r"\b(?:can|may|could)\s+(?:also\s+)?(?:be\s+(?:based|located|performed|done)\s+(?:fully\s+)?remotely"
+    r"|work\s+(?:fully\s+)?remotely)\b"
+    r"|\bno\s+minimum\s+(?:in-office|in\s+office|office)\b"
+)
+_PART_TIME_REMOTE_AFTER_RE = re.compile(
+    r"[^.;!?\n]{0,40}?\b(?:days?|occasionally|sometimes|up\s+to|per\s+week|a\s+week|each\s+week)\b"
+)
+
+
+def states_remote_option(text: str) -> bool:
+    """True when ``text`` says this role may be done remotely (see ``_REMOTE_OPTION_RE``), not part of the week."""
+    low = normalize_text(text)
+    return any(
+        not _PART_TIME_REMOTE_AFTER_RE.match(low, match.end()) for match in _REMOTE_OPTION_RE.finditer(low)
+    )

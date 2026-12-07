@@ -589,6 +589,20 @@ def other_country_restriction(
     return _city_country(fields, homes, remote_job=remote_job)
 
 
+# A location field that names this many countries, or says it covers more ("& 13 other countries", "Multiple
+# Locations"), is a list of places an employer hires in, not a limit to one country.
+_OPEN_LIST_MIN_COUNTRIES = 4
+_MORE_PLACES_RE = re.compile(r"\bother\s+(?:countries|locations)\b|\bmultiple\s+(?:countries|locations)\b", re.IGNORECASE)
+
+
+def names_open_country_list(location: str, remote_text: str = "") -> bool:
+    """Whether the location fields list many countries or say there are more ("& 13 other countries")."""
+    fields = f"{location or ''}\n{remote_text or ''}"
+    if _MORE_PLACES_RE.search(fields):
+        return True
+    return len(set(find_terms(_place_text(fields), COUNTRY_TERMS))) >= _OPEN_LIST_MIN_COUNTRIES
+
+
 # "US - Remote", "Remote, US", "Remote (US)": the upper-case code in a location field, never the pronoun "us".
 _US_CODE_IN_FIELDS = re.compile(r"(?<![\w.])US(?![\w.])")
 _NORTH_AMERICA_RE = re.compile(r"\bnorth\s+america\b", re.IGNORECASE)

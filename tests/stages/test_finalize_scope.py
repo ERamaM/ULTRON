@@ -58,14 +58,14 @@ def _record_agent(run_id: str, verdicts: dict[str, str]) -> None:
     assert main(["evaluate", "record", "--run", run_id, "--from", str(source)]) == 0
 
 
-def test_an_agent_unsure_limited_to_another_country_is_dropped_but_an_agent_keep_stays(capsys):
+def test_agent_rows_limited_to_another_country_are_dropped(capsys):
     rows = _run(capsys, [
         ("Senior Machine Learning Engineer", "Germany", "Remote across Germany", ML_BODY),
         ("Senior Machine Learning Engineer", "Remote - Netherlands", "Remote", ML_BODY),
         ("Senior Machine Learning Engineer", "Spain", "Remote - Spain", ML_BODY),
     ], verdicts={"Germany": "unsure", "Remote - Netherlands": "keep", "Spain": "unsure"})
     assert "Germany" not in rows  # unsure, and open only in Germany: not open to a Spain-based profile
-    assert rows["Remote - Netherlands"]["evaluation_verdict"] == "keep"  # the agent answered eligibility
+    assert "Remote - Netherlands" not in rows  # an agent keep too (campaign C24: 6 of 6 such keeps were invalid)
     assert rows["Spain"]["evaluation_verdict"] == "unsure"
 
 
@@ -233,11 +233,11 @@ def test_an_agent_unsure_row_limited_by_its_fields_is_dropped_even_when_the_body
     assert rows["Remote"]["evaluation_verdict"] == "unsure"  # names no country
 
 
-def test_an_agent_keep_limited_by_its_fields_is_still_shown(capsys):
+def test_an_agent_keep_limited_by_its_fields_is_dropped_even_when_the_body_names_a_region(capsys):
     body = ML_BODY + " Our teams work across Europe."
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Berlin, Remote in Germany", "Remote", body)],
                 verdicts={"Berlin, Remote in Germany": "keep"})
-    assert rows["Berlin, Remote in Germany"]["evaluation_verdict"] == "keep"
+    assert "Berlin, Remote in Germany" not in rows
 
 
 def test_an_agent_unsure_row_still_gets_a_limit_the_body_adds(capsys):
@@ -246,3 +246,48 @@ def test_an_agent_unsure_row_still_gets_a_limit_the_body_adds(capsys):
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Remote", "Remote", body)],
                 verdicts={"Remote": "unsure"})
     assert "Remote" not in rows
+
+
+def test_an_agent_keep_limited_to_a_few_other_countries_by_its_fields_is_dropped(capsys):
+    # Campaign C24: 6 agent keeps were limited to countries outside the profile ("Remote - The Netherlands",
+    # "Berlin, Remote in Germany") while the body's company blurb named Europe.
+    body = ML_BODY + " Our teams work across Europe."
+    rows = _run(capsys, [
+        ("Staff Machine Learning Engineer", "Remote - The Netherlands", "Remote", body),
+        ("Senior Machine Learning Engineer", "LatAm, North Macedonia, Portugal, Serbia", "Remote", body),
+        ("Senior ML Engineer", "Remote - Multiple Locations; United States; Ireland; Canada; & 13 other countries",
+         "Remote", body),
+        ("Senior Lead ML Engineer", "London; Ireland; Amsterdam; Denmark; Italy; Sweden", "Remote", body),
+        ("Senior AI Engineer", "Remote - Spain", "Remote", body),
+    ], verdicts={"Remote - The Netherlands": "keep", "LatAm, North Macedonia, Portugal, Serbia": "keep",
+                 "Remote - Multiple Locations; United States; Ireland; Canada; & 13 other countries": "keep",
+                 "London; Ireland; Amsterdam; Denmark; Italy; Sweden": "keep", "Remote - Spain": "keep"})
+    assert "Remote - The Netherlands" not in rows
+    assert "LatAm, North Macedonia, Portugal, Serbia" not in rows
+    # Lists of many places, or "other countries", are where an employer hires, not a limit: the agent's keep stands.
+    assert rows["Remote - Multiple Locations; United States; Ireland; Canada; & 13 other countries"][
+        "evaluation_verdict"] == "keep"
+    assert rows["London; Ireland; Amsterdam; Denmark; Italy; Sweden"]["evaluation_verdict"] == "keep"
+    assert rows["Remote - Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_an_agent_keep_limited_to_a_country_in_an_open_region_becomes_unsure(capsys):
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["location_scope"]["preferred"] = ["Spain", "Europe"]
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Remote - Portugal", "Remote", ML_BODY)],
+                profile, verdicts={"Remote - Portugal": "keep"})
+    assert rows["Remote - Portugal"]["evaluation_verdict"] == "unsure"
+
+
+@pytest.mark.parametrize(("location", "remote", "expected"), [
+    ("Remote - Multiple Locations", "", True),
+    ("United States; Canada; & 13 other countries", "", True),
+    ("Germany; France; Italy; Portugal", "", True),
+    ("Germany; France; Italy", "", False),
+    ("Remote - The Netherlands", "Remote", False),
+    ("", "", False),
+])
+def test_names_open_country_list(location, remote, expected):
+    from ultron.core.rules.geography import names_open_country_list
+
+    assert names_open_country_list(location, remote) is expected

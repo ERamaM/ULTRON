@@ -84,6 +84,18 @@ def test_prepare_writes_an_allowlisted_brief(session, reports_dir):
     assert state["top_n"] == 3 and state["arms"] == {}
 
 
+def test_direct_web_brief_includes_bounded_employer_follow_up():
+    brief = ac.brief_markdown({"criteria": {"target_titles": ["Controller", "FP&A Manager"]}}, 10)
+    _, guide = brief.split("## Direct web arm only", 1)
+    assert "distinct target role families" in guide
+    assert "existing time budget" in guide and "one bounded pass per employer" in guide
+    assert "found in this repetition" in guide and "exact requisition" in guide
+    assert "applicantLocationRequirements" in guide and "explicit hiring restrictions" in guide
+    assert "explicit authorization or language requirement" in guide
+    assert "current primary source" in guide and "Return fewer rows" in guide
+    assert "outside the ranked JSONL" in guide
+
+
 def test_brief_fence_survives_backticks_in_the_profile():
     brief = ac.brief_markdown({"prompt": "use ``` fences"}, 5)
     assert "````yaml" in brief

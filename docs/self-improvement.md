@@ -349,6 +349,7 @@ Protocol:
      ULTRON's vocabulary packs stay out.
    - the shortlist size N (`--top-n`, default 25).
    - the JSONL output format: `title`, `company`, `apply_url` and `location`, in rank order.
+   - a direct-web checklist for role-family coverage, follow-up on newly found employers and source verification.
 
    Only the top N rows of each repetition are pooled, labelled and scored, since `balanced` can
    keep up to 250 roles. `prepare` refuses an existing session unless `--force` is given.
@@ -358,17 +359,21 @@ Protocol:
    results. Run fresh first-phase pairs across independent time windows when possible. Keep any
    follow-up with warmed ULTRON state in phase 2.
    - Every repetition is a fresh subagent with no shared context, on the same model.
-   - Both arms get the same stopping rule: deliver N ranked postings, then stop.
+   - Both arms get the same time budget and shortlist limit. Stop after verifying N eligible postings or when
+     the time budget expires. A shorter verified shortlist is valid.
    - **ULTRON arm**: give each repetition its own copy of the starting `ULTRON_HOME` (see
      experiment hygiene). The subagent follows `SKILL.md` with `--preset balanced` through
      `finalize`. Then run `ingest-ultron` with the same `ULTRON_HOME`. It refuses a run that is
      not finalized, a run that did not use `balanced`, a run of another profile, a run of a changed
      profile (the whole profile is hashed, `source_cv` included), and a run already used for
      another repetition. It stores the run's own create-to-finalize time as `pipeline_seconds`.
-   - **Baseline arm**: the subagent receives only the brief and is told not to use ULTRON. It may
-     use web search and page fetches, and returns the JSONL. Save the JSONL in the reports folder
-     and run `ingest-agent`. A file already used for another repetition is refused. Check the
-     transcript for ULTRON commands, and `discard` the repetition if it used any.
+   - **Baseline arm**: the subagent receives only the brief, follows its direct-web checklist, and does not use
+     ULTRON. Include distinct title families, then use part of the same search budget to check official career
+     listings of promising employers found in that repetition. Verify each shortlisted role from a current
+     primary source, including explicit structured hiring geography when available, and leave uncertain roles
+     outside the JSONL. Save the ranked JSONL and a separate query and
+     employer-check log in the private reports folder, then run `ingest-agent`. A file already used for another
+     repetition is refused. Check the transcript for ULTRON commands, and `discard` the repetition if it used any.
    - Only the top N rows are validated and kept. A bad row below the cut does not block the
      import.
    - After every repetition, run `record-cost` with the subagent's reported tokens, tool calls

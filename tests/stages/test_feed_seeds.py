@@ -100,7 +100,7 @@ def test_unattended_stores_unconfirmed_guessed_boards_tagged(monkeypatch):
 
 
 def test_a_feed_hint_carries_the_title_of_a_posting_that_fits_the_profile(monkeypatch):
-    # Campaign C21: the board must list this title for a guessed one-word board to count as the company's.
+    # Campaign C21: the title helps prioritize opening the board found by a guess.
     rows = [_job(1, "Sales Director", "Hudlo", "https://hudlo.example/jobs/1"),
             _job(2, ML, "Hudlo", "https://hudlo.example/jobs/2")]
     run_id = _run_with(monkeypatch, REMOTIVE, {"remotive.com": {"jobs": rows}})
@@ -109,7 +109,7 @@ def test_a_feed_hint_carries_the_title_of_a_posting_that_fits_the_profile(monkey
     assert prop["title"] == ML
 
 
-def test_a_verified_feed_board_listing_the_hinted_posting_is_a_feed_hint(monkeypatch):
+def test_a_title_hint_keeps_feed_priority_without_confirming_the_employer(monkeypatch):
     # Campaign C21: Hudl's board was found from a fitting feed posting but queued with the feeds and never queried.
     run_id = _run_with(monkeypatch, [], {"boards-api.greenhouse.io": {"jobs": [
         {"id": 1, "title": ML, "absolute_url": "https://boards.greenhouse.io/novaco/jobs/1",
@@ -117,5 +117,6 @@ def test_a_verified_feed_board_listing_the_hinted_posting_is_a_feed_hint(monkeyp
     runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE,
                      [{"company": "Novaco", "title": ML}])
     verify_feed_companies(run_id)
-    types = {s.company: s.source_type for s in seeds.load_inventory(profiles.EXAMPLE_SLUG)}
-    assert types.get("Novaco") == seeds.FEED_HINT_SOURCE_TYPE
+    [seed] = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if s.company == "Novaco"]
+    assert seed.source_type == seeds.FEED_HINT_SOURCE_TYPE
+    assert seeds.is_unconfirmed(seed)

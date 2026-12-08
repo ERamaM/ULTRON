@@ -72,8 +72,8 @@ def test_aggregator_posting_page_of_a_feed_company_leads_to_its_board():
         "https://remotive.com/", "https://boards.greenhouse.io/zentrolabs/jobs/1")}, boards=("zentrolabs",)))
     res = verify_proposal(Proposal("Zentro Labs", source_url="https://remotive.com/remote-jobs/dev/engineer-1",
                                    title="Engineer"), client=client, timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "zentrolabs"
-    assert res.seed.verification["method"] == "guess"
+    assert res.status == "unresolved" and res.seed.board_identifier == "zentrolabs"
+    assert res.seed.verification["method"] == "unconfirmed"
 
 
 def test_aggregator_page_with_several_boards_only_accepts_the_company_one():
@@ -88,7 +88,7 @@ def test_aggregator_page_with_several_boards_only_accepts_the_company_one():
                                          "https://boards.greenhouse.io/zentro-labs")},
                               boards=("othercorp", "zentro-labs")))
     res = verify_proposal(Proposal("Zentro Labs", source_url=url, title="Engineer"), client=client, timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "zentro-labs"
+    assert res.status == "unresolved" and res.seed.board_identifier == "zentro-labs"
 
 
 def test_links_without_a_vendor_host_never_mint_a_slug_from_the_name():
@@ -138,8 +138,8 @@ def test_careers_url_on_a_job_site_without_domain_is_judged_like_an_aggregator()
     client = make_client(site({url: page("https://boards.greenhouse.io/othercorp", "https://boards.greenhouse.io/acme")},
                               boards=("othercorp", "acme")))
     res = verify_proposal(Proposal("Acme", careers_url=url), client=client, timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "acme"
-    assert res.seed.verification["method"] == "aggregator_page"
+    assert res.status == "unresolved" and res.seed.board_identifier == "acme"
+    assert res.seed.verification["method"] == "unconfirmed"
 
 
 def test_careers_page_on_a_private_address_is_never_requested():

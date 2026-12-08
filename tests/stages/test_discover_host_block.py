@@ -32,6 +32,7 @@ def test_rate_limited_vendor_host_is_blocked_for_the_rest_of_the_stage(pack_dir)
     workable = [f"acme{i}" for i in range(8)]
     rows = [{"company": b.title(), "ats": "workable", "board_identifier": b, "priority": 10 + i,
              "sectors": ["technology"]} for i, b in enumerate(workable)]
+    rows[-1]["source_url"] = "https://acme7.example/careers"
     rows.append({"company": "Lever Co", "ats": "lever", "board_identifier": "leverco", "priority": 90,
                  "sectors": ["technology"]})
     (pack_dir / "t.yaml").write_text(yaml.safe_dump({"pack": {"id": "t", "usage": "active"}, "seeds": rows}),
@@ -42,6 +43,8 @@ def test_rate_limited_vendor_host_is_blocked_for_the_rest_of_the_stage(pack_dir)
         hits[request.url.host] = hits.get(request.url.host, 0) + 1
         if request.url.host == "apply.workable.com":
             return httpx.Response(429)
+        if request.url.host == "acme7.example":
+            return httpx.Response(200, text='<a href="https://jobs.lever.co/acme7">Jobs</a>')
         if request.url.host == "api.lever.co":
             return httpx.Response(200, content=LEVER_BOARD)
         return httpx.Response(404)
@@ -52,7 +55,7 @@ def test_rate_limited_vendor_host_is_blocked_for_the_rest_of_the_stage(pack_dir)
     )
     try:
         run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {"max_seeds_per_run": 20})
-        discover_ats(run_id)
+        result = discover_ats(run_id)
     finally:
         http_factory.reset_test_overrides()
     errors = [json.loads(line) for line in
@@ -61,5 +64,7 @@ def test_rate_limited_vendor_host_is_blocked_for_the_rest_of_the_stage(pack_dir)
     # The second 429 blocks the vendor while other vendors still run.
     assert hits["apply.workable.com"] == 2
     assert hits["api.lever.co"] >= 1
+    assert result["boards_recovered"] == [{"from": "workable:acme7", "to": "lever:acme7", "persisted": True}]
+    assert hits["acme7.example"] == 1
     blocked = [s for s, e in by_seed.items() if e.get("error") == "vendor_blocked"]
     assert len(blocked) >= 5 and all(by_seed[s].get("skipped") for s in blocked)

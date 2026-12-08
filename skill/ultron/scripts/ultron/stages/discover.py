@@ -34,6 +34,7 @@ from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
 from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
+from ultron.seeds.recovery import BoardRecovery
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
@@ -698,7 +699,18 @@ def discover_ats(run_id: str) -> dict:
     # Boards of a vendor whose breaker only paused it are retried once, after the other boards.
     queue = deque(seeds)
     deferred: set[str] = set()
-    while queue:
+    recovery = BoardRecovery(run["profile_slug"], profile_seed_scope(profile))
+    known_seed_ids = {seed.seed_id for seed, _group in seeds}
+    while queue or (recovery.pending and not budget_spent):
+        if not queue:
+            alternative = recovery.resolve(client, timeout, known_seed_ids)
+            if alternative is None:
+                continue
+            recovered_seed, group, jobs = alternative
+            known_seed_ids.add(recovered_seed.seed_id)
+            prefetched[recovered_seed.seed_id] = [clean_posting(job) for job in jobs]
+            seeds.append((recovered_seed, group))
+            queue.append((recovered_seed, group))
         seed, _group = queue.popleft()
         if seed.seed_id in prefetched:
             queried += 1
@@ -745,11 +757,14 @@ def discover_ats(run_id: str) -> dict:
                 # Hosts of this vendor (any tenant) answered 429/403 too often in this run: no request was sent.
                 errors.append({"seed_id": seed.seed_id, "error": "vendor_blocked", "vendor": exc.vendor,
                                "host": exc.host, "skipped": True})
+                if exc.vendor in client.vendors_blocked():
+                    recovery.offer(seed, _group)
                 continue
             except HostBlocked as exc:
                 # The host kept answering 429/403: no request was sent for this board.
                 errors.append({"seed_id": seed.seed_id, "error": "host_blocked", "host": str(exc).split(": ", 1)[-1],
                                "skipped": True})
+                recovery.offer(seed, _group)
                 continue
             except HttpError as exc:
                 # The rate-limited answer that started a vendor pause: this board is retried after the others too.
@@ -758,6 +773,8 @@ def discover_ats(run_id: str) -> dict:
                     workday_left += seed.ats == "workday"
                     queue.append((seed, _group))
                     continue
+                if exc.status_code == 404 or seed.ats in client.vendors_blocked():
+                    recovery.offer(seed, _group)
                 errors.append({"seed_id": seed.seed_id, "error": f"http_error: {exc} (status={exc.status_code})"})
                 continue
             except URLRejected as exc:
@@ -832,6 +849,7 @@ def discover_ats(run_id: str) -> dict:
                            "matched": sum(b["matched"] for b in board_report),
                            "cut_by_cap": sum(b["cut"] for b in board_report)},
         "seeds_failed": len(errors) - skipped,
+        "boards_recovered": recovery.recovered,
         "seeds_skipped": skipped + len(retired_seeds),
         "candidates": len(candidates),
         "requests": client.requests_made + sum(verify_requests.values()),

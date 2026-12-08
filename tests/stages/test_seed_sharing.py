@@ -49,7 +49,7 @@ def _profile(slug: str, packs: list[str], label: str, role_terms: list[str] | No
 def _seed(board: str, owner: str, source_type: str = "agent_generated", scope: str = "EU") -> AtsBoardSeed:
     return AtsBoardSeed(seed_id=f"greenhouse:{board}", company=board.title(), ats="greenhouse",
                         board_identifier=board, priority=100, source_type=source_type, profiles=[owner],
-                        country_scope=scope)
+                        country_scope=scope, verification={"method": "explicit"})
 
 
 def _home(own: list[AtsBoardSeed], sibling: list[AtsBoardSeed], stranger: list[AtsBoardSeed]) -> None:

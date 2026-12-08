@@ -567,3 +567,52 @@ def test_full_sweep_deduplicates_greenhouse_job_listed_on_two_boards():
     result = finalize(run_id)
     assert result["roles"] == 1
     assert [row["reason"] for row in runs.read_jsonl(folder / "finalize_discards.jsonl")] == ["duplicate_role"]
+
+
+@pytest.mark.parametrize(("evidence", "recovered"), [
+    ("direct", True),
+    ("same_vendor", False),
+    ("embedded_text", False),
+    ("redirect_parameter", False),
+    ("unconfirmed", False),
+])
+def test_discover_recovers_only_a_first_party_alternative(evidence, recovered):
+    from ultron.stages.discover import SEED_ATTEMPTS_FILE, discover_ats
+
+    first_party = "https://acme.example/careers"
+    original = _seed("greenhouse", "acme").model_copy(update={
+        "source_url": first_party,
+        "verification": {"method": "guess"} if evidence == "unconfirmed" else {"method": "company_page"},
+    })
+    link = "https://jobs.lever.co/acme"
+    html = {
+        "direct": f'<a href="{link}">Jobs</a>',
+        "same_vendor": '<a href="https://boards.greenhouse.io/acme">Jobs</a>',
+        "embedded_text": f"<p>{link}</p>",
+        "redirect_parameter": f'<a href="https://acme.example/forward?url={link}">Jobs</a>',
+    }
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.host)
+        if str(request.url) == first_party:
+            return httpx.Response(200, text=f"<html>{html[evidence]}</html>")
+        if request.url.host == "api.lever.co":
+            return _handler(request)
+        return httpx.Response(404)
+
+    run_id = _setup(handler, [original])
+    result = discover_ats(run_id)
+    assert result["boards_recovered"] == ([{
+        "from": "greenhouse:acme", "to": "lever:acme", "persisted": True,
+    }] if recovered else [])
+    stored = {seed.seed_id for seed in seeds.load_inventory(profiles.EXAMPLE_SLUG)}
+    assert stored == ({"greenhouse:acme", "lever:acme"} if recovered else {"greenhouse:acme"})
+    assert requests.count("boards-api.greenhouse.io") == 1
+    assert requests.count("acme.example") == (evidence != "unconfirmed")
+    assert requests.count("api.lever.co") == recovered
+    directory = runs.run_dir(run_id)
+    candidates = runs.read_jsonl(directory / "candidates.jsonl")
+    assert {row["source_key"] for row in candidates} == ({"lever:acme"} if recovered else set())
+    attempts = runs.read_jsonl(directory / SEED_ATTEMPTS_FILE)
+    assert {row["seed_key"] for row in attempts} == stored

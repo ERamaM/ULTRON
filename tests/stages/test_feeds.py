@@ -202,7 +202,7 @@ def test_unattended_verifies_feed_proposals_up_to_limit():
     feeds_stage.discover_feeds(run_id)
     out = verify_feed_companies(run_id)
     assert out["tried"] <= runs.load_run(run_id)["settings"]["new_companies_per_run"]
-    assert out["verified"] >= 1
+    assert out["unconfirmed"] >= 1
     assert any(s.seed_id == "greenhouse:nimbus" for s in seeds.load_inventory(profiles.EXAMPLE_SLUG))
 
 

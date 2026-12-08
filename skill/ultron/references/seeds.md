@@ -193,6 +193,8 @@ run. Report to the user how many companies were added.
 `discover feeds` (step 3) also writes company names it found to `seed_proposals_from_feeds.jsonl`, in
 this same proposal format; pass that file directly to `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`
 instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` for that file).
+A slug match, a vendor-reported name, or a matching job title can rank a candidate but cannot confirm the employer. A careers page on the employer's own site can confirm its ATS board through a direct link. Discovery can check up to five previously confirmed employer sites for a live board on another vendor after a 404 or a blocked host or vendor, within the same request budget. A recovered board is added to the inventory. The original board remains available for a later run.
+
 Boards verified from a file named `seed_proposals_from_feeds.jsonl` are stored with
 `source_type: feed_company`, or `feed_hint` when the board lists the feed posting that named the
 company (queried right after `agent_generated` boards); boards from any other file are stored as

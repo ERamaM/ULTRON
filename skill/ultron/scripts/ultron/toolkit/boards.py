@@ -129,11 +129,11 @@ def inventory_board(name: str) -> AtsBoardSeed | None:
     return next((seed for seed in load_inventory(None) if company_key(seed.company) == wanted), None)
 
 
-def probe_board(name: str, client, timeout: int) -> tuple[AtsBoardSeed | None, list[AtsPosting], bool]:
-    """``(seed, postings, confirmed)`` of the first fast-vendor board of ``name`` that lists postings.
+def probe_board(name: str, client, timeout: int) -> tuple[AtsBoardSeed | None, list[AtsPosting]]:
+    """Return a fast-vendor board of ``name`` whose ownership is unconfirmed.
 
     A board the vendor reports under another company is skipped. One the vendor reports under ``name`` is
-    returned at once with ``confirmed`` false (the tenant writes that name); one reporting no name is kept only
+    returned at once; one reporting no name is kept only
     when no other board answers, also unconfirmed.
     """
     proposal = Proposal(company=name)
@@ -147,16 +147,12 @@ def probe_board(name: str, client, timeout: int) -> tuple[AtsBoardSeed | None, l
                 continue
             if not postings:
                 continue
-            ownership = guessed_board_ownership(proposal, slug, postings)
-            if ownership == "owned":
-                return seed, postings, True
+            ownership = guessed_board_ownership(proposal, postings)
             if ownership == "name_match":  # the tenant's own claim: the best guess, still unconfirmed
-                return seed, postings, False
+                return seed, postings
             if ownership == "ownership_unknown" and fallback is None:
                 fallback = (seed, postings)
-    if fallback is not None:
-        return fallback[0], fallback[1], False
-    return None, [], False
+    return fallback if fallback is not None else (None, [])
 
 
 def company_dossiers(name: str, client, timeout: int, context: ProfileContext, *,
@@ -171,7 +167,8 @@ def company_dossiers(name: str, client, timeout: int, context: ProfileContext, *
         except NETWORK_ERRORS + PAYLOAD_ERRORS:
             seed = None
     if seed is None:
-        seed, postings, confirmed = probe_board(name, client, timeout)
+        seed, postings = probe_board(name, client, timeout)
+        confirmed = False
     if seed is None:
         return [], [], {"company": name, "status": "no_board"}
     if confirmed and context.profile_slug:

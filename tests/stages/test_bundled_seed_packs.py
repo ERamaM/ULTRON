@@ -90,3 +90,10 @@ def test_every_pack_board_has_a_well_formed_identifier_and_appears_once(pack):
     keys = [(row["ats"], str(row["board_identifier"]).lower()) for row in rows]
     assert [key for key in keys if not board_is_valid(key[0], key[1])] == []
     assert len(keys) == len(set(keys))
+
+
+def test_eu_technology_pack_uses_current_preply_and_perk_boards():
+    relevant = {"preply", "perk", "travelperk"}
+    boards = {(row["ats"], row["board_identifier"]) for row in _rows("technology-eu.yaml")
+              if row["board_identifier"] in relevant}
+    assert boards == {("ashby", "preply"), ("ashby", "perk")}

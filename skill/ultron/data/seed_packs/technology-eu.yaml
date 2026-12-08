@@ -1194,8 +1194,12 @@ seeds:
   sectors:
   - technology
 - company: Preply
-  ats: workable
+  ats: ashby
   board_identifier: preply
+  source_url: https://preply.com/en/careers
+  verification:
+    postings: 122
+    verified_at: "2026-12-08T10:49:20+00:00"
   enabled: true
   priority: 245
   tags:
@@ -1217,9 +1221,13 @@ seeds:
   country_scope: EU
   sectors:
   - technology
-- company: TravelPerk
-  ats: workable
-  board_identifier: travelperk
+- company: Perk
+  ats: ashby
+  board_identifier: perk
+  source_url: https://www.perk.com/careers/
+  verification:
+    postings: 113
+    verified_at: "2026-12-08T10:49:20+00:00"
   enabled: true
   priority: 248
   tags:

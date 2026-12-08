@@ -121,9 +121,8 @@ PROXY_ATS_HOSTS: frozenset[str] = frozenset({
     "jobs.eu.lever.co",
 })
 BOARD_IDENTIFIER_RE = re.compile(r"[^a-zA-Z0-9_.:/-]+")
-# Vendors whose hosted boards live on the vendor's www host (www.comeet.com/jobs/<slug>/...,
-# www.candidatemanager.net/cm/p/pJobs.aspx?mid=...&sid=...). Their seed extractors accept only board paths.
-_WWW_BOARD_VENDORS = frozenset({"comeet", "candidatemanager"})
+# CandidateManager hosts its boards on the www host; its seed extractor accepts only board paths.
+_WWW_BOARD_VENDORS = frozenset({"candidatemanager"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,32 +407,6 @@ def _pinpoint_seed(url: str, _company_hint: str) -> str | None:
     return _path_seed(url, "", host_suffix="pinpointhq.com", marker="postings")
 
 
-def _comeet_seed(url: str, company_hint: str) -> str | None:
-    parsed = urlparse(url)
-    parts = [part.strip().lower() for part in parsed.path.split("/") if part.strip()]
-    host = parsed.netloc.lower()
-    is_comeet_host = domain_matches(host, "comeet.com") or domain_matches(host, "comeet.co")
-    if is_comeet_host:
-        for suffix in ("comeet.com", "comeet.co"):
-            candidate = _subdomain_seed(url, "", suffix)
-            if candidate:
-                return candidate
-        for marker in ("jobs", "job"):
-            if marker not in parts:
-                continue
-            marker_idx = parts.index(marker)
-            neighbors = [
-                parts[marker_idx + 1] if len(parts) > marker_idx + 1 else "",
-                parts[marker_idx - 1] if marker_idx > 0 else "",
-            ]
-            for part in neighbors:
-                normalized = _normalize_board_identifier(part)
-                if normalized and not normalized.isdigit():
-                    return normalized
-        return None
-    return _normalize_board_identifier(_slugify_company(company_hint))
-
-
 def _workday_seed(url: str, _company_hint: str) -> str | None:
     parsed = urlparse(url)
     host = parsed.netloc.lower()
@@ -549,7 +522,6 @@ VENDOR_SPECS: tuple[AtsVendorSpec, ...] = (
         VENDOR_DATA_BY_NAME["pinpoint"],
         _pinpoint_seed,
     ),
-    AtsVendorSpec(VENDOR_DATA_BY_NAME["comeet"], _comeet_seed),
     AtsVendorSpec(VENDOR_DATA_BY_NAME["sap_successfactors"], None),
     AtsVendorSpec(
         VENDOR_DATA_BY_NAME["workday"],
@@ -684,7 +656,6 @@ def supported_ats_probe_vendors() -> tuple[AtsVendorSpec, ...]:
         "jazzhr",
         "factorial",
         "pinpoint",
-        "comeet",
     )
     return tuple(SPEC_BY_NAME[name] for name in probeable)
 

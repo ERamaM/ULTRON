@@ -101,7 +101,7 @@ class AtsBoardSeed(BaseModel):
     seed_id: str
     company: str
     # Legacy inventory rows remain readable for skip reporting.
-    ats: AtsVendorName | Literal["smartrecruiters"]
+    ats: AtsVendorName | Literal["smartrecruiters", "comeet"]
     board_identifier: str
     enabled: bool = True
     priority: int = 100

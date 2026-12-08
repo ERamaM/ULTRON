@@ -106,12 +106,6 @@ VENDOR_SELECTORS: dict[str, SelectorSet] = {
         "location": ("[data-testid='job-location']", ".posting-location", ".job-location"),
         "remote": ("[data-testid='job-workplace']", "[data-testid='job-location']", ".posting-location"),
     },
-    "comeet": {
-        "title": ("h1.position-name", ".job-title", "h1"),
-        "company": (".company-name", ".position-company"),
-        "location": (".position-location", ".job-location", "[data-testid='job-location']"),
-        "remote": (".position-workplace", ".position-location", ".job-location"),
-    },
     "jobvite": {
         "title": ("h1.jv-job-title", ".jv-career-title h1", ".job-title", "h1"),
         "company": (".jv-header-logo img[alt]", ".company-name"),

@@ -62,7 +62,8 @@ def test_discover_writes_candidates_and_survives_failing_seed(capsys):
 
 
 
-def test_discover_reports_retired_seed_without_using_query_capacity():
+@pytest.mark.parametrize("vendor", ["smartrecruiters", "comeet"])
+def test_discover_reports_retired_seed_without_using_query_capacity(vendor):
     from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE, discover_ats
     from ultron.stages.finalize import finalize
 
@@ -70,7 +71,7 @@ def test_discover_reports_retired_seed_without_using_query_capacity():
     run_id = _setup(_handler, [active], overrides={"max_seeds_per_run": 1})
     path = seeds.auto_seeds_path()
     stored = json.dumps({"seeds": [
-        {"ats": "smartrecruiters", "board_identifier": "old", "company": "Old",
+        {"ats": vendor, "board_identifier": "old", "company": "Old",
          "priority": 1, "profiles": [profiles.EXAMPLE_SLUG]},
         active.model_dump(mode="json"),
     ]})
@@ -85,7 +86,7 @@ def test_discover_reports_retired_seed_without_using_query_capacity():
     assert runs.read_jsonl(directory / SEED_ATTEMPTS_FILE) == [{"seed_key": "greenhouse:acme"}]
     skipped, queried = runs.read_jsonl(directory / BOARD_REPORT_FILE)
     assert skipped == {
-        "seed_key": "smartrecruiters:old", "company": "Old", "group": "retired",
+        "seed_key": f"{vendor}:old", "company": "Old", "group": "retired",
         "listed": 0, "matched": 0, "cut": 0, "skipped": True, "reason": "vendor_disabled",
     }
     assert queried["seed_key"] == "greenhouse:acme"

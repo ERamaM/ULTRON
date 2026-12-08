@@ -82,7 +82,7 @@ def test_bad_boards_are_invalid(vendor, board):
 def test_vendor_domains_admit_the_hosts_the_clients_call():
     hosts = {
         "greenhouse": "boards-api.greenhouse.io", "lever": "api.eu.lever.co", "ashby": "jobs.ashbyhq.com",
-        "workable": "apply.workable.com", "comeet": "www.comeet.co",
+        "workable": "apply.workable.com",
         "personio": "acme.jobs.personio.de", "workday": "acme.wd5.myworkdayjobs.com", "jazzhr": "acme.applytojob.com",
     }
     for vendor, host in hosts.items():

@@ -43,7 +43,7 @@ def fetch(vendor, board, client):
 
 def test_all_supported_vendors_registered():
     assert set(FETCHERS) == set(get_args(AtsVendorName))
-    assert len(FETCHERS) == 22
+    assert len(FETCHERS) == 21
 
 
 def test_recruitee_parses_offers():
@@ -275,14 +275,6 @@ def test_pinpoint_reads_postings_json_data():
     ]
 
 
-def test_comeet_parses_positions():
-    html = '<a href="/jobs/acme/AB.123/CD.456/dev-role">Dev Role</a><a href="/jobs/acme/x">skip</a>'
-    out = fetch("comeet", "acme", FakeClient(text_value=html))
-    assert [(p.title, p.apply_url) for p in out] == [
-        ("Dev Role", "https://www.comeet.co/jobs/acme/AB.123/CD.456/dev-role")
-    ]
-
-
 def test_icims_paginates_until_empty():
     html = (
         '<a class="iCIMS_JobsTable_title" href="/jobs/1/dev">Dev</a>'
@@ -383,7 +375,7 @@ def test_browser_only_fetch_failure_is_an_error_not_an_empty_board(vendor):
         fetch(vendor, HOST_BOARDS[vendor], FakeClient(text_value=RuntimeError("down")))
 
 
-@pytest.mark.parametrize("vendor", ["workday", "icims", "taleo", "comeet"])
+@pytest.mark.parametrize("vendor", ["workday", "icims", "taleo"])
 def test_invalid_locator_still_raises(vendor):
     with pytest.raises(AtsClientError):
         fetch(vendor, "", FakeClient())
@@ -396,7 +388,7 @@ def test_base_helpers():
     assert parse_card_listings('<a class="t" href="/x">T</a>', "t") == [{"title": "T", "href": "/x", "location": ""}]
 
 
-@pytest.mark.parametrize("vendor", ["comeet", "icims", "taleo", "lever", "personio", "jobvite"])
+@pytest.mark.parametrize("vendor", ["icims", "taleo", "lever", "personio", "jobvite"])
 def test_budget_stop_propagates_from_broad_catch_clients(vendor):
     stop = RequestBudgetExceeded("spent", scope="host", host="x")
 

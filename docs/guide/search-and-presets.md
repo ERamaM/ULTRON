@@ -9,7 +9,7 @@ flowchart LR
     P["1. Profile & Plan"] --> S["2. Company Seeds"]
     S --> F1["3. Structured Feeds"]
     F1 --> W["4. Web Queries"]
-    W --> A["5. 22 ATS APIs"]
+    W --> A["5. 21 ATS APIs"]
     A --> F2["6. Fetch & Filter"]
     F2 --> E["7. Eval, Ledger & Export"]
 ```

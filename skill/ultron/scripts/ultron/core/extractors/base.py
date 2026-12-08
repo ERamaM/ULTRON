@@ -73,7 +73,6 @@ ATS_VENDOR_HOST_LABELS = (
     "factorial",
     "pinpointhq",
     "pinpoint",
-    "comeet",
     "workday",
     "myworkdayjobs",
     "icims",

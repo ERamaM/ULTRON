@@ -129,9 +129,12 @@ def test_bodiless_workday_page_is_a_js_shell_failure():
     assert [error["error"] for error in errors] == ["js_shell"]
 
 
-@pytest.mark.parametrize("host", ["jobs", "careers", "api"])
-def test_fetch_rejects_retired_smartrecruiters_candidate_before_request(host):
-    url = f"https://{host}.smartrecruiters.com/example/123"
+@pytest.mark.parametrize("host", [
+    "jobs.smartrecruiters.com", "careers.smartrecruiters.com", "api.smartrecruiters.com",
+    "www.comeet.com", "www.comeet.co", "www.careers-page.com",
+])
+def test_fetch_rejects_blocked_careers_sources_before_request(host):
+    url = f"https://{host}/jobs/example/123"
     postings, errors = _fetch_single(SHORT_REAL_POSTING, url)
     assert postings == []
     assert errors == [{"url": url, "error": "blocked_source"}]

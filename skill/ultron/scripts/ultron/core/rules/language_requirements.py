@@ -18,12 +18,13 @@ _LEVEL = r"(?: *(?:\([abc][12]\)|[abc][12]))?"
 _SUFFIX = r"(?:(?: is| are)? (?:required|mandatory|essential|a must))"
 _PROFICIENCY = r"(?:fluent (?:in )?|fluency in |proficien(?:t|cy) in |native(?:-level)? )"
 _REQUIREMENT = re.compile(
-    r"(?:(?:you (?:are|must be) )?" + _PROFICIENCY + _LIST + _LEVEL
+    r"(?:you must be " + _PROFICIENCY + _LIST + _LEVEL
     + r"(?: \(written and spoken\))?" + _SUFFIX + r"?|"
+    + _PROFICIENCY + _LIST.replace("languages>", "fluent>") + _LEVEL + _SUFFIX + r"|"
     + r"(?:you must speak |required languages?: )" + _LIST.replace("languages>", "required>")
     + _LEVEL + r"|" + _LIST.replace("languages>", "suffix>") + _LEVEL + _SUFFIX + r")"
 )
-_SEPARATORS = re.compile(r"[.;!?\n?]+")
+_SEPARATORS = re.compile(r"[.;!?\n\u2022]+")
 _DISJUNCTION = re.compile(r"\bor\b|/")
 
 
@@ -41,7 +42,7 @@ def has_required_language_conflict(body: str, spoken_languages: object) -> bool:
         return False
     known = set(spoken_languages)
     for part in _SEPARATORS.split(body.casefold()):
-        clause = " ".join(part.strip(" \t-?*").split())
+        clause = " ".join(part.strip(" \t-\u2013*").split())
         match = _REQUIREMENT.fullmatch(clause.removesuffix(","))
         if match and _excludes(match, known):
             return True
@@ -49,7 +50,7 @@ def has_required_language_conflict(body: str, spoken_languages: object) -> bool:
 
 
 def _excludes(match: re.Match[str], known: set[str]) -> bool:
-    languages = match["languages"] or match["required"] or match["suffix"]
+    languages = match["languages"] or match["fluent"] or match["required"] or match["suffix"]
     requested = {_LANGUAGE_CODES[name] for name in re.findall(_NAMES, languages)}
     if _DISJUNCTION.search(languages):
         # A mixed AND/OR list has ambiguous grouping.

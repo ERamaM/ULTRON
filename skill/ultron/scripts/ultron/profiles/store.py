@@ -73,6 +73,7 @@ TERM_LIST_FIELDS = (
     "criteria.sectors",
     "criteria.role_focus_terms",
     "criteria.target_titles",
+    "criteria.spoken_languages",
     "criteria.seniority.preferred_terms",
     "criteria.seniority.excluded_terms",
     "criteria.remote_policy.positive_terms",

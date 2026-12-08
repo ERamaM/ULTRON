@@ -6,13 +6,17 @@ from ultron.profiles.store import validate_profile
 
 @pytest.mark.parametrize(("body", "conflict"), [
     ("German C1 required.", True),
-    ("You are fluent in English and German (written and spoken).", True),
+    ("You must be fluent in English and German (written and spoken).", True),
     ("Fluency in English or German is required.", False),
     ("You must speak French or German.", True),
     ("French, German and English are mandatory.", True),
     ("French and German or English required.", False),
     ("German C1 is not required.", False),
     ("French is a plus but not mandatory.", False),
+    ("Nice to have:\nFluent German.", False),
+    ("You are fluent in German.", False),
+    ("Preferred:\nProficiency in French.", False),
+    ("Requirements:\n\u2022 Fluent German required.", True),
     ("No German C1 required.", False),
     ("German customers use English.", False),
     ("You are fluent in English. German is a plus.", False),
@@ -30,3 +34,11 @@ def test_unconfirmed_or_invalid_profile_languages(languages):
     assert not validate_profile(data)
     data["criteria"]["spoken_languages"] = languages
     assert any("criteria.spoken_languages" in error for error in validate_profile(data))
+
+
+def test_profile_languages_are_known_and_editable():
+    from ultron.profiles.edit import EDITABLE
+    from ultron.profiles.store import KNOWN_FIELDS
+
+    assert "criteria.spoken_languages" in KNOWN_FIELDS
+    assert EDITABLE["criteria.spoken_languages"] == "list"

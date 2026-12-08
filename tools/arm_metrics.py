@@ -7,6 +7,7 @@ by the same blind labels. ``None`` labels are unknown and are left out of every 
 from __future__ import annotations
 
 from itertools import combinations
+from math import comb
 from statistics import mean, stdev
 from typing import Any
 
@@ -159,3 +160,62 @@ def compare_arms(
             "jaccard_relevant": jaccard(relevant_ids(unions[left], labels), relevant_ids(unions[right], labels)),
         }
     return result
+
+
+def _relevant_delta(candidate: list[str], baseline: list[str], labels: dict[str, dict[str, Any]]) -> dict[str, int]:
+    candidate_only = set(candidate) - set(baseline)
+    baseline_only = set(baseline) - set(candidate)
+    known = len(relevant_ids(candidate_only, labels)) - len(relevant_ids(baseline_only, labels))
+    # A shared unknown job contributes equally to both counts. Only exclusive jobs can change the difference.
+    return {
+        "known": known,
+        "lower": known - sum(_label(labels, job, "relevant") is None for job in baseline_only),
+        "upper": known + sum(_label(labels, job, "relevant") is None for job in candidate_only),
+    }
+
+
+def _sign_test(wins: int, losses: int) -> float:
+    count = wins + losses
+    if not count:
+        return 1.0
+    return min(1.0, sum(comb(count, k) for k in range(min(wins, losses) + 1)) / (2 ** (count - 1)))
+
+
+def _paired_summary(deltas: dict[str, dict[str, int]], *, complete: bool) -> dict[str, Any]:
+    wins = sum(d["lower"] > 0 for d in deltas.values())
+    losses = sum(d["upper"] < 0 for d in deltas.values())
+    ties = sum(d["lower"] == d["upper"] == 0 for d in deltas.values())
+    unresolved = len(deltas) - wins - losses - ties
+    return {
+        "repetitions": deltas,
+        "mean_delta": mean_std([d["known"] for d in deltas.values()]),
+        "ultron_wins": wins,
+        "baseline_wins": losses,
+        "ties": ties,
+        "label_sensitive_pairs": unresolved,
+        "p_value": _sign_test(wins, losses) if complete and not unresolved else None,
+    }
+
+
+def paired_search_results(
+    arms: dict[str, dict[str, list[str]]], labels: dict[str, dict[str, Any]],
+    expected: dict[str, dict[str, str]], *, complete: bool,
+) -> list[dict[str, Any]]:
+    """Compare first-phase pairs on the primary outcome, unique relevant jobs in the top N."""
+    candidates = sorted(name for name, spec in expected.items() if spec["kind"] == "ultron")
+    baselines = sorted(name for name, spec in expected.items() if spec["kind"] == "agent")
+    if not candidates or not baselines:
+        return []
+    alpha = 0.05 / (len(candidates) * len(baselines))
+    results = []
+    for candidate in candidates:
+        for baseline in baselines:
+            left, right = arms.get(candidate, {}), arms.get(baseline, {})
+            deltas = {rep: _relevant_delta(left[rep], right[rep], labels)
+                      for rep in sorted(left.keys() & right.keys(), key=int)}
+            summary = _paired_summary(deltas, complete=complete)
+            verdict = "inconclusive" if complete else "incomplete"
+            if summary["p_value"] is not None and summary["p_value"] <= alpha:
+                verdict = "ultron_ahead" if summary["ultron_wins"] > summary["baseline_wins"] else "baseline_ahead"
+            results.append({"ultron": candidate, "baseline": baseline, "threshold": alpha, "verdict": verdict, **summary})
+    return results

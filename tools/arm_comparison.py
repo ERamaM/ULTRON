@@ -49,7 +49,7 @@ from arm_arms import (
 )
 from arm_brief import brief_markdown, brief_profile, profile_hash
 from arm_inputs import ComparisonError, clean_row, json_object, parse_jsonl, run_seconds
-from arm_metrics import COST_FIELDS, compare_arms
+from arm_metrics import COST_FIELDS, compare_arms, paired_search_results
 from arm_pool import (
     LabelError,
     agreement,
@@ -359,23 +359,26 @@ def build_report(session: str, *, allow_partial: bool = False) -> dict[str, Any]
             costs.setdefault(arm, {})[rep] = {f: entry.get("cost", {}).get(f) for f in COST_FIELDS}
     first = first_phase(ids)
     scored = scoring_labels(labels)
+    complete = not problems and not pending
+    expected = session_arms(state)
     return {
         "schema_version": SCHEMA_VERSION,
         "session": session,
-        "complete": not problems and not pending,
+        "complete": complete,
         "problems": problems,
         "pending_jobs": len(pending),
         "profile_sha256": state["profile_sha256"],
         "spotcheck": spot,
         "ultron_version": state["ultron_version"],
         "top_n": state["top_n"],
-        "expected_arms": session_arms(state),
+        "expected_arms": expected,
         "resource_usage": _resource_usage(state),
         "pipeline_seconds": {
             key: {rep: entry.get("pipeline_seconds") for rep, entry in reps.items()}
             for key, reps in state["arms"].items() if session_arms(state).get(split_key(key)[0], {}).get("kind") == "ultron"
         },
         **compare_arms(first, scored, {key: costs[key] for key in first}),
+        "paired_search": paired_search_results(first, scored, expected, complete=complete),
         "second_phase": second_phase(state, ids, scored),
     }
 

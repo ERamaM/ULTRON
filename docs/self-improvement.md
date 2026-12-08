@@ -352,8 +352,11 @@ Protocol:
 
    Only the top N rows of each repetition are pooled, labelled and scored, since `balanced` can
    keep up to 250 roles. `prepare` refuses an existing session unless `--force` is given.
-2. **Run 3 repetitions per arm on the same day, alternating which arm goes first**:
-   U1 B1, B2 U2, U3 B3.
+2. **Run at least 3 pairs and alternate which arm goes first.** A pair (U1 B1, B2 U2, U3 B3)
+   uses the same repetition number and is run in the same time window. Fix the profile,
+   model, ULTRON revision, source policy, time budget and planned number of pairs before collecting
+   results. Run fresh first-phase pairs across independent time windows when possible. Keep any
+   follow-up with warmed ULTRON state in phase 2.
    - Every repetition is a fresh subagent with no shared context, on the same model.
    - Both arms get the same stopping rule: deliver N ranked postings, then stop.
    - **ULTRON arm**: give each repetition its own copy of the starting `ULTRON_HOME` (see
@@ -416,8 +419,22 @@ Protocol:
 
    `null` labels are left out of every denominator.
 
+The primary paired outcome is the difference in **unique relevant jobs in the top N** between
+each ULTRON repetition and the matching baseline repetition. The report shows the observed
+difference, its range under all assignments of unknown labels, and wins, losses and ties.
+An unknown job present in both lists cancels. If an unknown label could change any pair's
+direction, or if the session is partial, the report withholds the test and any win/loss verdict.
+
+The two-sided exact sign test compares the direction of independent, non-tied pairs. The
+threshold is 0.05 divided by the number of planned ULTRON-vs-baseline contrasts. The result is
+inconclusive unless it clears that threshold. With one contrast, three pairs are exploratory:
+even six wins in six pairs are needed to clear 0.05 with at most six pairs. Plan enough pairs
+within the authorized live budget and finish the planned runs before scoring. The paired
+conclusion applies to the primary outcome for the tested profile and conditions. Check
+precision, time, cost and stability separately when interpreting a win.
+
 Pool recall counts the relevant jobs either arm found, not the whole market. These live numbers
-are never mixed with replay or benchmark numbers. The 6 runs count against the live budgets above.
+are never mixed with replay or benchmark numbers. Every repetition counts against the live budgets above.
 
 ### Improvement loop for a live comparison
 

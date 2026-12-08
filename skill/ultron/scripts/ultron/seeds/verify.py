@@ -133,7 +133,7 @@ def stored_seed(result: VerifyResult) -> AtsBoardSeed | None:
     return None
 
 
-def _build_seed(p: Proposal, ats: str, board: str, postings: int) -> AtsBoardSeed:
+def _build_seed(p: Proposal, ats: str, board: str, postings: int, *, method: str = "unconfirmed") -> AtsBoardSeed:
     return AtsBoardSeed(
         seed_id=make_seed_id(ats, board),
         company=p.company,
@@ -142,7 +142,7 @@ def _build_seed(p: Proposal, ats: str, board: str, postings: int) -> AtsBoardSee
         source_type="agent_generated",
         source_label="Agent proposal",
         source_url=p.careers_url or p.source_url,
-        verification={"postings": postings, "verified_at": datetime.now(UTC).isoformat()},
+        verification={"postings": postings, "verified_at": datetime.now(UTC).isoformat(), "method": method},
     )
 
 
@@ -402,7 +402,7 @@ def verify_proposal(
                         return None
                     continue
             try:
-                seed = _build_seed(p, ats, board, len(jobs))
+                seed = _build_seed(p, ats, board, len(jobs), method=mode)
             except ValueError:  # vendor outside the supported Literal
                 continue
             return VerifyResult(p, "verified", seed, len(jobs), "", tuple(jobs))

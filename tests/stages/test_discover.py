@@ -528,3 +528,42 @@ def test_sites_whose_terms_ban_ultron_are_blocked_sources(url):
     from ultron.core.discovery.blocked_sources import is_blocked_source
 
     assert is_blocked_source(url)
+
+
+def test_full_sweep_deduplicates_greenhouse_job_listed_on_two_boards():
+    from ultron.stages.discover import discover_ats
+    from ultron.stages.filter import filter_run
+    from ultron.stages.finalize import finalize
+
+    def listed(request):
+        board = request.url.path.split("/")[3]
+        posting_id = 123 if board == "parent" else 456
+        return httpx.Response(200, json={"jobs": [{
+            "id": posting_id, "internal_job_id": 42, "title": "Senior Machine Learning Engineer",
+            "location": {"name": "Spain"},
+        }]})
+
+    run_id = _setup(listed, [_seed("greenhouse", "parent"), _seed("greenhouse", "subsidiary")])
+    discover_ats(run_id)
+    folder = runs.run_dir(run_id)
+    candidates = runs.read_jsonl(folder / "candidates.jsonl")
+    assert [candidate["provider_job_key"] for candidate in candidates] == ["greenhouse:us:42"] * 2
+    runs.write_jsonl(folder / "postings.jsonl", [{
+        "identity_key": candidate["normalized_url"],
+        "candidate": candidate,
+        "job": {
+            "apply_url": candidate["normalized_url"],
+            "domain": candidate["domain"],
+            "title": candidate["ats_title"],
+            "company": candidate["ats_company"],
+            "location": "Spain",
+            "remote_text": "Fully remote within Spain",
+            "body_text": "Build machine learning systems and LLM evaluation pipelines. 8 years of experience.",
+            "apply_available": True,
+        },
+    } for candidate in candidates])
+    runs.mark_stage(run_id, "fetch")
+    filter_run(run_id)
+    result = finalize(run_id)
+    assert result["roles"] == 1
+    assert [row["reason"] for row in runs.read_jsonl(folder / "finalize_discards.jsonl")] == ["duplicate_role"]

@@ -174,6 +174,7 @@ def _assemble_final_row(
         source_label=candidate.source_label or candidate.query or "Unknown source",
         listing_url=candidate.listing_url,
         unverified_employer=candidate.unverified_employer,
+        provider_job_key=candidate.provider_job_key,
         match_score=score.value if score else None,
         match_band=score.band if score else None,
         score_version=score.version if score else "",

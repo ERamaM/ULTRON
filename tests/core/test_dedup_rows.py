@@ -278,3 +278,18 @@ def test_merged_location_list_reads_bounded_fields():
     kept, _dupes = dedupe_final_rows(rows, merge_locations=True)
     assert kept[0].location.startswith("Place 0-0; Place 0-1;")
     assert kept[0].location.endswith(" more)") and len(kept[0].location) < 200
+
+
+def test_provider_job_key_crosses_board_boundaries_but_not_source_boundaries():
+    common_key = "greenhouse:us:301"
+    parent = _row(company="Parent", source_type="ats_api", source_key="greenhouse:parent", provider_job_key=common_key)
+    child = _row(company="Subsidiary", apply_url="https://boards.greenhouse.io/sub/jobs/42",
+                 source_type="ats_api", source_key="greenhouse:sub", provider_job_key=common_key, unverified_employer=True)
+    other = _row(company="Other", apply_url="https://boards.greenhouse.io/other/jobs/42",
+                 source_type="ats_api", source_key="greenhouse:other", provider_job_key="greenhouse:eu:301")
+    web = _row(company="From web", apply_url="https://example.test/jobs/42",
+               source_type="web_search", provider_job_key=common_key)
+    kept, duplicates = dedupe_final_rows([child, parent, other, web], merge_locations=True)
+    assert kept == [parent, other, web]
+    assert duplicates == [child]
+    assert "provider_job_key" not in parent.model_dump()

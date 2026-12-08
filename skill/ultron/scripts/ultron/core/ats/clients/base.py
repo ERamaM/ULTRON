@@ -26,6 +26,7 @@ class AtsPosting:
     raw_payload: dict | None = None
     # The posting's text when the board API already returns it (Ashby, Lever), else "".
     description: str = ""
+    provider_job_key: str = ""
 
 
 class AtsClientError(RuntimeError):

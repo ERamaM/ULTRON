@@ -69,6 +69,16 @@ def test_agent_rows_limited_to_another_country_are_dropped(capsys):
     assert rows["Spain"]["evaluation_verdict"] == "unsure"
 
 
+def test_company_blurb_does_not_override_country_qualified_remote_location(capsys):
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Remote, Poland", "Remote",
+         ML_BODY + " Our teams work across Europe."),
+        ("Senior Machine Learning Engineer", "Remote, Germany", "Remote",
+         ML_BODY + " This role can be based remotely within the EU."),
+    ])
+    assert rows["Remote, Poland"]["evaluation_verdict"] == "unsure"
+    assert rows["Remote, Germany"]["evaluation_verdict"] == "keep"
+
 def test_a_remote_posting_limited_to_another_country_needs_review(capsys):
     rows = _run(capsys, [
         ("Senior Machine Learning Engineer", "Germany", "Remote across Germany", ML_BODY),

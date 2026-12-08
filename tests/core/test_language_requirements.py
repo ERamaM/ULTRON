@@ -42,3 +42,15 @@ def test_profile_languages_are_known_and_editable():
 
     assert "criteria.spoken_languages" in KNOWN_FIELDS
     assert EDITABLE["criteria.spoken_languages"] == "list"
+
+
+def test_language_requirement_does_not_read_beyond_the_extractor_limit():
+    prefix = "A." * 15_000
+    assert not has_required_language_conflict(prefix + "German C1 required.", ["en"])
+    assert has_required_language_conflict("German C1 required." + prefix, ["en"])
+
+
+def test_language_requirement_ignores_a_clause_truncated_at_the_limit():
+    clause = "German C1 required"
+    prefix = "A" * (30_000 - len(clause) - 1) + "."
+    assert not has_required_language_conflict(prefix + clause + " for the Berlin team only.", ["en"])

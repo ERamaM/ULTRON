@@ -24,6 +24,7 @@ _REQUIREMENT = re.compile(
     + r"(?:you must speak |required languages?: )" + _LIST.replace("languages>", "required>")
     + _LEVEL + r"|" + _LIST.replace("languages>", "suffix>") + _LEVEL + _SUFFIX + r")"
 )
+_MAX_BODY_CHARS = 30_000  # Match the posting extractor limit, including direct ATS dossiers.
 _SEPARATORS = re.compile(r"[.;!?\n\u2022]+")
 _DISJUNCTION = re.compile(r"\bor\b|/")
 
@@ -41,7 +42,10 @@ def has_required_language_conflict(body: str, spoken_languages: object) -> bool:
     if not valid_spoken_languages(spoken_languages):
         return False
     known = set(spoken_languages)
-    for part in _SEPARATORS.split(body.casefold()):
+    clauses = _SEPARATORS.split(body[:_MAX_BODY_CHARS].casefold())
+    if len(body) > _MAX_BODY_CHARS:
+        clauses.pop()  # A truncated clause can omit a qualification such as "for one team only".
+    for part in clauses:
         clause = " ".join(part.strip(" \t-\u2013*").split())
         match = _REQUIREMENT.fullmatch(clause.removesuffix(","))
         if match and _excludes(match, known):

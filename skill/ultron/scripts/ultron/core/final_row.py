@@ -193,6 +193,7 @@ def _applicant_location_evidence(extracted: ExtractedJob, criteria: dict[str, An
     locations = extracted.applicant_locations
     if not locations:
         return ""
+    display_locations = locations if len(locations) <= 1000 else f"{locations[:997]}..."
     limited = other_country_restriction(locations, "", criteria, body_lifts=False)
     location_line = _REMOTE_LOCATION_LINE.search(extracted.body_text)
     role_scope = f"This role can be based {location_line[1]}.\n" if location_line else ""
@@ -202,10 +203,10 @@ def _applicant_location_evidence(extracted: ExtractedJob, criteria: dict[str, An
         and body_states_open_eligibility(role_scope + extracted.body_text, criteria)
     ):
         return (
-            f"Location evidence conflicts: structured applicant locations list {locations}, "
+            f"Location evidence conflicts: structured applicant locations list {display_locations}, "
             "but the description indicates broader eligibility"
         )
-    return f"Structured applicant locations: {locations}"
+    return f"Structured applicant locations: {display_locations}"
 
 
 assemble_final_row = _assemble_final_row

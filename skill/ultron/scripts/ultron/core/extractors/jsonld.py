@@ -116,7 +116,7 @@ def _structured_fields_from_node(job: dict) -> dict[str, str]:
         "title": title,
         "company": company,
         "location": location,
-        "applicant_locations": dedupe_join(applicant_locations, limit=20)[:1000],
+        "applicant_locations": dedupe_join(applicant_locations, limit=len(applicant_locations)),
         "remote_text": remote_text,
         "posting_date": posting_date,
         "updated_at": updated_at,

@@ -20,7 +20,8 @@ from ultron.core.rules.term_matching import normalize_text
 
 _REMOTE_HINT_NEGATION = re.compile(r"(?:\bnot-|\bnon-|\bisn't\b|\bnot\b|\bno\b)\s*$")
 _REMOTE_BENEFIT_SUFFIX = re.compile(
-    r"^\s+(?:work\s+)?(?:reimbursement|stipend|allowance|budget|equipment)\b",
+    r"^[ \t]+(?:work[ \t]+)?(?:reimbursement|stipend|allowance|budget|equipment"
+    r"|(?:option[ \t]+)?during[ \t]+(?:pregnancy|parental leave|maternity leave|paternity leave))\b",
     re.IGNORECASE,
 )
 _DISTRIBUTED_TEAM_HINT = re.compile(r"\bdistributed teams?\b", re.IGNORECASE)

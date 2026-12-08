@@ -172,7 +172,7 @@ COUNTRY_TERMS = tuple(sorted({
     # Campaign E16/C15: rescue slots went to on-site rows in Ecuador. Not "panama", "cuba", "bolivia" or
     # "puerto rico": US towns share the first three, and Puerto Rico is a US territory.
     "ecuador", "paraguay", "venezuela", "guatemala", "honduras", "el salvador", "nicaragua", "dominican republic",
-    "albania", "moldova", "belarus", "bosnia and herzegovina", "north macedonia",
+    "albania", "moldova", "belarus", "bosnia and herzegovina", "north macedonia", "hong kong",
 }))
 
 

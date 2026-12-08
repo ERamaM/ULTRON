@@ -22,6 +22,7 @@ from ultron.core.rules.geography import (
     restricted_countries_label,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
+from ultron.core.rules.hard_filters_signals import has_remote_work_hint
 from ultron.core.rules.seniority_levels import (
     is_mid_level_posting,
     shows_early_career_signal,
@@ -123,11 +124,16 @@ def finalize(run_id: str) -> dict:
         agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
         agent_keep = key in agent and evaluation.verdict == "keep"
         remote_job = is_full_remote_only(job.remote_text, job.body_text)
+        # A country explicitly qualifying a remote location needs role-level evidence to broaden its scope.
+        country_qualified_remote = (
+            has_remote_work_hint(job.location.lower()) and len(listed_countries(job.location)) == 1
+        )
+        needs_role_scope = agent_read or country_qualified_remote
         limited_to = other_country_restriction(
-            job.location, job.remote_text, criteria, job.body_text, remote_job=remote_job, body_lifts=not agent_read,
+            job.location, job.remote_text, criteria, job.body_text, remote_job=remote_job, body_lifts=not needs_role_scope,
         )
         if limited_to and ((agent_keep and names_open_country_list(job.location, job.remote_text))
-                           or (agent_read and remote_job and body_states_open_eligibility(job.body_text, criteria))):
+                           or (needs_role_scope and remote_job and body_states_open_eligibility(job.body_text, criteria))):
             limited_to = None
         # Every listed country counts: "Canada; Portugal" is still open to a profile that takes jobs across Europe.
         open_country = limited_to and any(

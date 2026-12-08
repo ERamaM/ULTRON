@@ -14,7 +14,7 @@ from ultron.storage import runs
 ML_BODY = "Build machine learning services, LLM evaluation and model serving. Applications are open."
 
 
-def _run(capsys, postings, profile=PROFILE, verdicts=None):
+def _run(capsys, postings, profile=PROFILE, verdicts=None, *, applicant_locations=""):
     profiles.install_example()
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
     run = runs.load_run(run_id)
@@ -26,6 +26,7 @@ def _run(capsys, postings, profile=PROFILE, verdicts=None):
             "title": title, "company": company[0] if company else f"Synthetic Employer {index}",
             "location": location, "remote_text": remote, "body_text": body, "apply_url": f"https://boards.greenhouse.io/example/jobs/{index}",
             "domain": "boards.greenhouse.io", "apply_available": True, "is_open_hint": True,
+            "applicant_locations": applicant_locations,
         }
         candidate = {
             "query_id": "", "query": "", "source_url": job["apply_url"], "normalized_url": job["apply_url"],
@@ -501,6 +502,22 @@ def test_an_agent_unsure_on_site_row_in_another_country_stays_dropped(capsys):
     ], profile, verdicts={"Lyon, France": "unsure", "Madrid, Spain": "unsure"})
     assert "Lyon, France" not in rows
     assert rows["Madrid, Spain"]["evaluation_verdict"] == "unsure"
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    ("This role can be based remotely within the EU.", "Location evidence conflicts"),
+    ("Location: Remote (Europe or US East Coast)", "Location evidence conflicts"),
+    ("Our team works with clients worldwide.", "Structured applicant locations"),
+    ("This role can be based remotely in the Netherlands.", "Structured applicant locations"),
+])
+def test_export_surfaces_structured_applicant_locations(capsys, description, expected):
+    rows = _run(
+        capsys, [("Senior Machine Learning Engineer", "Netherlands", "Remote", ML_BODY + "\n" + description)],
+        applicant_locations="Netherlands",
+    )
+    assert f"{expected}:" in rows["Netherlands"]["eligibility_evidence"]
+    assert "Netherlands" in rows["Netherlands"]["eligibility_evidence"]
+
 
 def test_agent_unsure_rows_with_incompatible_locations_stay_out_of_export(capsys):
     rows = _run(capsys, [

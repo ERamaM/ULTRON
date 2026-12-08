@@ -99,6 +99,7 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
             "company": job.get("company", ""),
             "location": job.get("location", ""),
             "remote_text": job.get("remote_text", ""),
+            "applicant_locations": (job.get("applicant_locations") or "")[:1000],
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
             "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
             "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from ultron.core.extractors import base, jsonld, page_title
 from ultron.core.extractors import text as extractor_text
 from ultron.core.models import JobRawPage
@@ -15,6 +17,7 @@ def test_parse_generic_prefers_jsonld_over_meta_and_h1():
     <script type="application/ld+json">
     {"@type": "JobPosting", "title": "Senior ML Engineer", "hiringOrganization": {"name": "Acme Corp"},
      "jobLocation": {"address": {"addressLocality": "Madrid", "addressCountry": "ES"}},
+     "applicantLocationRequirements": {"@type": "Country", "name": "Netherlands"},
      "jobLocationType": "TELECOMMUTE", "datePosted": "2026-01-05"}
     </script>
     <meta property="og:title" content="Wrong Title"/>
@@ -25,6 +28,7 @@ def test_parse_generic_prefers_jsonld_over_meta_and_h1():
     assert job.title == "Senior ML Engineer"
     assert job.company == "Acme Corp"
     assert "Madrid" in job.location
+    assert job.applicant_locations == "Netherlands"
     assert job.posting_date == "2026-01-05"
     assert "Remote" in job.remote_text or job.remote_text
 
@@ -716,3 +720,19 @@ def test_update_label_closer_to_date_takes_precedence_over_posted():
     posted = base.parse_generic(_page(update + "<p>Published 2026-10-01</p>"))
     assert posted.posting_date == "2026-10-01"
     assert posted.posting_date_verified
+
+
+def test_parse_generic_preserves_countries_after_twentieth_applicant_location():
+    countries = [
+        "Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czechia", "Denmark", "Estonia", "Finland",
+        "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg",
+        "Malta", "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Sweden",
+    ]
+    structured = {
+        "@type": "JobPosting",
+        "title": "Finance Manager",
+        "applicantLocationRequirements": [{"@type": "Country", "name": country} for country in countries],
+    }
+    html = f'<script type="application/ld+json">{json.dumps(structured)}</script>'
+    extracted = base.parse_generic(_page(html))
+    assert extracted.applicant_locations.split(" | ") == countries

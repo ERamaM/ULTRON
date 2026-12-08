@@ -9,6 +9,7 @@ and ``pipeline/engine.py::_profile_matching_policy`` (same expressions, no run o
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ultron.core.models import (
@@ -27,8 +28,12 @@ from ultron.core.rules.geo_eu import SPAIN_LOCALITY_TERMS
 from ultron.core.rules.geography import (
     GeoAssessment,
     assess_geography,
+    body_states_open_eligibility,
     build_geo_body_excerpt,
+    listed_countries,
     location_scope,
+    open_region_includes,
+    other_country_restriction,
     scoped_eligibility_terms,
     scoped_posting_eligibility,
 )
@@ -131,6 +136,7 @@ def _assemble_final_row(
         for part in (
             evaluation.eligibility_evidence or extracted.remote_text or extracted.location,
             geo_risk_note,
+            _applicant_location_evidence(extracted, profile_criteria),
         )
         if part
     ]
@@ -178,6 +184,29 @@ def _assemble_final_row(
         missing_requirements=score.missing_requirements if score else [],
         uncertain_requirements=score.uncertain_requirements if score else [],
     )
+
+
+_REMOTE_LOCATION_LINE = re.compile(r"^[ \t]*location:[ \t]*(remote[^\r\n]*)", re.IGNORECASE | re.MULTILINE)
+
+
+def _applicant_location_evidence(extracted: ExtractedJob, criteria: dict[str, Any] | None) -> str:
+    locations = extracted.applicant_locations
+    if not locations:
+        return ""
+    display_locations = locations if len(locations) <= 1000 else f"{locations[:997]}..."
+    limited = other_country_restriction(locations, "", criteria, body_lifts=False)
+    location_line = _REMOTE_LOCATION_LINE.search(extracted.body_text)
+    role_scope = f"This role can be based {location_line[1]}.\n" if location_line else ""
+    if (
+        limited
+        and not any(open_region_includes(criteria, country) for country in listed_countries(locations))
+        and body_states_open_eligibility(role_scope + extracted.body_text, criteria)
+    ):
+        return (
+            f"Location evidence conflicts: structured applicant locations list {display_locations}, "
+            "but the description indicates broader eligibility"
+        )
+    return f"Structured applicant locations: {display_locations}"
 
 
 assemble_final_row = _assemble_final_row

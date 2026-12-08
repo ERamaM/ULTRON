@@ -158,6 +158,8 @@ def posting_dossier(job: ExtractedJob, identity_key: str, status: str, *,
         "company": employer_name(job.company, job.apply_url), "location": _short(job.location),
         "remote": _short(job.remote_text, 120),
     }
+    if job.applicant_locations:
+        dossier["applicant_locations"] = _short(job.applicant_locations, 200)
     if job.posting_date:
         dossier["posted"] = str(job.posting_date)[:10]
     if status == "open":

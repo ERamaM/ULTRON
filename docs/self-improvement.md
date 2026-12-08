@@ -370,7 +370,8 @@ Protocol:
    - **Baseline arm**: the subagent receives only the brief, follows its direct-web checklist, and does not use
      ULTRON. Include distinct title families, then use part of the same search budget to check official career
      listings of promising employers found in that repetition. Verify each shortlisted role from a current
-     primary source and leave uncertain roles outside the JSONL. Save the ranked JSONL and a separate query and
+     primary source, including explicit structured hiring geography when available, and leave uncertain roles
+     outside the JSONL. Save the ranked JSONL and a separate query and
      employer-check log in the private reports folder, then run `ingest-agent`. A file already used for another
      repetition is refused. Check the transcript for ULTRON commands, and `discard` the repetition if it used any.
    - Only the top N rows are validated and kept. A bad row below the cut does not block the

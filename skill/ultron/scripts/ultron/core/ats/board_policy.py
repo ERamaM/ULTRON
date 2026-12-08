@@ -17,6 +17,7 @@ _DESCRIPTION_HEAVY_BOARD_MAX_BYTES = 20_000_000
 # Vendors whose board identifier is ``host[/path]`` (the client calls that host directly).
 HOST_STYLE_VENDORS = frozenset({"workday", "icims", "taleo"})
 _SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*", re.ASCII)
+_ASHBY_BOARD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:%20[A-Za-z0-9._-]+)*", re.ASCII)
 _HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+", re.ASCII)
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9._~-]+", re.ASCII)
 
@@ -35,6 +36,8 @@ def board_is_valid(vendor: str, board: str) -> bool:
         return False
     if vendor == SUCCESSFACTORS_VENDOR:
         return successfactors_host(board) is not None
+    if vendor == "ashby":
+        return bool(_ASHBY_BOARD_RE.fullmatch(board))
     if vendor not in HOST_STYLE_VENDORS:
         return bool(_SLUG_RE.fullmatch(board))
     host, _, path = board.partition("/")

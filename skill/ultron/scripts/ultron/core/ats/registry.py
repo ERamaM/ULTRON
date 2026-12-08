@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlparse
 
+from ultron.core.ats.board_policy import board_is_valid
 from ultron.core.ats.clients.candidatemanager import candidatemanager_board_from_url
 from ultron.core.ats.clients.occupop import API_HOST as OCCUPOP_API_HOST
 from ultron.core.ats.vendors import (
@@ -313,7 +314,7 @@ def _ashby_seed(url: str, _company_hint: str) -> str | None:
     host = parsed.netloc.lower()
     parts = [part.strip().lower() for part in parsed.path.split("/") if part.strip()]
     if host == "jobs.ashbyhq.com":
-        return _normalize_board_identifier(parts[0] if parts else "")
+        return parts[0].replace(" ", "%20") if parts else None
     if domain_matches(host, "ashbyhq.com"):
         if _is_marketing_vendor_host(host, "ashbyhq.com"):
             # Bare apex / www marketing pages (ashbyhq.com/customers) are not boards.
@@ -607,7 +608,12 @@ def extract_seed_from_url(url: str, company_hint: str) -> AtsBoardSeed | None:
         board_identifier = _greenhouse_seed(normalized_url, company_hint) or ""
 
     preserve_case = spec is not None and spec.name in CASE_SENSITIVE_BOARD_VENDORS
-    board_identifier = _normalize_board_identifier(board_identifier, preserve_case=preserve_case)
+    if spec is not None and spec.name == "ashby":
+        # Keep a vendor-issued encoded blank as part of the one board path segment.
+        if board_identifier in GENERIC_BOARD_IDENTIFIERS or not board_is_valid("ashby", board_identifier):
+            return None
+    else:
+        board_identifier = _normalize_board_identifier(board_identifier, preserve_case=preserve_case)
     if spec is None or not board_identifier:
         return None
 

@@ -241,3 +241,25 @@ def test_a_domain_that_is_not_a_public_registrable_domain_opens_no_page():
     client = make_client(site({}, seen=seen))
     res = verify_proposal(Proposal("Intranet", domain="localhost"), client=client, timeout=5)
     assert res.status == "unresolved" and not any(httpx.URL(url).host == "localhost" for url in seen)
+
+
+def test_explicit_ashby_url_preserves_an_encoded_blank_in_the_board_name():
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if str(request.url) == "https://api.ashbyhq.com/posting-api/job-board/example%20careers":
+            return httpx.Response(200, json={"jobs": [{
+                "title": "Finance Manager",
+                "jobUrl": "https://jobs.ashbyhq.com/example%20careers/01234567-abcd-0123-abcd-0123456789ab",
+            }]})
+        return httpx.Response(404)
+
+    result = verify_proposal(
+        Proposal("Example", careers_url="https://jobs.ashbyhq.com/Example%20Careers/01234567-abcd-0123-abcd-0123456789ab"),
+        client=make_client(handler),
+        timeout=5,
+    )
+    assert result.status == "verified"
+    assert result.seed.board_identifier == "example%20careers"
+    assert calls == ["https://api.ashbyhq.com/posting-api/job-board/example%20careers"]

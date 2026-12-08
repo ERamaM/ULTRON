@@ -46,6 +46,7 @@ def test_company_careers_page_leads_to_its_ats_board():
                               boards=("acmeco",)))
     res = verify_proposal(Proposal("Acme", careers_url="https://acme.example/careers"), client=client, timeout=5)
     assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "acmeco")
+    assert res.seed.verification["method"] == "company_page"
 
 
 def test_page_on_the_proposal_domain_is_followed_whatever_its_path():
@@ -72,6 +73,7 @@ def test_aggregator_posting_page_of_a_feed_company_leads_to_its_board():
     res = verify_proposal(Proposal("Zentro Labs", source_url="https://remotive.com/remote-jobs/dev/engineer-1",
                                    title="Engineer"), client=client, timeout=5)
     assert res.status == "verified" and res.seed.board_identifier == "zentrolabs"
+    assert res.seed.verification["method"] == "guess"
 
 
 def test_aggregator_page_with_several_boards_only_accepts_the_company_one():
@@ -137,6 +139,7 @@ def test_careers_url_on_a_job_site_without_domain_is_judged_like_an_aggregator()
                               boards=("othercorp", "acme")))
     res = verify_proposal(Proposal("Acme", careers_url=url), client=client, timeout=5)
     assert res.status == "verified" and res.seed.board_identifier == "acme"
+    assert res.seed.verification["method"] == "aggregator_page"
 
 
 def test_careers_page_on_a_private_address_is_never_requested():

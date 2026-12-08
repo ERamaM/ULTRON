@@ -60,6 +60,7 @@ def test_one_word_name_without_domain_is_ownership_unknown():
     assert (res.seed.company, res.seed.board_identifier, res.seed.tags, res.seed.priority) == (
         "Acme", "acme", ["ownership:unknown"], seeds.UNCONFIRMED_SEED_PRIORITY)
     assert res.seed.source_type == seeds.UNCONFIRMED_SOURCE_TYPE and seeds.stored_seed(res) is res.seed
+    assert res.seed.verification["method"] == "unconfirmed"
 
 
 def test_one_word_name_needs_the_domain_slug_even_when_the_vendor_name_matches():
@@ -77,6 +78,7 @@ def test_domain_derived_slug_verifies(domain):
     client = make_client(handler_for({("greenhouse", "acme"): gh_jobs("acme")}))
     res = verify_proposal(Proposal("Acme", domain=domain), client=client, timeout=5)
     assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "acme")
+    assert res.seed.verification["method"] == "guess"
 
 
 def test_short_name_with_a_domain_probes_the_domain_slug_on_every_vendor_first():

@@ -163,7 +163,7 @@ fixed folder, `<system temp>/ultron-eval`. On the command line a report is a pla
 (`--output candidate.json`), never a path. A name with a folder or `..` is rejected with exit
 code `2`. The tool prints where it wrote the report.
 
-### Labelled benchmark (216 cases)
+### Labelled benchmark (222 cases)
 
 ```sh
 uv run python tools/quality_benchmark.py validate

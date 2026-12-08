@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from ultron.core.discovery.localized_queries import SEARCH_LANGUAGES
+from ultron.core.rules.language_requirements import valid_spoken_languages
 from ultron.core.vocabulary import is_known_pack
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_bytes as _atomic_write_bytes
@@ -72,6 +73,7 @@ TERM_LIST_FIELDS = (
     "criteria.sectors",
     "criteria.role_focus_terms",
     "criteria.target_titles",
+    "criteria.spoken_languages",
     "criteria.seniority.preferred_terms",
     "criteria.seniority.excluded_terms",
     "criteria.remote_policy.positive_terms",
@@ -205,6 +207,8 @@ def validate_profile(data: dict) -> list[str]:
     policy = criteria.get("remote_policy")
     if isinstance(policy, dict) and "required" in policy and policy["required"] not in {"full_remote", "any"}:
         errors.append("criteria.remote_policy.required must be 'full_remote' or 'any'")
+    if "spoken_languages" in criteria and not valid_spoken_languages(criteria["spoken_languages"]):
+        errors.append("criteria.spoken_languages must be a non-empty list of lowercase two-letter language codes")
     errors.extend(_term_list_errors(criteria, "criteria"))
     if isinstance(data.get("query_templates"), dict):
         templates = data["query_templates"]

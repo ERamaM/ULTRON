@@ -144,7 +144,7 @@ known, and `memory`:
 
 An `open` dossier was read. It adds `geo_excerpt` (location, remote work and eligibility lines), `role_excerpt`
 (the start of the role text; `--detail` returns more) and `salary` when the posting discloses pay. Judge the facts
-against the profile. A `listed` dossier is open at its source and has not been read; inspect it if you need more facts.
+against the profile. A `required_language_mismatch` flag identifies an explicit requirement the candidate's confirmed language list cannot satisfy. Mark those postings as discard. A `listed` dossier is open at its source and has not been read; inspect it if you need more facts.
 
 MCP inspection returns completed dossiers and sets `partial: true` when its request budget runs out.
 

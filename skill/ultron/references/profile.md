@@ -190,6 +190,9 @@ Mexico, Germany, or France. Local wording is especially helpful for specialized 
 industrial R&D or healthcare. For example, use `[Ingeniero de Desarrollo de Producto, Ingeniero de
 Procesos I+D]` for a Spanish materials profile. Include only titles that name the target role.
 
+If the candidate confirms a complete list of their workplace languages, set
+`criteria.spoken_languages` to lowercase ISO 639-1 codes such as `[en, es]`. Omit it when the list is incomplete or unknown. The deterministic filter checks explicit requirements for supported language names in English posting text. Language levels still require evaluation of the evidence.
+
 Set `query_templates.languages` to an explicit list of search language codes (`en`, `es`, `de`,
 `fr`, `pt`, `it`) when the user wants to override geography-based inference. English stays in the
 plan. These fields affect discovery queries. Record candidate spoken languages and job language

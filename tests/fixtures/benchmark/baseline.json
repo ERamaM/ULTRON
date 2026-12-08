@@ -1,5 +1,5 @@
 {
-  "case_count": 216,
+  "case_count": 222,
   "cases": [
     {
       "duplicate_group": null,
@@ -40,8 +40,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 6,
+        "match_score": 97,
+        "rank": 9,
         "reason": null,
         "status": "keep"
       },
@@ -70,7 +70,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 10,
+        "rank": 13,
         "reason": null,
         "status": "keep"
       },
@@ -99,7 +99,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 9,
+        "rank": 11,
         "reason": null,
         "status": "keep"
       },
@@ -128,7 +128,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 11,
+        "rank": 12,
         "reason": null,
         "status": "keep"
       },
@@ -157,7 +157,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 100,
-        "rank": 2,
+        "rank": 5,
         "reason": null,
         "status": "keep"
       },
@@ -186,7 +186,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 12,
+        "rank": 14,
         "reason": null,
         "status": "unsure"
       },
@@ -215,7 +215,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 13,
+        "rank": 17,
         "reason": null,
         "status": "unsure"
       },
@@ -244,7 +244,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 14,
+        "rank": 18,
         "reason": null,
         "status": "unsure"
       },
@@ -302,7 +302,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 16,
+        "rank": 19,
         "reason": null,
         "status": "unsure"
       },
@@ -331,7 +331,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 100,
-        "rank": 3,
+        "rank": 6,
         "reason": null,
         "status": "keep"
       },
@@ -359,8 +359,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 7,
+        "match_score": 97,
+        "rank": 10,
         "reason": null,
         "status": "keep"
       },
@@ -382,6 +382,180 @@
       "duplicate_group": null,
       "expected_stage": "discard",
       "first_loss_stage": null,
+      "id": "be-language-001",
+      "language": "en",
+      "prediction": {
+        "filter_route": "discarded",
+        "filter_stage": "hard_filter",
+        "match_band": null,
+        "match_score": null,
+        "rank": null,
+        "reason": "required_language_mismatch",
+        "status": "discard"
+      },
+      "profile": "backend-engineer-spain-eu",
+      "remote_mode": "country",
+      "role_track": "core",
+      "split": "dev",
+      "truth": {
+        "eligibility": "confirmed",
+        "open_status": true,
+        "relevant": false,
+        "remote_fit": true,
+        "role_fit": true,
+        "seniority_fit": true
+      },
+      "vendor": "greenhouse"
+    },
+    {
+      "duplicate_group": null,
+      "expected_stage": "discard",
+      "first_loss_stage": null,
+      "id": "be-language-002",
+      "language": "en",
+      "prediction": {
+        "filter_route": "discarded",
+        "filter_stage": "hard_filter",
+        "match_band": null,
+        "match_score": null,
+        "rank": null,
+        "reason": "required_language_mismatch",
+        "status": "discard"
+      },
+      "profile": "backend-engineer-spain-eu",
+      "remote_mode": "country",
+      "role_track": "core",
+      "split": "dev",
+      "truth": {
+        "eligibility": "confirmed",
+        "open_status": true,
+        "relevant": false,
+        "remote_fit": true,
+        "role_fit": true,
+        "seniority_fit": true
+      },
+      "vendor": "greenhouse"
+    },
+    {
+      "duplicate_group": null,
+      "expected_stage": "keep",
+      "first_loss_stage": null,
+      "id": "be-language-003",
+      "language": "en",
+      "prediction": {
+        "filter_route": "ambiguous",
+        "filter_stage": null,
+        "match_band": "strong",
+        "match_score": 100,
+        "rank": 2,
+        "reason": null,
+        "status": "keep"
+      },
+      "profile": "backend-engineer-spain-eu",
+      "remote_mode": "country",
+      "role_track": "core",
+      "split": "dev",
+      "truth": {
+        "eligibility": "confirmed",
+        "open_status": true,
+        "relevant": true,
+        "remote_fit": true,
+        "role_fit": true,
+        "seniority_fit": true
+      },
+      "vendor": "greenhouse"
+    },
+    {
+      "duplicate_group": null,
+      "expected_stage": "keep",
+      "first_loss_stage": null,
+      "id": "be-language-004",
+      "language": "en",
+      "prediction": {
+        "filter_route": "ambiguous",
+        "filter_stage": null,
+        "match_band": "strong",
+        "match_score": 100,
+        "rank": 3,
+        "reason": null,
+        "status": "keep"
+      },
+      "profile": "backend-engineer-spain-eu",
+      "remote_mode": "country",
+      "role_track": "core",
+      "split": "dev",
+      "truth": {
+        "eligibility": "confirmed",
+        "open_status": true,
+        "relevant": true,
+        "remote_fit": true,
+        "role_fit": true,
+        "seniority_fit": true
+      },
+      "vendor": "greenhouse"
+    },
+    {
+      "duplicate_group": null,
+      "expected_stage": "keep",
+      "first_loss_stage": null,
+      "id": "be-language-005",
+      "language": "en",
+      "prediction": {
+        "filter_route": "ambiguous",
+        "filter_stage": null,
+        "match_band": "strong",
+        "match_score": 100,
+        "rank": 4,
+        "reason": null,
+        "status": "keep"
+      },
+      "profile": "backend-engineer-spain-eu",
+      "remote_mode": "country",
+      "role_track": "core",
+      "split": "dev",
+      "truth": {
+        "eligibility": "confirmed",
+        "open_status": true,
+        "relevant": true,
+        "remote_fit": true,
+        "role_fit": true,
+        "seniority_fit": true
+      },
+      "vendor": "greenhouse"
+    },
+    {
+      "duplicate_group": null,
+      "expected_stage": "discard",
+      "first_loss_stage": null,
+      "id": "be-language-006",
+      "language": "en",
+      "prediction": {
+        "filter_route": "discarded",
+        "filter_stage": "hard_filter",
+        "match_band": null,
+        "match_score": null,
+        "rank": null,
+        "reason": "required_language_mismatch",
+        "status": "discard"
+      },
+      "profile": "backend-engineer-spain-eu",
+      "remote_mode": "country",
+      "role_track": "core",
+      "split": "test",
+      "truth": {
+        "eligibility": "confirmed",
+        "open_status": true,
+        "relevant": false,
+        "remote_fit": true,
+        "role_fit": true,
+        "seniority_fit": true
+      },
+      "vendor": "greenhouse"
+    },
+    {
+      "duplicate_group": null,
+      "expected_stage": "discard",
+      "first_loss_stage": null,
       "id": "be-list-001",
       "language": "en",
       "prediction": {
@@ -389,7 +563,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 90,
-        "rank": 17,
+        "rank": 20,
         "reason": null,
         "status": "unsure"
       },
@@ -417,10 +591,10 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 8,
+        "match_score": 90,
+        "rank": 16,
         "reason": null,
-        "status": "keep"
+        "status": "unsure"
       },
       "profile": "backend-engineer-spain-eu",
       "remote_mode": "country",
@@ -447,7 +621,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 100,
-        "rank": 4,
+        "rank": 7,
         "reason": null,
         "status": "keep"
       },
@@ -563,7 +737,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 100,
-        "rank": 5,
+        "rank": 8,
         "reason": null,
         "status": "keep"
       },
@@ -591,7 +765,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 96,
         "rank": 2,
         "reason": null,
         "status": "keep"
@@ -620,7 +794,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 96,
         "rank": 3,
         "reason": null,
         "status": "keep"
@@ -649,8 +823,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 4,
+        "match_score": 96,
+        "rank": 10,
         "reason": null,
         "status": "keep"
       },
@@ -678,8 +852,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 5,
+        "match_score": 96,
+        "rank": 6,
         "reason": null,
         "status": "keep"
       },
@@ -707,8 +881,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 6,
+        "match_score": 96,
+        "rank": 7,
         "reason": null,
         "status": "keep"
       },
@@ -765,8 +939,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 7,
+        "match_score": 96,
+        "rank": 4,
         "reason": null,
         "status": "keep"
       },
@@ -794,7 +968,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 96,
         "rank": 1,
         "reason": null,
         "status": "keep"
@@ -998,7 +1172,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 16,
+        "rank": 15,
         "reason": null,
         "status": "unsure"
       },
@@ -1027,7 +1201,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 17,
+        "rank": 16,
         "reason": null,
         "status": "unsure"
       },
@@ -1056,7 +1230,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 18,
+        "rank": 17,
         "reason": null,
         "status": "unsure"
       },
@@ -1085,7 +1259,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 19,
+        "rank": 20,
         "reason": null,
         "status": "unsure"
       },
@@ -1113,8 +1287,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 8,
+        "match_score": 96,
+        "rank": 11,
         "reason": null,
         "status": "keep"
       },
@@ -1143,7 +1317,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 20,
+        "rank": 21,
         "reason": null,
         "status": "unsure"
       },
@@ -1371,13 +1545,13 @@
       "id": "da-scope-001",
       "language": "en",
       "prediction": {
-        "filter_route": "ambiguous",
-        "filter_stage": null,
-        "match_band": "strong",
-        "match_score": 88,
-        "rank": 14,
-        "reason": null,
-        "status": "keep"
+        "filter_route": "discarded",
+        "filter_stage": "heuristic_evaluator",
+        "match_band": null,
+        "match_score": null,
+        "rank": null,
+        "reason": "hybrid_or_not_explicit_remote",
+        "status": "discard"
       },
       "profile": "data-analyst-remote-latam",
       "remote_mode": "hybrid",
@@ -1404,7 +1578,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 21,
+        "rank": 22,
         "reason": null,
         "status": "unsure"
       },
@@ -1433,7 +1607,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 22,
+        "rank": 18,
         "reason": null,
         "status": "unsure"
       },
@@ -1462,7 +1636,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 23,
+        "rank": 19,
         "reason": null,
         "status": "unsure"
       },
@@ -1490,8 +1664,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 9,
+        "match_score": 96,
+        "rank": 8,
         "reason": null,
         "status": "keep"
       },
@@ -1519,8 +1693,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 10,
+        "match_score": 96,
+        "rank": 9,
         "reason": null,
         "status": "keep"
       },
@@ -1548,8 +1722,8 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
-        "rank": 11,
+        "match_score": 96,
+        "rank": 5,
         "reason": null,
         "status": "keep"
       },
@@ -1578,7 +1752,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 88,
-        "rank": 15,
+        "rank": 14,
         "reason": null,
         "status": "keep"
       },
@@ -1867,7 +2041,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 97,
         "rank": 2,
         "reason": null,
         "status": "keep"
@@ -2157,7 +2331,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 97,
         "rank": 3,
         "reason": null,
         "status": "keep"
@@ -2447,7 +2621,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 97,
         "rank": 4,
         "reason": null,
         "status": "keep"
@@ -2737,7 +2911,7 @@
         "filter_route": "ambiguous",
         "filter_stage": null,
         "match_band": "strong",
-        "match_score": 100,
+        "match_score": 97,
         "rank": 5,
         "reason": null,
         "status": "keep"
@@ -5290,7 +5464,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 5,
+        "rank": 9,
         "reason": null,
         "status": "keep"
       },
@@ -5319,7 +5493,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 6,
+        "rank": 10,
         "reason": null,
         "status": "keep"
       },
@@ -5348,7 +5522,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 7,
+        "rank": 11,
         "reason": null,
         "status": "keep"
       },
@@ -5406,7 +5580,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 15,
+        "rank": 24,
         "reason": null,
         "status": "unsure"
       },
@@ -5435,7 +5609,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 16,
+        "rank": 15,
         "reason": null,
         "status": "unsure"
       },
@@ -5551,7 +5725,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 8,
+        "rank": 5,
         "reason": null,
         "status": "keep"
       },
@@ -5580,7 +5754,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 9,
+        "rank": 12,
         "reason": null,
         "status": "keep"
       },
@@ -5841,7 +6015,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 17,
+        "rank": 16,
         "reason": null,
         "status": "unsure"
       },
@@ -5870,7 +6044,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 18,
+        "rank": 17,
         "reason": null,
         "status": "unsure"
       },
@@ -5899,7 +6073,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 10,
+        "rank": 6,
         "reason": null,
         "status": "keep"
       },
@@ -5928,7 +6102,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 19,
+        "rank": 18,
         "reason": null,
         "status": "unsure"
       },
@@ -5957,7 +6131,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 20,
+        "rank": 19,
         "reason": null,
         "status": "unsure"
       },
@@ -5986,7 +6160,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 21,
+        "rank": 20,
         "reason": null,
         "status": "unsure"
       },
@@ -6015,7 +6189,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 22,
+        "rank": 21,
         "reason": null,
         "status": "unsure"
       },
@@ -6044,7 +6218,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 11,
+        "rank": 13,
         "reason": null,
         "status": "keep"
       },
@@ -6073,7 +6247,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 12,
+        "rank": 7,
         "reason": null,
         "status": "keep"
       },
@@ -6102,7 +6276,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 13,
+        "rank": 8,
         "reason": null,
         "status": "keep"
       },
@@ -6131,7 +6305,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 23,
+        "rank": 22,
         "reason": null,
         "status": "unsure"
       },
@@ -6160,7 +6334,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 24,
+        "rank": 25,
         "reason": null,
         "status": "unsure"
       },
@@ -6189,7 +6363,7 @@
         "filter_stage": null,
         "match_band": "strong",
         "match_score": 86,
-        "rank": 25,
+        "rank": 23,
         "reason": null,
         "status": "unsure"
       },
@@ -6266,23 +6440,23 @@
       "vendor": "generic_html"
     }
   ],
-  "corpus_version": "2026-11-20.3",
+  "corpus_version": "2026-12-08.1",
   "metrics": {
-    "agent_queue": 110,
+    "agent_queue": 112,
     "classification": {
-      "abstention_rate": 0.13270142180094788,
+      "abstention_rate": 0.1336405529953917,
       "confusion_matrix": {
         "fn": 7,
-        "fp": 3,
-        "tn": 149,
-        "tp": 40
+        "fp": 1,
+        "tn": 154,
+        "tp": 43
       },
-      "f1": 0.888888888888889,
-      "false_negative_rate": 0.14893617021276595,
-      "false_positive_rate": 0.019736842105263157,
-      "precision": 0.9302325581395349,
-      "recall": 0.851063829787234,
-      "sample_size": 199
+      "f1": 0.9148936170212766,
+      "false_negative_rate": 0.14,
+      "false_positive_rate": 0.0064516129032258064,
+      "precision": 0.9772727272727273,
+      "recall": 0.86,
+      "sample_size": 205
     },
     "duplicate_rows": 0,
     "first_loss_counts": {
@@ -6290,20 +6464,20 @@
       "pre_filter": 2
     },
     "outcomes": {
-      "discard": 141,
-      "keep": 47,
-      "unsure": 28
+      "discard": 145,
+      "keep": 48,
+      "unsure": 29
     },
     "ranking": {
       "backend-engineer-spain-eu": {
         "duplicate_rows": 0,
         "mrr": 1.0,
-        "ndcg_at_10": 0.9305687780632227,
-        "precision_at_10": 0.9,
+        "ndcg_at_10": 1.0,
+        "precision_at_10": 1.0,
         "precision_at_5": 1.0,
-        "recall_at_10": 0.9,
-        "relevant_total": 10,
-        "shortlist_size": 17
+        "recall_at_10": 0.7692307692307693,
+        "relevant_total": 13,
+        "shortlist_size": 20
       },
       "data-analyst-remote-latam": {
         "duplicate_rows": 0,
@@ -6313,7 +6487,7 @@
         "precision_at_5": 1.0,
         "recall_at_10": 0.7142857142857143,
         "relevant_total": 14,
-        "shortlist_size": 23
+        "shortlist_size": 22
       },
       "ml-engineering-remote-eu": {
         "duplicate_rows": 0,
@@ -6328,9 +6502,9 @@
       "nurse-ireland-onsite": {
         "duplicate_rows": 0,
         "mrr": 1.0,
-        "ndcg_at_10": 0.9305687780632227,
+        "ndcg_at_10": 0.914856882358379,
         "precision_at_10": 0.9,
-        "precision_at_5": 1.0,
+        "precision_at_5": 0.8,
         "recall_at_10": 0.6,
         "relevant_total": 15,
         "shortlist_size": 25
@@ -6339,19 +6513,19 @@
     "slices": {
       "language": {
         "en": {
-          "abstention_rate": 0.18666666666666668,
+          "abstention_rate": 0.1858974358974359,
           "confusion_matrix": {
             "fn": 3,
-            "fp": 3,
-            "tn": 100,
-            "tp": 39
+            "fp": 1,
+            "tn": 105,
+            "tp": 42
           },
-          "f1": 0.9285714285714286,
-          "false_negative_rate": 0.07142857142857142,
-          "false_positive_rate": 0.02912621359223301,
-          "precision": 0.9285714285714286,
-          "recall": 0.9285714285714286,
-          "sample_size": 145,
+          "f1": 0.9545454545454545,
+          "false_negative_rate": 0.06666666666666667,
+          "false_positive_rate": 0.009433962264150943,
+          "precision": 0.9767441860465116,
+          "recall": 0.9333333333333333,
+          "sample_size": 151,
           "status": "measured"
         },
         "es": {
@@ -6373,33 +6547,33 @@
       },
       "profile": {
         "backend-engineer-spain-eu": {
-          "abstention_rate": 0.3,
+          "abstention_rate": 0.2692307692307692,
           "confusion_matrix": {
             "fn": 0,
-            "fp": 1,
-            "tn": 9,
-            "tp": 10
+            "fp": 0,
+            "tn": 13,
+            "tp": 13
           },
-          "f1": 0.9523809523809523,
+          "f1": 1.0,
           "false_negative_rate": 0.0,
-          "false_positive_rate": 0.1,
-          "precision": 0.9090909090909091,
+          "false_positive_rate": 0.0,
+          "precision": 1.0,
           "recall": 1.0,
-          "sample_size": 20,
+          "sample_size": 26,
           "status": "measured"
         },
         "data-analyst-remote-latam": {
           "abstention_rate": 0.24242424242424243,
           "confusion_matrix": {
             "fn": 0,
-            "fp": 1,
-            "tn": 18,
+            "fp": 0,
+            "tn": 19,
             "tp": 14
           },
-          "f1": 0.9655172413793104,
+          "f1": 1.0,
           "false_negative_rate": 0.0,
-          "false_positive_rate": 0.05263157894736842,
-          "precision": 0.9333333333333333,
+          "false_positive_rate": 0.0,
+          "precision": 1.0,
           "recall": 1.0,
           "sample_size": 33,
           "status": "measured"
@@ -6439,19 +6613,19 @@
       },
       "region": {
         "country": {
-          "abstention_rate": 0.41935483870967744,
+          "abstention_rate": 0.3783783783783784,
           "confusion_matrix": {
             "fn": 0,
-            "fp": 1,
-            "tn": 17,
-            "tp": 13
+            "fp": 0,
+            "tn": 21,
+            "tp": 16
           },
-          "f1": 0.962962962962963,
+          "f1": 1.0,
           "false_negative_rate": 0.0,
-          "false_positive_rate": 0.05555555555555555,
-          "precision": 0.9285714285714286,
+          "false_positive_rate": 0.0,
+          "precision": 1.0,
           "recall": 1.0,
-          "sample_size": 31,
+          "sample_size": 37,
           "status": "measured"
         },
         "eu": {
@@ -6474,13 +6648,13 @@
           "abstention_rate": 0.0,
           "confusion_matrix": {
             "fn": 0,
-            "fp": 1,
-            "tn": 20,
+            "fp": 0,
+            "tn": 21,
             "tp": 0
           },
           "f1": 0.0,
           "false_negative_rate": 0.0,
-          "false_positive_rate": 0.047619047619047616,
+          "false_positive_rate": 0.0,
           "precision": 0.0,
           "recall": 0.0,
           "sample_size": 21,
@@ -6585,19 +6759,19 @@
           "status": "measured"
         },
         "core": {
-          "abstention_rate": 0.2413793103448276,
+          "abstention_rate": 0.23770491803278687,
           "confusion_matrix": {
             "fn": 7,
-            "fp": 2,
-            "tn": 65,
-            "tp": 40
+            "fp": 0,
+            "tn": 70,
+            "tp": 43
           },
-          "f1": 0.898876404494382,
-          "false_negative_rate": 0.14893617021276595,
-          "false_positive_rate": 0.029850746268656716,
-          "precision": 0.9523809523809523,
-          "recall": 0.851063829787234,
-          "sample_size": 114,
+          "f1": 0.924731182795699,
+          "false_negative_rate": 0.14,
+          "false_positive_rate": 0.0,
+          "precision": 1.0,
+          "recall": 0.86,
+          "sample_size": 120,
           "status": "measured"
         },
         "negative": {
@@ -6619,17 +6793,17 @@
       },
       "vendor": {
         "ashby": {
-          "abstention_rate": 0.1282051282051282,
+          "abstention_rate": 0.15384615384615385,
           "confusion_matrix": {
             "fn": 1,
-            "fp": 1,
-            "tn": 26,
+            "fp": 0,
+            "tn": 27,
             "tp": 8
           },
-          "f1": 0.8888888888888888,
+          "f1": 0.9411764705882353,
           "false_negative_rate": 0.1111111111111111,
-          "false_positive_rate": 0.037037037037037035,
-          "precision": 0.8888888888888888,
+          "false_positive_rate": 0.0,
+          "precision": 1.0,
           "recall": 0.8888888888888888,
           "sample_size": 36,
           "status": "measured"
@@ -6667,19 +6841,19 @@
           "status": "measured"
         },
         "greenhouse": {
-          "abstention_rate": 0.10204081632653061,
+          "abstention_rate": 0.09090909090909091,
           "confusion_matrix": {
             "fn": 1,
-            "fp": 2,
-            "tn": 29,
-            "tp": 14
+            "fp": 1,
+            "tn": 33,
+            "tp": 17
           },
-          "f1": 0.9032258064516129,
-          "false_negative_rate": 0.06666666666666667,
-          "false_positive_rate": 0.06451612903225806,
-          "precision": 0.875,
-          "recall": 0.9333333333333333,
-          "sample_size": 46,
+          "f1": 0.9444444444444444,
+          "false_negative_rate": 0.05555555555555555,
+          "false_positive_rate": 0.029411764705882353,
+          "precision": 0.9444444444444444,
+          "recall": 0.9444444444444444,
+          "sample_size": 52,
           "status": "measured"
         },
         "json_api": {

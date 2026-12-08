@@ -76,7 +76,7 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
 5. **Open status.** Is the posting live and accepting applications? Closed, expired, "no longer
    accepting applications", or an empty/invalid page → discard, `closed_or_invalid`. So is a posting
    dated more than a year ago when nothing on the page shows it is still open.
-6. **Required language.** When the profile `prompt` names the languages the candidate speaks, a posting
+6. **Required language.** Use `criteria.spoken_languages` and any proficiency details in the profile `prompt`. When the profile establishes which languages the candidate speaks, a posting
    that requires another one (fluent German, French C1, native Dutch) → discard, `other`, naming the
    language in `discard_reason`. A language that is only "a plus" or "nice to have" does not count, and
    when the prompt names no languages this check does not apply.

@@ -1,10 +1,10 @@
 schema_version: 1
-corpus_version: 2026-11-20.3
+corpus_version: 2026-12-08.1
 purpose: Sanitized synthetic ground truth for offline quality benchmarking.
 cases_glob: cases/*.yaml
 fixtures_dir: fixtures
 profiles_dir: profiles
-minimum_cases: 216
+minimum_cases: 222
 split:
   algorithm: sha256(id) first 32 bits modulo 100
   dev_threshold: 70
@@ -15,3 +15,4 @@ labels: >-
   relabelled by the written rule in docs/self-improvement.md and 63 profile-diverse cases were added.
   The same delegation added 27 region-scope cases synthesized from live postings of sessions 3 and 4,
   and 6 US-location cases (session 7): US clinics with no country named, and Irish and Argentine controls.
+  Six synthetic workplace-language cases reproduce mandatory, optional, and alternative requirements (#178).

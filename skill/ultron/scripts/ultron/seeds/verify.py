@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.identity import seed_identity
@@ -66,7 +66,7 @@ class Proposal:
     board: str = ""
     careers_url: str = ""
     source_url: str = ""
-    # The title of a posting that named the company (a feed hint): a guessed board listing it is the company's.
+    # A title from a feed can help rank candidates but does not prove ownership.
     title: str = ""
 
 
@@ -98,7 +98,8 @@ def unconfirmed_seed(p: Proposal, ats: str, board: str, jobs, verdict: str) -> A
 
     ``wrong_tenant`` with a vendor-reported name: the board is stored under that company, tagged
     ``discovered_via:<proposal>``. Otherwise (``name_match``, ``ownership_unknown``) it keeps the proposal's
-    name, tagged ``ownership:unknown``. Both get ``UNCONFIRMED_SEED_PRIORITY``.
+    name, tagged ``ownership:unknown``. Matching feed titles retain feed-hint priority. Other guesses get
+    ``UNCONFIRMED_SEED_PRIORITY``.
     """
     try:
         seed = _build_seed(p, ats, board, len(jobs))
@@ -118,6 +119,9 @@ def unconfirmed_seed(p: Proposal, ats: str, board: str, jobs, verdict: str) -> A
             "source_type": UNCONFIRMED_SOURCE_TYPE,
             "source_label": "Guessed board (ownership unknown)",
         }
+    if verdict != "wrong_tenant" and lists_title(jobs, p.title):
+        update.update(source_type=FEED_HINT_SOURCE_TYPE, source_label="Matching posting title (ownership unknown)")
+        return seed.model_copy(update=update)
     return seed.model_copy(update={**update, "priority": UNCONFIRMED_SEED_PRIORITY})
 
 
@@ -196,12 +200,19 @@ class _DomainScopedPages:
     """``fetch_page_links`` client whose requests and redirect hops stay on the page's registrable domain or a
     supported ATS domain (a careers page that redirects to its hosted board)."""
 
-    def __init__(self, client: HttpClient, domain: str) -> None:
+    def __init__(self, client: HttpClient, domain: str, *, first_party: bool) -> None:
         self._client = client
+        self._domain = domain
         self._domains = (domain, *SUPPORTED_ATS_DOMAINS)
+        self._first_party = first_party
 
     def get_text(self, url: str) -> tuple[int, str, str]:
-        return self._client.get_text(url, allowed_domains=self._domains)
+        status, final_url, text = self._client.get_text(url, allowed_domains=self._domains)
+        if self._first_party and not final_url.startswith("https://"):
+            return 400, "", ""
+        if self._first_party and registrable_domain(final_url) != self._domain:
+            text = ""  # An ATS redirect identifies the destination, never links on its tenant page.
+        return status, final_url, text
 
 
 def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | None:
@@ -227,12 +238,17 @@ def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | N
         return url, reg, "aggregator"
     own = registrable_domain(p.domain)
     if own:
-        return (url, reg, "company") if reg == own else None
-    if domain_slug(reg).replace("-", "") in company_keys(p.company):
-        return url, reg, "company"
+        return (_first_party_url(url), reg, "company") if reg == own and url.startswith("https://") else None
+    if explicit and url.startswith("https://") and domain_slug(reg).replace("-", "") in company_keys(p.company):
+        return _first_party_url(url), reg, "company"
     if explicit and looks_like_company_jobs_url(url):
         return url, reg, "aggregator"
     return None
+
+
+def _first_party_url(url: str) -> str:
+    parsed = urlsplit(url)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
 
 
 # A board the vendor reports under the company's name outranks one it reports under no name, which outranks one
@@ -240,39 +256,32 @@ def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | N
 _DOUBT_RANK = {"wrong_tenant": 0, "ownership_unknown": 1, "name_match": 2}
 
 
-def _guess_stops(p: Proposal, *, own_slug: str, explicit: bool) -> frozenset[str]:
+def _guess_stops(p: Proposal, *, explicit: bool) -> frozenset[str]:
     """Verdicts of a guessed board that end the guesses.
 
-    Past its domain slug, a short name's guess is never proven: the first board that answers ends them. A longer
-    name stops at a board the vendor reports under its name (the best a guess finds, as when that name was taken
-    as proof), and at one reporting no name when neither a domain slug nor a hinted title can still prove a later
-    board. A board reported under another company never stops them.
+    The first answer to a short name ends guessing after domain slugs. With longer names and no title clue,
+    matching or absent vendor metadata ends guessing. A compatible hinted title ends guessing separately.
     """
     if explicit:
         return frozenset()
     if is_short_name(p.company):
         return frozenset({"name_match", "ownership_unknown", "wrong_tenant"})
-    if own_slug or p.title:
-        return frozenset({"name_match"})
+    if p.title:
+        return frozenset()
     return frozenset({"name_match", "ownership_unknown"})
 
 
-def _outranks(verdict: Ownership, doubtful: tuple | None) -> bool:
-    return doubtful is None or _DOUBT_RANK[verdict] > _DOUBT_RANK[doubtful[0]]
+def _doubt_rank(verdict: Ownership, hinted: bool, domain_match: bool) -> tuple[bool, bool, int]:
+    compatible = verdict != "wrong_tenant"
+    return compatible and hinted, compatible and domain_match, _DOUBT_RANK[verdict]
 
 
-def _judge(p: Proposal, board: str, jobs, mode: str, *, explicit: bool) -> Ownership:
-    if mode == "guess":
-        return guessed_board_ownership(p, board, jobs)
-    verdict = linked_board_ownership(p, board, jobs)
-    # An explicit careers_url is the proposer's own pointer to the page, trusted like an explicit ats/board pair.
-    return "owned" if explicit and verdict == "name_match" else verdict
-
-
-def _linked_boards(links: list[str]) -> list[tuple[str, str]]:
+def _linked_boards(links: list[str], *, first_party: bool) -> list[tuple[str, str]]:
     """Distinct ATS boards linked from a page: only links on a vendor host, never a slug built from a name."""
     boards: list[tuple[str, str]] = []
     for link in links:
+        if first_party and not link.startswith("https://"):
+            continue
         try:
             host = (urlparse(link).hostname or "").lower()
         except ValueError:
@@ -287,6 +296,7 @@ def _linked_boards(links: list[str]) -> list[tuple[str, str]]:
 
 def verify_proposal(
     p: Proposal, *, client: HttpClient, timeout: int, verify_only: bool = False, page_hops: PageHops | None = None,
+    excluded_vendors: frozenset[str] = frozenset(), excluded_seed_ids: frozenset[str] = frozenset(),
 ) -> VerifyResult:
     """Probe a proposed company/URL to verify a supported ATS board seed."""
     def unresolved(reason: str) -> VerifyResult:
@@ -296,7 +306,7 @@ def verify_proposal(
         """Stop on the global budget, keeping a guessed board that already answered (stored tagged, unconfirmed)."""
         if doubtful is None:
             return unresolved("budget_exhausted")
-        _verdict, candidate, seed = doubtful
+        _rank, _verdict, candidate, seed = doubtful
         return VerifyResult(p, "unresolved", seed, candidate["postings"], "budget_exhausted", candidate=candidate)
 
     successfactors = p.ats.strip().lower() == SUCCESSFACTORS_VENDOR
@@ -320,24 +330,26 @@ def verify_proposal(
         passes = [primary, normalized]
         own_slug = domain_slug(p.domain)
         if own_slug and is_short_name(p.company):
-            # Only the domain slug can prove a short name's board: probe it on every vendor first.
+            # Probe the domain slug before looser name guesses.
             passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
         for slugs in passes:
             pairs.extend((vendor, slug) for vendor in PROBE_VENDORS for slug in slugs)
     own_label = "" if has_explicit else domain_slug(p.domain)
-    stop_on = _guess_stops(p, own_slug=own_label, explicit=has_explicit)
+    stop_on = _guess_stops(p, explicit=has_explicit)
 
     unsupported = invalid = unparseable = host_budget = vendor_budget = budget_spent = rate_limited = False
-    # (verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.
-    doubtful: tuple[Ownership, dict, AtsBoardSeed | None] | None = None
-    skipped_vendors: set[str] = set()
+    # (rank, verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.
+    doubtful: tuple[tuple[bool, bool, int], Ownership, dict, AtsBoardSeed | None] | None = None
+    skipped_vendors = set(excluded_vendors)
     seen: set[tuple[str, str]] = set()
     answered: dict[tuple[str, str], list] = {}  # boards that answered, with their postings
 
-    def probe(candidates: list[tuple[str, str]], mode: str) -> VerifyResult | None:
+    def probe(candidates: list[tuple[str, str]], mode: str, source_url: str = "") -> VerifyResult | None:
         """Try ``candidates``; ``mode``: explicit | guess | company_page | aggregator_page."""
         nonlocal unsupported, invalid, unparseable, host_budget, vendor_budget, budget_spent, rate_limited, doubtful
         for ats, board in candidates:
+            if excluded_seed_ids and make_seed_id(ats, board) in excluded_seed_ids:
+                continue
             key = seed_identity(ats, board)
             try:
                 if key in seen:
@@ -387,24 +399,26 @@ def verify_proposal(
                 # jobs array alone is never proof that the company owns that board.
                 continue
             if mode in {"guess", "aggregator_page"}:
-                verdict = _judge(p, board, jobs, mode, explicit=has_explicit)
+                verdict = (guessed_board_ownership(p, jobs) if mode == "guess"
+                           else linked_board_ownership(p, board, jobs))
                 if mode == "aggregator_page" and verdict == "wrong_tenant":
-                    continue  # the page links another company's board
-                if verdict != "owned":
-                    # Keep probing: a later vendor, slug or page link may hold the company's own board.
-                    if _outranks(verdict, doubtful):
-                        doubtful = (
-                            verdict, {"ats": ats, "board": board, "postings": len(jobs)},
-                            unconfirmed_seed(p, ats, board, jobs, verdict),
-                        )
-                    # The domain slug is probed on every vendor even when one of its tenants names another company.
-                    if mode == "guess" and verdict in stop_on and board != own_label:
-                        return None
                     continue
+                hinted = verdict != "wrong_tenant" and lists_title(jobs, p.title)
+                rank = _doubt_rank(verdict, hinted, board == own_label)
+                if doubtful is None or rank > doubtful[0]:
+                    doubtful = (rank, verdict, {"ats": ats, "board": board, "postings": len(jobs)},
+                                unconfirmed_seed(p, ats, board, jobs, verdict))
+                if mode == "guess" and (hinted or (verdict in stop_on and board != own_label)):
+                    return None
+                continue
+            if mode == "company_page" and guessed_board_ownership(p, jobs) == "wrong_tenant":
+                continue
             try:
                 seed = _build_seed(p, ats, board, len(jobs), method=mode)
             except ValueError:  # vendor outside the supported Literal
                 continue
+            if source_url:
+                seed.source_url = source_url
             return VerifyResult(p, "verified", seed, len(jobs), "", tuple(jobs))
         return None
 
@@ -422,8 +436,10 @@ def verify_proposal(
         hops = page_hops if page_hops is not None else PageHops()
         page_skipped = not hops.take((urlparse(url).hostname or "").lower())
         if not page_skipped:
+            first_party = kind == "company"
             try:
-                links = fetch_page_links(url, timeout, client=_DomainScopedPages(client, reg))
+                links = fetch_page_links(url, timeout, client=_DomainScopedPages(client, reg, first_party=first_party),
+                                         literal_only=first_party)
             except RequestBudgetExceeded as exc:
                 scope = getattr(exc, "scope", "global")
                 if scope not in {"host", "vendor"}:
@@ -433,14 +449,14 @@ def verify_proposal(
             except HostBlocked:  # the page (or the ATS board it redirects to) is blocked: not checked
                 page_unchecked = "host_blocked"
                 links = []
-            boards = _linked_boards(links)[:PAGE_HOP_MAX_BOARDS]
-            found = probe(boards, f"{kind}_page")
+            boards = _linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
+            found = probe(boards, f"{kind}_page", source_url=url if kind == "company" else "")
             if found is not None:
                 return found
             if budget_spent:
                 return budget_exhausted()
     if doubtful is not None:
-        verdict, candidate, seed = doubtful
+        _rank, verdict, candidate, seed = doubtful
         reason = "wrong_tenant" if verdict == "wrong_tenant" else "ownership_unknown"
         return VerifyResult(p, "unresolved", seed, candidate["postings"], reason, candidate=candidate)
     if invalid:

@@ -254,7 +254,7 @@ class PageLinksUnavailable(Exception):
 
 
 def fetch_page_links(
-    url: str, timeout: int, *, client: AtsHTTPClient, require_completed: bool = False,
+    url: str, timeout: int, *, client: AtsHTTPClient, require_completed: bool = False, literal_only: bool = False,
 ) -> list[str]:
     """Links found on ``url``. ``client`` is required (ULTRON has a single network path).
 
@@ -262,7 +262,8 @@ def fetch_page_links(
     HTML check relies on the body only. The network failures MARK III swallowed (any ``Exception``)
     are swallowed here too, except the request budget and a blocked host or vendor (nothing was requested, so
     the page is unchecked, not empty), which propagate. With ``require_completed``, a failed
-    fetch raises ``PageLinksUnavailable`` instead of returning an empty list.
+    fetch raises ``PageLinksUnavailable`` instead of returning an empty list. With ``literal_only``, return
+    only visited URLs and literal anchor or iframe targets, excluding redirect parameters and text.
     """
     try:
         status, final_url, text = client.get_text(url)  # type: ignore[attr-defined]
@@ -287,7 +288,7 @@ def fetch_page_links(
         if parse_feed_url(clean) is not None:
             seen.add(clean)
             out.append(clean)
-            for target in redirect_targets(clean):
+            for target in (() if literal_only else redirect_targets(clean)):
                 if target not in seen:
                     seen.add(target)
                     out.append(target)
@@ -301,10 +302,12 @@ def fetch_page_links(
 
     try:
         soup = BeautifulSoup(text, "html.parser")
-        for node in soup.select("a[href]"):
-            href = str(node.get("href", "")).strip()
+        for node in soup.select("a[href], iframe[src]"):
+            href = str(node.get("href" if node.name == "a" else "src", "")).strip()
             if href.startswith("http://") or href.startswith("https://"):
                 add(href)
+        if literal_only:
+            return out[:300]
         for node in soup.select("meta[content]"):
             content = str(node.get("content", ""))
             for extracted in extract_urls_from_text(content):
@@ -313,6 +316,8 @@ def fetch_page_links(
         # Malformed markup only skips the HTML pass; the plain-text URL scan below still runs.
         pass
 
+    if literal_only:
+        return out[:300]
     for extracted in extract_urls_from_text(text[:180000]):
         add(extracted)
     return out[:300]

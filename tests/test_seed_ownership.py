@@ -74,11 +74,11 @@ def test_legal_suffix_does_not_make_a_name_multi_word():
 
 
 @pytest.mark.parametrize("domain", ["acme.com", "https://careers.acme.com/", "acme.co.uk"])
-def test_domain_derived_slug_verifies(domain):
+def test_domain_derived_slug_stays_unconfirmed(domain):
     client = make_client(handler_for({("greenhouse", "acme"): gh_jobs("acme")}))
     res = verify_proposal(Proposal("Acme", domain=domain), client=client, timeout=5)
-    assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "acme")
-    assert res.seed.verification["method"] == "guess"
+    assert res.status == "unresolved" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "acme")
+    assert seeds.is_unconfirmed(res.seed)
 
 
 def test_short_name_with_a_domain_probes_the_domain_slug_on_every_vendor_first():
@@ -90,8 +90,9 @@ def test_short_name_with_a_domain_probes_the_domain_slug_on_every_vendor_first()
         return handler_for(boards)(request)
 
     res = verify_proposal(Proposal("Acme", domain="acmeinsurance.com"), client=make_client(recording), timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "acmeinsurance"
-    assert not any("/boards/acme/" in url for url in seen)  # the owned board is found before any name guess
+    assert res.status == "unresolved" and res.seed.board_identifier == "acmeinsurance"
+    first_name_guess = next(i for i, url in enumerate(seen) if "/boards/acme/" in url)
+    assert any("acmeinsurance" in url for url in seen[:first_name_guess])
 
     seen.clear()
     del boards[("lever", "acmeinsurance")]
@@ -125,7 +126,7 @@ def test_a_vendor_name_matching_the_company_is_not_proof_of_ownership():
 def test_diacritics_and_legal_forms_are_normalized_in_the_vendor_name():
     client = make_client(handler_for({("greenhouse", "nanalabs"): gh_jobs("nanalabs", "NANA LABS S.L.")}))
     assert verify_proposal(Proposal("Ñaña Labs"), client=client, timeout=5).reason == "ownership_unknown"
-    assert verify_proposal(Proposal("Ñaña Labs", title="Engineer"), client=client, timeout=5).status == "verified"
+    assert verify_proposal(Proposal("Ñaña Labs", title="Engineer"), client=client, timeout=5).status == "unresolved"
 
 
 def test_multi_word_name_with_another_vendor_name_is_wrong_tenant():
@@ -145,14 +146,14 @@ def test_multi_word_name_without_vendor_metadata_is_ownership_unknown():
     assert (res.reason, res.candidate["ats"]) == ("ownership_unknown", "lever")
 
 
-def test_wrong_tenant_hit_does_not_stop_the_search_for_the_owned_board():
+def test_wrong_tenant_hit_does_not_stop_the_search_for_a_better_candidate():
     client = make_client(handler_for({
         ("greenhouse", "examplelabs"): gh_jobs("examplelabs", "Other Company"),
         ("lever", "examplelabs"): lever_jobs("examplelabs"),
     }))
     res = verify_proposal(Proposal("Example Labs", domain="examplelabs.io"), client=client, timeout=5)
-    # A board at the domain's label that names another company is not the company's: lever's (no name) is.
-    assert res.status == "verified" and res.seed.ats == "lever"
+    # The unnamed Lever board is a better candidate than the board under another company.
+    assert res.status == "unresolved" and res.seed.ats == "lever"
     client = make_client(handler_for({
         ("greenhouse", "examplelabs"): gh_jobs("examplelabs", "Other Company"),
         ("greenhouse", "example-labs"): gh_jobs("example-labs", "Example Labs"),
@@ -161,7 +162,7 @@ def test_wrong_tenant_hit_does_not_stop_the_search_for_the_owned_board():
     # The search goes on past the other company's board; the one named like the company is kept, unconfirmed.
     assert (res.reason, res.candidate["board"]) == ("ownership_unknown", "example-labs")
     res = verify_proposal(Proposal("Example Labs", title="Engineer"), client=client, timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "example-labs"
+    assert res.status == "unresolved" and res.seed.board_identifier == "example-labs"
 
 
 def test_ownership_unknown_outranks_wrong_tenant():
@@ -195,7 +196,7 @@ def test_seeds_verify_reports_ownership_counts_and_the_candidate(capsys, tmp_pat
     src.write_text("".join(json.dumps(row) + "\n" for row in (
         {"company": "Acme"},
         {"company": "Example Labs"},
-        {"company": "Zentro", "domain": "zentro.example"},
+        {"company": "Zentro", "ats": "greenhouse", "board": "zentro"},
     )), encoding="utf-8")
     assert main(["seeds", "verify", "--run", run_id, "--from", str(src)]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -212,11 +213,11 @@ def test_seeds_verify_reports_ownership_counts_and_the_candidate(capsys, tmp_pat
     assert linked["acme"].priority == linked["examplelabs"].priority == seeds.UNCONFIRMED_SEED_PRIORITY
 
 
-def test_a_one_word_board_listing_the_hinted_posting_is_owned():
+def test_a_one_word_board_listing_the_hinted_posting_is_unconfirmed():
     # Campaign C21: Hudl's board was stored as ownership unknown and ranked last, though it listed the hint.
     client = make_client(handler_for({("greenhouse", "acme"): gh_jobs("acme")}))
     res = verify_proposal(Proposal("Acme", title="  engineer "), client=client, timeout=5)
-    assert (res.status, res.seed.priority != seeds.UNCONFIRMED_SEED_PRIORITY) == ("verified", True)
+    assert (res.status, seeds.is_unconfirmed(res.seed)) == ("unresolved", True)
 
 
 def test_a_hinted_title_the_board_does_not_list_keeps_ownership_unknown():
@@ -282,8 +283,9 @@ def test_the_employers_own_careers_page_linking_the_board_proves_it():
     pages = {"https://examplelabs.example/careers": links("https://boards.greenhouse.io/examplelabs")}
     res = verify_proposal(Proposal("Example Labs", domain="examplelabs.example"),
                           client=recording_client(boards, pages), timeout=5)
-    # The domain label is the board slug: proven before the careers page is needed.
     assert res.status == "verified"
+    assert res.seed.source_url == "https://examplelabs.example/careers"
+    assert res.seed.verification["method"] == "company_page"
     res = verify_proposal(Proposal("Example Labs", domain="example-labs-group.example"),
                           client=recording_client(boards, {}), timeout=5)
     assert res.reason == "ownership_unknown"
@@ -293,12 +295,12 @@ def test_the_employers_own_careers_page_linking_the_board_proves_it():
     assert res.status == "verified" and res.seed.board_identifier == "examplelabs"
 
 
-def test_a_feed_hint_needs_the_hinted_title_not_the_tenants_name():
+def test_feed_hint_with_matching_title_and_name_stays_unconfirmed():
     client = recording_client({("greenhouse", "examplelabs"): gh_jobs("examplelabs", "Example Labs")})
     res = verify_proposal(Proposal("Example Labs", title="Staff Data Scientist"), client=client, timeout=5)
     assert (res.status, res.reason) == ("unresolved", "ownership_unknown")
     res = verify_proposal(Proposal("Example Labs", title="Engineer"), client=client, timeout=5)
-    assert res.status == "verified" and seeds.as_feed_company(res).source_type == seeds.FEED_HINT_SOURCE_TYPE
+    assert res.status == "unresolved" and seeds.is_unconfirmed(res.seed)
 
 
 def test_an_aggregator_page_link_with_the_tenants_name_stays_unconfirmed():
@@ -310,7 +312,7 @@ def test_an_aggregator_page_link_with_the_tenants_name_stays_unconfirmed():
     assert seeds.is_unconfirmed(res.seed)
     res = verify_proposal(Proposal("Zentro Labs", source_url=url, title="Engineer"),
                           client=recording_client(boards, pages), timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "zentro-careers"
+    assert res.status == "unresolved" and res.seed.board_identifier == "zentro-careers"
     # The page also links a board the vendor reports under another company: never kept.
     boards = {("greenhouse", "othercorp"): gh_jobs("othercorp", "Other Corp")}
     pages = {url: links("https://boards.greenhouse.io/othercorp")}
@@ -319,23 +321,23 @@ def test_an_aggregator_page_link_with_the_tenants_name_stays_unconfirmed():
     assert res.reason == "no_board_found" and res.seed is None
 
 
-def test_an_explicit_careers_url_on_a_job_site_keeps_its_trust():
+def test_an_explicit_careers_url_on_a_job_site_stays_unconfirmed():
     url = "https://jobsite.example/careers/zentro-123"
     boards = {("greenhouse", "zentro-careers"): gh_jobs("zentro-careers", "Zentro Labs")}
     pages = {url: links("https://boards.greenhouse.io/zentro-careers")}
     res = verify_proposal(Proposal("Zentro Labs", careers_url=url), client=recording_client(boards, pages), timeout=5)
-    assert res.status == "verified" and res.seed.board_identifier == "zentro-careers"
+    assert res.status == "unresolved" and res.seed.board_identifier == "zentro-careers"
 
 
 @pytest.mark.parametrize(("company_name", "title", "expected"), [
     ("Example Labs", "", "name_match"),
     (None, "", "ownership_unknown"),
     ("Other Corp", "Engineer", "wrong_tenant"),
-    ("Example Labs", "Engineer", "owned"),
+    ("Example Labs", "Engineer", "name_match"),
 ])
 def test_guessed_board_ownership_verdicts(company_name, title, expected):
     jobs = [SimpleNamespace(title="Engineer", raw_payload=gh_jobs("examplelabs", company_name)["jobs"][0])]
-    assert seeds.guessed_board_ownership(Proposal("Example Labs", title=title), "examplelabs", jobs) == expected
+    assert seeds.guessed_board_ownership(Proposal("Example Labs", title=title), jobs) == expected
 
 
 def test_seeds_verify_counts_a_spoofed_name_as_ownership_unknown(capsys, tmp_path):
@@ -366,7 +368,7 @@ def test_a_tenant_at_the_domain_label_never_preempts_the_name_slug_board():
     domain = "lifeatexamplelabs.example"
     res = verify_proposal(Proposal("Example Labs", domain=domain, title="Engineer"),
                           client=recording_client(boards), timeout=5)
-    assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "examplelabs")
+    assert res.status == "unresolved" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "examplelabs")
     seen: list[str] = []
     res = verify_proposal(Proposal("Example Labs", domain=domain), client=recording_client(boards, seen=seen),
                           timeout=5)
@@ -375,11 +377,28 @@ def test_a_tenant_at_the_domain_label_never_preempts_the_name_slug_board():
     assert not any("lifeatexamplelabs" in url for url in seen if "lifeatexamplelabs.example" not in url)
     named_other = boards[("greenhouse", "lifeatexamplelabs")]["jobs"]
     jobs = [SimpleNamespace(title="Engineer", raw_payload=named_other[0])]
-    assert seeds.guessed_board_ownership(Proposal("Example Labs", domain=domain), "lifeatexamplelabs",
-                                         jobs) == "wrong_tenant"
+    assert seeds.guessed_board_ownership(Proposal("Example Labs", domain=domain), jobs) == "wrong_tenant"
 
 
 def test_a_short_names_domain_slug_is_probed_past_a_tenant_naming_another_company():
     boards = {("greenhouse", "acme"): gh_jobs("acme", "Other Corp"), ("lever", "acme"): lever_jobs("acme")}
     res = verify_proposal(Proposal("Acme", domain="acme.com"), client=recording_client(boards), timeout=5)
-    assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("lever", "acme")
+    assert res.status == "unresolved" and (res.seed.ats, res.seed.board_identifier) == ("lever", "acme")
+
+
+@pytest.mark.parametrize(("method", "source", "expected"), [
+    ("guess", "agent_generated", True),
+    ("aggregator_page", "agent_generated", True),
+    ("company_page", "feed_hint", False),
+    ("explicit", "agent_generated", False),
+    ("", "agent_generated", True),
+    ("", "feed_hint", True),
+    ("", "feed_company", True),
+    ("", "manual_yaml", False),
+])
+def test_legacy_inventory_reports_uncorroborated_owners(method, source, expected):
+    from ultron.core.models import AtsBoardSeed
+
+    seed = AtsBoardSeed(seed_id="lever:acme", company="Acme", ats="lever", board_identifier="acme",
+                        source_type=source, verification={"method": method} if method else {})
+    assert seeds.is_unconfirmed(seed) is expected

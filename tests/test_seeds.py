@@ -90,7 +90,7 @@ def test_verify_probes_suffix_stripped_slug():
     assert res.reason == "ownership_unknown" and res.candidate == {"ats": "lever", "board": "acme", "postings": 1}
     res = verify_proposal(Proposal("Acme GmbH", domain="acme.de"), client=make_client(handler, max_requests=200),
                           timeout=5)
-    assert res.status == "verified" and res.seed.ats == "lever" and res.seed.board_identifier == "acme"
+    assert res.status == "unresolved" and res.seed.ats == "lever" and res.seed.board_identifier == "acme"
 
 
 def test_verify_probes_literal_slugs_on_every_vendor_before_normalized_guesses():
@@ -122,7 +122,7 @@ def test_verify_probes_until_found():
         return httpx.Response(404)
 
     res = verify_proposal(Proposal("Acme", domain="acme.io"), client=make_client(handler), timeout=5)
-    assert res.status == "verified" and res.seed.ats == "lever" and res.postings == 1
+    assert res.status == "unresolved" and res.seed.ats == "lever" and res.postings == 1
 
 
 def test_verify_slug_probing_rejects_empty_board():
@@ -451,7 +451,7 @@ def test_per_host_budget_skips_vendor_but_tries_others():
 
     client = make_client(handler, max_requests_per_host=1)
     first = verify_proposal(Proposal("Acme", domain="acme.io"), client=client, timeout=5)
-    assert first.status == "verified" and first.seed.ats == "lever"
+    assert first.status == "unresolved" and first.seed.ats == "lever"
     second = verify_proposal(Proposal("Other"), client=client, timeout=5)
     assert second.reason != "budget_exhausted"
 
@@ -648,7 +648,7 @@ def test_a_later_verification_promotes_an_unconfirmed_stored_seed():
         "priority": seeds.UNCONFIRMED_SEED_PRIORITY,
     })
     assert add_seeds([guessed], profile_slug="p1") == 1
-    verified = seed("acme").model_copy(update={"source_type": "agent_generated", "source_label": "Agent proposal"})
+    verified = seed("acme").model_copy(update={"source_type": "agent_generated", "source_label": "Agent proposal", "verification": {"method": "explicit"}})
     assert add_seeds([verified], profile_slug="p2") == 0
     [stored] = [s for s in load_inventory("p2") if s.board_identifier == "acme" and s.ats == "greenhouse"]
     assert stored.source_type == "agent_generated" and "ownership:unknown" not in stored.tags

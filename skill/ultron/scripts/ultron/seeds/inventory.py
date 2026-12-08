@@ -184,4 +184,9 @@ OTHER_COMPANY_SOURCE_TYPE = "guessed_other_company"
 
 def is_unconfirmed(seed: AtsBoardSeed) -> bool:
     """Return True if ``seed`` originates from an unconfirmed company source."""
-    return seed.source_type in {UNCONFIRMED_SOURCE_TYPE, OTHER_COMPANY_SOURCE_TYPE}
+    if seed.source_type in {UNCONFIRMED_SOURCE_TYPE, OTHER_COMPANY_SOURCE_TYPE}:
+        return True
+    method = seed.verification.get("method")
+    return method in ("guess", "aggregator_page", "unconfirmed") or (
+        not method and seed.source_type in {"feed_hint", "feed_company", "agent_generated"}
+    )

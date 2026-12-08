@@ -309,7 +309,7 @@ def test_feed_seeds_do_not_count_toward_the_target(requests_log, capsys):
     feed = [AtsBoardSeed(seed_id=f"lever:feed{i}", company=f"Feed {i}", ats="lever", board_identifier=f"feed{i}",
                          source_type=kind) for i, kind in enumerate(["feed_discovered", "feed_company"] * 2)]
     agent = [AtsBoardSeed(seed_id="ashby:agentco", company="Agent Co", ats="ashby", board_identifier="agentco",
-                          source_type="agent_generated", verification={"postings": 3})]
+                          source_type="agent_generated", verification={"postings": 3, "method": "explicit"})]
     seeds.add_seeds([*feed, *agent], profile_slug=profiles.EXAMPLE_SLUG)
     out = _new_run(capsys)
     assert (out["fitting_seeds"], out["seed_deficit"]) == (1, 34)

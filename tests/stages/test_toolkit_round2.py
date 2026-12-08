@@ -253,8 +253,8 @@ def test_a_probed_board_named_by_its_tenant_stays_unconfirmed(monkeypatch):
         asked.append(seed.seed_id)
         return [posting]
     monkeypatch.setattr(boards, "list_board", listing)
-    seed, postings, confirmed = boards.probe_board("Example Labs", None, 5)
-    assert (seed.board_identifier, postings, confirmed) == ("examplelabs", [posting], False)
+    seed, postings = boards.probe_board("Example Labs", None, 5)
+    assert (seed.board_identifier, postings) == ("examplelabs", [posting])
     assert len(asked) == 1  # the best a guess can find: no further board is probed
     monkeypatch.setattr(boards, "inventory_board", lambda name: None)
     monkeypatch.setattr(boards, "remember_board", lambda *args: remembered.append(args))
@@ -298,12 +298,10 @@ def test_new_only_keeps_a_new_opening_behind_a_seen_one():
     assert [d["id"] for d in search._rank(kept, ["ML Lead"])] == ["b"]
 
 
-def test_a_confirmed_company_board_joins_the_profile_inventory(monkeypatch):
+def test_a_company_board_guess_stays_out_of_the_profile_inventory():
     from ultron import seeds
-    from ultron.toolkit import boards
-    monkeypatch.setattr(boards, "guessed_board_ownership", lambda *_a: "owned")
     inspect.inspect_jobs(SLUG, [], ["Acme"])
-    assert any(s.board_identifier == "acme" for s in seeds.load_inventory(SLUG))
+    assert not any(s.board_identifier == "acme" for s in seeds.load_inventory(SLUG))
 
 
 def test_board_reads_keep_date_provenance_and_closure():

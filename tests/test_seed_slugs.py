@@ -106,7 +106,7 @@ def test_slug_probing_reaches_the_bare_slug_vendors(vendor):
         return httpx.Response(404)
 
     res = verify_proposal(Proposal(company="Acme", domain="acme.com"), client=make_client(handler), timeout=5)
-    assert res.status == "verified", res.reason
+    assert res.status == "unresolved", res.reason
     assert (res.seed.ats, res.seed.board_identifier, res.postings) == (vendor, "acme", 1)
 
 

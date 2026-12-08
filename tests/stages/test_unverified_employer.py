@@ -126,7 +126,7 @@ def test_quick_cache_keeps_employer_warning_with_full_posting_evidence(listed_fi
 
 def test_quick_marks_new_company_probe_with_unconfirmed_ownership(monkeypatch):
     monkeypatch.setattr("ultron.toolkit.boards.inventory_board", lambda _name: None)
-    monkeypatch.setattr("ultron.toolkit.boards.probe_board", lambda *_args: (_seed("manual_yaml"), [_posting()], False))
+    monkeypatch.setattr("ultron.toolkit.boards.probe_board", lambda *_args: (_seed("manual_yaml"), [_posting()]))
 
     dossiers, cache, miss = company_dossiers("Acme", object(), 5, ProfileContext(PROFILE, ""))
     assert miss is None
@@ -141,7 +141,7 @@ def test_quick_uses_warned_canonical_identity_for_ats_url_alias(monkeypatch):
     alias = "https://job-boards.greenhouse.io/acme/jobs/123"
     probe = _seed("manual_yaml")
     monkeypatch.setattr("ultron.toolkit.boards.inventory_board", lambda _name: None)
-    monkeypatch.setattr("ultron.toolkit.boards.probe_board", lambda *_args: (probe, [_posting()], False))
+    monkeypatch.setattr("ultron.toolkit.boards.probe_board", lambda *_args: (probe, [_posting()]))
     _, cache, _ = company_dossiers("Acme", object(), 5, ProfileContext(PROFILE, slug))
     cache_postings(slug, cache)
 

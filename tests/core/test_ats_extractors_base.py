@@ -15,6 +15,7 @@ def test_parse_generic_prefers_jsonld_over_meta_and_h1():
     <script type="application/ld+json">
     {"@type": "JobPosting", "title": "Senior ML Engineer", "hiringOrganization": {"name": "Acme Corp"},
      "jobLocation": {"address": {"addressLocality": "Madrid", "addressCountry": "ES"}},
+     "applicantLocationRequirements": {"@type": "Country", "name": "Netherlands"},
      "jobLocationType": "TELECOMMUTE", "datePosted": "2026-01-05"}
     </script>
     <meta property="og:title" content="Wrong Title"/>
@@ -25,6 +26,7 @@ def test_parse_generic_prefers_jsonld_over_meta_and_h1():
     assert job.title == "Senior ML Engineer"
     assert job.company == "Acme Corp"
     assert "Madrid" in job.location
+    assert job.applicant_locations == "Netherlands"
     assert job.posting_date == "2026-01-05"
     assert "Remote" in job.remote_text or job.remote_text
 

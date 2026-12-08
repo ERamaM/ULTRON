@@ -147,6 +147,7 @@ class ExtractedJob(BaseModel):
     location: str = ""
     remote_text: str = ""
     body_text: str = ""
+    applicant_locations: str = ""
     apply_available: bool = False
     posting_date: str | None = None
     posting_date_verified: bool = False

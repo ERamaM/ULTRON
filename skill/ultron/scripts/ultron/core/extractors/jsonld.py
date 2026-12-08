@@ -93,7 +93,8 @@ def _structured_fields_from_node(job: dict) -> dict[str, str]:
     company = _extract_company_from_jobposting(job)
     location_parts: list[str] = []
     location_parts.extend(_extract_location_parts(job.get("jobLocation")))
-    location_parts.extend(_extract_location_parts(job.get("applicantLocationRequirements")))
+    applicant_locations = _extract_location_parts(job.get("applicantLocationRequirements"))
+    location_parts.extend(applicant_locations)
     location = dedupe_join(location_parts, limit=3)
 
     remote_bits: list[str] = []
@@ -115,6 +116,7 @@ def _structured_fields_from_node(job: dict) -> dict[str, str]:
         "title": title,
         "company": company,
         "location": location,
+        "applicant_locations": dedupe_join(applicant_locations, limit=20)[:1000],
         "remote_text": remote_text,
         "posting_date": posting_date,
         "updated_at": updated_at,

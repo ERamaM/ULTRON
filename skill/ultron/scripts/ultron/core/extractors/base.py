@@ -525,6 +525,7 @@ def _parse_generic_with_provenance(
         location=location,
         remote_text=remote_text,
         body_text=body_text[:30000],
+        applicant_locations=structured.get("applicant_locations", ""),
         apply_available=apply_available,
         posting_date=posting_date,
         posting_date_verified=bool(explicitly_published),

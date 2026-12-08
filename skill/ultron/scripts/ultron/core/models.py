@@ -94,6 +94,7 @@ class CandidateUrl(BaseModel):
     # ``source_url`` and ``normalized_url`` stay the URLs ULTRON fetches and identifies the posting by.
     application_url: str = ""
     query_yield_bucket: str = ""
+    provider_job_key: str = ""
 
 
 class AtsBoardSeed(BaseModel):
@@ -227,6 +228,7 @@ class FinalRow(BaseModel):
     source_key: str = ""
     source_label: str = ""
     unverified_employer: bool = False
+    provider_job_key: str = Field(default="", exclude=True)
     # The posting's page at a job source whose terms ask for credit; exports show it with ``source_label``.
     listing_url: str = ""
     # The posting page ULTRON read, when ``apply_url`` is a link its source asks to keep unchanged: job identity

@@ -200,13 +200,21 @@ def _listed_locations(best: FinalRow, rows: list[FinalRow]) -> str:
     return "; ".join(locations[:_MAX_LISTED_LOCATIONS]) + (f" (+{extra} more)" if extra > 0 else "")
 
 
+def _location_group_key(row: FinalRow, merge_locations: bool) -> tuple[str, str, str] | None:
+    if row.provider_job_key and row.source_type == "ats_api" and row.found_by != VERIFIED_FOUND_BY:
+        # Keep separately listed on-site locations unless the profile permits a merge.
+        location = "" if merge_locations else str(row.location or "").strip().casefold()
+        return "", row.provider_job_key, location
+    return _posting_key(row) if merge_locations else None
+
+
 def _merge_location_variants(
     rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], home_rank: Callable[[FinalRow], tuple[int, ...]],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
     for index, row in enumerate(rows):
-        key = _posting_key(row) if mergeable(row) else None
+        key = _location_group_key(row, mergeable(row))
         if key is None:
             order.append(index)
         elif key in groups:
@@ -225,8 +233,9 @@ def _merge_location_variants(
         # arrival, so the same row represents the posting in every run whatever order the board lists the cities
         # in (the ledger tracks it as one job). Campaign C26: "Remote - Portugal" (location "Spain; Portugal") won
         # over "Remote - Spain" on the URL alone, as both named Spain.
-        best = min(members, key=lambda member: (_duplicate_quality(member), home_rank(member),
-                                                str(member.apply_url)))
+        best = min(members, key=lambda member: (
+            not item[0] and member.unverified_employer, _duplicate_quality(member), home_rank(member), str(member.apply_url),
+        ))
         if len(members) > 1:
             # In place: callers track rows by identity (finalize maps each row back to its posting).
             best.location = _listed_locations(best, members)

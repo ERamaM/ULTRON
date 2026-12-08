@@ -66,13 +66,17 @@ def test_greenhouse_uses_first_publication_over_last_edit():
 
 
 def test_greenhouse_falls_back_to_eu_host():
-    client = FakeClient([HttpError("HTTP 404", status_code=404), load("greenhouse_board.json")])
+    payload = load("greenhouse_board.json")
+    payload["jobs"][0]["internal_job_id"] = 42
+    client = FakeClient([HttpError("HTTP 404", status_code=404), payload])
     out = fetch_greenhouse_jobs("acme", client=client)
     assert [c[0] for c in client.calls] == [
         "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=false",
         "https://boards-api.eu.greenhouse.io/v1/boards/acme/jobs?content=false",
     ]
     assert out[0].apply_url == "https://boards.eu.greenhouse.io/acme/jobs/4012345"
+    assert out[0].provider_job_key == "greenhouse:eu:42"
+    assert out[1].provider_job_key == ""
 
 
 

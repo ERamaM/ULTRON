@@ -572,6 +572,7 @@ def posting_candidate(seed, posting, *, search_pass: str = "") -> CandidateUrl |
         snippet=snippet,
         matched_vendor=seed.ats,
         search_pass=search_pass,
+        provider_job_key=posting.provider_job_key,
     )
 
 

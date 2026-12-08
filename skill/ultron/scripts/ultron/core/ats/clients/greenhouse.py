@@ -101,9 +101,20 @@ def _fetch(board_identifier: str, timeout: int, client: AtsHTTPClient, *, includ
                 posted_at=posted_at,
                 raw_payload={key: value for key, value in job.items() if key != "content"},
                 description=_content_text(job.get("content")),
+                provider_job_key=_provider_job_key(job, eu=used_eu),
             )
         )
     return output
+
+
+def _provider_job_key(job: dict, *, eu: bool) -> str:
+    internal_id = job.get("internal_job_id")
+    public_id = job.get("id")
+    # Require a published posting ID so the client constructs the canonical vendor URL.
+    if type(internal_id) is not int or internal_id <= 0 or type(public_id) is not int or public_id <= 0:
+        return ""
+    region = "eu" if eu else "us"
+    return f"greenhouse:{region}:{internal_id}"
 
 
 _LINE_BREAK_TAGS = frozenset({

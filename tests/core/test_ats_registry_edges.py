@@ -30,7 +30,6 @@ from ultron.core.ats.registry import (
         ("https://acme.applytojob.com/apply/1", "jazzhr"),
         ("https://acme.factorialhr.com/job/1", "factorial"),
         ("https://acme.pinpointhq.com/postings/1", "pinpoint"),
-        ("https://acme.comeet.com/jobs/1", "comeet"),
         ("https://acme.wd1.myworkdayjobs.com/en-US/External/job/1", "workday"),
         ("https://acme.icims.com/jobs/1", "icims"),
         ("https://acme.taleo.net/careersection/acme/job/1", "taleo"),
@@ -55,8 +54,6 @@ def test_registry_rejects_marketing_pages_and_accepts_schemeless_urls():
     assert is_direct_supported_ats_host("boards.greenhouse.io") is True
     assert is_direct_supported_ats_host("example.test") is False
     assert extract_seed_from_url("https://developers.pinpointhq.com/docs/channels", "") is None
-    assert extract_seed_from_url("https://status.comeet.com", "") is None
-    assert extract_seed_from_url("https://www.comeet.com", "Spark Hire") is None
 
 
 @pytest.mark.parametrize("url", [
@@ -80,7 +77,6 @@ def test_vendor_marketing_hosts_are_never_boards(url):
     ("https://acme.factorialhr.com/", "acme"),
     ("https://acme.pinpointhq.com/postings/1", "acme"),
     ("https://acme.applytojob.com/apply/x", "acme"),
-    ("https://www.comeet.com/jobs/acme/41.001", "acme"),
 ])
 def test_tenant_hosts_next_to_marketing_hosts_still_give_boards(url, board):
     assert extract_seed_from_url(url, "Acme").board_identifier == board
@@ -134,9 +130,6 @@ def test_registry_vendor_seed_extractors_cover_marketing_and_fallback_routes():
     assert registry._factorial_seed("https://acme.factorialhr.com/jobs", "") == "acme"
     assert registry._jazzhr_seed("https://applytojob.com/apply/1", "Acme Corp") == "acme-corp"
     assert registry._pinpoint_seed("https://pinpointhq.com/postings/acme", "") == "acme"
-    assert registry._comeet_seed("https://comeet.com/acme/jobs", "") == "acme"
-    assert registry._comeet_seed("https://www.comeet.com/jobs/acme/41.001", "") == "acme"
-    assert registry._comeet_seed("https://unknown.example/jobs", "Acme Corp") == "acme-corp"
 
 
 def test_registry_workday_icims_taleo_and_parser_fallbacks():

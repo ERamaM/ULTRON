@@ -13,13 +13,13 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex%20%7C%20OpenCode%20%7C%20Antigravity-black)](#supported-agents)
 
-ULTRON is a production-ready agent skill, deterministic CLI, and stdio MCP server for **Claude Code, Codex, OpenCode, and Antigravity**. It automates end-to-end job searches for any role family and geographic region: your coding agent supplies judgment (CV-to-profile drafting, single-turn evaluation of factual dossiers, salary research, ATS CV rewrites, and tailored cover letters), while a local Python engine handles keyless web search, 22 direct ATS APIs, public job feeds, parallel inspection, lexical pre-ranking, persistent memory, Day-2 watch, SQLite ledger & Kanban exports, and `.docx` building.
+ULTRON is a production-ready agent skill, deterministic CLI, and stdio MCP server for **Claude Code, Codex, OpenCode, and Antigravity**. It automates end-to-end job searches for any role family and geographic region: your coding agent supplies judgment (CV-to-profile drafting, single-turn evaluation of factual dossiers, salary research, ATS CV rewrites, and tailored cover letters), while a local Python engine handles keyless web search, 21 direct ATS APIs, public job feeds, parallel inspection, lexical pre-ranking, persistent memory, Day-2 watch, SQLite ledger & Kanban exports, and `.docx` building.
 
 ## Highlights
 
 - **Any role, any region:** Works across engineering, AI/ML, product, finance, operations, industrial R&D, and more, in Europe, the Americas, APAC, or global remote markets.
 - **Zero-Python bootstrap:** `install.sh` and `install.ps1` automatically provision standalone `uv` and Python 3.12 if your machine does not have Python installed.
-- **Keyless single-turn discovery (`ultron gather` / `ultron mcp`):** Combines keyless web search (auto-managed local SearXNG in Docker, optional `ddgs`, and built-in DuckDuckGo HTML/Lite), 22 direct ATS APIs, and public role feeds into one pre-ranked batch of factual `open` dossiers — no third-party search API keys required.
+- **Keyless single-turn discovery (`ultron gather` / `ultron mcp`):** Combines keyless web search (auto-managed local SearXNG in Docker, optional `ddgs`, and built-in DuckDuckGo HTML/Lite), 21 direct ATS APIs, and public role feeds into one pre-ranked batch of factual `open` dossiers — no third-party search API keys required.
 - **Agent judgment, zero heuristic guesswork:** Interactive dossiers report factual excerpts (location, work mode, salary, role summary) and profile memory (`new`, `seen`, `rejected`, `applied`) so your agent judges in one pass instead of fighting noisy filter rules or opening dozens of raw pages.
 - **Day-2 watch at zero tokens (`ultron watch`):** Re-queries watched boards and keyless role APIs without an agent, queuing unseen openings for the next session and flagging shortlisted roles that closed.
 - **Incremental job ledger, Kanban & exports:** Tracks seen roles and verdicts in SQLite across runs, highlights new openings (`jobs new-since`), writes Markdown, JSON, redesigned Excel (`.xlsx`), and interactive offline HTML triage reports, or opens the local web ledger & Kanban dashboard directly over `ultron.sqlite3` (`ultron export web`, with optional local edits via `--editable`).
@@ -113,21 +113,21 @@ See [Getting Started — Updating ULTRON](docs/guide/getting-started.md#updating
 
 ```mermaid
 flowchart LR
-    P["1. Profile"] --> G["2. Gather (Keyless Web + 22 ATS + Feeds)"]
+    P["1. Profile"] --> G["2. Gather (Keyless Web + 21 ATS + Feeds)"]
     G --> J["3. Agent Judges Factual Dossiers"]
     J --> S["4. Save Shortlist & Watchlist"]
     S --> W["5. Day-2 Watch (0 Tokens)"]
 ```
 
 1. **Profile:** Draft a search profile from a PDF, Word, LaTeX source (`.tex`), or text CV with `ultron cv extract`, build one by answering a few questions, or adapt the bundled template. Refine it in chat ("no management roles", "add Rust"): every change is previewed as a diff and can be undone.
-2. **Gather (`ultron gather` / MCP `gather_candidates`):** In one call at zero LLM tokens, ULTRON runs keyless web searches (auto-starting a pinned loopback-only local SearXNG container via Docker when installed, or falling back to optional `ddgs` / built-in DuckDuckGo HTML/Lite), checks pending watch postings, queries watched/seed ATS boards across 22 vendors and keyless role feeds, pre-skips `rejected`/`applied` memory, resolves aggregators, inspects live postings in parallel, and lexically pre-ranks up to 60 factual `open` dossiers.
+2. **Gather (`ultron gather` / MCP `gather_candidates`):** In one call at zero LLM tokens, ULTRON runs keyless web searches (auto-starting a pinned loopback-only local SearXNG container via Docker when installed, or falling back to optional `ddgs` / built-in DuckDuckGo HTML/Lite), checks pending watch postings, queries watched/seed ATS boards across 21 vendors and keyless role feeds, pre-skips `rejected`/`applied` memory, resolves aggregators, inspects live postings in parallel, and lexically pre-ranks up to 60 factual `open` dossiers.
 3. **Judge in one pass:** Your agent evaluates the factual dossiers (title, location, work-mode excerpt, salary, and role excerpt) against the profile criteria in a single pass. For a high-priority truncated posting, it calls `ultron inspect --detail` (MCP `inspect_jobs`); if strong matches fall short or web search degrades, it runs at most one targeted follow-up pass.
 4. **Save, remember & export (`ultron shortlist save` / MCP `save_shortlist`):** Saves your ranked `keep`, `unsure`, and `discard` decisions to `$ULTRON_HOME`, records discards in profile memory so they never reappear, adds kept employers' boards to the profile watchlist, and writes `results.md` and `results.json` — ready for Excel (`.xlsx`), offline HTML triage, or the local web ledger & Kanban (`ultron export web`).
 5. **Day 2+ at zero tokens (`ultron watch`):** Re-queries watched boards and keyless role APIs without an agent, queues unseen postings for the next `gather`, and reports previously shortlisted roles that have closed.
 
 ULTRON also exposes `gather_candidates`, `inspect_jobs`, `search_jobs`, and `save_shortlist` over stdio MCP (`ultron mcp`, kept within a 44 KB inline response budget) and manages local SearXNG with `ultron searxng up|down|restart|status|diagnose`. If you specifically want the classic multi-stage board crawl (`search planned`) or a scheduled heuristic run (`ultron run --unattended`), the 7-stage deterministic sweep (`discover feeds` → `discover ats` → `fetch` → `filter` → `evaluate` → `finalize`) remains available with the presets below.
 
-## Supported ATS Vendors (22) & Feeds
+## Supported ATS Vendors (21) & Feeds
 
 ULTRON queries job boards directly through vendor-scoped clients (preventing SSRF and tracking per-vendor rate limits) and enriches runs with public job feeds:
 

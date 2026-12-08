@@ -34,8 +34,8 @@ from ultron.seeds.ownership import (
 )
 
 # Vendors probed by slug, in order. The bare-slug vendors added last (jobvite, bamboohr, jazzhr, factorial) cost
-# about 2, 2, 1 and 2 requests per missed slug. The rest (workday, icims, taleo need a host; comeet needs a
-# company UID next to the slug) are only reached via an explicit ats/board pair or a careers_url.
+# about 2, 2, 1 and 2 requests per missed slug. The rest need a host
+# or another explicit locator, so they are reached via an ats/board pair or a careers_url.
 # Workable is never guessed either: it answers a burst of 404s for guessed accounts with HTTP 429 for every account,
 # and in campaigns C16 and C17 those guesses kept it paused for the rest of the run, so 27 known Workable boards and
 # a valid employer's posting pages were skipped. Its boards come from explicit proposals, careers-page links, web

@@ -139,17 +139,17 @@ def test_filter_candidates_rejects_non_admitted_target_before_fetch():
 def test_filter_candidates_rejects_vendor_marketing_and_documentation_pages():
     hits = [
         _hit("https://developers.pinpointhq.com/docs/channels"),
-        _hit("https://status.comeet.com"),
-        _hit("https://www.comeet.com"),
-        _hit("https://www.comeet.com/jobs/acme/41.001"),
+        _hit("https://status.pinpointhq.com"),
+        _hit("https://www.pinpointhq.com"),
+        _hit("https://acme.pinpointhq.com/en/postings/uuid"),
     ]
 
     candidates, discards = filter_candidates(
         hits,
-        {"allowed_ats_domains": ["pinpointhq.com", "comeet.com"], "blocked_final_domains": []},
+        {"allowed_ats_domains": ["pinpointhq.com"], "blocked_final_domains": []},
     )
 
-    assert [candidate.normalized_url for candidate in candidates] == ["https://www.comeet.com/jobs/acme/41.001"]
+    assert [candidate.normalized_url for candidate in candidates] == ["https://acme.pinpointhq.com/en/postings/uuid"]
     assert [item["reason"] for item in discards] == ["ats_non_board_url"] * 3
 
 

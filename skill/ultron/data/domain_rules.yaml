@@ -29,8 +29,6 @@ allowed_ats_domains:
   - factorialhr.mx
   - factorialhr.com.br
   - pinpointhq.com
-  - comeet.com
-  - comeet.co
   - jobs2web.com
   - myworkdayjobs.com
   - myworkdaysite.com
@@ -92,6 +90,11 @@ blocked_final_domains:
   - amazon.jobs
   # Retired ATS. Disable automatic access across its hosts.
   - smartrecruiters.com
+  # Hosted Comeet careers pages are outside the documented API.
+  - comeet.com
+  - comeet.co
+  # The CareersPage terms prohibit automated access.
+  - careers-page.com
 aggregator_domains:
   - indeed.com
   - glassdoor.com

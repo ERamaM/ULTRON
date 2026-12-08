@@ -267,7 +267,7 @@ def test_a_blocked_vendor_is_not_reported_as_a_checked_board(pack_dir, vendor, b
     assert result.reason == "host_blocked"
 
 
-@pytest.mark.parametrize("vendor", ["bamboohr", "comeet", "factorial", "greenhouse", "jobvite", "lever", "personio",
+@pytest.mark.parametrize("vendor", ["bamboohr", "factorial", "greenhouse", "jobvite", "lever", "personio",
                                     "pinpoint", "workday"])
 def test_every_client_with_a_fallback_propagates_a_blocked_vendor(vendor):
     from ultron.core.ats.clients import fetch_vendor_jobs

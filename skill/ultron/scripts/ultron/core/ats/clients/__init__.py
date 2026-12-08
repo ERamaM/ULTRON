@@ -8,7 +8,6 @@ from ultron.core.ats.clients.bamboohr import fetch_bamboohr_jobs
 from ultron.core.ats.clients.base import AtsClientError, AtsHTTPClient, AtsPosting
 from ultron.core.ats.clients.breezy import fetch_breezy_jobs
 from ultron.core.ats.clients.candidatemanager import fetch_candidatemanager_jobs
-from ultron.core.ats.clients.comeet import fetch_comeet_jobs
 from ultron.core.ats.clients.factorial import fetch_factorial_jobs
 from ultron.core.ats.clients.greenhouse import fetch_greenhouse_jobs
 from ultron.core.ats.clients.hirehive import fetch_hirehive_jobs
@@ -31,7 +30,6 @@ FETCHERS: dict[str, Callable] = {
     "ashby": fetch_ashby_jobs,
     "bamboohr": fetch_bamboohr_jobs,
     "breezy": fetch_breezy_jobs,
-    "comeet": fetch_comeet_jobs,
     "factorial": fetch_factorial_jobs,
     "greenhouse": fetch_greenhouse_jobs,
     "hirehive": fetch_hirehive_jobs,
@@ -87,7 +85,6 @@ __all__ = [
     "fetch_bamboohr_jobs",
     "fetch_breezy_jobs",
     "fetch_candidatemanager_jobs",
-    "fetch_comeet_jobs",
     "fetch_factorial_jobs",
     "fetch_greenhouse_jobs",
     "fetch_hirehive_jobs",

@@ -7,6 +7,7 @@ import os
 
 import arm_comparison as ac
 import arm_inputs as ai
+import arm_metrics
 import arm_report
 import pytest
 import safe_paths
@@ -324,6 +325,10 @@ def test_score_end_to_end(session, home, reports_dir):
     assert _fill_spotcheck(reports_dir, session)["relabel"] is False
     report = ac.build_report(session)
     assert report["complete"] is True and report["spotcheck"]["compared"] == 2
+    [paired] = report["paired_search"]
+    assert paired["ultron_wins"] == 3
+    assert paired["p_value"] == 0.25
+    assert paired["verdict"] == "inconclusive"
     ultron = report["arms"]["ultron"]
     assert ultron["repetitions"]["1"]["rows"] == 3
     assert ultron["repetitions"]["1"]["precision"] == pytest.approx(0.6667)
@@ -351,6 +356,8 @@ def test_score_refuses_incomplete_experiments(session, home, reports_dir):
     assert "different repetitions" in problems and "no tokens recorded" in problems and "spot check" in problems
     assert report["complete"] is False and report["pending_jobs"] == 5
     assert "Partial result" in arm_report.report_markdown(report)
+    assert report["paired_search"][0]["verdict"] == "incomplete"
+    assert report["paired_search"][0]["p_value"] is None
 
 
 def test_score_refuses_pending_labels(session, home, reports_dir):
@@ -644,3 +651,36 @@ def test_ultron_run_cannot_be_reused_in_phase_two(session, home):
         ac.ingest_ultron(session, 1, first, phase=2)
     later = _make_run(home, RUN_IDS[1], [_row(1)])
     assert ac.ingest_ultron(session, 1, later, phase=2)["rows"] == 1
+
+
+@pytest.mark.parametrize(("baseline_jobs", "extra_arm", "expected_p", "verdict"), [
+    ([], False, 0.03125, "ultron_ahead"),
+    ([], True, 0.03125, "inconclusive"),
+    (["r", "x"], False, 0.03125, "baseline_ahead"),
+    (["r"], False, 1.0, "inconclusive"),
+])
+def test_paired_search_reports_consistent_directions(baseline_jobs, extra_arm, expected_p, verdict):
+    specs = {"baseline": {"kind": "agent"}, "ultron": {"kind": "ultron"}}
+    arms = {
+        "baseline": {str(n): baseline_jobs for n in range(1, 7)},
+        "ultron": {str(n): ["r", "r"] for n in range(1, 7)},
+    }
+    if extra_arm:
+        specs["scout"] = {"kind": "ultron"}
+        arms["scout"] = arms["ultron"]
+    result = arm_metrics.paired_search_results(arms, {"r": {"relevant": True}, "x": {"relevant": True}},
+                                               specs, complete=True)
+    paired = next(row for row in result if row["ultron"] == "ultron")
+    assert paired["p_value"] == expected_p
+    assert paired["verdict"] == verdict
+
+
+def test_unknown_jobs_affect_direction_only_when_exclusive_to_one_arm():
+    specs = {"baseline": {"kind": "agent"}, "ultron": {"kind": "ultron"}}
+    labels = {"known": {"relevant": True}, "shared": {"relevant": None}, "one_sided": {"relevant": None}}
+    arms = {"baseline": {"1": ["shared", "one_sided"]}, "ultron": {"1": ["known", "shared"]}}
+    [paired] = arm_metrics.paired_search_results(arms, labels, specs, complete=True)
+    assert paired["repetitions"] == {"1": {"known": 1, "lower": 0, "upper": 1}}
+    assert paired["label_sensitive_pairs"] == 1
+    assert paired["p_value"] is None
+    assert paired["verdict"] == "inconclusive"

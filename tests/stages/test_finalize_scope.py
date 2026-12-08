@@ -507,3 +507,19 @@ def test_export_surfaces_structured_applicant_locations(capsys, description, exp
     )
     assert f"{expected}:" in rows["Netherlands"]["eligibility_evidence"]
     assert "Netherlands" in rows["Netherlands"]["eligibility_evidence"]
+
+
+def test_agent_unsure_rows_with_incompatible_locations_stay_out_of_export(capsys):
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Munich", "Munich",
+         ML_BODY + "\n5 days of emergency leave, 100% remote work option during pregnancy and phased return to work"),
+        ("Senior Machine Learning Engineer", "Hong Kong, Hong Kong SAR", "",
+         ML_BODY + "\nAre you eligible to work in the location this job post is posted in?"),
+        ("Senior Machine Learning Engineer", "", "", ML_BODY),
+        ("Senior Machine Learning Engineer", "Berlin", "Fully remote",
+         ML_BODY + "\nThis role can be based remotely within the EU."),
+    ], verdicts={"Munich": "unsure", "Hong Kong, Hong Kong SAR": "unsure", "": "unsure", "Berlin": "unsure"})
+    assert "Munich" not in rows
+    assert "Hong Kong, Hong Kong SAR" not in rows
+    assert len(rows) == 2
+    assert rows["Berlin"]["evaluation_verdict"] == "unsure"

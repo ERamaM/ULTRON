@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "source_kind": "greenhouse",
+  "vendor": "greenhouse",
+  "language": "en",
+  "title": "Senior Backend Engineer",
+  "location": "Spain",
+  "remote_text": "Remote - Spain",
+  "body_text": "Build Python APIs and microservices on PostgreSQL. Applications are open. Fluent English required. German is a plus.",
+  "apply_url": "https://jobs.example.test/be-language-005",
+  "is_open_hint": true
+}

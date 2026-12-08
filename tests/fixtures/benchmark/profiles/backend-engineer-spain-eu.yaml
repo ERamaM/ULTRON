@@ -4,6 +4,7 @@ description: Synthetic benchmark profile for senior backend roles, fully remote 
 enabled: true
 source_kind: example
 criteria:
+  spoken_languages: [en, es]
   sectors: [technology]
   role_family_label: Backend engineering
   role_focus_terms: [backend engineer, backend developer, python engineer, go engineer]

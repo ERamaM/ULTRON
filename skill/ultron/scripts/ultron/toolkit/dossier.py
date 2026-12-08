@@ -15,6 +15,7 @@ from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.models import ExtractedJob
 from ultron.core.ranker.lexical import role_evidence_terms
 from ultron.core.rules.geography import build_geo_body_excerpt
+from ultron.core.rules.language_requirements import has_required_language_conflict
 from ultron.core.rules.term_matching import find_terms
 from ultron.salary.disclosure import extract_salaries_from_text
 from ultron.salary.display import SALARY_SCAN_CHARS
@@ -165,6 +166,9 @@ def posting_dossier(job: ExtractedJob, identity_key: str, status: str, *,
     if status == "open":
         dossier["geo_excerpt"] = geo_excerpt(job.body_text)
         dossier["role_excerpt"] = role_excerpt(job.body_text, detail=detail, profile=profile)
+        languages = ((profile or {}).get("criteria") or {}).get("spoken_languages")
+        if has_required_language_conflict(job.body_text, languages):
+            dossier["required_language_mismatch"] = True
         if pay := salary(job.body_text):
             dossier["salary"] = pay
     return dossier

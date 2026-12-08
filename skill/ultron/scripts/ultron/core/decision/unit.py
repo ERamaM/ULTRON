@@ -147,6 +147,7 @@ def characterize_job(
         target_regions=target_regions,
         geo=geo,
         allow_outside_ats_allowlist=allow_outside_ats_allowlist,
+        spoken_languages=(profile.get("criteria") or {}).get("spoken_languages"),
     )
 
     return {

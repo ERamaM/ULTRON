@@ -14,6 +14,7 @@ from ultron.core.rules.geo_eu import (
     classify_eu_remote_policy,
 )
 from ultron.core.rules.geography import assess_geography
+from ultron.core.rules.language_requirements import has_required_language_conflict
 from ultron.core.rules.role_matching import (
     DEFAULT_ROLE_NEGATIVES,
     RoleNegatives,
@@ -355,8 +356,9 @@ def apply_hard_filters(
     remote_required: bool = True,
     target_regions: Iterable[str] | None = None,
     geo: GeoScope = "eu",
+    spoken_languages: object = None,
 ) -> tuple[bool, str | None]:
-    """Apply authoritative domain, remote, geography, and status gates.
+    """Apply authoritative domain, remote, geography, status, and language gates.
 
     With ``recall_mode_active`` clear remote/geography negatives are appended
     to ``soft_reasons`` instead of being rejected. ``target_regions`` controls
@@ -406,6 +408,8 @@ def apply_hard_filters(
         job.body_text, job.apply_available, job.is_open_hint, expired=job.valid_through_expired
     ):
         return False, "expired_or_closed"
+    if has_required_language_conflict(job.body_text, spoken_languages):
+        return False, "required_language_mismatch"
 
     return True, None
 

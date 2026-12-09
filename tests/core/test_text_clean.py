@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.core.text_clean import clean_text
+from ultron.core.text_clean import clean_lines, clean_text
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -31,3 +31,9 @@ def test_idempotent(raw):
 def test_never_raises_on_non_str():
     assert clean_text(None) == ""  # type: ignore[arg-type]
     assert clean_text(42) == "42"  # type: ignore[arg-type]
+
+
+def test_clean_lines_keeps_line_breaks_and_cleans_each_line():
+    raw = "Requirements\n\n  German   required \nR&amp;D  skills\n   \n"
+    assert clean_lines(raw) == "Requirements\nGerman required\nR&D skills"
+    assert clean_lines(None) == "" and clean_lines(42) == "42"

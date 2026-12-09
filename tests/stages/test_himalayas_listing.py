@@ -152,3 +152,30 @@ def test_a_kept_listing_reaches_the_shortlist_with_himalayas_credit_and_its_appl
     assert row["apply_url"] == APPLICATION_LINK  # Himalayas' application link, unchanged
     assert row["source_label"] == "Himalayas" and row["listing_url"] == LISTING
     assert row["eligibility"] == "confirmed"  # Spain is one of the countries the job is open to
+
+
+def test_a_listing_with_a_long_excerpt_but_no_description_stays_a_company_hint():
+    # Codex P2 (PR #244): an excerpt of at least MIN_BOARD_TEXT_CHARS is still not the API's full description.
+    excerpt_only = {"jobs": [{**VETA_JOB, "description": "", "excerpt": "Senior FP&A analyst role. " * 3 + "x" * 23}]}
+    assert len(excerpt_only["jobs"][0]["excerpt"]) == 101
+    run_id = _run(_himalayas_answers(excerpt_only, []))
+    out = discover_feeds(run_id)
+    assert out["candidates"] == 0 and out["company_hints"] == 1
+
+
+def test_the_listing_text_keeps_its_lines_so_a_required_language_is_caught_without_a_request():
+    # Codex P2 (PR #244): the language rule reads line boundaries, which a collapsed text would lose.
+    description = ("<div><p>Senior Financial Analyst at Veta Virtual, remote across Europe.</p>"
+                   "<h3>Requirements</h3><ul><li>German required</li>"
+                   "<li>Experience with financial planning and advanced Excel skills</li></ul></div>")
+    run_id = _run(_himalayas_answers({"jobs": [{**VETA_JOB, "description": description}]}, []))
+    discover_feeds(run_id)
+    runs.mark_stage(run_id, "discover_ats")
+    assert fetch(run_id)["fetched"] == 1
+    [posting] = runs.read_jsonl(runs.run_dir(run_id) / "postings.jsonl")
+    assert "German required\nExperience with financial planning" in posting["job"]["body_text"]
+    profile = runs.load_run(run_id)["profile_snapshot"]
+    profile["criteria"]["spoken_languages"] = ["en"]
+    kept, ambiguous, discarded, _reasons = classify_postings([posting], profile, 0.5)
+    assert kept == ambiguous == [] and len(discarded) == 1
+    assert "required_language_mismatch" in json.dumps(discarded[0])

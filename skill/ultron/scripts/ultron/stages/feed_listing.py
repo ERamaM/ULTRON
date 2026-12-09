@@ -29,11 +29,12 @@ def _on_himalayas(url: object) -> bool:
 def listing_fields(row: dict, posting: SimpleNamespace) -> dict[str, str]:
     """Candidate fields that let ``fetch`` build a feed posting whose link is its Himalayas page ({} otherwise).
 
-    The row needs a usable text (``MIN_BOARD_TEXT_CHARS``); a one-line teaser is not a posting body.
+    The row needs the API's full description (``full_description``) and a usable text (``MIN_BOARD_TEXT_CHARS``):
+    an excerpt is a teaser, not a posting body, however long it is.
     """
     link = posting.apply_url.strip()
     text = str(row.get("description") or "").strip()
-    if not _on_himalayas(link) or len(text) < MIN_BOARD_TEXT_CHARS:
+    if not _on_himalayas(link) or row.get("full_description") is not True or len(text) < MIN_BOARD_TEXT_CHARS:
         return {}
     return {
         "board_text": text[:MAX_BOARD_TEXT_CHARS],

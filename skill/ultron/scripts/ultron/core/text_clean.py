@@ -41,3 +41,9 @@ def clean_text(s: str) -> str:
         return unicodedata.normalize("NFC", text)
     except Exception:  # noqa: BLE001 - cleaning must never break a stage
         return s if isinstance(s, str) else ""
+
+
+def clean_lines(s: str) -> str:
+    """``clean_text`` applied line by line: line breaks kept (blank lines dropped), so block boundaries survive."""
+    text = s if isinstance(s, str) else str(s or "")
+    return "\n".join(line for line in map(clean_text, text.splitlines()) if line)

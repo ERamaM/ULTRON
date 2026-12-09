@@ -261,7 +261,7 @@ def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]
     Feeds read without a query return the newest jobs of every profession; these APIs answer the profile's own
     role, narrowed to its home country where the API filters by country (Himalayas).
     """
-    terms = role_feeds.query_terms(profile)
+    terms = role_feeds.role_query_terms(profile)
     country = profile_home_country(profile.get("criteria")) or ""
     for role_source in ROLE_SOURCES:
         if role_source.keyed:

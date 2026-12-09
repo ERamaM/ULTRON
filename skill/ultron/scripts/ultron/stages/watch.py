@@ -42,8 +42,8 @@ from ultron.stages.role_feeds import (
     known_resolutions,
     local_feed_rows,
     local_feeds,
-    query_terms,
     remember_resolutions,
+    role_query_terms,
     role_source_rows,
 )
 from ultron.stages.scout_finds import web_candidate
@@ -94,7 +94,7 @@ def as_postings(rows: list[dict]) -> list[AtsPosting]:
 def _role_candidates(run: dict, client, timeout: int) -> tuple[list[dict], dict[str, dict]]:
     """Matching postings of the keyless role APIs and feeds, as candidate rows, plus each source's status."""
     profile = run["profile_snapshot"]
-    terms = query_terms(profile)
+    terms = role_query_terms(profile)
     country = profile_home_country(profile.get("criteria")) or ""
     statuses: dict[str, dict] = {}
     rows: list[dict] = []

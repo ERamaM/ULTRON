@@ -34,7 +34,7 @@ def test_search_passes_the_home_country(monkeypatch):
     seen: list[str] = []
     monkeypatch.setattr(search_mod, "role_source_rows", _capture(seen))
     searcher = search_mod._Searcher.__new__(search_mod._Searcher)
-    searcher.profile, searcher.terms, searcher.timeout = GERMANY, ["SRE"], 5
+    searcher.profile, searcher.terms, searcher.role_terms, searcher.timeout = GERMANY, ["SRE"], ["SRE"], 5
     monkeypatch.setattr(searcher, "_client", lambda: nullcontext(None), raising=False)
     searcher.role_source(SOURCES[0])
     assert seen == ["germany"]

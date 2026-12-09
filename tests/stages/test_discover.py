@@ -734,6 +734,54 @@ def test_discover_recovers_only_a_first_party_alternative(evidence, recovered):
     assert {row["seed_key"] for row in attempts} == stored
 
 
+def test_a_board_resolved_from_an_employer_page_is_swept_as_demand_within_the_seed_cap(tmp_path):
+    # The board a demanded careers page links directly joins ``demand``: the seed cap cannot drop it in favour
+    # of a higher-priority seed, so the postings its verification prefetched are consumed.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    page = '<a href="https://boards.greenhouse.io/sitecorp">Open roles</a>'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "careers.sitecorp.com":
+            return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        return _board_handler({"acme": "Office Manager", "sitecorp": "Senior Machine Learning Engineer"})(request)
+
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "sitecorp", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://careers.sitecorp.com/jobs/42-senior-ml-engineer",
+                               "title": "Senior ML Engineer", "company": "SiteCorp"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    assert res["demand_boards"] == 1 and res["seed_groups"]["demand"]["queried"] == 1
+    report = runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")
+    assert [(r["seed_key"], r["group"]) for r in report] == [("greenhouse:sitecorp", "demand")]
+
+
+def test_a_board_a_demanded_careers_page_does_not_link_is_not_demand(tmp_path):
+    # Ownership (#207/#219): only a board the careers page links directly counts; an unlinked page adds nothing.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "careers.sitecorp.com":
+            return httpx.Response(200, text="<p>https://boards.greenhouse.io/sitecorp</p>",
+                                  headers={"content-type": "text/html"})
+        return _board_handler({"acme": "Office Manager", "sitecorp": "Senior Machine Learning Engineer"})(request)
+
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "sitecorp", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://careers.sitecorp.com/jobs/42-senior-ml-engineer",
+                               "title": "Senior ML Engineer", "company": "SiteCorp"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    assert res["demand_boards"] == 0
+    report = runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")
+    assert [r["seed_key"] for r in report] == ["greenhouse:acme"]
+
+
 def test_a_demand_board_outranks_its_zero_keep_history():
     # Fresh demand evidence beats a board's history of runs without a kept posting, which would put it last.
     from ultron.stages.discover import _select_seeds

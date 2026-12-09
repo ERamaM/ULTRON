@@ -625,6 +625,7 @@ def discover_ats(run_id: str) -> dict:
         run, out_dir, timeout=timeout, country_scope=profile_seed_scope(profile), demand=demand,
         first_party=first_party_proposals(run_candidates, titles),
     )
+    demand |= search.demand  # boards that demanded employer pages link directly
     prefetched = {seed_id: [clean_posting(p) for p in jobs] for seed_id, jobs in search.prefetched.items()}
     verify_requests = search.requests_by_host
     per_host = discover_host_cap(settings)

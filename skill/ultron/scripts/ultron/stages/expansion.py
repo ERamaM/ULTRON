@@ -3,7 +3,7 @@
 ``discover ats`` calls ``verify_search_proposals`` before it selects seeds. Boards that a role-family web hit or
 feed posting points to (``demand``) are verified first and are not limited by ``new_companies_per_run``; a role-family
 hit on the employer's own site (not an ATS) is followed through its careers page, which confirms a board only by a
-direct link. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
+direct link; that board then joins ``demand``. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
 can only be guessed and that no role-family posting named.
 """
 
@@ -29,15 +29,21 @@ from ultron.storage import runs
 # proposal left no trace). A separate file: ``seeds verify`` rewrites ``seeds_unresolved.jsonl``.
 SEARCH_UNRESOLVED_FILE = "search_proposals_unresolved.jsonl"
 _BOARD_SOURCE_TYPE = "ats_api"
+_PAGE_LINK_METHOD = "company_page"  # verified through a direct link on the employer's own careers page
 
 
 @dataclass
 class SearchVerification:
-    """What ``verify_search_proposals`` found: verified and stored boards, their raw postings and its requests."""
+    """What ``verify_search_proposals`` found: verified and stored boards, their raw postings and its requests.
+
+    ``demand`` holds the ``vendor:board`` keys of boards that a demanded proposal's careers page linked directly:
+    ``discover ats`` adds them to its demand boards so the seed cap cannot drop their prefetched postings.
+    """
 
     verified: int = 0
     added: int = 0
     prefetched: dict[str, list] = field(default_factory=dict)
+    demand: set[str] = field(default_factory=set)
     requests_by_host: dict[str, int] = field(default_factory=dict)
     requests_by_vendor: dict[str, int] = field(default_factory=dict)
 
@@ -104,14 +110,19 @@ class _Pass:
     stored: list = field(default_factory=list)
     unresolved: list[dict] = field(default_factory=list)
 
-    def record(self, row: dict, result: seed_store.VerifyResult) -> bool:
-        """Keep the board ``result`` found (a guessed board stays tagged); True when the request budget ran out."""
+    def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> bool:
+        """Keep the board ``result`` found (a guessed board stays tagged); True when the request budget ran out.
+
+        A board that a ``demanded`` proposal's careers page links directly becomes a demand board.
+        """
         seed = result.seed if result.status == "verified" else seed_store.stored_seed(result)
         if seed is not None:
             self.known.add(seed_identity(seed.ats, seed.board_identifier))
             self.stored.append(seed)
         if result.status == "verified" and result.seed:
             self.result.verified += 1
+            if demanded and result.seed.verification.get("method") == _PAGE_LINK_METHOD:
+                self.result.demand.add(":".join(seed_identity(result.seed.ats, result.seed.board_identifier)))
             # Workday verification only samples two pages: discover queries it with its own budget and locations.
             if result.seed.ats != "workday":
                 self.result.prefetched[result.seed.seed_id] = list(result.jobs)
@@ -150,7 +161,7 @@ def verify_search_proposals(
         result = seed_store.verify_proposal(
             seed_store.proposal_from_row(row), client=client, timeout=timeout, verify_only=True, page_hops=page_hops,
         )
-        if state.record(row, result):
+        if state.record(row, result, demanded=demanded):
             stop = "not_tried_budget"
     runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
     out = state.result

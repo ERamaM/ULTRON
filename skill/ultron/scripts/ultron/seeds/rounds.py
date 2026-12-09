@@ -64,6 +64,8 @@ PROPOSAL_SCHEMA: dict = {
         "ats": {"type": "string", "enum": sorted(get_args(AtsVendorName))},
         "board": {"type": "string", "minLength": 1, "maxLength": 300},
         "careers_url": {"type": "string", "pattern": "^https?://", "maxLength": 2000},
+        # Where the agent saw the board linked (the company's own careers page); stored with the board.
+        "source_url": {"type": "string", "pattern": "^https?://", "maxLength": 2000},
         "note": {"type": "string", "maxLength": 300},
     },
     # A round must name the board: guessing slugs from a name costs up to ~100 requests per company.

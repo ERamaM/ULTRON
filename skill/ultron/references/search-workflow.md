@@ -223,7 +223,7 @@ Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidate
 employer is hiring for this search. The ATS board its own URL points to is a demand board (`demand_boards`):
 the URL is evidence for that board only, never for a board named after the company the hit claims. When such a
 hit is on the employer's own site instead (its domain names the company, as `careers.acme.com` for Acme),
-discover opens that page once and keeps only an ATS board it links directly.
+discover opens that page once and keeps only an ATS board it links directly or serves on the employer's own host.
 
 First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`;
 demand boards and employer pages are verified first and do not count toward that limit) and adds them to the

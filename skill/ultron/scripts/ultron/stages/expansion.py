@@ -3,7 +3,8 @@
 ``discover ats`` calls ``verify_search_proposals`` before it selects seeds. Boards that a role-family web hit or
 feed posting points to (``demand``) are verified first and are not limited by ``new_companies_per_run``; a role-family
 hit on the employer's own site (not an ATS) is followed through its careers page, which confirms a board only by a
-direct link; that board then joins ``demand``. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
+direct link or by serving a vendor's board on the employer's own host (``seeds.custom_domain``); that board then
+joins ``demand``. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
 can only be guessed and that no role-family posting named.
 """
 
@@ -29,14 +30,14 @@ from ultron.storage import runs
 # proposal left no trace). A separate file: ``seeds verify`` rewrites ``seeds_unresolved.jsonl``.
 SEARCH_UNRESOLVED_FILE = "search_proposals_unresolved.jsonl"
 _BOARD_SOURCE_TYPE = "ats_api"
-_PAGE_LINK_METHOD = "company_page"  # verified through a direct link on the employer's own careers page
+_PAGE_LINK_METHOD = "company_page"  # verified through the employer's own careers page (a direct link or a served board)
 
 
 @dataclass
 class SearchVerification:
     """What ``verify_search_proposals`` found: verified and stored boards, their raw postings and its requests.
 
-    ``demand`` holds the ``vendor:board`` keys of boards that a demanded proposal's careers page linked directly:
+    ``demand`` holds the ``vendor:board`` keys of boards that a demanded proposal's careers page confirmed:
     ``discover ats`` adds them to its demand boards so the seed cap cannot drop their prefetched postings.
     """
 
@@ -79,7 +80,7 @@ def _first_party_site(url: str, company: str) -> str:
 def first_party_proposals(candidates: Iterable[Mapping[str, Any]], titles: RoleFamilyTitles) -> list[dict]:
     """Careers-URL proposals for role-family candidates hosted on their employer's own site, one per site.
 
-    ``seeds verify`` opens that page once and confirms only an ATS board it links directly.
+    ``seeds verify`` opens that page once and confirms only an ATS board it links directly or serves on that host.
     """
     proposals: dict[str, dict] = {}
     for row in candidates:
@@ -113,7 +114,7 @@ class _Pass:
     def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> bool:
         """Keep the board ``result`` found (a guessed board stays tagged); True when the request budget ran out.
 
-        A board that a ``demanded`` proposal's careers page links directly becomes a demand board.
+        A board that a ``demanded`` proposal's careers page confirms becomes a demand board.
         """
         seed = result.seed if result.status == "verified" else seed_store.stored_seed(result)
         if seed is not None:

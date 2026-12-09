@@ -24,7 +24,7 @@ from ultron.core.rules.hard_filters import is_full_remote_only, location_exclude
 from ultron.core.rules.role_matching import role_negatives_for
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.vocabulary import active_pack
-from ultron.stages.feed_listing import is_feed_listing
+from ultron.stages.feed_listing import employer_copies, is_feed_listing
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -51,6 +51,8 @@ MAX_SEMANTIC_RESCUES = 15
 SEMANTIC_RESCUES_PER_EMPLOYER = 2
 # Candidates characterized once more with their title as a role term, at most (one more heuristic pass each).
 MAX_SEMANTIC_CHECKS = 60
+# A job feed's copy of a posting the employer's own board lists in the same run (``stages.feed_listing``).
+EMPLOYER_COPY_REASON = "duplicate_of_employer_posting"
 
 
 def allows_outside_allowlist(row: dict) -> bool:
@@ -333,8 +335,11 @@ def classify_postings(
 
     Pure: it reads and writes nothing, so ``profile explain --run`` can replay a run with a draft profile.
     Rescued discards (``rescued_discard`` or ``semantic_rescue`` set) are part of ``ambiguous``, exactly as
-    ``filter_run`` writes them.
+    ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists is discarded first
+    (``EMPLOYER_COPY_REASON``), so the pair takes one evaluation slot.
     """
+    rows = list(rows)
+    copies = employer_copies(rows)
     allowed = load_allowed_domains()
     pack = active_pack(profile)
     geo = geo_scope(profile)
@@ -367,6 +372,10 @@ def classify_postings(
     for order, row in enumerate(rows):
         job = ExtractedJob(**row["job"])
         identity = row["identity_key"]
+        if order in copies:
+            discarded.append(_employer_copy_discard(job, identity, copies[order]))
+            reasons[EMPLOYER_COPY_REASON] += 1
+            continue
         titles.append(job.title)
         result = characterize_job(
             job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
@@ -440,6 +449,15 @@ def classify_postings(
     discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
+
+
+def _employer_copy_discard(job: ExtractedJob, identity: str, employer_identity: str) -> dict:
+    """The discard record of a feed copy whose employer posting ``employer_identity`` is evaluated instead."""
+    record = DiscardRecord(
+        apply_url=job.apply_url, reason=EMPLOYER_COPY_REASON, detail=f"employer posting {employer_identity}",
+        title=job.title, company=job.company, location=job.location, remote_text=job.remote_text,
+    ).model_dump(mode="json")
+    return {**record, "stage": "pre_filter", "identity_key": identity}
 
 
 def _move_semantic_rescues(

@@ -28,6 +28,11 @@ def test_new_run_layout(profile_slug):
     assert runs.load_run(run_id) == data
 
 
+def test_only_sweep_runs_store_a_query_plan(profile_slug):
+    assert runs.load_run(runs.new_run(profile_slug, "fast"))["query_plan"]
+    assert "query_plan" not in runs.load_run(runs.new_run(profile_slug, "fast", mode="scout"))
+
+
 def test_require_stage_raises(profile_slug):
     run_id = runs.new_run(profile_slug, "fast")
     with pytest.raises(runs.StageOrderError):
@@ -101,7 +106,9 @@ def test_run_new_cli(profile_slug, capsys):
     listed = json.loads(capsys.readouterr().out)
     assert listed["runs"][0]["run_id"] == out["run_id"]
     assert main(["runs", "show", out["run_id"]]) == 0
-    assert json.loads(capsys.readouterr().out)["run"]["run_id"] == out["run_id"]
+    shown = json.loads(capsys.readouterr().out)["run"]
+    assert shown["run_id"] == out["run_id"]
+    assert shown["query_plan"] == out["query_plan"]
     assert main(["runs", "show", "nope"]) != 0
     assert json.loads(capsys.readouterr().out)["error"] == "run_not_found"
     assert main(["run", "new", "--profile", "nope"]) != 0
@@ -156,7 +163,7 @@ def test_build_query_plan_interleaves_site_scopes():
     assert build_query_plan(profile, 0) == []
 
     no_scopes = {"query_templates": {"core_titles": ["Senior ML Engineer"], "regions": ["Remote EU"]}}
-    assert build_query_plan(no_scopes, 10) == ["Senior ML Engineer Remote EU"]
+    assert build_query_plan(no_scopes, 10) == ['"Senior ML Engineer" Remote EU (jobs OR careers OR apply)']
 
 
 def test_larger_query_plans_use_supplementary_profile_titles():
@@ -168,10 +175,9 @@ def test_larger_query_plans_use_supplementary_profile_titles():
         "regions": ["Remote EU"],
         "site_scopes": ["jobs.ashbyhq.com"],
     }}
+    ml, scientist = (f'"{title}" Remote EU (jobs OR careers OR apply)' for title in ("Senior ML Engineer", "Applied Scientist"))
     short = build_query_plan(profile, 2)
-    assert short == ["Senior ML Engineer Remote EU", "site:jobs.ashbyhq.com Senior ML Engineer Remote EU"]
-    assert build_query_plan(profile, 4) == [
-        *short, "Applied Scientist Remote EU", "site:jobs.ashbyhq.com Applied Scientist Remote EU",
-    ]
+    assert short == [ml, f"site:jobs.ashbyhq.com {ml}"]
+    assert build_query_plan(profile, 4) == [*short, scientist, f"site:jobs.ashbyhq.com {scientist}"]
     profile["query_templates"]["titles"] = "Applied Scientist"
     assert build_query_plan(profile, 4) == short

@@ -164,7 +164,7 @@ def search_ats_hosts(profile: dict) -> tuple[str, ...]:
     return tuple(host for host in LOCAL_ATS if host not in EUROPEAN_ATS_HOSTS)
 
 
-def _phrase(title: str, region: str, mode: str, intent: str) -> str:
+def phrase_query(title: str, region: str, mode: str, intent: str) -> str:
     """One quoted-title query; the work mode is left out when the region already says it ("global remote")."""
     if mode and find_terms(region, (mode,)):
         mode = ""
@@ -174,7 +174,7 @@ def _phrase(title: str, region: str, mode: str, intent: str) -> str:
 def _queries(
     pairs: Iterator[tuple[str, str]], mode: str, intent: str, hosts: Sequence[str] = LOCAL_ATS,
 ) -> Iterator[str]:
-    phrases = tuple(_phrase(title, region, mode, intent) for title, region in pairs)
+    phrases = tuple(phrase_query(title, region, mode, intent) for title, region in pairs)
     # Alternate initial broad and ATS-scoped requests, rotating both titles and hosts.
     for index, phrase in enumerate(phrases):
         yield phrase

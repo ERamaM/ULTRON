@@ -4,7 +4,8 @@
 ``HttpClient``, which keeps per-host and per-vendor spacing, pauses, breakers and request caps exact across threads.
 Results are returned in input order. The careers-page hop budget is the only state proposals share inside a call: a
 proposal asks for a page hop only once every earlier proposal has finished, so the hops go to the same proposals as in
-a serial pass whatever order the threads run in.
+a serial pass whatever order the threads run in. While no request cap or breaker is reached, the results therefore
+match a serial pass; once one is, which requests got in before it depends on thread timing.
 """
 
 from __future__ import annotations

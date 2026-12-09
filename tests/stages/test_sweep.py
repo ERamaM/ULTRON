@@ -85,6 +85,22 @@ def test_a_second_sweep_sends_no_request_and_keeps_the_evaluations(requests_log)
     assert evaluations.is_file()
 
 
+def test_an_unchanged_sweep_after_web_hits_sends_no_request_and_keeps_the_evaluations(requests_log, tmp_path):
+    run_id = _new_run()
+    hits = tmp_path / "agent_web.jsonl"
+    hits.write_text(json.dumps({"url": "https://boards.greenhouse.io/newco/jobs/77", "title": "Engineer",
+                                "company": "NewCo", "query": "q"}) + "\n", encoding="utf-8")
+    add_candidates(run_id, hits)
+    first = sweep_run(run_id)
+    assert "discover" in first["ran"] and "fetch" in first["ran"]
+    evaluations = runs.run_dir(run_id) / "evaluations.jsonl"
+    evaluations.write_text('{"identity_key": "x", "evaluation": {}}\n', encoding="utf-8")
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["ran"] == [] and requests_log == []
+    assert evaluations.is_file()
+
+
 def test_new_web_hits_rerun_discover_and_fetch(requests_log, tmp_path):
     run_id = _new_run()
     sweep_run(run_id)

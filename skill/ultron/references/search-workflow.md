@@ -11,14 +11,14 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
   `agent_` prefix, e.g. `agent_proposals.jsonl`, `agent_web.jsonl`, `agent_eval_01.jsonl`. Never write to
   a file the CLI owns (`run.json`, `candidates.jsonl`, `postings.jsonl`, `kept.jsonl`, `ambiguous.jsonl`,
   `discarded.jsonl`, `evaluations.jsonl`, `seeds_*.jsonl`, `seed_*.jsonl`, `fetch_errors.jsonl`, `fetch_capped.jsonl`,
-  `finalize_discards.jsonl`, `feed_errors.jsonl`, `seed_proposals_from_*.jsonl`, `results.*`,
+  `finalize_discards.jsonl`, `feed_errors.jsonl`, `seed_proposals_from_*.jsonl`, `sweep_state.json`, `results.*`,
   `run_summary.md`).
 - **JSONL** = one JSON object per line, UTF-8 without BOM, no surrounding array. Write these files with
   your file-writing tool, not shell redirection (PowerShell redirection writes UTF-16/BOM).
 - **Errors:** `{"error": "<code>", "detail": "..."}` with a non-zero exit code. `stage_order` (exit 3)
   means a prerequisite stage has not run: fetch needs `discover ats` or `discover feeds`, filter needs fetch, finalize needs
   filter, `evaluate` needs filter. Other codes: `run_not_found`, `profile_not_found`, `unknown_preset`,
-  `usage`, `invalid_proposals`, `seed_file_corrupt`, `invalid_evaluation`, `stage_failed`.
+  `usage`, `invalid_proposals`, `seed_file_corrupt`, `invalid_evaluation`, `stage_failed`, `sweep_running`.
 - **Slow commands:** `run sweep`, `seeds verify`, `discover feeds`, `discover ats` and `fetch` make many HTTP requests and can take
   several minutes (more with `deep` / `seed_boost`). Give them a generous timeout and wait; do not
   start a second copy of the same command for the same run. A `fetch` cut short (for example when the
@@ -111,9 +111,8 @@ string exactly.
 
 Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
 query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
-such a result: submit every hit through `candidates add`, which drops those sites. To follow up on
-employers that the sweep's feeds surface later (`company_hints`), add those hits and run the sweep again before you
-start evaluating.
+such a result: submit every hit through `candidates add`, which drops those sites. Add every hit before the
+sweep (step 4).
 
 **No web search tool?** Use local SearXNG as the fallback. Run `ultron searxng status`; if
 `json_healthy` is not true, run `ultron searxng up` (ask before installing Docker). When it is healthy,
@@ -180,12 +179,14 @@ Output: `{"run_id": "...", "ran": ["discover_feeds", "feed_companies", "discover
   `{"skipped": "already_done"}`. `seed_coverage` reports `fitting_seeds` and `seed_deficit` after verification.
 - It makes many HTTP requests: give it a long timeout and wait. A second sweep of the same run while one is
   running fails with `sweep_running`.
-- Running it again is safe. Finished stages are skipped: `discover ats` runs again only when you added web hits
-  or search proposals since the last sweep, and `fetch` only when the candidates changed. A fetch cut short
-  resumes. A new fetch replaces the postings and clears recorded evaluations (`fetch.evaluations_cleared`), so add
-  every hit before you start evaluating.
+- Run it again to finish a sweep that was interrupted: finished stages are skipped and a fetch cut short resumes.
+  With nothing new it sends no request and keeps your evaluations.
+- Hits added after a sweep make the next sweep run `discover ats` again and fetch every page again, against vendor
+  budgets the first pass already spent, and clear recorded evaluations (`fetch.evaluations_cleared`). Treat that as
+  a costly last resort: add every hit first.
 - The individual commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`, `ultron filter`) still
-  work, for example to re-run one stage. The sweep skips a stage they already ran.
+  work, for example to re-run one stage. The sweep skips a stage they already ran, so hits added after running
+  `discover ats` or `fetch` by hand are not picked up by a later sweep: run those commands again instead.
 
 ### 4a. Structured feeds
 

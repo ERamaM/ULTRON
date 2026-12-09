@@ -86,9 +86,9 @@ A named saved search uses its saved profile. A standalone unattended command use
 |---|---|---|---|
 | 1 | CLI | `ultron run new --profile <slug> --preset <p>` → `run_id`, `query_plan`, `new_companies_target`, `seed_deficit` (above 0: generate seeds in rounds in step 2), `cold_start` (true: add ATS `site:` searches) | `references/search-workflow.md` (read once at start) |
 | 2 | you + CLI | `seed_deficit` above 0: loop `ultron seeds plan --run <id>` → write the requested proposals → `ultron seeds verify --run <id> --from <file> --round` while `more_rounds`. Otherwise propose companies (JSONL; 21 ATS vendors supported) → `ultron seeds verify --run <id> --from <file>`; retry unresolved | `references/seeds.md` |
-| 3 | CLI (+ you) | `ultron discover feeds --run <id>` (structured job feeds: candidates, ATS boards added as seeds, company names in `seed_proposals_from_feeds.jsonl`); then pass that file directly to `ultron seeds verify --run <id> --from <run>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>` (instead of copying a subset) | `references/search-workflow.md` §3 |
+| 3 | CLI (+ you) | `ultron discover feeds --run <id>` (structured job feeds: candidates, ATS boards added as seeds, company names in `seed_proposals_from_feeds.jsonl`); then pass that file directly to `ultron seeds verify --run <id> --from <run>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>` (instead of copying a subset; names with no domain or board are checked only when a feed posting of the profile's roles named them) | `references/search-workflow.md` §3 |
 | 4 | you + CLI | web-search the `query_plan` (`ultron runs show <id>` → `run.query_plan`), write posting URLs (JSONL) → `ultron candidates add --run <id> --from <file>` | `references/search-workflow.md` §4 |
-| 5 | CLI | `ultron discover ats --run <id>` (run after feed verification and web search: automatically verifies new ATS boards from `seed_proposals_from_search.jsonl`, saves them to the inventory, and queries all selected boards in this run) | `references/search-workflow.md` §5 |
+| 5 | CLI | `ultron discover ats --run <id>` (run after feed verification and web search: automatically verifies new ATS boards from `seed_proposals_from_search.jsonl`, saves them to the inventory, and queries all selected boards in this run; boards of employers whose web or feed postings fit the profile's roles are verified and queried first) | `references/search-workflow.md` §5 |
 | 6 | CLI | `ultron fetch --run <id>` | |
 | 7 | CLI | `ultron filter --run <id>` | |
 | 8 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
@@ -105,8 +105,8 @@ On later days, `ultron watch --profile <slug>` finds what is new and what closed
 tokens; the next `ultron gather` can serve eligible new postings (`references/toolkit.md`).
 
 No agent available or the user wants a zero-token/scheduled run: `ultron run --unattended --profile
-<slug> [--preset <p>]` runs new → discover feeds → verify feed companies → discover ats → fetch →
-filter → finalize with heuristics only (no web search, no evaluation).
+<slug> [--preset <p>]` runs new → discover feeds → verify feed companies (those with a domain, a board or a posting that fits the
+profile) → discover ats → fetch → filter → finalize with heuristics only (no web search, no evaluation).
 
 ## Local web search setup
 

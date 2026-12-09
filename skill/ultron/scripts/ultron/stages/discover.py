@@ -16,6 +16,7 @@ from ultron import seeds as seed_store
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.ashby import ASHBY_API_HOST
 from ultron.core.ats.identity import seed_identity
+from ultron.core.discovery.demand import RoleFamilyTitles, demand_board_keys
 from ultron.core.discovery.prefilter import (
     is_clearly_ineligible_at_discovery,
     passes_coarse_prefilter,
@@ -38,19 +39,22 @@ from ultron.seeds.inventory import confirmed_board_claims, is_unconfirmed_board
 from ultron.seeds.recovery import BoardRecovery
 from ultron.stages.board_listing import board_listing_fields
 from ultron.stages.candidates import candidate_identity as _identity
+from ultron.stages.expansion import first_party_proposals, verify_search_proposals
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
     DISCOVER_VENDOR_SHARE,
     HOST_BLOCK_THRESHOLD,
-    VERIFY_VENDOR_SHARE,
     client_for_run,
     discover_host_cap,
 )
 from ultron.storage import ledger, runs
 
-# Seed groups, in query order. ``other`` = profile-linked auto seeds that are neither agent nor feed seeds
-# (manual, imported). Pack seeds outside the profile's sectors or regions are never queried.
-GROUPS = ("agent", "hint", "pack", "related", "other", "feed")
+# Seed groups, in query order. ``demand`` = boards that this run's role-family web hits or feed postings point to
+# (employer expansion, ``core.discovery.demand``). ``other`` = profile-linked auto seeds that are neither agent nor
+# feed seeds (manual, imported). Pack seeds outside the profile's sectors or regions are never queried.
+GROUPS = ("demand", "agent", "hint", "pack", "related", "other", "feed")
+# Rank of a ``demand`` board: before every other group, whatever group its inventory row would rank in.
+DEMAND_RANK = -1
 FEED_SOURCE_TYPES = {"feed_discovered", "feed_company"}
 NON_FEED_RESERVE = 0.5
 # Share of seed slots kept for seeds without enough history, so new boards still get explored (at least 1 when capped).
@@ -382,9 +386,12 @@ def _select_seeds(
     profile_slug: str, profile_sectors, limit: int, per_host: int, *, geo: GeoScope = "eu",
     yields: dict[str, tuple[int, int]] | None = None, profile: dict | None = None,
     exclude: set[str] | None = None, occupied_hosts: dict[str, int] | None = None, wide_scope: bool = True,
-    tail_reserve: bool = True,
+    tail_reserve: bool = True, demand: frozenset[str] = frozenset(),
 ) -> tuple[list[tuple[object, str]], dict[str, dict[str, int]], dict[str, int]]:
-    """Curated seeds first, then ``limit`` with a non-feed reserve, then the MARK III per-host cap.
+    """Demand boards first, then curated seeds, then ``limit`` with a non-feed reserve, then the MARK III per-host cap.
+
+    Boards in ``demand`` (``seed_key`` values: boards this run's role-family candidates point to) rank first as the
+    ``demand`` group, even when their row would rank elsewhere, be excluded, or be deprioritized by its history.
 
     Seeds whose history for this profile (``yields``: seed key -> ``(attempts, keeps)``) shows 5+ attempts
     without a kept posting go last, after every group. Within a group, seeds with keeps come first by keep
@@ -415,15 +422,17 @@ def _select_seeds(
     related_sectors = related_profile_sectors(profile_slug, profile)
     related = frozenset(related_sectors)
     remote_only = wide_scope and states_remote_only((profile or {}).get("criteria"))
-    best = best_ranked_rows(
-        profile_slug, related,
-        lambda seed: _rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only),
-        excluded,
-    )
+
+    def rank(seed) -> tuple[int, str]:
+        if seed_key(seed) in demand:
+            return DEMAND_RANK, "demand"
+        return _rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only)
+
+    best = best_ranked_rows(profile_slug, related, rank, excluded)
     ranked = sorted(
         (item for item in best if item[1] < EXCLUDED_RANK),
         key=lambda item: (
-            stat(item[0]).deprioritized,
+            stat(item[0]).deprioritized and item[2] != "demand",
             item[1],
             *stat(item[0]).rank(),
             1 if (item[0].verification or {}).get("postings") == 0 else 0,
@@ -585,75 +594,6 @@ def posting_candidate(seed, posting, *, search_pass: str = "",
     )
 
 
-# Every search proposal that did not become a verified seed, with its reason (campaign C21: Iris.ai's
-# proposal left no trace). A separate file: ``seeds verify`` rewrites ``seeds_unresolved.jsonl``.
-SEARCH_UNRESOLVED_FILE = "search_proposals_unresolved.jsonl"
-
-
-def _verify_search_proposals(
-    run: dict, out_dir, *, timeout: int
-) -> tuple[int, int, dict[str, list], dict[str, int], dict[str, int]]:
-    """Verify new ATS boards from ``seed_proposals_from_search.jsonl``, save them, and cache their postings.
-
-    The last two items are the verification client's requests per host and per vendor. Proposals that were not
-    verified, including those left untried by the per-run limit or an exhausted budget, are written to
-    ``SEARCH_UNRESOLVED_FILE``.
-    """
-    rows = runs.read_jsonl(out_dir / seed_store.SEARCH_PROPOSALS_FILE)
-    if not rows:
-        return 0, 0, {}, {}, {}
-    verify_client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
-    known = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
-    limit = run["settings"]["new_companies_per_run"]
-    verified = []
-    prefetched: dict[str, list] = {}
-    unconfirmed_seeds = []
-    tried = 0
-    page_hops = seed_store.PageHops()
-    unresolved: list[dict] = []
-    stop = ""
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        ats = str(row.get("ats") or "").strip().lower()
-        board = str(row.get("board") or "").strip()
-        if ats and board and seed_identity(ats, board) in known:
-            continue
-        stop = stop or ("not_tried_limit" if tried >= limit else "")
-        if stop:
-            unresolved.append({"company": row.get("company"), "reason": stop, "proposal": row})
-            continue
-        tried += 1
-        result = seed_store.verify_proposal(
-            seed_store.proposal_from_row(row),
-            client=verify_client, timeout=timeout, verify_only=True, page_hops=page_hops,
-        )
-        if result.status == "verified" and result.seed:
-            known.add(seed_identity(result.seed.ats, result.seed.board_identifier))
-            verified.append(result.seed)
-            # Workday verification only samples two pages. Query the board with the
-            # discovery budget and location preferences, just like an existing seed.
-            if result.seed.ats != "workday":
-                prefetched[result.seed.seed_id] = [clean_posting(p) for p in result.jobs]
-            continue
-        unresolved.append({"company": result.proposal.company, "reason": result.reason, "proposal": row})
-        if (unconfirmed := seed_store.stored_seed(result)) is not None:
-            # A guessed board not proven to be the proposal's: stored tagged at low priority (seed_yield decides).
-            known.add(seed_identity(unconfirmed.ats, unconfirmed.board_identifier))
-            unconfirmed_seeds.append(unconfirmed)
-        if result.reason == "budget_exhausted":
-            stop = "not_tried_budget"
-    runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, unresolved)
-    added = 0
-    if verified or unconfirmed_seeds:
-        try:
-            added = seed_store.add_seeds([*verified, *unconfirmed_seeds], profile_slug=run["profile_slug"],
-                                         country_scope=profile_seed_scope(run.get("profile_snapshot")))
-        except seed_store.SeedFileError:
-            added = 0
-    return len(verified), added, prefetched, verify_client.requests_by_host(), verify_client.requests_by_vendor()
-
-
 def _merge_counts(*counts: dict[str, int]) -> dict[str, int]:
     merged: dict[str, int] = {}
     for count in counts:
@@ -676,16 +616,24 @@ def discover_ats(run_id: str) -> dict:
     title_vocabulary = build_title_vocabulary(criteria, vocabulary=pack)
     per_seed = settings["ats_api_max_jobs_per_seed"]
     timeout = settings["ats_api_timeout"]
-    search_verified, search_added, prefetched, verify_requests, verify_vendor_requests = _verify_search_proposals(
-        run, out_dir, timeout=timeout,
+    # Employer expansion: boards that this run's role-family web hits and feed postings point to are verified and
+    # swept first (demand-pull), ahead of speculative seeds.
+    titles = RoleFamilyTitles.from_profile(profile)
+    run_candidates = runs.read_jsonl(out_dir / "candidates.jsonl")
+    demand = demand_board_keys(run_candidates, titles)
+    search = verify_search_proposals(
+        run, out_dir, timeout=timeout, country_scope=profile_seed_scope(profile), demand=demand,
+        first_party=first_party_proposals(run_candidates, titles),
     )
+    prefetched = {seed_id: [clean_posting(p) for p in jobs] for seed_id, jobs in search.prefetched.items()}
+    verify_requests = search.requests_by_host
     per_host = discover_host_cap(settings)
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=DISCOVER_VENDOR_SHARE,
                             vendor_limit=DISCOVER_VENDOR_LIMIT, max_requests_per_host=per_host)
     seeds, groups, yield_stats = _select_seeds(
         run["profile_slug"], criteria.get("sectors"),
         settings["max_seeds_per_run"], per_host, geo=geo,
-        yields=load_seed_yields(run["profile_slug"]), profile=profile,
+        yields=load_seed_yields(run["profile_slug"]), profile=profile, demand=demand,
     )
     retired_seeds = load_inventory(
         run["profile_slug"], related_profile_slugs(run["profile_slug"], profile), retired=True,
@@ -865,12 +813,13 @@ def discover_ats(run_id: str) -> dict:
         "candidates": len(candidates),
         "requests": client.requests_made + sum(verify_requests.values()),
         "requests_by_domain": top_hosts(client.requests_by_host(), verify_requests),
-        "requests_by_vendor": _merge_counts(client.requests_by_vendor(), verify_vendor_requests),
+        "requests_by_vendor": _merge_counts(client.requests_by_vendor(), search.requests_by_vendor),
         "vendors_blocked": client.vendors_blocked(),
         "seed_groups": groups,
         "seeds_deprioritized": yield_stats["deprioritized"],
         "seeds_exploration_reserved": yield_stats["exploration_reserved"],
         "seeds_tail_reserved": yield_stats["tail_reserved"],
-        "search_proposals_verified": search_verified,
-        "search_proposals_added": search_added,
+        "search_proposals_verified": search.verified,
+        "search_proposals_added": search.added,
+        "demand_boards": len(demand),
     }

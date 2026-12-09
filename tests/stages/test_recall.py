@@ -94,6 +94,24 @@ def test_feed_seeds_cannot_crowd_out_agent_and_pack_seeds(pack_dir):
     assert groups["feed"]["queried"] == 0 and groups["feed"]["capped"] == 6
 
 
+def test_a_demand_board_is_queried_even_when_its_pack_row_is_for_another_sector(pack_dir, tmp_path):
+    # Employer expansion: a role-family web hit on a board is evidence for this profile, so the board is swept first
+    # even though its pack row (another sector) would never be queried; a feed board with that evidence goes first too.
+    _write_pack(pack_dir, [_pack_row("lever", "nursing", 10, sectors=("pharma_health",)),
+                           _pack_row("lever", "packco", 20)])
+    log: list = []
+    run_id = _setup([_auto("lever", "feedco", "feed_discovered")], {}, log)
+    runs.write_jsonl(runs.run_dir(run_id) / "candidates.jsonl", [
+        {"source_type": "web_search", "hit_title": "Senior Machine Learning Engineer",
+         "source_url": "https://jobs.lever.co/nursing/1"},
+        {"source_type": "feed:remotive", "ats_title": "Senior Machine Learning Engineer",
+         "source_url": "https://jobs.lever.co/feedco/2"},
+    ])
+    out = discover_ats(run_id)
+    assert [b for _, b in log] == ["feedco", "nursing", "packco"]
+    assert out["seed_groups"]["demand"]["queried"] == 2 and out["demand_boards"] == 2
+
+
 def test_feed_seeds_get_at_most_half_when_non_feed_seeds_exist(pack_dir, monkeypatch):
     # Deprioritized pack seeds rank after feed seeds, but the 50% reserve still applies to them.
     _write_pack(pack_dir, [_pack_row("lever", f"other{i}", 10 + i) for i in range(6)])

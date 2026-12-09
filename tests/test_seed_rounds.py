@@ -379,3 +379,39 @@ def test_careers_url_keys_keep_the_path_case():
     keys = seed_rounds.board_keys({"company": "W", "careers_url": "HTTPS://Acme.WD3.MyWorkdayJobs.com/External/"})
     assert keys == ["url:https://acme.wd3.myworkdayjobs.com/External"]
     assert keys != seed_rounds.board_keys({"company": "W", "careers_url": "https://acme.wd3.myworkdayjobs.com/external"})
+
+
+def test_a_balanced_run_without_a_fitting_pack_aims_at_the_packless_target(requests_log, capsys):
+    # Employer expansion sweeps the boards of employers the run sees hiring, so a packless balanced run asks the agent
+    # for fewer speculative companies: 40 instead of 75, and each round asks for at most that many.
+    assert main(["run", "new", "--profile", profiles.EXAMPLE_SLUG, "--preset", "balanced"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["seed_target"], out["seed_deficit"]) == (40, 40)
+    code, plan = _cli(capsys, "seeds", "plan", "--run", out["run_id"])
+    assert code == 0 and plan["seed_target"] == 40 and plan["ask"] == 40
+
+
+def test_a_fitting_pack_keeps_the_full_target(capsys):
+    profiles.install_example()
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
+    assert seed_rounds.has_fitting_pack(run)
+    assert seed_rounds.seed_target(run) == 75
+
+
+def test_a_lower_explicit_seed_target_still_wins_without_a_pack(requests_log):
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced", overrides={"seed_target": 20}))
+    assert not seed_rounds.has_fitting_pack(run)
+    assert seed_rounds.seed_target(run) == 20
+    deep = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "deep"))
+    assert seed_rounds.seed_target(deep) == 100
+
+
+def test_a_pack_of_another_sector_does_not_count_as_fitting(requests_log, tmp_path, monkeypatch):
+    packs = tmp_path / "other_packs"
+    packs.mkdir()
+    (packs / "nursing.yaml").write_text(json.dumps({"pack": {"usage": "active"}, "seeds": [
+        {"ats": "greenhouse", "board_identifier": "carehome", "company": "Care Home", "sectors": ["pharma_health"]},
+    ]}), encoding="utf-8")
+    monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: packs)
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
+    assert not seed_rounds.has_fitting_pack(run)

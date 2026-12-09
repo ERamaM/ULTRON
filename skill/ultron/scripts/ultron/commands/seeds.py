@@ -13,6 +13,7 @@ from ultron.commands.output import emit, fail
 from ultron.profiles import store as profile_store
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import profile_seed_scope, related_profile_slugs
+from ultron.stages.expansion import demanded_feed_hints
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
@@ -102,6 +103,11 @@ def _verify(args: argparse.Namespace) -> int:
         limit = run["settings"]["new_companies_per_run"]
     if limit is not None:
         rows = rows[:limit]
+    skipped_no_demand = 0
+    if is_feed_proposals:
+        # A company name with no domain or board can only be guessed, which never confirms a board: guess it only
+        # when a feed posting of the profile's role family named it (employer expansion).
+        rows, skipped_no_demand = demanded_feed_hints(rows, run.get("profile_snapshot"))
     # R14: verification probes many slugs on few ATS hosts; only the global budget bounds it (like fetch).
     client = client_for_run(
         run, max_requests_per_host=run["settings"]["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
@@ -175,6 +181,7 @@ def _verify(args: argparse.Namespace) -> int:
         "wrong_tenant": sum(1 for f in failed if f["reason"] == "wrong_tenant"),
         "unresolved_sample": [{"company": f["company"], "reason": f["reason"]} for f in failed[:5]],
         **extra,
+        **({"skipped_no_demand": skipped_no_demand} if is_feed_proposals else {}),
     })
     return 0
 

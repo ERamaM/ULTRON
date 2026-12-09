@@ -31,9 +31,13 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 | preset | max roles kept | pages fetched | seeds queried | web queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3) |
+| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
 | `deep` (default) | 250 | 4000 | 400 | 120 | 60 | 100 (3) |
 | `seed_boost` | 250 | 4000 | 400 | 220 | 120 | 130 (4) |
+
+A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
+for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring
+for the profile (step 5). An explicit lower `seed_target` override still wins.
 
 Use the default `deep` unless the user asks otherwise ("quick" or "shorter" → `balanced` or `fast`, "find more
 companies" → `seed_boost`).
@@ -117,6 +121,10 @@ company lists). No agent input is needed. It does three things:
   `--limit` instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` when the
   input file is `seed_proposals_from_feeds.jsonl`):
   `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`.
+  Within that limit, a name with no `domain` (or board) is checked only when the feed posting that named it fits
+  the profile's roles: such a name can only be guessed, which never confirms the board, so the guesses are spent
+  only on employers seen hiring for the profile. The others are counted in `skipped_no_demand` and the limit is
+  not refilled from later lines.
   Boards verified from that file are stored as `feed_company` seeds (not as your proposals), so they
   rank with the feed seeds in step 5. A board that lists the feed posting that named the company is
   stored as `feed_hint` and is queried right after your own proposals.
@@ -178,19 +186,28 @@ ultron discover ats --run <run_id>
 
 Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidates": 310, "requests": 50,
 "requests_by_domain": [{"host": "boards-api.greenhouse.io", "requests": 12}, ...],
-"seed_groups": {"agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
+"seed_groups": {"demand": {...}, "agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
 "seeds_deprioritized": 3, "seeds_exploration_reserved": 1, "seeds_tail_reserved": 0,
-"search_proposals_verified": 2, "search_proposals_added": 2}`
+"search_proposals_verified": 2, "search_proposals_added": 2, "demand_boards": 4}`
 
-First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`)
-and adds them to the profile's inventory. Discovery reuses the postings gathered during verification.
+**Employer expansion.** A web-search or feed candidate whose title fits the profile's roles shows that its
+employer is hiring for this search. The ATS board its own URL points to is a demand board (`demand_boards`):
+the URL is evidence for that board only, never for a board named after the company the hit claims. When such a
+hit is on the employer's own site instead (its domain names the company, as `careers.acme.com` for Acme),
+discover opens that page once and keeps only an ATS board it links directly.
+
+First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`;
+demand boards and employer pages are verified first and do not count toward that limit) and adds them to the
+profile's inventory. Discovery reuses the postings gathered during verification.
 Proposals that did not verify, or were left untried by that limit or an exhausted budget, are listed with
 their reason in `search_proposals_unresolved.jsonl`.
 Workday verification samples up to two pages, so discovery queries those boards with the normal request
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.
 
-Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Order: companies you
+Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Order: demand boards first
+(`demand`, whatever group their inventory row is in, even a pack row of another sector and even a board whose
+past runs kept nothing), then companies you
 verified for the profile (and ATS boards discovered via web search) first, then bundled pack seeds in
 the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
 family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds
@@ -374,7 +391,8 @@ Report three concise blocks in the user's language.
 ultron run --unattended --profile <slug> [--preset deep]
 ```
 
-Chains new → discover feeds → verify the feed company hints (up to `new_companies_per_run`) →
+Chains new → discover feeds → verify the feed company hints (up to `new_companies_per_run`, bare names only
+when a posting of the profile's roles named them) →
 discover ats → fetch → filter → finalize with no company generation by you, no web search and no
 agent evaluation (ambiguous postings keep their heuristic verdict). Output: the finalize payload
 plus `run_id` and a `stages` object with each stage's counts. Suggest it for scheduled or

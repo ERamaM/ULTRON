@@ -5,6 +5,7 @@ from __future__ import annotations
 from ultron import seeds
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import discover_ats, profile_seed_scope
+from ultron.stages.expansion import demanded_feed_hints
 from ultron.stages.feeds import PROPOSALS_FILE, discover_feeds
 from ultron.stages.fetch import fetch
 from ultron.stages.filter import filter_run
@@ -14,12 +15,16 @@ from ultron.storage import runs
 
 
 def verify_feed_companies(run_id: str) -> dict:
-    """Verify company names found by feeds (up to ``new_companies_per_run``) and store the boards found."""
+    """Verify company names found by feeds (the first ``new_companies_per_run``) and store the boards found.
+
+    Like ``seeds verify``, names with no domain or board are verified only when a role-family posting named them.
+    """
     run = runs.load_run(run_id)
     settings = run["settings"]
     rows = runs.read_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE)[: settings["new_companies_per_run"]]
+    rows, skipped = demanded_feed_hints(rows, run.get("profile_snapshot"))
     if not rows:
-        return {"tried": 0, "verified": 0}
+        return {"tried": 0, "verified": 0, "skipped_no_demand": skipped}
     # Like ``seeds verify``: probing tries many slugs on few ATS hosts, so only the global budget bounds it.
     client = client_for_run(
         run, max_requests_per_host=settings["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
@@ -50,7 +55,8 @@ def verify_feed_companies(run_id: str) -> dict:
                                     country_scope=profile_seed_scope(run.get("profile_snapshot")))
         except seeds.SeedFileError:
             added = 0
-    return {"tried": tried, "verified": len(verified), "unconfirmed": len(unconfirmed_seeds), "seeds_added": added}
+    return {"tried": tried, "verified": len(verified), "unconfirmed": len(unconfirmed_seeds), "seeds_added": added,
+            "skipped_no_demand": skipped}
 
 
 def run_unattended(

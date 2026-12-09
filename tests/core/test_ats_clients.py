@@ -91,6 +91,27 @@ def test_greenhouse_keeps_the_primary_404_when_the_eu_fallback_cannot_resolve():
     assert excinfo.value.status_code == 404
 
 
+def test_greenhouse_retries_without_text_when_the_us_listing_is_too_large_and_eu_answers_404():
+    # A US-only board whose listing with text is too large: the EU fallback's 404 must not hide the size failure,
+    # or the retry without text is skipped and the whole board is lost.
+    payload = load("greenhouse_board.json")
+    client = FakeClient([RuntimeError("response too large"), HttpError("HTTP 404", status_code=404), payload])
+    out = fetch_greenhouse_jobs("acme", client=client, include_content=True)
+    assert [c[0] for c in client.calls] == [
+        "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true",
+        "https://boards-api.eu.greenhouse.io/v1/boards/acme/jobs?content=true",
+        "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=false",
+    ]
+    assert out
+
+
+def test_greenhouse_removed_board_is_not_listed_again_without_text():
+    client = FakeClient([HttpError("HTTP 404", status_code=404), HttpError("HTTP 404", status_code=404)])
+    with pytest.raises(HttpError):
+        fetch_greenhouse_jobs("acme", client=client, include_content=True)
+    assert len(client.calls) == 2
+
+
 def test_greenhouse_policy_rejection_of_the_primary_host_is_not_hidden():
     from ultron.infra.net import URLRejected
 

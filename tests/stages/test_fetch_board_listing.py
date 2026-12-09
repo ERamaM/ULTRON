@@ -141,7 +141,7 @@ def test_fetch_reads_the_page_of_a_listing_without_text(capsys):
     runs.write_jsonl(d / "candidates.jsonl", [_listed_candidate(text="").model_dump(mode="json")])
     runs.mark_stage(run_id, "discover_ats")
     assert main(["fetch", "--run", run_id]) == 0
-    assert "boards.greenhouse.io" in requests
+    assert requests.count("boards.greenhouse.io") >= 1
     [posting] = runs.read_jsonl(d / "postings.jsonl")
     assert "month-end close" in posting["job"]["body_text"]
 

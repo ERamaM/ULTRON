@@ -225,6 +225,20 @@ def test_bamboohr_unknown_subdomain_is_not_found_without_an_html_request():
     assert len(c.calls) == 1  # a guessed slug costs one request, not two
 
 
+@pytest.mark.parametrize("error", [RuntimeError("api down"), "http500"])
+def test_bamboohr_api_failure_falls_back_to_html_quietly(caplog, error):
+    from ultron.infra.net import HttpError
+
+    def fail(url):
+        raise HttpError("server error", status_code=500) if error == "http500" else error
+
+    c = FC(json_fn=fail, text_fn=lambda u: '<a class="BambooHR-ATS-Jobs-Item-Title" href="/7">Bamboo</a>')
+    with caplog.at_level("DEBUG", logger="ultron.core.ats.clients.bamboohr"):
+        assert bamboohr.fetch_bamboohr_jobs("acme", client=c)[0].title == "Bamboo"
+    levels = {record.levelname for record in caplog.records if "bamboohr api fetch failed" in record.message}
+    assert levels == {"DEBUG"}
+
+
 def test_factorial_not_found_api_logs_quietly(caplog):
     c = FC(json_fn=_not_found, text_fn=lambda url: "<html></html>")
     with caplog.at_level("DEBUG", logger="ultron.core.ats.clients.factorial"):

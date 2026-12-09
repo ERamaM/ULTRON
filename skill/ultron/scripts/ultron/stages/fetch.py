@@ -48,6 +48,7 @@ from ultron.infra.net import (
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
+from ultron.stages.board_listing import BOARD_LISTING_FIELDS, board_listing_job, greenhouse_job
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -111,24 +112,15 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
     if not isinstance(payload, dict) or not payload.get("title"):
         return None
     loc_obj = payload.get("location")
-    location = str(loc_obj.get("name") or "") if isinstance(loc_obj, dict) else ""
-    body_text = _html_to_text(str(payload.get("content") or ""))
-    apply_url = normalize_url(str(payload.get("absolute_url") or candidate.normalized_url))
-    posted_str = str(payload.get("first_published") or "").strip() or None
-    updated_at = str(payload.get("updated_at") or "").strip() or None
-    job = ExtractedJob(
-        title=clean_text(payload.get("title") or candidate.ats_title),
-        company=clean_text(payload.get("company_name") or candidate.ats_company or board),
-        location=clean_text(location or candidate.ats_location),
-        remote_text=clean_text(location or candidate.ats_remote_hint),
-        body_text=body_text,
-        apply_url=apply_url,
-        domain=domain_of(apply_url),
-        posting_date=posted_str,
-        posting_date_verified=bool(posted_str),
-        updated_at=updated_at,
+    job = greenhouse_job(
+        candidate, title=str(payload.get("title") or ""),
+        company=str(payload.get("company_name") or candidate.ats_company or board),
+        location=str(loc_obj.get("name") or "") if isinstance(loc_obj, dict) else "",
+        body_text=_html_to_text(str(payload.get("content") or "")),
+        apply_url=str(payload.get("absolute_url") or ""),
+        published=str(payload.get("first_published") or ""), updated_at=str(payload.get("updated_at") or ""),
     )
-    return job, apply_url
+    return job, job.apply_url
 
 
 def _misses_board_title(candidate: CandidateUrl, low_body: str) -> bool:
@@ -751,6 +743,22 @@ def _wait_out_pause(client, vendor: str | None, waited: dict[str, float]) -> Non
         client.wait(seconds)
 
 
+def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:
+    """A ``postings.jsonl`` row; the board listing's text lives in the job only, never twice."""
+    return {"candidate": candidate.model_dump(mode="json", exclude=set(BOARD_LISTING_FIELDS)),
+            "job": job.model_dump(mode="json"), "identity_key": identity, "ats_fingerprint": ats_fingerprint}
+
+
+def _listed_posting_row(candidate: CandidateUrl, identity: str, allowed_domains: list[str]) -> dict | None:
+    """The posting row of a candidate its Greenhouse board listing fully described (no request), else ``None``."""
+    job = board_listing_job(candidate)
+    if job is None:
+        return None
+    job.apply_url = resolve_apply_url(candidate, job.apply_url, None, allowed_domains)
+    job.domain = domain_of(job.apply_url)
+    return _posting_row(candidate, job, identity, ats_fingerprint=True)
+
+
 def fetch(run_id: str) -> dict:
     """Fetch candidate job pages for ``run_id``, parse postings, and record outcomes."""
     runs.require_stage(run_id, "fetch")
@@ -799,6 +807,11 @@ def fetch(run_id: str) -> dict:
         if (previous := done.get(identity)) is not None:
             resumed += 1
             (postings if "posting" in previous else errors).append(previous.get("posting") or previous["error"])
+            continue
+        if (listed := _listed_posting_row(candidate, identity, allowed_domains)) is not None:
+            # The board listing already gave the posting: no request, so no budget or failure stop applies.
+            postings.append(listed)
+            fetch_progress.record_posting(out_dir, identity, listed)
             continue
         if nav_stopped:
             errors.append({"url": url, "error": "skipped_navigation_failures"})
@@ -850,8 +863,7 @@ def fetch(run_id: str) -> dict:
             errors.append(result.error)
             fetch_progress.record_error(out_dir, identity, result.error)
             continue
-        postings.append({"candidate": candidate.model_dump(mode="json"), "job": result.job.model_dump(mode="json"),
-                         "identity_key": identity, "ats_fingerprint": result.ats_fingerprint})
+        postings.append(_posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
         fetch_progress.record_posting(out_dir, identity, postings[-1])
 
     runs.invalidate_stages(run_id, "fetch", "filter", "evaluate", "finalize")

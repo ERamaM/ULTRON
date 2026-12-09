@@ -1,0 +1,94 @@
+"""Greenhouse postings read from their board listing, so ``fetch`` needs no request for them.
+
+The Greenhouse board API used by ``discover`` returns each posting's text, publication and update dates. A posting
+hosted on Greenhouse's own job board carries them on its candidate row, and ``fetch`` builds the job from them
+instead of re-reading the posting page and the per-job API.
+
+Only Greenhouse-hosted postings (``absolute_url`` on ``greenhouse.io``) qualify: their page adds nothing the listing
+lacks (no JSON-LD, so no ``validThrough`` deadline or ``applicantLocationRequirements``), and the listing itself is
+the evidence that the posting is open. A board whose postings live on the company's own site (``?gh_jid=`` URLs) is
+still fetched page by page, because that site may publish JSON-LD geography and deadlines.
+"""
+
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+
+from ultron.core.ats.clients.base import AtsPosting
+from ultron.core.ats.vendors import domain_matches
+from ultron.core.discovery.url_filter import domain_of, normalize_url
+from ultron.core.models import CandidateUrl, ExtractedJob
+from ultron.core.text_clean import clean_text
+
+# The posting text limit the page extractor and the geography and language rules apply.
+MAX_BOARD_TEXT_CHARS = 30_000
+# Shorter listing text is not a usable posting body: such a row is fetched like any other.
+MIN_BOARD_TEXT_CHARS = 80
+# Candidate fields that only carry listing data to ``fetch``; the posting's job holds them afterwards.
+BOARD_LISTING_FIELDS = frozenset({"board_text", "board_posting_url", "board_published_at", "board_updated_at"})
+
+
+def _greenhouse_hosted(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return parsed.scheme == "https" and domain_matches(host, "greenhouse.io")
+
+
+def board_listing_fields(vendor: str, posting: AtsPosting) -> dict[str, str]:
+    """The candidate fields that let ``fetch`` build a Greenhouse-hosted posting without a request ({} otherwise)."""
+    raw = posting.raw_payload or {}
+    posting_url = str(raw.get("absolute_url") or "").strip()
+    text = (posting.description or "").strip()
+    if vendor != "greenhouse" or len(text) < MIN_BOARD_TEXT_CHARS or not _greenhouse_hosted(posting_url):
+        return {}
+    return {
+        "board_text": text[:MAX_BOARD_TEXT_CHARS],
+        "board_posting_url": posting_url,
+        # The listing's posted_at falls back to an edit date: only first_published is a publication date.
+        "board_published_at": str(raw.get("first_published") or "").strip(),
+        "board_updated_at": str(raw.get("updated_at") or "").strip(),
+    }
+
+
+def greenhouse_job(
+    candidate: CandidateUrl, *, title: str, company: str, location: str, body_text: str, apply_url: str,
+    published: str | None, updated_at: str | None,
+) -> ExtractedJob:
+    """A Greenhouse posting as an extracted job; blank fields fall back to the candidate's board listing hints."""
+    apply_url = normalize_url(apply_url or candidate.normalized_url)
+    published = (published or "").strip() or None
+    return ExtractedJob(
+        title=clean_text(title or candidate.ats_title),
+        company=clean_text(company or candidate.ats_company),
+        location=clean_text(location or candidate.ats_location),
+        remote_text=clean_text(location or candidate.ats_remote_hint),
+        body_text=body_text,
+        apply_url=apply_url,
+        domain=domain_of(apply_url),
+        posting_date=published,
+        posting_date_verified=bool(published),
+        updated_at=(updated_at or "").strip() or None,
+    )
+
+
+def board_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
+    """The job of a Greenhouse board candidate whose listing carried a usable text, built without a request.
+
+    ``None`` for any other candidate (web finds, other vendors, custom-domain boards, listings without text):
+    those are fetched page by page.
+    """
+    text = (candidate.board_text or "").strip()
+    if (candidate.source_type != "ats_api" or not candidate.source_key.lower().startswith("greenhouse:")
+            or len(text) < MIN_BOARD_TEXT_CHARS or not _greenhouse_hosted(candidate.board_posting_url)):
+        return None
+    job = greenhouse_job(
+        candidate, title=candidate.ats_title, company=candidate.ats_company, location=candidate.ats_location,
+        body_text=text[:MAX_BOARD_TEXT_CHARS], apply_url=candidate.board_posting_url,
+        published=candidate.board_published_at, updated_at=candidate.board_updated_at,
+    )
+    # Listed on the board right now: its apply form is open (the closed-phrase check still reads the text).
+    job.apply_available = True
+    return job

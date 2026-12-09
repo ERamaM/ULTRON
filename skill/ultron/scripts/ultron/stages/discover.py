@@ -35,6 +35,7 @@ from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLR
 from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
 from ultron.seeds.recovery import BoardRecovery
+from ultron.stages.board_listing import board_listing_fields
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
@@ -574,6 +575,7 @@ def posting_candidate(seed, posting, *, search_pass: str = "") -> CandidateUrl |
         matched_vendor=seed.ats,
         search_pass=search_pass,
         provider_job_key=posting.provider_job_key,
+        **board_listing_fields(seed.ats, posting),
     )
 
 
@@ -729,6 +731,8 @@ def discover_ats(run_id: str) -> dict:
                     if allowance is not None:
                         options["max_pages"] = max(1, allowance // max(1, workday_left))
                     workday_left -= 1
+                elif seed.ats == "greenhouse":
+                    options["include_content"] = True  # fetch then builds Greenhouse-hosted postings with no request
                 postings = [clean_posting(p) for p in fetch_vendor_jobs(
                     seed.ats, seed.board_identifier, client=client, timeout=timeout, **options)]
             except RequestBudgetExceeded as exc:

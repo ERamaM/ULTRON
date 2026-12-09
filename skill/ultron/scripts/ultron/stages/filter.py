@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-from ultron.core.decision.ambiguity import AmbiguityScorer
+from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.unit import characterize_job, load_allowed_domains
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
@@ -27,6 +27,11 @@ from ultron.storage import runs
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
 # being final, at most this many per run (highest scores first). Hard evidence is never rescued.
 MAX_RESCUED_DISCARDS = 20
+# Of those, at most this many may come from rows that name none of the profile's home places (``location_order``
+# 1 or 2). Three live finance runs filled 20 slots with such rows, almost all off-family; an overall cap of 8, under
+# the orderings tried on the labelled runs, lost judge-valid rescues of C24 and C26 that name a home place (slots
+# 13-19). Fitted to those seven runs.
+MAX_RESCUED_AWAY_FROM_HOME = 8
 # Rescue slots one employer takes before other employers' candidates are seen (see ``_take_rescues``).
 RESCUES_PER_EMPLOYER = 3
 # A token runs to the next space or list punctuation (",;|/()"), so "c++" and "c#" stay apart from "c".
@@ -54,13 +59,20 @@ def allows_outside_allowlist(row: dict) -> bool:
     return row.get("ats_fingerprint") is True and not is_aggregator_host(domain)
 
 
-def _rescuable(result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = ()) -> bool:
+def _rescuable(
+    result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = (),
+    role_signal: RoleTitleSignal | None = None,
+) -> bool:
     """An evaluator-stage heuristic discard that passed every authoritative gate and has no hard evidence.
 
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
+    A role-family discard is rescued only when its title carries the profile's role family (``RoleTitleSignal``):
+    the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent.
     """
     evaluation = result["_evaluation"]
+    if evaluation.discard_category == "role_family" and role_signal is not None and not role_signal.matches(job.title):
+        return False
     return (
         result["pipeline_characterization"]["stage"] == "heuristic_evaluator"
         and result["hard_filter"]["keep"]
@@ -120,21 +132,31 @@ def rescue_group(job: ExtractedJob) -> tuple[str, str] | None:
 
 
 def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple[list[dict], list[dict]]:
-    """``(rescued entries, discards)``: one candidate per ``rescue_group``, best first, at most the cap.
+    """``(rescued entries, discards)``: one candidate per ``rescue_group``, best first, at most the caps.
 
     An employer takes at most ``RESCUES_PER_EMPLOYER`` slots while other employers' candidates wait: campaign C27
     gave 11 of 20 slots to one employer's office roles. Slots still free after every candidate was seen go to the
     employers' further candidates, in the same order, so an employer with several good roles still gets them when
-    few others compete.
+    few others compete. Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``.
     """
     rescued: list[tuple[int, dict]] = []  # (position in ``candidates``, entry)
+    away = [0]  # rescued rows that name no home place
     groups: set[tuple[str, str]] = set()
     per_employer: Counter[str] = Counter()
     waiting: list[int] = []
     left: list[tuple[int, dict]] = []
-    for position, (_foreign, _score, order, entry, discard) in enumerate(candidates):
+
+    def take(position: int) -> bool:
+        place, _score, _order, entry, _discard = candidates[position]
+        if len(rescued) >= MAX_RESCUED_DISCARDS or (place and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
+            return False
+        away[0] += bool(place)
+        rescued.append((position, entry))
+        return True
+
+    for position, (_place, _score, order, entry, discard) in enumerate(candidates):
         group = rescue_group(ExtractedJob(**entry["job"]))
-        if len(rescued) >= MAX_RESCUED_DISCARDS or (group is not None and group in groups):
+        if group is not None and group in groups:
             left.append((order, discard))
             continue
         if group is not None:
@@ -143,13 +165,11 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
                 waiting.append(position)
                 continue
             per_employer[group[0]] += 1
-        rescued.append((position, entry))
-    for position in waiting:
-        _foreign, _score, order, entry, discard = candidates[position]
-        if len(rescued) < MAX_RESCUED_DISCARDS:
-            rescued.append((position, entry))
-        else:
+        if not take(position):
             left.append((order, discard))
+    for position in waiting:
+        if not take(position):
+            left.append((candidates[position][2], candidates[position][4]))
     rescued.sort(key=lambda item: item[0])
     left.sort(key=lambda item: item[0])
     return [entry for _position, entry in rescued], [discard for _order, discard in left]
@@ -213,6 +233,7 @@ def classify_postings(
     # Location exclusions only apply to non-European scopes, as in the heuristic evaluator.
     excluded_locations = tuple(location_scope(profile)["excluded_terms"]) if geo in {"other", "global"} else ()
     role_negatives = role_negatives_for(profile)
+    role_signal = RoleTitleSignal.from_criteria(profile.get("criteria"))
     scorer = AmbiguityScorer(vocabulary=pack)
 
     kept: list[dict] = []
@@ -248,7 +269,7 @@ def classify_postings(
                 rescue_candidates.append((location_order(job, profile.get("criteria")),
                                           web_entry["ambiguity"], order, web_entry, discard))
                 continue
-            if _rescuable(result, job, excluded_locations):
+            if _rescuable(result, job, excluded_locations, role_signal):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
                 if score >= threshold:
                     entry = {
@@ -278,7 +299,8 @@ def classify_postings(
         else:
             kept.append(entry)
 
-    # Borderline evaluator-stage discards go to the agent, at most MAX_RESCUED_DISCARDS and one per role: rows open
+    # Borderline evaluator-stage discards go to the agent, at most MAX_RESCUED_DISCARDS (MAX_RESCUED_AWAY_FROM_HOME
+    # without a home place) and one per role: rows open
     # to the profile's homes first (issue #177), then highest ambiguity; the rest stay discarded in their original
     # order.
     rescue_candidates.sort(key=lambda item: (item[0], -item[1], item[2]))

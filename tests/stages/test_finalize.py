@@ -211,10 +211,37 @@ def test_finalize_populates_full_query_log_from_candidates(capsys):
         "domain": postings[0]["job"]["domain"], "source_type": "web_search", "source_key": "web_search",
     }
     runs.write_jsonl(d / "postings.jsonl", postings)
+    runs.write_jsonl(d / "candidates.jsonl", [postings[0]["candidate"]])
     assert main(["finalize", "--run", run_id]) == 0
     capsys.readouterr()
     summary_md = (d / "run_summary.md").read_text(encoding="utf-8")
     assert "web:001: Senior ML Engineer Remote Europe (hits=1)" in summary_md
+
+
+def test_web_queries_with_hits_counts_every_query_that_added_a_candidate(capsys):
+    run_id = _filtered(capsys, KEEP[:1])
+    d = runs.run_dir(run_id)
+    postings = runs.read_jsonl(d / "postings.jsonl")
+    url = postings[0]["job"]["apply_url"]
+
+    def web(query_id: str, query: str, search_pass: str, link: str) -> dict:
+        return {"query_id": query_id, "query": query, "source_url": link, "normalized_url": link,
+                "domain": postings[0]["job"]["domain"], "source_type": "web_search", "source_key": "web_search",
+                "search_pass": search_pass}
+
+    postings[0]["candidate"] = web("web:001", "planned query", "web_planned", url)
+    runs.write_jsonl(d / "postings.jsonl", postings)
+    # Fetch read one candidate; the other two queries' candidates were capped or another source's duplicate.
+    runs.write_jsonl(d / "candidates.jsonl", [
+        postings[0]["candidate"],
+        web("web:002", "adaptive query", "web_adaptive", url + "?copy=1"),
+        web("web:003", "another adaptive query", "web_adaptive", url + "?copy=2"),
+        {"query_id": "greenhouse:acme", "query": "", "source_url": url, "source_type": "ats_api"},
+    ])
+    assert main(["finalize", "--run", run_id]) == 0
+    capsys.readouterr()
+    coverage = runs.load_run(run_id)["coverage"]
+    assert coverage["web_queries_with_hits"] == 3 and coverage["web_adaptive_queries_with_hits"] == 2
 
 
 def test_finalize_does_not_invent_remote_spain_when_remote_not_required():

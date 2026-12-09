@@ -108,7 +108,11 @@ def row_board_key(row: FinalRow) -> str:
 
 
 def web_query_hits(candidates) -> dict[str, dict]:
-    """Count fetched postings per search query; ``adaptive`` marks a query the agent added beyond the plan."""
+    """Count candidate rows per search query; ``adaptive`` marks a query the agent added beyond the plan.
+
+    Finalize passes the run's added candidates (``candidates.jsonl``), so a query that added a candidate fetch
+    never read, or one whose posting another source also found, still counts as a query with hits.
+    """
     hits: dict[str, dict] = {}
     for candidate in candidates:
         query = str(candidate.get("query") or "").strip() if isinstance(candidate, dict) else ""

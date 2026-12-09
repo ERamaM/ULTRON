@@ -204,7 +204,9 @@ def finalize(run_id: str) -> dict:
     counts: dict[str, int] = {}
     for d in discards:
         counts[d.reason] = counts.get(d.reason, 0) + 1
-    query_hits = web_query_hits(candidates.values())
+    # A query counts when it added a candidate, whether or not fetch then read it (``max_pages``, or a posting
+    # another source also found).
+    query_hits = web_query_hits(runs.read_jsonl(out_dir / "candidates.jsonl") or candidates.values())
     board_report = runs.read_jsonl(out_dir / BOARD_REPORT_FILE)
     coverage = {
         "mode": "sweep", "preset": run["preset"],

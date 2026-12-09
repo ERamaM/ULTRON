@@ -137,6 +137,7 @@ def test_page_posting_urls_resolve_relative_links_and_keep_only_the_page_host():
     assert urls == {"jobs.acme.example/o/engineer"}
     assert page_posting_urls("https://jobs.acme.example/", "") == {"jobs.acme.example"}
     assert page_posting_urls("not a url", RECRUITEE_PAGE) == set()
+    assert page_posting_urls("https://[::1", RECRUITEE_PAGE) == set()  # malformed host
 
 
 def test_serves_page_posting_needs_a_shared_posting_url():

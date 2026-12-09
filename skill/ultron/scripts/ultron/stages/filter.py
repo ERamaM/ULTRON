@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 
-from ultron.core.decision.ambiguity import AmbiguityScorer
+from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.unit import characterize_job, load_allowed_domains
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
@@ -25,7 +25,9 @@ from ultron.core.vocabulary import active_pack
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
-# being final, at most this many per run (highest scores first). Hard evidence is never rescued.
+# being final, at most this many per run (highest scores first). Hard evidence is never rescued. A cap of 8 was
+# replayed on the labelled runs: C24 and C26 then lost judge-valid rescues that sit at slots 13-19 (Spd Technology,
+# ClickHouse), whatever the order, so the cap stays and the role-family title gate (``_rescuable``) cuts the noise.
 MAX_RESCUED_DISCARDS = 20
 # Rescue slots one employer takes before other employers' candidates are seen (see ``_take_rescues``).
 RESCUES_PER_EMPLOYER = 3
@@ -54,13 +56,20 @@ def allows_outside_allowlist(row: dict) -> bool:
     return row.get("ats_fingerprint") is True and not is_aggregator_host(domain)
 
 
-def _rescuable(result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = ()) -> bool:
+def _rescuable(
+    result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = (),
+    role_signal: RoleTitleSignal | None = None,
+) -> bool:
     """An evaluator-stage heuristic discard that passed every authoritative gate and has no hard evidence.
 
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
+    A role-family discard is rescued only when its title carries the profile's role family (``RoleTitleSignal``):
+    the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent.
     """
     evaluation = result["_evaluation"]
+    if evaluation.discard_category == "role_family" and role_signal is not None and not role_signal.matches(job.title):
+        return False
     return (
         result["pipeline_characterization"]["stage"] == "heuristic_evaluator"
         and result["hard_filter"]["keep"]
@@ -213,6 +222,7 @@ def classify_postings(
     # Location exclusions only apply to non-European scopes, as in the heuristic evaluator.
     excluded_locations = tuple(location_scope(profile)["excluded_terms"]) if geo in {"other", "global"} else ()
     role_negatives = role_negatives_for(profile)
+    role_signal = RoleTitleSignal.from_criteria(profile.get("criteria"))
     scorer = AmbiguityScorer(vocabulary=pack)
 
     kept: list[dict] = []
@@ -248,7 +258,7 @@ def classify_postings(
                 rescue_candidates.append((location_order(job, profile.get("criteria")),
                                           web_entry["ambiguity"], order, web_entry, discard))
                 continue
-            if _rescuable(result, job, excluded_locations):
+            if _rescuable(result, job, excluded_locations, role_signal):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
                 if score >= threshold:
                     entry = {

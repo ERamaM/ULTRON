@@ -273,7 +273,10 @@ Output (the geography rules follow the profile's scope, see `references/profile.
   then highest ambiguity; one employer takes at most 3 slots unless slots are left once every
   other candidate has one): postings that passed the domain, remote,
   geography and open-status gates but that the heuristic evaluator rejected (role family, seniority,
-  remote policy) with an ambiguity score at or above the preset threshold. Their row has
+  remote policy) with an ambiguity score at or above the preset threshold. A role-family discard is
+  rescued only when its title holds a word of the profile's own role terms that is not a level word
+  or a bare role noun (a finance profile rescues "Financial Risk Manager", not "Business Audit
+  Manager"). Their row has
   `rescued_discard: {"reason", "stage"}` and the heuristic verdict is `discard`; closed, expired,
   profile-excluded and non-ATS postings are never rescued. Unevaluated, they stay discarded at finalize.
 - `kept`: postings that skip the queue; with default presets this is always 0, because every heuristic

@@ -28,7 +28,6 @@ class PageHopBudget(Protocol):
 
     def take(self, host: str) -> bool:
         """Consume one page hop on ``host``; False when the budget is spent."""
-        ...
 
 
 @dataclass

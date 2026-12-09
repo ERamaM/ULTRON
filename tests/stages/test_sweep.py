@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -117,6 +118,37 @@ def test_new_web_hits_rerun_discover_and_fetch(requests_log, tmp_path):
     assert any("/newco/jobs/77" in url for url in requests_log)  # and the hit fetched
 
 
+def test_a_new_inventory_board_reruns_discover(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    seeds.add_seeds(  # as a later ``discover feeds`` storing a board it found
+        [AtsBoardSeed(seed_id="greenhouse:feedco", company="FeedCo", ats="greenhouse", board_identifier="feedco",
+                      profiles=[profiles.EXAMPLE_SLUG], source_type="feed_hint")],
+        profile_slug=profiles.EXAMPLE_SLUG,
+    )
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert "discover" in out["ran"]
+    assert any("/boards/feedco/" in url for url in requests_log)
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == [] and requests_log == []
+
+
+def test_a_new_feed_row_reruns_discover_and_its_replacement_is_not_a_change(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    path = runs.run_dir(run_id) / "candidates.jsonl"
+    rows = runs.read_jsonl(path)
+    ats_row = next(r for r in rows if r.get("source_type") == "ats_api")
+    # As a later ``discover feeds`` adding a feed posting that the ATS board also lists.
+    runs.write_jsonl(path, [*rows, {**ats_row, "source_type": "feed:remotive", "source_label": "Remotive"}])
+    out = sweep_run(run_id)
+    assert "discover" in out["ran"]
+    assert not any(r.get("source_type") == "feed:remotive" for r in runs.read_jsonl(path))  # yielded to ATS row
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == [] and requests_log == []
+
+
 def test_a_fetch_run_by_its_own_command_is_not_repeated(requests_log):
     from ultron.stages.discover import discover_ats
     from ultron.stages.feeds import discover_feeds
@@ -129,7 +161,7 @@ def test_a_fetch_run_by_its_own_command_is_not_repeated(requests_log):
     requests_log.clear()
     out = sweep_run(run_id)
     assert out["ran"] == ["feed_companies", "filter"]
-    assert not any("boards.greenhouse.io" in url for url in requests_log)  # no posting fetched again
+    assert not any(urlsplit(url).hostname == "boards.greenhouse.io" for url in requests_log)  # none fetched again
     state = json.loads((runs.run_dir(run_id) / SWEEP_STATE_FILE).read_text(encoding="utf-8"))
     assert {"discover_ats", "fetch", "feed_companies"} <= set(state)
 

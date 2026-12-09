@@ -5,7 +5,8 @@ the sweep then runs, in order, ``discover feeds``, verification of the companies
 (which verifies the boards of the agent's search hits), ``fetch`` and ``filter``, and reports the evaluation queue.
 
 It can run again on the same run. A stage already done is skipped unless its input changed since the sweep last ran
-it: ``discover ats`` when web-search hits or search proposals were added, ``fetch`` when the candidates changed. A
+it: ``discover ats`` when web-search hits, feed postings, search proposals or the profile's seed inventory changed
+(a later ``discover feeds`` adds both), ``fetch`` when the candidates changed. A
 stage that runs again does exactly what its own command does (a fetch cut short resumes; a new fetch replaces the
 postings and clears the evaluations, so add every hit before evaluating). The inputs each stage last saw are kept in
 ``SWEEP_STATE_FILE``.
@@ -24,7 +25,7 @@ from ultron import seeds
 from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
-from ultron.stages.discover import discover_ats, profile_seed_scope
+from ultron.stages.discover import discover_ats, profile_seed_scope, related_profile_slugs
 from ultron.stages.evaluate import pending_batch
 from ultron.stages.expansion import feed_hint_window
 from ultron.stages.feeds import PROPOSALS_FILE, discover_feeds
@@ -94,17 +95,35 @@ def _read_bytes(path: Path) -> bytes:
     return path.read_bytes() if path.is_file() else b""
 
 
-def _discover_input(out_dir: Path) -> str:
-    """What ``discover ats`` reads from the agent: search proposals and the candidates no ATS board or feed gave."""
-    agent_rows = [
+def _inventory_input(run_id: str) -> bytes:
+    """The fields of the profile's inventory rows that ``discover ats`` selects boards by, in inventory order."""
+    run = runs.load_run(run_id)
+    slug = run["profile_slug"]
+    rows = seeds.inventory_rows(slug, related_profile_slugs(slug, run.get("profile_snapshot") or {}))
+    return "\n".join(
+        json.dumps([row.seed_id, row.priority, row.tags, row.sectors, row.country_scope, row.source_type])
+        for row in rows
+    ).encode()
+
+
+def _discover_input(run_id: str) -> str:
+    """What ``discover ats`` reads besides its own ATS rows: search proposals, the agent's and the feeds' candidates
+    (demand boards, first-party proposals) and the profile's seed inventory.
+
+    The sweep records it after the stage ran, so feed rows the stage replaced with ATS rows and boards it stored
+    itself are part of the recorded input: an unchanged re-run matches it.
+    """
+    out_dir = runs.run_dir(run_id)
+    upstream_rows = [
         json.dumps(row, sort_keys=True) for row in runs.read_jsonl(out_dir / "candidates.jsonl")
-        if row.get("source_type") != "ats_api" and not str(row.get("source_type") or "").startswith("feed:")
+        if row.get("source_type") != "ats_api"
     ]
-    return _digest(_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(agent_rows).encode())
+    return _digest(_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(upstream_rows).encode(),
+                   _inventory_input(run_id))
 
 
-def _fetch_input(out_dir: Path) -> str:
-    return _digest(_read_bytes(out_dir / "candidates.jsonl"))
+def _fetch_input(run_id: str) -> str:
+    return _digest(_read_bytes(runs.run_dir(run_id) / "candidates.jsonl"))
 
 
 class _Sweep:
@@ -131,16 +150,18 @@ class _Sweep:
         recorded = self.state.setdefault(stage, digest)
         return recorded == digest
 
-    def step(self, key: str, stage: str, func: Callable[[str], dict], digest: str | None = None) -> None:
-        """Run ``func`` unless ``stage`` is done (and, with ``digest``, saw the same input); record what it saw."""
-        current = self._current(stage, digest) if digest is not None else self._done(stage)
+    def step(self, key: str, stage: str, func: Callable[[str], dict],
+             digest: Callable[[str], str] | None = None) -> None:
+        """Run ``func`` unless ``stage`` is done (and, with ``digest``, saw the same input); record the input as it
+        stands after the stage ran, so the stage's own writes to it do not make the next sweep run it again."""
+        current = self._current(stage, digest(self.run_id)) if digest is not None else self._done(stage)
         if current:
             self.stages[key] = dict(_SKIPPED)
             self._save()
             return
         self.stages[key] = func(self.run_id)
         if digest is not None:
-            self.state[stage] = digest
+            self.state[stage] = digest(self.run_id)
         self._save()
 
     def feed_companies(self) -> None:
@@ -155,7 +176,7 @@ class _Sweep:
     def fetch(self) -> None:
         """Fetch when the candidates changed; report the evaluations a new fetch clears."""
         evaluations = len(runs.read_jsonl(self.out_dir / "evaluations.jsonl"))
-        self.step("fetch", "fetch", fetch, _fetch_input(self.out_dir))
+        self.step("fetch", "fetch", fetch, _fetch_input)
         if evaluations and "skipped" not in self.stages["fetch"]:
             self.stages["fetch"]["evaluations_cleared"] = evaluations
 
@@ -170,7 +191,7 @@ def run_deterministic_stages(run_id: str) -> dict[str, dict]:
     sweep.feed_companies()
     # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
     sweep.stages["seed_coverage"] = seed_rounds.coverage(runs.load_run(run_id))
-    sweep.step("discover", "discover_ats", discover_ats, _discover_input(sweep.out_dir))
+    sweep.step("discover", "discover_ats", discover_ats, _discover_input)
     sweep.fetch()
     sweep.step("filter", "filter", filter_run)
     return sweep.stages

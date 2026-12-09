@@ -81,8 +81,6 @@ def write_digest(run_id: str, name: str) -> tuple[str, int]:
 
 def run(name: str, *, unattended: bool, watch: bool = False) -> dict:
     """Start a new run (or unattended run, or a watch of the profile's watchlist) from saved search ``name``."""
-    from ultron.core.discovery.query_plan import build_query_plan
-
     s = get(name)
     if watch:
         return {"saved_search": name, **watch_profile(s["profile_slug"], s["preset"], s["overrides"] or None)}
@@ -96,4 +94,4 @@ def run(name: str, *, unattended: bool, watch: bool = False) -> dict:
     runs.mark_stage(run_id, "new")
     data = runs.load_run(run_id)
     return {"run_id": run_id, "prompt": s["prompt"],
-            "query_plan": build_query_plan(data["profile_snapshot"], data["settings"]["max_search_queries"])}
+            "query_plan": data["query_plan"]}

@@ -4,6 +4,7 @@ from itertools import product
 
 from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries
+from ultron.core.discovery.query_plan import work_mode_term
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
 
@@ -41,16 +42,6 @@ def _interleave(broad: list[str], scoped: list[str]) -> list[str]:
             if query := next(pools[index], ""):
                 result.append(query)
     return result
-
-
-def work_mode_term(profile: dict) -> str:
-    """Convert the profile work-mode preference into a search term."""
-    criteria = profile.get("criteria") or {}
-    policy = criteria.get("remote_policy")
-    if isinstance(policy, dict) and policy.get("required") == "full_remote":
-        return "remote"
-    modes = _terms(criteria.get("work_mode"))
-    return modes[0] if len(modes) == 1 else ""
 
 
 def _scoped_query(host: str, phrase: str) -> str:

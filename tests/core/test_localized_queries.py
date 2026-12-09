@@ -46,13 +46,13 @@ def test_country_terms_are_bounded_and_unknown_roles_are_not_guessed():
     assert infer_search_languages(data) == ("en",)
     data = profile(["DACH"], ["Bespoke Workflow Wizard"])
     assert localized_role_titles(data, ("de",)) == {}
-    assert build_query_plan(data, 12) == ["Bespoke Workflow Wizard"]
+    assert build_query_plan(data, 12) == ['"Bespoke Workflow Wizard" DACH (jobs OR careers OR apply)']
     assert build_queries(data, 4, query="literal") == build_queries(profile(["DACH"], []), 4, query="literal")
 
 
 def test_eu_only_plan_matches_legacy():
     data = profile(["Remote EU", "Remote Europe"], ["Product Development Engineer"], regions=["Remote EU"])
-    assert build_query_plan(data, 40) == ["Product Development Engineer Remote EU"]
+    assert build_query_plan(data, 40) == ['"Product Development Engineer" Remote EU (jobs OR careers OR apply)']
     assert infer_search_languages(data) == ("en",)
 
 
@@ -148,8 +148,8 @@ def test_a_latam_plan_skips_european_ats_hosts_and_a_european_plan_keeps_them():
 
 
 def test_the_work_mode_is_not_repeated_after_a_region_that_already_names_it():
-    from ultron.core.discovery.localized_queries import _phrase
+    from ultron.core.discovery.localized_queries import phrase_query
 
-    assert _phrase("Senior Backend Engineer", "global remote", "remote", "(jobs)") == \
+    assert phrase_query("Senior Backend Engineer", "global remote", "remote", "(jobs)") == \
         '"Senior Backend Engineer" global remote (jobs)'
-    assert _phrase("Senior Backend Engineer", "Brasil", "remoto", "(vagas)") == '"Senior Backend Engineer" Brasil remoto (vagas)'
+    assert phrase_query("Senior Backend Engineer", "Brasil", "remoto", "(vagas)") == '"Senior Backend Engineer" Brasil remoto (vagas)'

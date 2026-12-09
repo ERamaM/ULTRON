@@ -35,7 +35,7 @@ from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostGate, RequestBudgetExceeded, VendorBlocked, VendorBudget
 from ultron.profiles import store as profile_store
-from ultron.seeds.inventory import is_unconfirmed, load_inventory
+from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, unconfirmed_board_ids
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import seed_key
 from ultron.stages.fetch import fetch_posting, posting_status, successfactors_pages_for_inventory
@@ -167,7 +167,9 @@ class InspectionSession:
         self.run, self.detail = run, detail
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
-        self.unconfirmed_boards = {seed_key(seed) for seed in load_inventory(None) if is_unconfirmed(seed)}
+        rows = inventory_rows(None)
+        self.claims = confirmed_board_claims(rows)
+        self.unconfirmed_boards = unconfirmed_board_ids(rows)
         self.unverified_identities = unverified_posting_identities(self.cached)
         self.context = ProfileContext(run["profile_snapshot"], run["profile_slug"])
         self.skip_identity = skip_identity
@@ -213,7 +215,7 @@ class InspectionSession:
         except NETWORK_ERRORS + PAYLOAD_ERRORS as exc:
             return [failed_dossier(seed_key(seed), "failed", type(exc).__name__)], []
         return board_dossiers(seed, postings, self.context, detail=self.detail, skip=skip,
-                              unverified_employer=seed_key(seed) in self.unconfirmed_boards)
+                              unverified_employer=self._unverified(seed))
 
     def _board_postings(self, unit: _Work, client) -> tuple[list[dict], list[dict]]:
         """Postings of one ATS board, with up to ``MAX_SAME_BOARD`` of its other postings that match the profile.
@@ -233,7 +235,7 @@ class InspectionSession:
             postings = []
         on_board, board_cache = board_dossiers(seed, postings, self.context, detail=self.detail,
                                                keep_all=seed.ats in TEXT_VENDORS,
-                                               unverified_employer=seed_key(seed) in self.unconfirmed_boards)
+                                               unverified_employer=self._unverified(seed))
         # Matched by posting identity, which is the same for boards., job-boards. and .eu. Greenhouse URLs.
         by_id = {d["id"]: (d, row) for d, row in zip(on_board, board_cache, strict=True)}
         url_ids = {normalize_url(d["url"]): d["id"] for d in on_board}
@@ -335,6 +337,11 @@ class InspectionSession:
             dossier["unverified_employer"] = True
         row = cache_row(identity, status, candidate, result.job.model_dump(mode="json"), read_url)
         return dossier, self._credit(row, url, requested)
+
+    def _unverified(self, seed: AtsBoardSeed) -> bool:
+        """Whether ``seed``'s board is unconfirmed: an unconfirmed inventory board, or an unconfirmed seed of its own
+        (a seed built from a URL has no provenance, so the inventory decides)."""
+        return seed_key(seed) in self.unconfirmed_boards or is_unconfirmed_board(seed, self.claims)
 
     def _candidate(self, url: str, source_type: str):
         candidate = inspection_candidate(url, source_type, self.boards)

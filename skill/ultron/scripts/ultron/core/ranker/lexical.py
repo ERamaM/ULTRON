@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from itertools import groupby
 from math import log1p
 
+from ultron.core.discovery.query_plan import work_mode_term
 from ultron.core.models import LOCATION_NOT_SHOWN
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.remote_requirement import is_remote_required
@@ -20,7 +21,6 @@ from ultron.core.rules.geography import (
 )
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.text_clean import clean_text
-from ultron.core.web_search.query_builder import work_mode_term
 
 MAX_PER_COMPANY = 3
 _MAX_PER_REVIEW_FAMILY = 3

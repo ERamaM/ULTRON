@@ -58,7 +58,8 @@ HEADS = {
     "technician": ("Técnico", "Techniker", "Technicien", "Técnico", "Tecnico"),
     "architect": ("Arquitecto", "Architekt", "Architecte", "Arquiteto", "Architetto"),
     "consultant": ("Consultor", "Berater", "Consultant", "Consultor", "Consulente"),
-    "controller": ("Controlador", "Controller", "Contrôleur", "Controlador", "Controller"),
+    # "Controlador" also means a device driver or game controller; job ads in Spanish and Portuguese say "Controller".
+    "controller": ("Controller", "Controller", "Contrôleur", "Controller", "Controller"),
     "nurse": ("Enfermero", "Pflegefachkraft", "Infirmier", "Enfermeiro", "Infermiere"),
 }
 

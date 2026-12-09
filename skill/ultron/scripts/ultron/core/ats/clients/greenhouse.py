@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
 from ultron.core.ats.vendors import greenhouse_job_url
-from ultron.infra.net import URLRejected
+from ultron.infra.net import HttpError, URLRejected
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,8 @@ def fetch_greenhouse_jobs(
     """Fetch open postings from a Greenhouse job board; ``include_content`` also returns each posting's text.
 
     A board whose listing with text fails (a large board can exceed the response size limit) is listed again
-    without text, so its postings are never lost.
+    without text, so its postings are never lost. An error status (a removed board's 404) is raised at once:
+    the same request without text would get the same answer.
     """
     if include_content:
         try:
@@ -47,16 +48,32 @@ def fetch_greenhouse_jobs(
         except UNCHECKED_ERRORS:
             raise
         except Exception as exc:
+            if _is_error_status(exc):
+                raise
             logger.debug("greenhouse board %s: listing with text failed (%s), listing without it",
                          board_identifier, type(exc).__name__)
     return _fetch(board_identifier, timeout, client, include_content=False)
+
+
+def _is_error_status(exc: Exception) -> bool:
+    return isinstance(exc, HttpError) and (exc.status_code or 0) >= 300
+
+
+def _regional_failure(failures: list[Exception]) -> Exception:
+    """Pick the failure to raise when both regional endpoints failed.
+
+    A transport or size failure on one region wins over an error status on the other: a US-only board whose
+    listing with text is too large must not be reported as the EU endpoint's 404, which would skip the retry
+    without text and drop the board.
+    """
+    return next((exc for exc in failures if not _is_error_status(exc)), failures[-1])
 
 
 def _fetch(board_identifier: str, timeout: int, client: AtsHTTPClient, *, include_content: bool) -> list[AtsPosting]:
     fetch_json = client.request_json
     payload = None
     used_eu = False
-    last_exc: Exception | None = None
+    failures: list[Exception] = []
     for host, is_eu in (("boards-api.greenhouse.io", False), ("boards-api.eu.greenhouse.io", True)):
         url = f"https://{host}/v1/boards/{board_identifier}/jobs?content={'true' if include_content else 'false'}"
         try:
@@ -68,15 +85,15 @@ def _fetch(board_identifier: str, timeout: int, client: AtsHTTPClient, *, includ
         except URLRejected:
             # A policy or DNS rejection of the EU fallback (its API host may not resolve) must not replace the
             # primary host's error: a board removed from Greenhouse would be reported as dns_resolution_failed.
-            if is_eu and last_exc is not None:
+            if is_eu and failures:
                 break
             raise
         except Exception as exc:
-            last_exc = exc
+            failures.append(exc)
             continue
     if payload is None:
-        if last_exc is not None:
-            raise last_exc
+        if failures:
+            raise _regional_failure(failures)
         return []
     jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
 

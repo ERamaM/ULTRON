@@ -80,7 +80,7 @@ def test_run_interactive_returns_plan():
     saved.create("daily", profiles.EXAMPLE_SLUG, overrides={"max_roles": 3})
     out = saved.run("daily", unattended=False)
     assert runs.load_run(out["run_id"])["settings"]["max_roles"] == 3
-    assert "query_plan" in out
+    assert out["query_plan"] and out["query_plan"] == runs.load_run(out["run_id"])["query_plan"]
 
 
 def test_run_unknown_name():

@@ -14,11 +14,13 @@ from pathlib import Path
 import yaml
 
 from ultron.core.ats.identity import seed_identity
+from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
 from ultron.core.ats.vendors import SUPPORTED_ATS_NAMES
 from ultron.core.models import AtsBoardSeed
 from ultron.core.sectors import seed_sector_values
 from ultron.infra import home
+from ultron.seeds.naming import company_key
 
 logger = logging.getLogger(__name__)
 
@@ -183,10 +185,50 @@ OTHER_COMPANY_SOURCE_TYPE = "guessed_other_company"
 
 
 def is_unconfirmed(seed: AtsBoardSeed) -> bool:
-    """Return True if ``seed`` originates from an unconfirmed company source."""
+    """Return True if this row does not confirm that ``seed``'s company owns the board.
+
+    Rows tagged as guessed, or verified by a guess, an aggregator link or an unproven tenant claim, are unconfirmed.
+    Rows stored before the verification method was recorded (no ``method``) are judged by where they came from:
+    feed rows were always found by guessing from a company name, so they stay unconfirmed. An agent row whose
+    ``source_url`` is a link to this very board was verified from that link, like an ``explicit`` proposal, so it is
+    confirmed. Any other legacy agent row may come from a slug or tenant-name guess the old verifier accepted, so
+    it stays unconfirmed until a new verification confirms it.
+    """
     if seed.source_type in {UNCONFIRMED_SOURCE_TYPE, OTHER_COMPANY_SOURCE_TYPE}:
         return True
     method = seed.verification.get("method")
-    return method in ("guess", "aggregator_page", "unconfirmed") or (
-        not method and seed.source_type in {"feed_hint", "feed_company", "agent_generated"}
-    )
+    if method:
+        return method in ("guess", "aggregator_page", "unconfirmed")
+    if seed.source_type == "agent_generated":
+        return not _links_own_board(seed)
+    return seed.source_type in {"feed_hint", "feed_company"}
+
+
+def _links_own_board(seed: AtsBoardSeed) -> bool:
+    """Whether ``seed.source_url`` is a vendor URL of this very board."""
+    hit = extract_seed_from_url(seed.source_url, "") if seed.source_url.startswith("https://") else None
+    return hit is not None and seed_identity(hit.ats, hit.board_identifier) == seed_identity(
+        seed.ats, seed.board_identifier)
+
+
+def confirmed_board_claims(rows: Iterable[AtsBoardSeed]) -> frozenset[tuple[str, str]]:
+    """``(seed id, company key)`` of every row in ``rows`` that confirms its board.
+
+    Ownership belongs to the board, not to one row: a board a bundled pack lists is confirmed for an auto row
+    that names the same company, even when that auto row wins the profile's ranking.
+    """
+    return frozenset((make_seed_id(s.ats, s.board_identifier), company_key(s.company))
+                     for s in rows if not is_unconfirmed(s))
+
+
+def is_unconfirmed_board(seed: AtsBoardSeed, claims: frozenset[tuple[str, str]]) -> bool:
+    """Whether ``seed`` is unconfirmed and no row of ``confirmed_board_claims`` confirms its board for its company."""
+    return is_unconfirmed(seed) and (
+        make_seed_id(seed.ats, seed.board_identifier), company_key(seed.company)) not in claims
+
+
+def unconfirmed_board_ids(rows: Iterable[AtsBoardSeed]) -> frozenset[str]:
+    """Seed ids of the boards in ``rows`` with a row that ``is_unconfirmed_board`` (``rows`` read once)."""
+    rows = list(rows)
+    claims = confirmed_board_claims(rows)
+    return frozenset(make_seed_id(s.ats, s.board_identifier) for s in rows if is_unconfirmed_board(s, claims))

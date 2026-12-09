@@ -411,7 +411,7 @@ def test_explain_summarizes_the_effective_filters(tmp_path, capsys):
     assert out["remote"] == {"required": "full_remote", "remote_only": True, "positive_terms": [],
                              "negative_terms": []}
     assert out["title_exclusions"]["applied"] == ["data entry", "intern"]
-    assert out["query_plan"]["queries"][0] == "Senior Backend Engineer Remote EU"
+    assert out["query_plan"]["queries"][0] == '"Senior Backend Engineer" Remote EU (jobs OR careers OR apply)'
     quick_plan = out["quick_query_plan"]
     assert quick_plan["max_queries"] == 20
     assert quick_plan["queries"] == build_queries(_draft(), 20)

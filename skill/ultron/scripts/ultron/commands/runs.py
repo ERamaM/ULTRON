@@ -7,7 +7,6 @@ import argparse
 from ultron import seeds
 from ultron.commands.output import emit, fail, fail_stage_order
 from ultron.core import presets
-from ultron.core.discovery.query_plan import build_query_plan
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import COLD_START_SEEDS, eligible_seed_count
 from ultron.stages.unattended import run_unattended
@@ -23,7 +22,7 @@ def _new_payload(run_id: str) -> dict:
         "run_id": run_id,
         "preset": data["preset"],
         "profile": data["profile_slug"],
-        "query_plan": build_query_plan(data["profile_snapshot"], data["settings"]["max_search_queries"]),
+        "query_plan": data["query_plan"],
         "profile_seeds": sum(1 for s in seeds.load_inventory(data["profile_slug"]) if data["profile_slug"] in s.profiles),
         "new_companies_target": data["settings"]["new_companies_per_run"],
         "eligible_seeds": eligible,

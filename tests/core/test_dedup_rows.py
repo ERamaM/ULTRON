@@ -293,3 +293,30 @@ def test_provider_job_key_crosses_board_boundaries_but_not_source_boundaries():
     assert kept == [parent, other, web]
     assert duplicates == [child]
     assert "provider_job_key" not in parent.model_dump()
+
+
+def test_provider_job_key_keeps_different_titles_apart():
+    """One internal job reused for two openings with different titles stays two rows (campaign ab-fin, Canonical)."""
+    common_key = "greenhouse:us:2832733"
+    cost = _row(company="Canonical", title="Cost Accounting Manager",
+                apply_url="https://job-boards.greenhouse.io/canonical/jobs/7980589",
+                source_type="ats_api", source_key="greenhouse:canonical", provider_job_key=common_key)
+    revenue = _row(company="Canonical", title="Revenue Accounting Manager",
+                   apply_url="https://job-boards.greenhouse.io/canonical/jobs/5830044",
+                   source_type="ats_api", source_key="greenhouse:canonical", provider_job_key=common_key)
+    kept, duplicates = dedupe_final_rows([cost, revenue], merge_locations=True)
+    assert kept == [cost, revenue]
+    assert duplicates == []
+
+
+def test_provider_job_key_group_keeps_the_confirmed_employer_over_a_higher_scored_guess():
+    # Codex review of #241: the title in the group key must not switch off the confirmed-employer preference.
+    common_key = "greenhouse:us:301"
+    confirmed = _row(company="Parent", title="FP&A Manager", match_score=70, apply_url="https://boards.greenhouse.io/p/jobs/9",
+                     source_type="ats_api", source_key="greenhouse:parent", provider_job_key=common_key)
+    guessed = _row(company="Guessed", title="FP&A Manager", match_score=95, apply_url="https://boards.greenhouse.io/a/jobs/1",
+                   source_type="ats_api", source_key="greenhouse:guess", provider_job_key=common_key,
+                   unverified_employer=True)
+    kept, duplicates = dedupe_final_rows([guessed, confirmed], merge_locations=True)
+    assert kept == [confirmed]
+    assert duplicates == [guessed]

@@ -34,7 +34,9 @@ from ultron.infra import home
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
 from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
+from ultron.seeds.inventory import confirmed_board_claims, is_unconfirmed_board
 from ultron.seeds.recovery import BoardRecovery
+from ultron.stages.board_listing import board_listing_fields
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
@@ -547,8 +549,13 @@ def clean_posting(posting):
     return replace(posting, title=clean_text(posting.title), location=clean_text(posting.location))
 
 
-def posting_candidate(seed, posting, *, search_pass: str = "") -> CandidateUrl | None:
-    """The candidate row of a board posting (``None`` without an apply URL); ``search_pass`` tags its origin."""
+def posting_candidate(seed, posting, *, search_pass: str = "",
+                      unverified_employer: bool | None = None) -> CandidateUrl | None:
+    """The candidate row of a board posting (``None`` without an apply URL); ``search_pass`` tags its origin.
+
+    ``unverified_employer`` is the board's ownership verdict (``is_unconfirmed_board``); when ``None`` it is read
+    from ``seed``'s own row alone.
+    """
     url = str(posting.apply_url or "").strip()
     if not url:
         return None
@@ -568,12 +575,13 @@ def posting_candidate(seed, posting, *, search_pass: str = "") -> CandidateUrl |
         source_type="ats_api",
         source_key=source_key,
         source_label=f"{seed.company} ({seed.ats})",
-        unverified_employer=seed_store.is_unconfirmed(seed),
+        unverified_employer=seed_store.is_unconfirmed(seed) if unverified_employer is None else unverified_employer,
         hit_title=posting.title,
         snippet=snippet,
         matched_vendor=seed.ats,
         search_pass=search_pass,
         provider_job_key=posting.provider_job_key,
+        **board_listing_fields(seed.ats, posting),
     )
 
 
@@ -691,6 +699,7 @@ def discover_ats(run_id: str) -> dict:
     candidates: list[CandidateUrl] = []
     seen_urls: set[str] = set()
     errors: list[dict] = []
+    claims = confirmed_board_claims(inventory_rows(None))
     queried = 0
     budget_spent = False
     # Workday boards paginate: each one gets an equal share of what the vendor budget leaves for this stage.
@@ -729,6 +738,8 @@ def discover_ats(run_id: str) -> dict:
                     if allowance is not None:
                         options["max_pages"] = max(1, allowance // max(1, workday_left))
                     workday_left -= 1
+                elif seed.ats == "greenhouse":
+                    options["include_content"] = True  # fetch then builds Greenhouse-hosted postings with no request
                 postings = [clean_posting(p) for p in fetch_vendor_jobs(
                     seed.ats, seed.board_identifier, client=client, timeout=timeout, **options)]
             except RequestBudgetExceeded as exc:
@@ -806,7 +817,7 @@ def discover_ats(run_id: str) -> dict:
         board_report.append({"seed_key": seed_key(seed), "company": seed.company, "group": _group,
                              "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - per_seed)})
         for posting in kept[:per_seed]:
-            candidate = posting_candidate(seed, posting)
+            candidate = posting_candidate(seed, posting, unverified_employer=is_unconfirmed_board(seed, claims))
             if candidate is None or candidate.normalized_url in seen_urls:
                 continue
             seen_urls.add(candidate.normalized_url)

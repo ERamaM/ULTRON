@@ -32,6 +32,7 @@ from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
 from ultron.infra.net import HostGate, VendorBudget
+from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import profile_seeds, seed_key, seed_request_host
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run, load_vendor_budget
@@ -97,6 +98,7 @@ class _Searcher:
         self.timeout = run["settings"]["ats_api_timeout"]
         self.gate, self.vendor_budget = gate, vendor_budget
         self.detail, self.deadline = detail, deadline
+        self.claims = confirmed_board_claims(inventory_rows(None))
 
     def _client(self):
         return client_for_run(self.run, block_threshold=HOST_BLOCK_THRESHOLD, gate=self.gate,
@@ -126,7 +128,8 @@ class _Searcher:
             return seed_key(seed), {"status": "failed", "error": type(exc).__name__}, [], []
         except PAYLOAD_ERRORS as exc:
             return seed_key(seed), {"status": "failed", "error": f"unexpected_payload: {type(exc).__name__}"}, [], []
-        dossiers, cache = board_dossiers(seed, postings, self.context, detail=self.detail, limit=None)  # ranked globally later
+        dossiers, cache = board_dossiers(seed, postings, self.context, detail=self.detail, limit=None,  # ranked later
+                                         unverified_employer=is_unconfirmed_board(seed, self.claims))
         dossiers = [d for d in dossiers if d["status"] != "closed"]
         for dossier in dossiers:
             dossier["source"] = seed_key(seed)

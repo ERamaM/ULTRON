@@ -48,11 +48,11 @@ Output:
 
 ```json
 {"run_id": "20261116-101500-a1b2c3", "preset": "deep", "profile": "ai-ml-remote-eu",
- "query_plan": ["Senior ML Engineer Remote Europe", "..."], "profile_seeds": 12, "new_companies_target": 25,
+ "query_plan": ["\"Senior ML Engineer\" Remote Europe (jobs OR careers OR apply)", "..."], "profile_seeds": 12, "new_companies_target": 25,
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: web-search queries for step 4 (already capped to the preset; includes `site:` ATS queries when `query_templates.site_scopes` is set).
+- `query_plan`: web-search queries for step 4, stored in the run's `run.json` (already capped to the preset; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its
@@ -130,8 +130,9 @@ or `discover feeds` (either one is enough), but running both gives the best cove
 
 No web search tool available? Skip this section, continue with step 5 (`discover ats`), and say so in the final summary.
 
-Submit each `query_plan` string in order with its spelling, region and `site:` operator intact.
-The plan already reflects the profile's regions and site scopes. For a web search tool, use the
+Read the plan with `ultron runs show <run_id>` (`run.query_plan`); do not retype it from the `run new` output.
+Submit each `query_plan` string in order with its quotes, spelling, region, job-search words and `site:`
+operator intact. The plan already reflects the profile's regions, remote scope and site scopes. For a web search tool, use the
 string as the query. For a SearXNG instance, send that same string as the URL-encoded `q`
 parameter. If you add a supplementary query using a profile technology, record it separately
 and use the same query with each provider when comparing them. Record how many planned queries

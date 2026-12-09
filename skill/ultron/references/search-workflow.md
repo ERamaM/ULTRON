@@ -268,7 +268,8 @@ Output (the geography rules follow the profile's scope, see `references/profile.
 - `discarded`: failed a strict rule (seniority, role family, remote, location, closed...). Final.
 - `ambiguous`: every posting that survived the strict rules (heuristic `keep` or `unsure`). This is
   your evaluation queue. It also holds borderline heuristic discards (`rescued_discards` in the
-  output, at most 20 per run and one per role, so per-city copies of one role take one slot; postings
+  output, at most 20 per run, at most 8 of them from postings that name none of the profile's home
+  places, and one per role, so per-city copies of one role take one slot; postings
   that name one of the profile's home places come first, postings limited to another country last,
   then highest ambiguity; one employer takes at most 3 slots unless slots are left once every
   other candidate has one): postings that passed the domain, remote,

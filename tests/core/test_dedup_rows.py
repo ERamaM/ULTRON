@@ -293,3 +293,17 @@ def test_provider_job_key_crosses_board_boundaries_but_not_source_boundaries():
     assert kept == [parent, other, web]
     assert duplicates == [child]
     assert "provider_job_key" not in parent.model_dump()
+
+
+def test_provider_job_key_keeps_different_titles_apart():
+    """One internal job reused for two openings with different titles stays two rows (campaign ab-fin, Canonical)."""
+    common_key = "greenhouse:us:2832733"
+    cost = _row(company="Canonical", title="Cost Accounting Manager",
+                apply_url="https://job-boards.greenhouse.io/canonical/jobs/7980589",
+                source_type="ats_api", source_key="greenhouse:canonical", provider_job_key=common_key)
+    revenue = _row(company="Canonical", title="Revenue Accounting Manager",
+                   apply_url="https://job-boards.greenhouse.io/canonical/jobs/5830044",
+                   source_type="ats_api", source_key="greenhouse:canonical", provider_job_key=common_key)
+    kept, duplicates = dedupe_final_rows([cost, revenue], merge_locations=True)
+    assert kept == [cost, revenue]
+    assert duplicates == []

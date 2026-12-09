@@ -202,9 +202,11 @@ def _listed_locations(best: FinalRow, rows: list[FinalRow]) -> str:
 
 def _location_group_key(row: FinalRow, merge_locations: bool) -> tuple[str, str, str] | None:
     if row.provider_job_key and row.source_type == "ats_api" and row.found_by != VERIFIED_FOUND_BY:
-        # Keep separately listed on-site locations unless the profile permits a merge.
+        # Keep separately listed on-site locations unless the profile permits a merge. The title is part of the key:
+        # an employer may reuse one internal job for different openings (Canonical lists "Cost Accounting Manager"
+        # and "Revenue Accounting Manager" under one Greenhouse internal job), and those are two vacancies.
         location = "" if merge_locations else str(row.location or "").strip().casefold()
-        return "", row.provider_job_key, location
+        return normalize_title_for_dedup(row.title), row.provider_job_key, location
     return _posting_key(row) if merge_locations else None
 
 

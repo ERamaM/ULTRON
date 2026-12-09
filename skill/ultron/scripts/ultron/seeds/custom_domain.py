@@ -66,10 +66,18 @@ def page_posting_urls(page_url: str, html: str) -> set[str]:
     if html:
         anchors = BeautifulSoup(html, "html.parser").find_all("a", href=True, limit=_MAX_ANCHORS)
         for anchor in anchors:
-            key = _posting_key(urljoin(page_url, str(anchor["href"])))
-            if key.split("/", 1)[0] == host:
+            key = _posting_key(_resolve_link(page_url, str(anchor["href"])))
+            if key and key.split("/", 1)[0] == host:
                 keys.add(key)
     return keys
+
+
+def _resolve_link(page_url: str, href: str) -> str:
+    """``href`` resolved against the page, or ``""`` for a malformed link (one bad anchor must not end the batch)."""
+    try:
+        return urljoin(page_url, href)
+    except ValueError:
+        return ""
 
 
 def serves_page_posting(jobs, page_urls: set[str]) -> bool:

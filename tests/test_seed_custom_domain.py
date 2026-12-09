@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import httpx
 
 from ultron.infra.net import HttpClient
@@ -234,9 +236,15 @@ def test_a_page_linking_a_vendor_board_asks_for_no_guessed_slug():
                                seen=seen))
     res = verify_proposal(Proposal("Acme", careers_url="https://acme.example/careers"), client=client, timeout=5)
     assert res.status == "verified" and res.seed.board_identifier == "acmehq"
-    assert not any("//acme.teamtailor.com" in url for url in seen)
+    assert not any(urlsplit(url).hostname == "acme.teamtailor.com" for url in seen)
 
 
 def test_a_plain_link_to_a_vendor_board_is_not_a_custom_domain_marker():
     assert served_vendors('<a href="https://acmehq.teamtailor.com">Jobs</a>') == []
     assert served_vendors('<a href="https://acmehq.recruitee.com">Jobs</a>') == []
+
+
+def test_a_malformed_link_on_the_page_is_skipped():
+    # Codex review of #243: urljoin raises ValueError on a malformed URL; one bad anchor must not end the batch.
+    html = '<a href="https://[">broken</a><a href="/jobs/1">Job</a>'
+    assert page_posting_urls("https://acme.example/careers", html) == {"acme.example/careers", "acme.example/jobs/1"}

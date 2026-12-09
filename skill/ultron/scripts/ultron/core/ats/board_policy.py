@@ -11,8 +11,10 @@ from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.infra.net import HttpClient
 from ultron.infra.urlpolicy import URLRejected, admit_url
 
-# These APIs include both HTML and plaintext descriptions for every job in the board.
+# These APIs include descriptions for every job in the board (Greenhouse when asked with ``content=true``: a large
+# board such as OKX's lists about 9 MB).
 _DESCRIPTION_HEAVY_BOARD_MAX_BYTES = 20_000_000
+_DESCRIPTION_HEAVY_VENDORS = frozenset({"ashby", "lever", "greenhouse"})
 
 # Vendors whose board identifier is ``host[/path]`` (the client calls that host directly).
 HOST_STYLE_VENDORS = frozenset({"workday", "icims", "taleo"})
@@ -65,7 +67,7 @@ class VendorScopedClient:
             if isinstance(client, HttpClient):
                 client.require_scoped_hosts((host,))
                 client.register_scoped_vendor(host, SUCCESSFACTORS_VENDOR)
-        self._json_max_bytes = _DESCRIPTION_HEAVY_BOARD_MAX_BYTES if vendor in {"ashby", "lever"} else None
+        self._json_max_bytes = _DESCRIPTION_HEAVY_BOARD_MAX_BYTES if vendor in _DESCRIPTION_HEAVY_VENDORS else None
         self.allowed_domains = (self.exact_host,) if self.exact_host else vendor_domains(vendor)
 
     def _admit(self, url: str) -> dict:

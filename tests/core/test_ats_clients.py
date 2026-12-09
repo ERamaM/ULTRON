@@ -211,6 +211,24 @@ def test_ashby_board_has_a_larger_response_limit():
     assert "descriptionPlain" not in jobs[0].raw_payload
 
 
+def test_greenhouse_board_with_text_has_a_larger_response_limit():
+    payload = {"jobs": [{"id": 1, "title": "Finance Manager", "content": "<p>" + "x" * 2048 + "</p>",
+                         "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/1"}]}
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.params.get("content"))
+        return httpx.Response(200, json=payload)
+
+    with HttpClient(
+        max_requests=2, max_requests_per_host=2, max_bytes=1024, min_interval_per_host=0,
+        transport=httpx.MockTransport(handler), resolver=lambda host, port: ["93.184.216.34"],
+    ) as client:
+        posting, = fetch_vendor_jobs("greenhouse", "acme", client=client, timeout=5, include_content=True)
+
+    assert asked == ["true"] and len(posting.description) == 2048
+
+
 def test_fetch_vendor_jobs_dispatches():
     assert {"greenhouse", "lever", "ashby"} <= set(FETCHERS)
     out = fetch_vendor_jobs("ashby", "acme", client=FakeClient([load("ashby_board.json")]), timeout=5)

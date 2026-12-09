@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
 from ultron.core.ats.vendors import greenhouse_job_url
-from ultron.infra.net import URLRejected
+from ultron.infra.net import HttpError, URLRejected
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,8 @@ def fetch_greenhouse_jobs(
     """Fetch open postings from a Greenhouse job board; ``include_content`` also returns each posting's text.
 
     A board whose listing with text fails (a large board can exceed the response size limit) is listed again
-    without text, so its postings are never lost.
+    without text, so its postings are never lost. An error status (a removed board's 404) is raised at once:
+    the same request without text would get the same answer.
     """
     if include_content:
         try:
@@ -47,6 +48,8 @@ def fetch_greenhouse_jobs(
         except UNCHECKED_ERRORS:
             raise
         except Exception as exc:
+            if isinstance(exc, HttpError) and (exc.status_code or 0) >= 300:
+                raise
             logger.debug("greenhouse board %s: listing with text failed (%s), listing without it",
                          board_identifier, type(exc).__name__)
     return _fetch(board_identifier, timeout, client, include_content=False)

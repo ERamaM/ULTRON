@@ -118,6 +118,7 @@ def test_ambiguous_heuristic_keep_without_evaluation_stays_keep(capsys):
     assert out["coverage"]["mode"] == "sweep"
     assert out["coverage"]["postings_fetched"] == 1
     assert out["coverage"]["heuristic_fallback"] == 1
+    assert out["coverage"]["web_queries_with_hits"] == out["coverage"]["web_adaptive_queries_with_hits"] == 0
     assert {item["id"] for item in out["next_actions"]} == {
         "web_viewer", "export_xlsx", "export_html", "tailor_cv", "cover_letter",
     }

@@ -135,6 +135,36 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
     assert any(r["source_type"] == "web_search" for r in rows)
 
 
+def test_add_candidates_tags_planned_and_adaptive_queries(tmp_path):
+    from ultron.stages.candidates import WEB_ADAPTIVE_PASS, WEB_PLANNED_PASS, add_candidates
+
+    run_id = _setup(_handler, [])
+    planned = runs.load_run(run_id)["query_plan"][0]
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://jobs.ashbyhq.com/newco/1", "title": "AI Engineer", "query": f" {planned} "},
+        {"url": "https://jobs.ashbyhq.com/newco/2", "title": "AI Engineer", "query": "NewCo AI Engineer jobs"},
+        {"url": "https://jobs.ashbyhq.com/newco/3", "title": "AI Engineer"},
+        {"url": "https://www.linkedin.com/jobs/view/123", "title": "AI Engineer", "query": "NewCo AI Engineer jobs"},
+    ]), encoding="utf-8")
+    assert add_candidates(run_id, src)["blocked"] == 1
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert [r["search_pass"] for r in rows] == [WEB_PLANNED_PASS, WEB_ADAPTIVE_PASS, ""]
+
+
+def test_add_candidates_without_stored_plan_tags_every_query_adaptive(tmp_path):
+    from ultron.stages.candidates import WEB_ADAPTIVE_PASS, add_candidates
+
+    run_id = _setup(_handler, [])
+    run = runs.load_run(run_id)
+    run.pop("query_plan")
+    runs._write_run(run_id, run)
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://jobs.ashbyhq.com/newco/1", "query": "AI Engineer"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    assert runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")[0]["search_pass"] == WEB_ADAPTIVE_PASS
+
+
 def test_discover_global_budget_stop_records_skipped():
     from ultron.stages.discover import discover_ats
 

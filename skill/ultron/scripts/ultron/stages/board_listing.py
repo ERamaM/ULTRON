@@ -53,11 +53,11 @@ def board_listing_fields(vendor: str, posting: AtsPosting) -> dict[str, str]:
     }
 
 
-def greenhouse_job(
+def listed_job(
     candidate: CandidateUrl, *, title: str, company: str, location: str, body_text: str, apply_url: str,
     published: str | None, updated_at: str | None,
 ) -> ExtractedJob:
-    """A Greenhouse posting as an extracted job; blank fields fall back to the candidate's board listing hints."""
+    """A listed posting (Greenhouse board, Himalayas feed) as an extracted job; blank fields fall back to the candidate's hints."""
     apply_url = normalize_url(apply_url or candidate.normalized_url)
     published = (published or "").strip() or None
     return ExtractedJob(
@@ -84,7 +84,7 @@ def board_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     if (candidate.source_type != "ats_api" or not candidate.source_key.lower().startswith("greenhouse:")
             or len(text) < MIN_BOARD_TEXT_CHARS or not _greenhouse_hosted(candidate.board_posting_url)):
         return None
-    job = greenhouse_job(
+    job = listed_job(
         candidate, title=candidate.ats_title, company=candidate.ats_company, location=candidate.ats_location,
         body_text=text[:MAX_BOARD_TEXT_CHARS], apply_url=candidate.board_posting_url,
         published=candidate.board_published_at, updated_at=candidate.board_updated_at,

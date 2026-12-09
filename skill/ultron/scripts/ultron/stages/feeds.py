@@ -50,6 +50,7 @@ from ultron.seeds import (
 from ultron.stages import request_limits, role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.discover import profile_seed_scope
+from ultron.stages.feed_listing import listing_fields
 from ultron.stages.feed_sources import load_sources
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
@@ -174,11 +175,14 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
     """Candidate for a feed posting: its direct ATS URL when the row has one, else its own URL.
 
     A row with no direct ATS URL whose URL is an aggregator's page gives no candidate (MARK III only
-    harvests direct ATS URLs from feeds; such pages are outside the allowlist and never kept).
+    harvests direct ATS URLs from feeds; such pages are outside the allowlist and never kept), except a Himalayas
+    listing whose row carries the job's text: ``fetch`` builds that posting from it (``stages.feed_listing``).
     """
-    url = _direct_ats_url(row, urls=urls) or posting.apply_url.strip()
+    direct = _direct_ats_url(row, urls=urls)
+    url = direct or posting.apply_url.strip()
+    listed = {} if direct else listing_fields(row, posting)
     parsed = parse_feed_url(url)
-    if parsed is None or is_aggregator_host(parsed.netloc):
+    if parsed is None or (is_aggregator_host(parsed.netloc) and not listed):
         return None
     normalized = normalize_url(url)
     key = f"{FEED_PREFIX}{source['id']}"
@@ -199,10 +203,11 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
         source_key=key,
         source_label=credited_source(listing) or f"Feed {source['id']}",
         listing_url=listing,
-        application_url=unchanged_application_url(listing, row.get("url")),
+        application_url=listed.pop("application_url", "") or unchanged_application_url(listing, row.get("url")),
         hit_title=posting.title,
         snippet=snippet,
         company_hint=company,
+        **listed,
     )
 
 

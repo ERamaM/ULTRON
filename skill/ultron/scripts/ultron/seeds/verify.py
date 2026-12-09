@@ -5,57 +5,34 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import urlparse
 
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.identity import seed_identity
-from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
+from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
-from ultron.core.ats.vendors import SUPPORTED_ATS_DOMAINS
-from ultron.core.feeds.urls import AGGREGATOR_DOMAINS, fetch_page_links, looks_like_company_jobs_url
+from ultron.core.feeds.urls import fetch_page_links
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.infra.urlpolicy import admit_url
-from ultron.seeds.custom_domain import custom_domain_boards, page_posting_urls, served_vendors, serves_page_posting
+from ultron.seeds.custom_domain import custom_domain_boards, page_posting_urls, serves_page_posting
+from ultron.seeds.guesses import guessed_boards
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
     UNCONFIRMED_SEED_PRIORITY,
     UNCONFIRMED_SOURCE_TYPE,
     make_seed_id,
 )
-from ultron.seeds.naming import domain_slug, registrable_domain, slug_candidate_passes
+from ultron.seeds.naming import domain_slug
 from ultron.seeds.ownership import (
     Ownership,
-    company_keys,
     guessed_board_ownership,
     is_short_name,
     linked_board_ownership,
     lists_title,
     vendor_company_display,
 )
-
-# Vendors probed by slug, in order. The bare-slug vendors added last (jobvite, bamboohr, jazzhr, factorial) cost
-# about 2, 2, 1 and 2 requests per missed slug. The rest need a host
-# or another explicit locator, so they are reached via an ats/board pair or a careers_url.
-# Workable is never guessed either: it answers a burst of 404s for guessed accounts with HTTP 429 for every account,
-# and in campaigns C16 and C17 those guesses kept it paused for the rest of the run, so 27 known Workable boards and
-# a valid employer's posting pages were skipped. Its boards come from explicit proposals, careers-page links, web
-# search and feeds.
-PROBE_VENDORS = (
-    "greenhouse",
-    "lever",
-    "ashby",
-    "recruitee",
-    "teamtailor",
-    "personio",
-    "pinpoint",
-    "homerun",
-    "breezy",
-    "jobvite",
-    "bamboohr",
-    "jazzhr",
-    "factorial",
-)
+from ultron.seeds.page_hops import PAGE_HOP_MAX_BOARDS, DomainScopedPages, PageHops, linked_boards, page_hop_target
 
 
 @dataclass
@@ -173,101 +150,6 @@ def as_feed_company(result: VerifyResult) -> AtsBoardSeed | None:
     return result.seed.model_copy(update=update)
 
 
-# One capped hop from a company careers page (or an aggregator posting page) to the ATS boards it links
-# (MARK II seed discovery expansion pass). Totals are per ``PageHops`` (one per ``seeds verify`` call or stage).
-PAGE_HOP_TOTAL = 10
-PAGE_HOP_PER_HOST = 2
-PAGE_HOP_MAX_BOARDS = 3
-_AGGREGATOR_REGISTRABLE = frozenset(d.removeprefix("www.") for d in AGGREGATOR_DOMAINS)
-
-
-@dataclass
-class PageHops:
-    """Careers/aggregator page fetches left: at most ``total`` pages and ``per_host`` pages per host."""
-
-    total: int = PAGE_HOP_TOTAL
-    per_host: int = PAGE_HOP_PER_HOST
-    used: dict[str, int] = field(default_factory=dict)
-
-    def take(self, host: str) -> bool:
-        """Consume one host and total page-hop budget slot, returning False if exhausted."""
-        if sum(self.used.values()) >= self.total or self.used.get(host, 0) >= self.per_host:
-            return False
-        self.used[host] = self.used.get(host, 0) + 1
-        return True
-
-
-class _DomainScopedPages:
-    """``fetch_page_links`` client whose requests and redirect hops stay on the page's registrable domain or a
-    supported ATS domain (a careers page that redirects to its hosted board)."""
-
-    def __init__(self, client: HttpClient, domain: str, *, first_party: bool) -> None:
-        self._client = client
-        self._domain = domain
-        self._domains = (domain, *SUPPORTED_ATS_DOMAINS)
-        self._first_party = first_party
-        # (final URL, HTML) of the last first-party page read on the employer's own domain.
-        self.page: tuple[str, str] | None = None
-        # The site root of a gone (404/410) first-party page that a custom-domain vendor serves; "" otherwise.
-        self.gone_root = ""
-
-    def get_text(self, url: str) -> tuple[int, str, str]:
-        """Fetch ``url`` within the page's domain or a supported ATS domain (first-party pages: HTTPS only)."""
-        status, final_url, text = self._client.get_text(url, allowed_domains=self._domains)
-        if self._first_party and not final_url.startswith("https://"):
-            return 400, "", ""
-        if self._first_party and registrable_domain(final_url) != self._domain:
-            text = ""  # An ATS redirect identifies the destination, never links on its tenant page.
-        elif self._first_party and status < 400:
-            self.page = (final_url, text or "")
-        elif self._first_party and status in {404, 410} and served_vendors(text or ""):
-            self.gone_root = _site_root(final_url)
-        return status, final_url, text
-
-
-def _site_root(url: str) -> str:
-    """``https://<host>/`` of ``url``, or ``""`` when ``url`` is already that root."""
-    parts = urlsplit(url)
-    root = urlunsplit(("https", parts.netloc, "/", "", ""))
-    return "" if parts.path in {"", "/"} else root
-
-
-def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | None:
-    """``(url, registrable domain, kind)`` of the page to follow, kind ``company`` or ``aggregator``.
-
-    With an explicit proposal only a ``careers_url`` that is not an ATS URL qualifies; otherwise the
-    ``source_url`` (a feed posting page) does, else the ``/careers`` page of the proposal's own domain. A page is
-    the company's own when it sits on the proposal's domain or, without a domain, when its domain label is the
-    company key. Aggregator pages, and an agent's careers-looking ``careers_url`` on a domain that does not name
-    the company, are judged as aggregators.
-    """
-    url = (p.careers_url if explicit else p.source_url).strip()
-    if not url and not explicit and (own_domain := registrable_domain(p.domain)):
-        # A company known only by its domain: its careers page links the board, whose slug no guess reaches
-        # (campaign E13: Aircall's is greenhouse "aircallioinc", Talkdesk's "talkdesk2").
-        url = f"https://{own_domain}/careers"
-    if not url or urlparse(url).scheme not in {"http", "https"} or extract_seed_from_url(url, "") is not None:
-        return None
-    reg = registrable_domain(url)
-    if not reg or is_direct_supported_ats_host(reg):
-        return None
-    if reg in _AGGREGATOR_REGISTRABLE:
-        return url, reg, "aggregator"
-    own = registrable_domain(p.domain)
-    if own:
-        return (_first_party_url(url), reg, "company") if reg == own and url.startswith("https://") else None
-    if explicit and url.startswith("https://") and domain_slug(reg).replace("-", "") in company_keys(p.company):
-        return _first_party_url(url), reg, "company"
-    if explicit and looks_like_company_jobs_url(url):
-        return url, reg, "aggregator"
-    return None
-
-
-def _first_party_url(url: str) -> str:
-    parsed = urlsplit(url)
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
-
-
 # A board the vendor reports under the company's name outranks one it reports under no name, which outranks one
 # it reports under another company.
 _DOUBT_RANK = {"wrong_tenant": 0, "ownership_unknown": 1, "name_match": 2}
@@ -291,24 +173,6 @@ def _guess_stops(p: Proposal, *, explicit: bool) -> frozenset[str]:
 def _doubt_rank(verdict: Ownership, hinted: bool, domain_match: bool) -> tuple[bool, bool, int]:
     compatible = verdict != "wrong_tenant"
     return compatible and hinted, compatible and domain_match, _DOUBT_RANK[verdict]
-
-
-def _linked_boards(links: list[str], *, first_party: bool) -> list[tuple[str, str]]:
-    """Distinct ATS boards linked from a page: only links on a vendor host, never a slug built from a name."""
-    boards: list[tuple[str, str]] = []
-    for link in links:
-        if first_party and not link.startswith("https://"):
-            continue
-        try:
-            host = (urlparse(link).hostname or "").lower()
-        except ValueError:
-            continue
-        if not host or not is_direct_supported_ats_host(host):
-            continue
-        hit = extract_seed_from_url(link, "")
-        if hit is not None and (hit.ats, hit.board_identifier) not in boards:
-            boards.append((hit.ats, hit.board_identifier))
-    return boards
 
 
 def verify_proposal(
@@ -341,16 +205,7 @@ def verify_proposal(
         if hit is not None:
             pairs.append((hit.ats, hit.board_identifier))
     if not has_explicit and not successfactors:
-        # Literal and domain slugs are probed on every vendor before any normalized guess, so "acme" on an
-        # early vendor cannot preempt the company's literal "acmegmbh" board on a later one.
-        primary, normalized = slug_candidate_passes(p.company, p.domain)
-        passes = [primary, normalized]
-        own_slug = domain_slug(p.domain)
-        if own_slug and is_short_name(p.company):
-            # Probe the domain slug before looser name guesses.
-            passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
-        for slugs in passes:
-            pairs.extend((vendor, slug) for vendor in PROBE_VENDORS for slug in slugs)
+        pairs.extend(guessed_boards(p.company, p.domain))
     own_label = "" if has_explicit else domain_slug(p.domain)
     stop_on = _guess_stops(p, explicit=has_explicit)
 
@@ -449,7 +304,7 @@ def verify_proposal(
     if budget_spent:
         return budget_exhausted()
     # A named SuccessFactors site never falls back to requesting a general careers page.
-    target = None if successfactors else _page_hop_target(p, explicit=has_explicit)
+    target = None if successfactors else page_hop_target(p, explicit=has_explicit)
     page_skipped = False
     page_unchecked = ""  # why the careers page (or the ATS board it redirects to) was not checked
     if target is not None:
@@ -458,7 +313,7 @@ def verify_proposal(
         page_skipped = not hops.take((urlparse(url).hostname or "").lower())
         if not page_skipped:
             first_party = kind == "company"
-            pages = _DomainScopedPages(client, reg, first_party=first_party)
+            pages = DomainScopedPages(client, reg, first_party=first_party)
             try:
                 links = fetch_page_links(url, timeout, client=pages, literal_only=first_party)
                 if pages.gone_root and hops.take((urlparse(url).hostname or "").lower()):
@@ -474,7 +329,7 @@ def verify_proposal(
             except HostBlocked:  # the page (or the ATS board it redirects to) is blocked: not checked
                 page_unchecked = "host_blocked"
                 links = []
-            boards = _linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
+            boards = linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
             found = None
             if pages.page is not None:  # a vendor serving the employer's own host outranks other boards it links
                 page_url, html = pages.page

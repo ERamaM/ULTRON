@@ -1,9 +1,12 @@
-"""Text helpers shared by the page extractors: whitespace, remote-work hints and joins."""
+"""Text helpers shared by the page extractors: HTML to text, whitespace, remote-work hints and joins."""
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 from collections.abc import Iterable
+
+from bs4 import BeautifulSoup
 
 from ultron.core.rules.hard_filters_data import STRONG_REMOTE_POSITIVE_TERMS
 
@@ -24,6 +27,14 @@ REMOTE_TECH_CONTEXT = (
     "distributed architecture",
 )
 STRONG_REMOTE_PHRASES = (*STRONG_REMOTE_POSITIVE_TERMS, "remote position", "work from home")
+
+
+def html_to_text(raw: str) -> str:
+    """The visible text of an HTML fragment (entities decoded), one non-empty line per block."""
+    if not raw:
+        return ""
+    soup = BeautifulSoup(html_lib.unescape(raw), "html.parser")
+    return "\n".join(line.strip() for line in soup.get_text("\n").splitlines() if line.strip())
 
 
 def collapse_whitespace(value: str) -> str:

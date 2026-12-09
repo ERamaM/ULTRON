@@ -18,10 +18,11 @@ from ultron.core.ats.board_policy import board_is_valid
 from ultron.seeds.naming import company_key, domain_slug
 
 # Vendors whose public API reports each posting at the employer's custom domain (Recruitee ``careers_url``,
-# Teamtailor RSS ``link``), with the markers their hosted pages carry (live: jobs.pvcase.com, careers.coverflex.com).
+# Teamtailor RSS ``link``), with the asset CDN their hosted pages load (live: jobs.pvcase.com, careers.coverflex.com).
+# A link to ``<slug>.recruitee.com`` is not a marker: such a board is followed through the link itself.
 CUSTOM_DOMAIN_VENDORS: dict[str, tuple[str, ...]] = {
-    "recruitee": ("recruitee.com", "recruiteecdn.com"),
-    "teamtailor": ("teamtailor.com", "teamtailor-cdn.com"),
+    "recruitee": ("recruiteecdn.com",),
+    "teamtailor": ("teamtailor-cdn.com",),
 }
 MAX_SLUGS = 3
 _MAX_ANCHORS = 2000
@@ -76,8 +77,13 @@ def serves_page_posting(jobs, page_urls: set[str]) -> bool:
     return any(_posting_key(str(getattr(job, "apply_url", "") or "")) in page_urls for job in jobs)
 
 
-def custom_domain_boards(company: str, page_url: str, html: str) -> list[tuple[str, str]]:
-    """``(vendor, slug)`` pairs to ask for a careers page the vendor may serve on the employer's host."""
+def custom_domain_boards(company: str, page_url: str, html: str, *, linked: frozenset[str] = frozenset()
+                         ) -> list[tuple[str, str]]:
+    """``(vendor, slug)`` pairs to ask for a careers page the vendor may serve on the employer's host.
+
+    Vendors in ``linked`` (the page links one of their boards) are skipped: the linked board is checked instead.
+    """
     host = urlsplit(page_url).hostname or ""
     slugs = board_slugs(company, host)
-    return [(vendor, slug) for vendor in served_vendors(html) for slug in slugs if board_is_valid(vendor, slug)]
+    return [(vendor, slug) for vendor in served_vendors(html) if vendor not in linked
+            for slug in slugs if board_is_valid(vendor, slug)]

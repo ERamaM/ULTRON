@@ -9,7 +9,7 @@ from ultron.seeds import PageHops, Proposal, verify_proposal
 from ultron.seeds.custom_domain import board_slugs, page_posting_urls, served_vendors, serves_page_posting
 
 RECRUITEE_PAGE = (
-    '<html><head><script>{"atsHost":"recruitee.com"}</script></head><body>'
+    '<html><head><link rel="icon" href="https://careers.recruiteecdn.com/image/upload/i.png"></head><body>'
     '<a href="/o/engineer">Engineer</a><a href="https://other.example/o/x">x</a></body></html>'
 )
 TEAMTAILOR_PAGE = (
@@ -217,9 +217,26 @@ def test_gone_page_without_a_vendor_marker_does_not_fetch_the_root():
 
 
 def test_the_served_board_outranks_a_sister_board_the_page_links():
-    page_html = RECRUITEE_PAGE.replace("<body>", '<body><a href="https://sister.recruitee.com">Sister</a>')
+    page_html = RECRUITEE_PAGE.replace("<body>", '<body><a href="https://sister.teamtailor.com">Sister</a>')
     client = make_client(serve({"https://jobs.acme.example/": page_html},
                                {"https://acme.recruitee.com/api/offers": offers("https://jobs.acme.example/o/engineer"),
-                                "https://sister.recruitee.com/api/offers": {"offers": []}}))
+                                "https://sister.teamtailor.com/jobs.rss": rss()}))
     res = verify_proposal(Proposal("Acme", careers_url="https://jobs.acme.example/"), client=client, timeout=5)
     assert res.status == "verified" and res.seed.board_identifier == "acme"
+
+
+def test_a_page_linking_a_vendor_board_asks_for_no_guessed_slug():
+    seen: list[str] = []
+    page_html = ('<html><head><script src="https://assets-aws.teamtailor-cdn.com/a.js"></script></head><body>'
+                 '<a href="https://acmehq.teamtailor.com">Jobs</a></body></html>')
+    client = make_client(serve({"https://acme.example/careers": page_html},
+                               {"https://acmehq.teamtailor.com/jobs.rss": rss("https://acmehq.teamtailor.com/jobs/1")},
+                               seen=seen))
+    res = verify_proposal(Proposal("Acme", careers_url="https://acme.example/careers"), client=client, timeout=5)
+    assert res.status == "verified" and res.seed.board_identifier == "acmehq"
+    assert not any("//acme.teamtailor.com" in url for url in seen)
+
+
+def test_a_plain_link_to_a_vendor_board_is_not_a_custom_domain_marker():
+    assert served_vendors('<a href="https://acmehq.teamtailor.com">Jobs</a>') == []
+    assert served_vendors('<a href="https://acmehq.recruitee.com">Jobs</a>') == []

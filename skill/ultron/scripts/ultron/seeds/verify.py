@@ -474,14 +474,15 @@ def verify_proposal(
             except HostBlocked:  # the page (or the ATS board it redirects to) is blocked: not checked
                 page_unchecked = "host_blocked"
                 links = []
+            boards = _linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
             found = None
-            if pages.page is not None:  # a vendor serving the employer's own host outranks the boards it links
+            if pages.page is not None:  # a vendor serving the employer's own host outranks other boards it links
                 page_url, html = pages.page
                 shown = page_posting_urls(page_url, html)
-                found = probe(custom_domain_boards(p.company, page_url, html), "company_page", source_url=page_url,
+                served = custom_domain_boards(p.company, page_url, html, linked=frozenset(ats for ats, _ in boards))
+                found = probe(served, "company_page", source_url=page_url,
                               accept=lambda jobs: serves_page_posting(jobs, shown))
             if found is None and not budget_spent:
-                boards = _linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
                 found = probe(boards, f"{kind}_page", source_url=url if kind == "company" else "")
             if found is not None:
                 return found

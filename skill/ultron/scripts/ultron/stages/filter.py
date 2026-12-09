@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.semantic_recall import RecallMatch, SemanticRecall
-from ultron.core.decision.unit import characterize_job, load_allowed_domains
+from ultron.core.decision.unit import characterize_job, load_allowed_domains, profile_role_terms
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
@@ -21,8 +21,9 @@ from ultron.core.rules.geography import (
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
-from ultron.core.rules.role_matching import role_negatives_for
+from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
 from ultron.core.rules.term_matching import normalize_text
+from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
 from ultron.storage import runs
@@ -75,17 +76,21 @@ def allows_outside_allowlist(row: dict) -> bool:
 
 def _rescuable(
     result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = (),
-    role_signal: RoleTitleSignal | None = None,
+    role_signal: RoleTitleSignal | None = None, role_terms: tuple[str, ...] = (),
 ) -> bool:
     """An evaluator-stage heuristic discard that passed every authoritative gate and has no hard evidence.
 
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
     A role-family discard is rescued only when its title carries the profile's role family (``RoleTitleSignal``):
-    the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent.
+    the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent. Nor is
+    one whose title another family's role heads (``core.rules.title_heads``): a finance run sent "NetSuite
+    Administrator" for its "NetSuite" signal word.
     """
     evaluation = result["_evaluation"]
-    if evaluation.discard_category == "role_family" and role_signal is not None and not role_signal.matches(job.title):
+    if evaluation.discard_category == "role_family" and (
+        (role_signal is not None and not role_signal.matches(job.title)) or other_family_head(job.title, role_terms)
+    ):
         return False
     return (
         result["pipeline_characterization"]["stage"] == "heuristic_evaluator"
@@ -348,6 +353,9 @@ def classify_postings(
     excluded_locations = tuple(location_scope(profile)["excluded_terms"]) if geo in {"other", "global"} else ()
     role_negatives = role_negatives_for(profile)
     role_signal = RoleTitleSignal.from_criteria(profile.get("criteria"))
+    # Read for the other family's role that heads a title, when the terms name a family noun (as in the evaluator).
+    role_terms = (*profile_role_terms(profile, pack), *pack.role_terms)
+    role_terms = role_terms if role_family_nouns(role_terms) else ()
     scorer = AmbiguityScorer(vocabulary=pack)
 
     kept: list[dict] = []
@@ -391,7 +399,8 @@ def classify_postings(
                 location=job.location, remote_text=job.remote_text,
             ).model_dump(mode="json")
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
-            if reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations):
+            if (reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations)
+                    and not other_family_head(job.title, role_terms)):
                 role_discards.append(role_discard(job, row, result, discard))
             web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
                 job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
@@ -403,7 +412,7 @@ def classify_postings(
                 rescue_candidates.append((location_order(job, profile.get("criteria")),
                                           web_entry["ambiguity"], order, web_entry, discard))
                 continue
-            if _rescuable(result, job, excluded_locations, role_signal):
+            if _rescuable(result, job, excluded_locations, role_signal, role_terms):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
                 if score >= threshold:
                     entry = {

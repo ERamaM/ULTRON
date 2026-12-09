@@ -11,6 +11,7 @@ from typing import Any
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
+from ultron.core.rules.title_heads import other_family_head
 from ultron.core.rules.title_synonyms import (
     expand_role_terms,
     normalize_role_title,
@@ -464,6 +465,12 @@ def score_role_family(
     if not any(term in t for term in vocabulary.title_anchor_terms) and body_strong_hits:
         signals.append("title_ambiguous_body_positive")
 
+    # A title headed by another family's role ("Account Executive - CFO Solutions") passes on no profile word that
+    # only modifies it (``core.rules.title_heads``), for a profile whose terms name a family noun.
+    title_word_hit = bool(title_exact_hits) or title_strong_hit
+    if score > 0 and family_nouns and title_word_hit and (
+            head := other_family_head(title, (*raw_terms, *vocabulary.role_terms))):
+        return 0, [f"other_family_head:{head}", *signals[:5]]
     return score, signals[:6]
 
 

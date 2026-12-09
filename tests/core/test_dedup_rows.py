@@ -320,3 +320,16 @@ def test_provider_job_key_group_keeps_the_confirmed_employer_over_a_higher_score
     kept, duplicates = dedupe_final_rows([guessed, confirmed], merge_locations=True)
     assert kept == [confirmed]
     assert duplicates == [guessed]
+
+
+def test_an_employer_posting_wins_over_its_himalayas_copy():
+    # A/B session ab-fin2: Himalayas listings are kept when their only link is the Himalayas page; when the
+    # employer's board lists the same job, the shortlist links the employer's posting.
+    board = _row(title="Senior FP&A Analyst", company="Pvcase", apply_url="https://jobs.lever.co/pvcase/1",
+                 eligibility="high", source_type="ats_api", source_key="lever:pvcase")
+    copy = _row(title="Senior FP&A Analyst", company="Pvcase",
+                apply_url="https://himalayas.app/companies/pvcase/jobs/senior-fp-a-analyst?utm_source=api",
+                eligibility="confirmed", source_type="feed:role_himalayas", source_key="feed:role_himalayas")
+    for rows in ([copy, board], [board, copy]):
+        kept, dupes = dedupe_final_rows(rows)
+        assert [row.apply_url for row in kept] == [board.apply_url] and dupes == [copy]

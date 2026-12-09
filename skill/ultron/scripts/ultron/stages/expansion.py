@@ -3,7 +3,8 @@
 ``discover ats`` calls ``verify_search_proposals`` before it selects seeds. Boards that a role-family web hit or
 feed posting points to (``demand``) are verified first and are not limited by ``new_companies_per_run``; a role-family
 hit on the employer's own site (not an ATS) is followed through its careers page, which confirms a board only by a
-direct link; that board then joins ``demand``. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
+direct link or by serving a vendor's board on the employer's own host (``seeds.custom_domain``); that board then
+joins ``demand``. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
 can only be guessed and that no role-family posting named.
 """
 
@@ -19,7 +20,7 @@ from ultron import seeds as seed_store
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
-from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint
+from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.seeds.ownership import company_keys
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
@@ -29,14 +30,14 @@ from ultron.storage import runs
 # proposal left no trace). A separate file: ``seeds verify`` rewrites ``seeds_unresolved.jsonl``.
 SEARCH_UNRESOLVED_FILE = "search_proposals_unresolved.jsonl"
 _BOARD_SOURCE_TYPE = "ats_api"
-_PAGE_LINK_METHOD = "company_page"  # verified through a direct link on the employer's own careers page
+_PAGE_LINK_METHOD = "company_page"  # verified through the employer's own careers page (a direct link or a served board)
 
 
 @dataclass
 class SearchVerification:
     """What ``verify_search_proposals`` found: verified and stored boards, their raw postings and its requests.
 
-    ``demand`` holds the ``vendor:board`` keys of boards that a demanded proposal's careers page linked directly:
+    ``demand`` holds the ``vendor:board`` keys of boards that a demanded proposal's careers page confirmed:
     ``discover ats`` adds them to its demand boards so the seed cap cannot drop their prefetched postings.
     """
 
@@ -79,7 +80,7 @@ def _first_party_site(url: str, company: str) -> str:
 def first_party_proposals(candidates: Iterable[Mapping[str, Any]], titles: RoleFamilyTitles) -> list[dict]:
     """Careers-URL proposals for role-family candidates hosted on their employer's own site, one per site.
 
-    ``seeds verify`` opens that page once and confirms only an ATS board it links directly.
+    ``seeds verify`` opens that page once and confirms only an ATS board it links directly or serves on that host.
     """
     proposals: dict[str, dict] = {}
     for row in candidates:
@@ -113,7 +114,7 @@ class _Pass:
     def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> bool:
         """Keep the board ``result`` found (a guessed board stays tagged); True when the request budget ran out.
 
-        A board that a ``demanded`` proposal's careers page links directly becomes a demand board.
+        A board that a ``demanded`` proposal's careers page confirms becomes a demand board.
         """
         seed = result.seed if result.status == "verified" else seed_store.stored_seed(result)
         if seed is not None:
@@ -181,11 +182,34 @@ def _save(stored: list, profile_slug: str, country_scope: str) -> int:
         return 0
 
 
-def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None) -> tuple[list, int]:
+def _feed_hint_rank(row: object, titles: RoleFamilyTitles) -> int:
+    """0: the feed posting that named the company fits the role family; 1: it names a board or a site; 2: other."""
+    if not isinstance(row, dict):
+        return 2
+    if titles.matches(str(row.get("title") or "")):
+        return 0
+    return 1 if has_board_evidence(row) else 2
+
+
+def feed_hint_window(rows: list, profile: Mapping[str, Any] | None, limit: int | None) -> tuple[list, int]:
+    """``(rows to verify, rows skipped)`` among the first ``limit`` feed hints in verification order.
+
+    Hints whose posting title fits the profile's role family come first, then hints that name a board or a site,
+    then the rest (file order kept within each group), so a window that only fits ``limit`` names spends it on
+    employers a fitting posting named. ``demanded_feed_hints`` then skips the bare names in the window.
+    """
+    titles = RoleFamilyTitles.from_profile(profile)
+    ordered = sorted(rows, key=lambda row: _feed_hint_rank(row, titles))
+    window = ordered if limit is None else ordered[:limit]
+    return demanded_feed_hints(window, profile, titles=titles)
+
+
+def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None,
+                        titles: RoleFamilyTitles | None = None) -> tuple[list, int]:
     """``(rows to verify, rows skipped)``: feed hints that name a board, a domain or a role-family posting.
 
     Rows that are not objects are kept so the caller still reports them as invalid proposals.
     """
-    titles = RoleFamilyTitles.from_profile(profile)
+    titles = titles or RoleFamilyTitles.from_profile(profile)
     kept = [row for row in rows if not isinstance(row, dict) or demanded_hint(row, titles)]
     return kept, len(rows) - len(kept)

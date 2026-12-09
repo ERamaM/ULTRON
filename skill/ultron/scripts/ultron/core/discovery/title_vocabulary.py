@@ -67,11 +67,14 @@ def build_title_vocabulary(
     if seniority_required:
         defaults = (*defaults, *JUNIOR_TITLE_TERMS, "staff", "principal", "lead")
     explicit = (*_terms(criteria.get("exclusion_terms")), *_terms(seniority.get("excluded_terms")))
-    default_exclusions = filter_negatives_against_focus(defaults, (*roles, *target_titles, *preferred))
+    expanded_roles = tuple(expand_role_terms(roles, extra_groups=vocabulary.title_synonym_groups)) if roles else ()
+    # A default exclusion that a synonym of the profile's roles names ("director" in "finance director" for "head of
+    # finance") yields, as it does in the filter's role match.
+    default_exclusions = filter_negatives_against_focus(defaults, (*roles, *expanded_roles, *target_titles, *preferred))
     explicit_exclusions = filter_negatives_against_focus(explicit, target_titles, exact=True)
     excluded = tuple(sorted(default_exclusions | explicit_exclusions))
     return TitleVocabulary(
-        tuple(expand_role_terms(roles, extra_groups=vocabulary.title_synonym_groups)) if roles else vocabulary.title_terms,
+        expanded_roles or vocabulary.title_terms,
         tuple(dict.fromkeys(signals)) if roles else vocabulary.extra_title_terms,
         excluded,
         bool(vocabulary.role_terms)

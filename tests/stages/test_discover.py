@@ -128,11 +128,46 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
         {"url": "not a url"},
     ]), encoding="utf-8")
     res = add_candidates(run_id, src)
-    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "blocked": 0, "seed_proposals": 1}
+    assert res == {"added": 1, "duplicates": 1, "rejected": 1, "listings": 0, "blocked": 0, "seed_proposals": 1,
+                   "aggregator_listings": 0, "aggregator_companies": []}
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
     assert proposals[0]["careers_url"] == "https://jobs.ashbyhq.com/newco/123" and proposals[0]["ats"] == "ashby"
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
     assert any(r["source_type"] == "web_search" for r in rows)
+
+
+def test_add_candidates_drops_aggregator_listings_without_fetching_them(tmp_path):
+    from ultron.stages.candidates import add_candidates
+
+    run_id = _setup(_handler, [])
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://remotive.com/remote/jobs/finance/head-of-finance-1", "title": "Head", "company": "Xentral"},
+        {"url": "https://builtin.com/job/fp-manager/8323811", "title": "FP&A Manager", "company": "Pragmatike"},
+        {"url": "https://www.dynamitejobs.com/company/relai/remote-job/controller", "company": "Xentral"},
+        {"url": "https://remotive.com/remote/jobs/finance/analyst-2", "title": "Analyst"},
+        {"url": "https://www.linkedin.com/jobs/view/123", "title": "AI Engineer", "company": "Blocked"},
+        {"url": "https://jobs.ashbyhq.com/newco/1", "title": "AI Engineer", "company": "NewCo"},
+    ]), encoding="utf-8")
+    res = add_candidates(run_id, src)
+    assert res["aggregator_listings"] == 4 and res["blocked"] == 1 and res["added"] == 1
+    assert res["aggregator_companies"] == ["Pragmatike", "Xentral"]
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert [r["source_url"] for r in rows] == ["https://jobs.ashbyhq.com/newco/1"]
+    proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")
+    assert [p["company"] for p in proposals] == ["NewCo"]
+
+
+def test_add_candidates_caps_the_aggregator_company_list(tmp_path):
+    from ultron.stages.candidates import AGGREGATOR_COMPANIES_SHOWN, add_candidates
+
+    run_id = _setup(_handler, [])
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps({"url": f"https://remotive.com/remote/jobs/x/job-{i}", "company": f"Co{i:02d}"})
+                             for i in range(AGGREGATOR_COMPANIES_SHOWN + 5)), encoding="utf-8")
+    res = add_candidates(run_id, src)
+    assert res["aggregator_listings"] == AGGREGATOR_COMPANIES_SHOWN + 5
+    assert len(res["aggregator_companies"]) == AGGREGATOR_COMPANIES_SHOWN
 
 
 def test_add_candidates_tags_planned_and_adaptive_queries(tmp_path):

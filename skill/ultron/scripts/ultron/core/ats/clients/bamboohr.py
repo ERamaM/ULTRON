@@ -47,14 +47,14 @@ def fetch_bamboohr_jobs(
     except HttpError as exc:
         if exc.status_code == 404:
             raise  # no such company subdomain: its careers page would 404 too, so the HTML is not asked
-        logger.warning(
+        logger.debug(
             "bamboohr api fetch failed board=%s err=%s; falling back to HTML scraping",
             board_identifier,
             exc,
         )
         payload = None
     except Exception as exc:
-        logger.warning(
+        logger.debug(
             "bamboohr api fetch failed board=%s err=%s; falling back to HTML scraping",
             board_identifier,
             exc,

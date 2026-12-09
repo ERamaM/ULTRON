@@ -87,6 +87,9 @@ Output: `{"verified": 7, "new": 6, "unresolved": 3, "ownership_unknown": 1, "wro
 
 Details are in `seeds_verified.jsonl` and `seeds_unresolved.jsonl` (both rewritten on every call).
 Verified companies are stored for this profile and used by `discover ats` from now on.
+`ownership_unknown` counts guessed boards: a guess is never verified, even when its slug is the domain's
+main label. To confirm one, propose the board as `ats` + `board` with the company's own careers page that links
+it as `source_url`, or that page as `careers_url` (`references/seeds.md`).
 
 ## 3. Structured feeds
 
@@ -185,11 +188,16 @@ submitted `query`.
 ultron candidates add --run <run_id> --from <run folder>/agent_web.jsonl
 ```
 
-Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked": 1, "seed_proposals": 2}`
+Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked": 1, "seed_proposals": 2, "aggregator_listings": 4, "aggregator_companies": ["Acme"]}`
 
 - `rejected`: lines without a valid http(s) `url`. `duplicates`: already in the run.
 - `listings`: board roots or careers indexes, not postings; their boards are proposed, the pages are not read.
 - `blocked`: URLs on sites whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...); never added.
+- `aggregator_listings`: copies of postings on job boards and aggregators (Remotive, Built In, Dynamite Jobs,
+  Jobgether, venture-capital portfolio boards...). They are never fetched: the filter would discard them
+  anyway. `aggregator_companies` lists up to 20 of their employers; to reach one, find its own careers page or
+  ATS board and propose it to `seeds verify` (`references/seeds.md`). Prefer the employer's own posting URL
+  when you collect hits.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
   `seed_proposals_from_search.jsonl` in the proposal format; step 5 (`ultron discover ats`) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this
@@ -215,7 +223,7 @@ Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidate
 employer is hiring for this search. The ATS board its own URL points to is a demand board (`demand_boards`):
 the URL is evidence for that board only, never for a board named after the company the hit claims. When such a
 hit is on the employer's own site instead (its domain names the company, as `careers.acme.com` for Acme),
-discover opens that page once and keeps only an ATS board it links directly.
+discover opens that page once and keeps only an ATS board it links directly or serves on the employer's own host.
 
 First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`;
 demand boards and employer pages are verified first and do not count toward that limit) and adds them to the

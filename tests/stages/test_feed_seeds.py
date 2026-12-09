@@ -147,3 +147,22 @@ def test_unattended_still_verifies_feed_names_with_a_domain(monkeypatch):
     ])
     out = verify_feed_companies(run_id)
     assert (out["tried"], out["skipped_no_demand"]) == (1, 1)
+
+
+def test_unattended_verifies_role_family_feed_names_first(monkeypatch):
+    run_id = _run_with(monkeypatch, [], {})
+    run = runs.load_run(run_id)
+    run["settings"]["new_companies_per_run"] = 1
+    runs._write_run(run_id, run)
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE, [
+        {"company": "Salesco", "title": "Sales Director", "domain": "salesco.example"},
+        {"company": "Mlco", "title": "Senior Machine Learning Engineer"},
+    ])
+    hosts: list[str] = []
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(lambda request: hosts.append(request.url.host) or httpx.Response(404)),
+        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+    out = verify_feed_companies(run_id)
+    assert (out["tried"], out["skipped_no_demand"]) == (1, 0)
+    assert hosts and "salesco.example" not in hosts  # the role-family name took the one slot

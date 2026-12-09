@@ -13,7 +13,7 @@ from ultron.commands.output import emit, fail
 from ultron.profiles import store as profile_store
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import profile_seed_scope, related_profile_slugs
-from ultron.stages.expansion import demanded_feed_hints
+from ultron.stages.expansion import feed_hint_window
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
@@ -99,15 +99,14 @@ def _verify(args: argparse.Namespace) -> int:
             return fail("invalid_proposals", checked)
         rows, repeats, round_info = checked
     limit = args.limit
-    if limit is None and is_feed_proposals:
-        limit = run["settings"]["new_companies_per_run"]
-    if limit is not None:
-        rows = rows[:limit]
     skipped_no_demand = 0
     if is_feed_proposals:
-        # A company name with no domain or board can only be guessed, which never confirms a board: guess it only
-        # when a feed posting of the profile's role family named it (employer expansion).
-        rows, skipped_no_demand = demanded_feed_hints(rows, run.get("profile_snapshot"))
+        # Names a feed posting of the profile's role family named are tried first. A company name with no domain or
+        # board can only be guessed, which never confirms a board: guess it only for such a posting.
+        limit = run["settings"]["new_companies_per_run"] if limit is None else limit
+        rows, skipped_no_demand = feed_hint_window(rows, run.get("profile_snapshot"), limit)
+    elif limit is not None:
+        rows = rows[:limit]
     # R14: verification probes many slugs on few ATS hosts; only the global budget bounds it (like fetch).
     client = client_for_run(
         run, max_requests_per_host=run["settings"]["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,

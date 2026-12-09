@@ -33,6 +33,23 @@ TITLE_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
     ),
 )
 
+# Words that titles use interchangeably as a modifier before another word ("Financial Director" for "Finance
+# Director", live A/B 2026-12-09). Only that position varies: "head of finance" never becomes "head of financial".
+TITLE_WORD_VARIANTS: tuple[tuple[str, ...], ...] = (
+    ("finance", "financial"),
+)
+_WORD_VARIANTS = {word: tuple(w for w in group if w != word) for group in TITLE_WORD_VARIANTS for word in group}
+
+
+def modifier_variants(term: str) -> list[str]:
+    """``term`` with each modifier word of ``TITLE_WORD_VARIANTS`` swapped for its variants (one word at a time)."""
+    words = term.split()
+    variants: list[str] = []
+    for index, word in enumerate(words[:-1]):
+        for alternative in _WORD_VARIANTS.get(word, ()):
+            variants.append(" ".join((*words[:index], alternative, *words[index + 1:])))
+    return variants
+
 
 # Spanish titles put the level between the role noun and its field ("Ingeniero Senior de Machine Learning").
 # Dropping only that word lets the plain form ("ingeniero de machine learning") match; the level itself is
@@ -136,4 +153,7 @@ def expand_role_terms(
             if low in group:
                 for synonym in group:
                     _add(synonym)
+    for term in expanded[:]:  # a snapshot: variants are appended while iterating
+        for variant in modifier_variants(term):
+            _add(variant)
     return expanded

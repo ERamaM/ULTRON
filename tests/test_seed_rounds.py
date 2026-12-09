@@ -232,6 +232,11 @@ def test_the_validator_follows_the_published_schema():
     assert seed_rounds.validate_proposal({"company": "Acme", "board": "acme"}) == [
         "needs 'ats' + 'board' or 'careers_url'"]
     assert seed_rounds.validate_proposal(["not", "an", "object"]) == ["not a JSON object"]
+    # The page where the board was seen linked may be recorded with an explicit board.
+    linked = {"company": "Acme", "ats": "lever", "board": "acme", "source_url": "https://acme.example/careers"}
+    assert seed_rounds.validate_proposal(linked) == []
+    assert seed_rounds.validate_proposal({**linked, "source_url": "acme.example/careers"}) == [
+        "'source_url' must match ^https?://"]
 
 
 def test_unattended_runs_report_the_seed_coverage(requests_log):

@@ -16,6 +16,7 @@ from ultron.core.feeds.urls import AGGREGATOR_DOMAINS, fetch_page_links, looks_l
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.infra.urlpolicy import admit_url
+from ultron.seeds.custom_domain import custom_domain_boards, page_posting_urls, served_vendors, serves_page_posting
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
     UNCONFIRMED_SEED_PRIORITY,
@@ -205,14 +206,30 @@ class _DomainScopedPages:
         self._domain = domain
         self._domains = (domain, *SUPPORTED_ATS_DOMAINS)
         self._first_party = first_party
+        # (final URL, HTML) of the last first-party page read on the employer's own domain.
+        self.page: tuple[str, str] | None = None
+        # The site root of a gone (404/410) first-party page that a custom-domain vendor serves; "" otherwise.
+        self.gone_root = ""
 
     def get_text(self, url: str) -> tuple[int, str, str]:
+        """Fetch ``url`` within the page's domain or a supported ATS domain (first-party pages: HTTPS only)."""
         status, final_url, text = self._client.get_text(url, allowed_domains=self._domains)
         if self._first_party and not final_url.startswith("https://"):
             return 400, "", ""
         if self._first_party and registrable_domain(final_url) != self._domain:
             text = ""  # An ATS redirect identifies the destination, never links on its tenant page.
+        elif self._first_party and status < 400:
+            self.page = (final_url, text or "")
+        elif self._first_party and status in {404, 410} and served_vendors(text or ""):
+            self.gone_root = _site_root(final_url)
         return status, final_url, text
+
+
+def _site_root(url: str) -> str:
+    """``https://<host>/`` of ``url``, or ``""`` when ``url`` is already that root."""
+    parts = urlsplit(url)
+    root = urlunsplit(("https", parts.netloc, "/", "", ""))
+    return "" if parts.path in {"", "/"} else root
 
 
 def _page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | None:
@@ -344,8 +361,10 @@ def verify_proposal(
     seen: set[tuple[str, str]] = set()
     answered: dict[tuple[str, str], list] = {}  # boards that answered, with their postings
 
-    def probe(candidates: list[tuple[str, str]], mode: str, source_url: str = "") -> VerifyResult | None:
-        """Try ``candidates``; ``mode``: explicit | guess | company_page | aggregator_page."""
+    def probe(candidates: list[tuple[str, str]], mode: str, source_url: str = "", accept=None) -> VerifyResult | None:
+        """Try ``candidates``; ``mode``: explicit | guess | company_page | aggregator_page.
+
+        ``accept(jobs)``, when given, must hold for a board to be verified (its other boards are not stored)."""
         nonlocal unsupported, invalid, unparseable, host_budget, vendor_budget, budget_spent, rate_limited, doubtful
         for ats, board in candidates:
             if excluded_seed_ids and make_seed_id(ats, board) in excluded_seed_ids:
@@ -413,6 +432,8 @@ def verify_proposal(
                 continue
             if mode == "company_page" and guessed_board_ownership(p, jobs) == "wrong_tenant":
                 continue
+            if accept is not None and not accept(jobs):
+                continue
             try:
                 seed = _build_seed(p, ats, board, len(jobs), method=mode)
             except ValueError:  # vendor outside the supported Literal
@@ -437,9 +458,13 @@ def verify_proposal(
         page_skipped = not hops.take((urlparse(url).hostname or "").lower())
         if not page_skipped:
             first_party = kind == "company"
+            pages = _DomainScopedPages(client, reg, first_party=first_party)
             try:
-                links = fetch_page_links(url, timeout, client=_DomainScopedPages(client, reg, first_party=first_party),
-                                         literal_only=first_party)
+                links = fetch_page_links(url, timeout, client=pages, literal_only=first_party)
+                if pages.gone_root and hops.take((urlparse(url).hostname or "").lower()):
+                    # An expired posting on a vendor-served employer site: its home shows the open postings. Only
+                    # the custom-domain check below reads it; the boards it links are not followed.
+                    fetch_page_links(pages.gone_root, timeout, client=pages, literal_only=True)
             except RequestBudgetExceeded as exc:
                 scope = getattr(exc, "scope", "global")
                 if scope not in {"host", "vendor"}:
@@ -450,7 +475,15 @@ def verify_proposal(
                 page_unchecked = "host_blocked"
                 links = []
             boards = _linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
-            found = probe(boards, f"{kind}_page", source_url=url if kind == "company" else "")
+            found = None
+            if pages.page is not None:  # a vendor serving the employer's own host outranks other boards it links
+                page_url, html = pages.page
+                shown = page_posting_urls(page_url, html)
+                served = custom_domain_boards(p.company, page_url, html, linked=frozenset(ats for ats, _ in boards))
+                found = probe(served, "company_page", source_url=page_url,
+                              accept=lambda jobs: serves_page_posting(jobs, shown))
+            if found is None and not budget_spent:
+                found = probe(boards, f"{kind}_page", source_url=url if kind == "company" else "")
             if found is not None:
                 return found
             if budget_spent:

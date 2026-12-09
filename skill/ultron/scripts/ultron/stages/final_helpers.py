@@ -11,6 +11,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.job_identity import final_row_identity
 from ultron.core.models import CandidateUrl, DiscardRecord, ExtractedJob, FinalRow
+from ultron.stages.candidates import WEB_ADAPTIVE_PASS
 from ultron.stages.discover import SEED_ATTEMPTS_FILE
 from ultron.storage import runs
 
@@ -104,3 +105,17 @@ def row_board_key(row: FinalRow) -> str:
         return ":".join(seed_identity(vendor, board))
     seed = extract_seed_from_url(row.apply_url, row.company)
     return ":".join(seed_identity(seed.ats, seed.board_identifier)) if seed is not None else ""
+
+
+def web_query_hits(candidates) -> dict[str, dict]:
+    """Count fetched postings per search query; ``adaptive`` marks a query the agent added beyond the plan."""
+    hits: dict[str, dict] = {}
+    for candidate in candidates:
+        query = str(candidate.get("query") or "").strip() if isinstance(candidate, dict) else ""
+        if not query:
+            continue
+        entry = hits.setdefault(query, {"query_id": str(candidate.get("query_id") or ""), "query": query,
+                                        "hits": 0, "adaptive": False})
+        entry["hits"] += 1
+        entry["adaptive"] = entry["adaptive"] or candidate.get("search_pass") == WEB_ADAPTIVE_PASS
+    return hits

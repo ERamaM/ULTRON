@@ -32,7 +32,15 @@ from ultron.core.rules.seniority_levels import (
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import BOARD_REPORT_FILE, SEED_ATTEMPTS_FILE
 from ultron.stages.feeds import FEED_PREFIX
-from ultron.stages.final_helpers import TOP_N, build_next_actions, candidate_of, discard_record, row_identity, seed_kept
+from ultron.stages.final_helpers import (
+    TOP_N,
+    build_next_actions,
+    candidate_of,
+    discard_record,
+    row_identity,
+    seed_kept,
+    web_query_hits,
+)
 from ultron.stages.scout_finalize import finalize_scout
 from ultron.storage import run_publication, runs
 
@@ -196,24 +204,14 @@ def finalize(run_id: str) -> dict:
     counts: dict[str, int] = {}
     for d in discards:
         counts[d.reason] = counts.get(d.reason, 0) + 1
-    query_hits: dict[str, dict] = {}
-    for cand in candidates.values():
-        if not isinstance(cand, dict):
-            continue
-        q = str(cand.get("query") or "").strip()
-        if not q:
-            continue
-        entry_q = query_hits.get(q)
-        if entry_q is None:
-            query_hits[q] = {"query_id": str(cand.get("query_id") or ""), "query": q, "hits": 1}
-        else:
-            entry_q["hits"] += 1
+    query_hits = web_query_hits(candidates.values())
     board_report = runs.read_jsonl(out_dir / BOARD_REPORT_FILE)
     coverage = {
         "mode": "sweep", "preset": run["preset"],
         "boards_queried": sum(not row.get("skipped") for row in board_report),
         "boards_attempted": len(runs.read_jsonl(out_dir / SEED_ATTEMPTS_FILE)),
         "postings_fetched": len(candidates), "web_queries_with_hits": len(query_hits),
+        "web_adaptive_queries_with_hits": sum(entry["adaptive"] for entry in query_hits.values()),
         "feed_postings_fetched": sum(
             isinstance(candidate, dict) and str(candidate.get("source_type", "")).startswith(FEED_PREFIX)
             for candidate in candidates.values()
@@ -224,7 +222,7 @@ def finalize(run_id: str) -> dict:
     summary = RunSummary(
         run_id=run_id, started_at=started_at, ended_at=ended_at,
         ats_pages_opened=len(candidates), roles_kept=len(ranked), discard_counts=counts,
-        full_query_log=list(query_hits.values()),
+        full_query_log=[{key: entry[key] for key in ("query_id", "query", "hits")} for entry in query_hits.values()],
         unsure_to_keep_count=sum(1 for r in ranked if r.evaluation_verdict == "unsure"),
     )
 

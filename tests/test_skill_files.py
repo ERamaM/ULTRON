@@ -93,6 +93,17 @@ def test_candidate_examples_have_url_title_company_query():
         assert row["url"].startswith("https://")
 
 
+def test_workflow_describes_two_pass_web_search_with_searxng_fallback():
+    text = (REFERENCES / "search-workflow.md").read_text(encoding="utf-8")
+    section = text.split("## 4. Web search", 1)[1].split("## 5.", 1)[0]
+    for phrase in ("your own web search tool", "Planned pass (about 12–15 queries)",
+                   "Adaptive pass (about 10–15 queries)", "ultron searxng status", "ultron searxng up",
+                   "candidates add"):
+        assert phrase in section, phrase
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert "~12–15 `query_plan` strings" in skill and "~10–15 adaptive follow-ups" in skill
+
+
 def test_profile_schema_example_is_valid():
     text = (REFERENCES / "profile.md").read_text(encoding="utf-8")
     blocks = re.findall(r"```yaml\r?\n(.*?)```", text, re.DOTALL)

@@ -28,7 +28,7 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 
 ## Presets
 
-| preset | max roles kept | pages fetched | seeds queried | web queries | new companies | seed target (rounds) |
+| preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
 | `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
@@ -56,7 +56,7 @@ Output:
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: web-search queries for step 4, stored in the run's `run.json` (already capped to the preset; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
+- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 4 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its
@@ -136,21 +136,39 @@ or `discover feeds` (either one is enough), but running both gives the best cove
 
 ## 4. Web search
 
-No web search tool available? Skip this section, continue with step 5 (`discover ats`), and say so in the final summary.
+In an interactive sweep, your own web search tool, if you have one, is the main web discovery. Run
+two passes and keep a search log of every query you submit, its pass and the URLs it returned.
 
-Read the plan with `ultron runs show <run_id>` (`run.query_plan`); do not retype it from the `run new` output.
-Submit each `query_plan` string in order with its quotes, spelling, region, job-search words and `site:`
-operator intact. The plan already reflects the profile's regions, remote scope and site scopes. For a web search tool, use the
-string as the query. For a SearXNG instance, send that same string as the URL-encoded `q`
-parameter. If you add a supplementary query using a profile technology, record it separately
-and use the same query with each provider when comparing them. Record how many planned queries
-you actually submitted if you stopped early.
+**Planned pass (about 12–15 queries).** Read the plan with `ultron runs show <run_id>` (`run.query_plan`);
+do not retype it from the `run new` output. Submit the first 12–15 strings in order. The plan rotates
+target titles and regions from the top, so this slice spreads across them. Keep each string's
+quotes, spelling, region, job-search words and `site:` operator intact, and copy it unchanged into
+the hit's `query` field: `candidates add` marks a hit as planned only when its `query` matches a plan
+string exactly.
 
-**Cold start** (`cold_start: true` in `run new`): after the plan, also search the profile's two or three
+**Adaptive pass (about 10–15 queries).** Then write follow-up queries from what you have found so far:
+
+- Employer-scoped searches for the employers that appeared in the planned hits, the feeds (step 3) or
+  the verified seeds, e.g. `"<employer>" "<target title>" careers` or `"<employer>" jobs <region>`.
+- Role-family variants the plan does not cover: another common wording, seniority or language of the
+  profile's target titles, still with the profile's region or remote scope.
+
+Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
+query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
+such a result: submit every hit through `candidates add`, which drops those sites.
+
+**No web search tool?** Use local SearXNG as the fallback. Run `ultron searxng status`; if
+`json_healthy` is not true, run `ultron searxng up` (ask before installing Docker). When it is healthy,
+run both passes through it: send each query as the URL-encoded `q` parameter to
+`<url>/search?format=json`, where `<url>` is the `url` it reports. If SearXNG is not available either,
+skip this section, continue with step 5 (`discover ats`) and say so in the final summary.
+
+Record how many planned and adaptive queries you submitted, and which provider ran them.
+
+**Cold start** (`cold_start: true` in `run new`): after the planned pass, also search the profile's two or three
 main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <region>`, then
 `site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:apply.workable.com` and
-`site:*.recruitee.com` (about 10 extra queries; record them
-separately from the plan). Every posting URL on a new board becomes a seed proposal that step 5
+`site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that step 5
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
 Collect **individual job-posting URLs** (one opening per URL), excluding portals and aggregator
@@ -176,7 +194,9 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked":
   them automatically, saves them to the inventory for future runs, and queries their boards in this
   same run.
 
-You can call `candidates add` several times; it appends.
+You can call `candidates add` several times; it appends. Each added hit records whether its query
+came from the plan or from your follow-ups; finalize's `coverage` reports `web_queries_with_hits` and,
+of those, `web_adaptive_queries_with_hits`.
 
 ## 5. Query ATS boards (21 vendors)
 
@@ -379,7 +399,8 @@ Report three concise blocks in the user's language.
   `results.md` path. Read only the part of the report needed for the summary. When a row's `source`
   names a job source with its listing link (`Remotive: <url>`), show both next to the posting's link:
   the source's terms ask for that credit.
-- **Coverage:** Full sweep, attempted web queries and unique URLs from your search log, ATS boards
+- **Coverage:** Full sweep, attempted planned and adaptive web queries, the provider that ran them and
+  unique URLs from your search log, ATS boards
   queried and new boards added, feed counts, postings skipped by memory when measured, and agent versus
   heuristic judgments. Use the stage outputs and finalize's `coverage` field.
 - **Next steps:** offer the interactive local dashboard (Cards, Table, Kanban, Salaries, Watchlist),

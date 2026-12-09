@@ -17,6 +17,11 @@ from ultron.infra.urlpolicy import URLRejected, admit_url
 from ultron.seeds import Proposal, load_inventory
 from ultron.storage import runs
 
+# ``search_pass`` of an agent web hit: its query is one of the run's stored ``query_plan`` strings, or any other
+# query the agent added (adaptive follow-ups such as employer-scoped searches, cold-start ``site:`` searches).
+WEB_PLANNED_PASS = "web_planned"
+WEB_ADAPTIVE_PASS = "web_adaptive"
+
 
 def candidate_identity(candidate: dict) -> str:
     """Return the canonical identity key string for a raw candidate row mapping."""
@@ -25,6 +30,13 @@ def candidate_identity(candidate: dict) -> str:
         source_type=candidate.get("source_type") or "",
         source_key=candidate.get("source_key") or "",
     ).identity_key
+
+
+def web_search_pass(query: str, plan: set[str]) -> str:
+    """Tag an agent web hit as planned (its query is in the stored plan) or adaptive; empty without a query."""
+    if not query:
+        return ""
+    return WEB_PLANNED_PASS if query in plan else WEB_ADAPTIVE_PASS
 
 
 def add_candidates(run_id: str, path: Path) -> dict:
@@ -39,6 +51,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
     seen = {candidate_identity(row) for row in existing}
     known_seeds = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
     proposed = {(r.get("ats"), r.get("board")) for r in runs.read_jsonl(out_dir / "seed_proposals_from_search.jsonl")}
+    plan = {str(query).strip() for query in run.get("query_plan") or []}
 
     added: list[CandidateUrl] = []
     duplicates = rejected = listings = blocked = 0
@@ -56,9 +69,10 @@ def add_candidates(run_id: str, path: Path) -> dict:
         title = clean_text(row.get("title"))
         company = clean_text(row.get("company"))
         normalized = normalize_url(url)
+        query = str(row.get("query") or "").strip()
         candidate = CandidateUrl(
             query_id=f"web:{len(existing) + len(added) + 1:03d}",
-            query=str(row.get("query") or "").strip(),
+            query=query,
             source_url=url,
             normalized_url=normalized,
             domain=domain_of(normalized),
@@ -67,6 +81,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
             source_type="web_search",
             source_key="web_search",
             source_label="Web search",
+            search_pass=web_search_pass(query, plan),
             hit_title=title,
             company_hint=company,
         )

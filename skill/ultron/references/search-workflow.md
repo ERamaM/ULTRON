@@ -31,9 +31,9 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 | preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
-| `deep` (default) | 250 | 4000 | 400 | 120 | 60 | 100 (3) |
-| `seed_boost` | 250 | 4000 | 400 | 220 | 120 | 130 (4) |
+| `balanced` | 250 | 400 | 600 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
+| `deep` (default) | 250 | 4000 | 1000 | 120 | 60 | 100 (3) |
+| `seed_boost` | 250 | 4000 | 1000 | 220 | 120 | 130 (4) |
 
 A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
 for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring
@@ -262,7 +262,9 @@ and across every stage and `seeds verify` call of that run, one request cap (the
 (HTTP 403) with no success between them, block the vendor for the rest of the run: its remaining boards and
 postings are recorded as `vendor_blocked` and get no request. Workable (90 seconds) and Workday (60 seconds) are
 only paused, at most three times per run each, because their rate limits lift by themselves; discover retries the boards it skipped during a pause once,
-after the other boards. Verification stops at half of the cap. Discover may spend another half on top of what
+after the other boards. Discover lists each vendor's boards in its own lane, with the lanes in parallel, so a slow
+or paused vendor only delays its own boards. Once only paused vendors are left, it waits at most 30 seconds more:
+boards whose pause lasts longer are recorded as `vendor_paused_timeout`, get no request and stay eligible next run. Verification stops at half of the cap. Discover may spend another half on top of what
 verification spent, but never more than three quarters of the cap, so fetch always keeps at least a quarter; discover splits its part evenly between the run's Workday boards. Boards or postings left
 out by the cap are recorded as `vendor_budget_exhausted`. The `discover ats` and `fetch` outputs add
 `requests_by_vendor` and `vendors_blocked`; the run folder keeps the state in `vendor_budget.json`. A blocked

@@ -1,7 +1,7 @@
 """Role-searchable job APIs and keyless feeds, queried with a local cache: shared by ``search`` and the watch.
 
-Each source is asked once per role query (Himalayas: up to 3 pages per query, at most 15 page requests per search)
-and every page's rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the source's ``ttl_hours``. The HTTP
+Each source is asked once per role query, first page only (Himalayas: up to 6 queries, so at most 6 requests per
+search), and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the source's ``ttl_hours``. The HTTP
 client charges every API request to a limited source (``request_limits``), so ULTRON never sends more than the
 source's terms allow; a refused request is reported, and cached answers served.
 Rows come back normalized (``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys
@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 from ultron.core.ats.clients import AtsClientError
 from ultron.core.feeds.collectors import COLLECTORS
-from ultron.core.feeds.role_search import SOURCES, RoleSource, SourceRequest
+from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
@@ -98,36 +98,30 @@ class IncompleteFetch(Exception):
         self.rows, self.errors = rows, errors
 
 
-def _fresh(path, ttl_hours: float) -> dict | None:
-    """The cached page at ``path`` while younger than ``ttl_hours``; ``None`` when missing, stale or corrupt."""
+def _fresh(path, ttl_hours: float) -> list[dict] | None:
+    """The cached rows at ``path`` while younger than ``ttl_hours``; ``None`` when missing, stale or corrupt."""
     if not path.is_file():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if time.time() - float(data["fetched_at"]) < ttl_hours * 3600:
-            return {"rows": list(data["rows"]), "more": data.get("more") is True}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return list(data["rows"])
+    except (OSError, ValueError, KeyError, TypeError):
         return None  # a corrupt entry is fetched again
     return None
 
 
-def cached_page(name: str, key: str, ttl_hours: float, fetch: Callable[[], dict]) -> tuple[dict, str]:
-    """A page (``rows``, ``more``) from the cache while fresh (``cached``), else from ``fetch()`` (``ok``), cached."""
-    path = _cache_path(name, key)
-    if (page := _fresh(path, ttl_hours)) is not None:
-        return page, "cached"
-    page = fetch()
-    try:
-        atomic_write_text(path, json.dumps({"fetched_at": time.time(), **page}, ensure_ascii=False))
-    except OSError:
-        pass  # an unwritable cache folder costs the cache, not the answer
-    return page, "ok"
-
-
 def cached_rows(name: str, key: str, ttl_hours: float, fetch: Callable[[], list[dict]]) -> tuple[list[dict], str]:
     """Rows from the cache while fresh (``cached``), else from ``fetch()`` (``ok``), which is then cached."""
-    page, status = cached_page(name, key, ttl_hours, lambda: {"rows": fetch()})
-    return page["rows"], status
+    path = _cache_path(name, key)
+    if (rows := _fresh(path, ttl_hours)) is not None:
+        return rows, "cached"
+    rows = fetch()
+    try:
+        atomic_write_text(path, json.dumps({"fetched_at": time.time(), "rows": rows}, ensure_ascii=False))
+    except OSError:
+        pass  # an unwritable cache folder costs the cache, not the answer
+    return rows, "ok"
 
 
 def _source_status(statuses: set[str], errors: list[str]) -> dict:
@@ -139,7 +133,7 @@ def _source_status(statuses: set[str], errors: list[str]) -> dict:
 
 
 def _error_name(exc: Exception) -> str:
-    """How a failed role API page is reported."""
+    """How a failed role API request is reported."""
     if isinstance(exc, RateLimited):
         return RATE_LIMITED
     if isinstance(exc, QuotaStateError):
@@ -149,77 +143,46 @@ def _error_name(exc: Exception) -> str:
     return type(exc).__name__
 
 
-class _Walk:
-    """The pages one role API answered for a search, at most ``source.max_requests`` of them."""
+def _ends_source(exc: Exception, read_any: bool, errors: list[str]) -> bool:
+    """Whether no further term can be asked: the source said 429, or the run client's budget is spent.
 
-    def __init__(self, source: RoleSource, client, timeout: int) -> None:
-        self.source, self.client, self.timeout = source, client, timeout
-        self.rows: list[dict] = []
-        self.statuses: set[str] = set()
-        self.errors: list[str] = []
-        self.left = source.max_requests
-
-    def _page(self, term: str, req: SourceRequest) -> tuple[list[dict], bool, str]:
-        def fetch() -> dict:
-            payload = self.client.request_json(req.url, timeout=self.timeout, allowed_domains=(req.host,))
-            return {"rows": self.source.parse(payload), "more": bool(self.source.more(payload))}
-        page, status = cached_page(self.source.name, f"{req.url}|{term}", self.source.ttl_hours, fetch)
-        return page["rows"], page["more"], status
-
-    def _ends_walk(self, exc: Exception) -> bool:
-        """Whether no further page can be asked: the source said 429, or the run client's budget is spent.
-
-        A spent client budget cuts the walk like ``max_requests`` does, so it is an error only when no page was read.
-        """
-        if isinstance(exc, HostBlocked) or (isinstance(exc, HttpError) and exc.status_code == 429):
-            self.errors.append(_error_name(exc))
-        elif not (isinstance(exc, RequestBudgetExceeded) and exc.scope in ("global", "host")):
-            return False
-        elif not self.statuses:
-            self.errors.append(_error_name(exc))
-        self.left = 0
-        return True
-
-    def round(self, requests: list[tuple[str, SourceRequest]]) -> list[str]:
-        """Read one page per request while requests are left; the terms whose page says more pages follow."""
-        following = []
-        for term, req in requests[:max(0, self.left)]:
-            self.left -= 1
-            try:
-                got, more, status = self._page(term, req)
-            except (*NETWORK_ERRORS, *PAYLOAD_ERRORS) as exc:
-                if self._ends_walk(exc):
-                    break
-                self.errors.append(_error_name(exc))
-                continue  # a refused or failed page ends its term's walk, not the others'
-            self.rows.extend(got)
-            self.statuses.add(status)
-            if more:
-                following.append(term)
-        return following
+    A spent client budget cuts the terms like ``max_terms`` does, so it is an error only when nothing was read.
+    """
+    if isinstance(exc, HostBlocked) or (isinstance(exc, HttpError) and exc.status_code == 429):
+        errors.append(_error_name(exc))
+    elif not (isinstance(exc, RequestBudgetExceeded) and exc.scope in ("global", "host")):
+        return False
+    elif not read_any:
+        errors.append(_error_name(exc))
+    return True
 
 
 def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
-    """Ask one role API for its first ``max_terms`` terms: ``(status, rows)``; without keys a keyed one is skipped.
+    """Ask one role API for its first ``max_terms`` terms, one request each: ``(status, rows)``.
 
-    A keyed source without keys reports ``not_configured``. ``country`` narrows the sources that filter by country (Himalayas). Pages are read breadth-first: page 1 of every
-    term, then page 2 of the terms whose page 1 was full, up to ``max_pages``, so the ``max_requests`` bound cuts the
-    deepest pages first. A term that fails does not cost the others: their rows are kept and the source reports
-    ``partial``. A request its source's limit does not allow yet is not sent (``rate_limited``) and ends that term;
-    cached pages are still served. A 429 from the source, or a spent run client budget, ends the whole walk.
+    A keyed source without keys reports ``not_configured``. ``country`` narrows the sources that filter by country
+    (Himalayas). A term that fails does not cost the others: their rows are kept and the source reports
+    ``partial``. A request its source's limit does not allow yet is not sent (``rate_limited``); cached answers are
+    still served. A 429 from the source, or a spent run client budget, ends the source's terms.
     """
     requests = [(term, req) for term in api_terms(terms)[:source.max_terms]
                 if (req := source.build(term, country)) is not None]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
-    walk, page = _Walk(source, client, timeout), 1
-    while requests:
-        terms_left = walk.round(requests)
-        page += 1
-        if page > source.max_pages:
-            break
-        requests = [(term, source.build(term, country, page)) for term in terms_left]
-    return _source_status(walk.statuses, walk.errors), walk.rows
+    rows, statuses, errors = [], set(), []
+    for term, req in requests:
+        def fetch(r=req) -> list[dict]:
+            return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,)))
+        try:
+            got, status = cached_rows(source.name, f"{req.url}|{term}", source.ttl_hours, fetch)
+        except (*NETWORK_ERRORS, *PAYLOAD_ERRORS) as exc:
+            if _ends_source(exc, bool(statuses), errors):
+                break
+            errors.append(_error_name(exc))
+            continue
+        rows.extend(got)
+        statuses.add(status)
+    return _source_status(statuses, errors), rows
 
 
 def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:

@@ -27,8 +27,8 @@ CACHE_DIR = ("toolkit", "cache")
 # while the pass is open, then none until the window that began with the pass ends.
 # Remotive: at most 2 a minute. Jobicy: one automated pass an hour, of at most 5 requests (its RSS feed, its v2
 # feed and three role queries) within 15 minutes. Himalayas allows 60 a minute with a key and fewer without one;
-# ULTRON sends none, so it stays at 20; one role search sends it at most 15 (``role_search``), so another command
-# in the same minute still gets a few.
+# ULTRON sends none, so it stays at 20; one role search sends it at most 6 (``role_search``), so other commands
+# in the same minute still get some.
 REQUEST_LIMITS: dict[str, tuple[int, float, float]] = {
     "remotive.com": (2, 60.0, 60.0),
     "jobicy.com": (5, 3600.0, 900.0),

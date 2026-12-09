@@ -1,11 +1,13 @@
-"""Himalayas is read deeper than the other role APIs: more terms, more pages, within a bounded request count."""
+"""Himalayas takes more role terms than the other role APIs, one first-page request each, never a ``page``."""
 
 from __future__ import annotations
+
+import json
 
 import httpx
 import pytest
 
-from ultron.core.feeds.role_search import HIMALAYAS_PAGE_SIZE, SOURCES
+from ultron.core.feeds.role_search import SOURCES
 from ultron.infra.net import HttpClient
 from ultron.stages import request_limits, role_feeds
 
@@ -19,34 +21,26 @@ FINANCE = {"criteria": {
 }}
 
 
-def _job(term: str, page: int, i: int) -> dict:
-    slug = f"{term.replace(' ', '-').lower()}-{page}-{i}"
-    return {"title": f"{term} {i}", "companyName": f"Co {slug}", "locationRestrictions": ["Spain"],
-            "applicationLink": f"https://jobs.example.com/{slug}",
-            "guid": f"https://himalayas.app/companies/co/jobs/{slug}"}
+def _payload(term: str, count: int = 3) -> dict:
+    slug = term.replace(" ", "-").lower()
+    return {"jobs": [{"title": f"{term} {i}", "companyName": f"Co {slug} {i}", "locationRestrictions": ["Spain"],
+                      "applicationLink": f"https://jobs.example.com/{slug}-{i}",
+                      "guid": f"https://himalayas.app/companies/co/jobs/{slug}-{i}"} for i in range(count)]}
 
 
-def _payload(term: str, page: int, total: int) -> dict:
-    offset = (page - 1) * HIMALAYAS_PAGE_SIZE
-    count = max(0, min(HIMALAYAS_PAGE_SIZE, total - offset))
-    return {"offset": offset, "limit": HIMALAYAS_PAGE_SIZE, "totalCount": total,
-            "jobs": [_job(term, page, i) for i in range(count)]}
-
-
-def _client(asked: list[httpx.URL], totals: dict[str, int], *, gate=None, fail: set[str] = frozenset()):
+def _client(asked: list[httpx.URL], *, status: int = 200, gate=None, fail: frozenset[str] = frozenset(),
+            max_requests: int = 100, per_host: int = 100) -> HttpClient:
     def handler(request: httpx.Request) -> httpx.Response:
         asked.append(request.url)
-        term, page = request.url.params["q"], int(request.url.params["page"])
+        term = request.url.params["q"]
+        if status != 200:
+            return httpx.Response(status)
         if term in fail:
             return httpx.Response(500)
-        return httpx.Response(200, json=_payload(term, page, totals.get(term, 0)))
-    return HttpClient(max_requests=100, max_requests_per_host=100, transport=httpx.MockTransport(handler),
-                      resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0,
-                      request_gate=gate)
-
-
-def _pages(asked: list[httpx.URL]) -> list[tuple[str, int]]:
-    return [(url.params["q"], int(url.params["page"])) for url in asked]
+        return httpx.Response(200, json=_payload(term))
+    return HttpClient(max_requests=max_requests, max_requests_per_host=per_host,
+                      transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+                      sleep=lambda s: None, min_interval_per_host=0.0, request_gate=gate)
 
 
 def test_role_terms_are_titles_then_focus_terms_without_seniority_and_unique():
@@ -59,40 +53,26 @@ def test_role_terms_are_titles_then_focus_terms_without_seniority_and_unique():
     assert role_feeds.role_query_terms({}) == []
 
 
-def test_only_himalayas_takes_six_terms_and_three_pages():
-    assert (HIMALAYAS.max_terms, HIMALAYAS.max_pages, HIMALAYAS.max_requests) == (6, 3, 15)
-    assert all((s.max_terms, s.max_pages) == (3, 1) for s in SOURCES if s.name != "himalayas")
-    assert "page=2" in HIMALAYAS.build("Finance Manager", "spain", 2).url
+def test_only_himalayas_takes_six_terms():
+    assert HIMALAYAS.max_terms == 6
+    assert all(s.max_terms == 3 for s in SOURCES if s.name != "himalayas")
 
 
-def test_pages_are_read_breadth_first_while_full():
+def test_himalayas_asks_six_terms_once_each_and_never_a_page():
     asked: list[httpx.URL] = []
-    totals = {"Finance Manager": 48, "Financial Controller": 20, "FP&A Analyst": 7}
-    terms = ["Finance Manager", "Financial Controller", "FP&A Analyst"]
-    with _client(asked, totals) as client:
-        status, rows = role_feeds.role_source_rows(HIMALAYAS, terms, client, 5, country="spain")
-    # A full page whose totalCount reaches further is followed; a page ending the total is not (20 of 20).
-    assert _pages(asked) == [("Finance Manager", 1), ("Financial Controller", 1), ("FP&A Analyst", 1),
-                             ("Finance Manager", 2), ("Finance Manager", 3)]
-    assert all(url.params["country"] == "spain" for url in asked)
-    assert status == {"status": "ok"} and len(rows) == 48 + 20 + 7
+    with _client(asked) as client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, role_feeds.role_query_terms(FINANCE), client, 5,
+                                                   country="spain")
+    assert len(asked) == 6 and status == {"status": "ok"} and len(rows) == 18
+    # Himalayas' robots.txt disallows ``/jobs*&page=``: no request carries a page parameter.
+    assert all("page=" not in str(url) for url in asked)
+    assert all(dict(url.params) == {"q": url.params["q"], "country": "spain", "ai_training": "hide"}
+               for url in asked)
     assert all(row["listing_url"].startswith("https://himalayas.app/") for row in rows)  # the credit stays
-    assert rows[0]["url"] == "https://jobs.example.com/finance-manager-1-0"  # applicationLink unchanged
+    assert rows[0]["url"] == "https://jobs.example.com/finance-manager-0"  # applicationLink unchanged
 
 
-def test_the_request_bound_cuts_the_deepest_pages_first():
-    asked: list[httpx.URL] = []
-    terms = [f"Role {i}" for i in range(8)]
-    with _client(asked, dict.fromkeys(terms, 500)) as client:
-        role_feeds.role_source_rows(HIMALAYAS, terms, client, 5)
-    pages = _pages(asked)
-    assert len(pages) == HIMALAYAS.max_requests == 15
-    assert {term for term, _ in pages} == set(terms[:6])  # only the first max_terms terms
-    assert [page for _, page in pages] == [1] * 6 + [2] * 6 + [3] * 3
-    assert max(page for _, page in pages) <= HIMALAYAS.max_pages
-
-
-def test_other_sources_stay_at_one_page_of_three_terms():
+def test_other_sources_stay_at_three_terms():
     asked: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -105,100 +85,78 @@ def test_other_sources_stay_at_one_page_of_three_terms():
     assert len(asked) == 3
 
 
-def test_cached_pages_keep_their_more_flag_and_send_nothing():
+def test_cached_answers_send_nothing():
     asked: list[httpx.URL] = []
-    with _client(asked, {"Finance Manager": 30}) as client:
+    with _client(asked) as client:
         first = role_feeds.role_source_rows(HIMALAYAS, ["Finance Manager"], client, 5)
         second = role_feeds.role_source_rows(HIMALAYAS, ["Finance Manager"], client, 5)
-    assert _pages(asked) == [("Finance Manager", 1), ("Finance Manager", 2)]
-    assert second == ({"status": "cached"}, first[1]) and len(first[1]) == 30
+    assert len(asked) == 1 and second == ({"status": "cached"}, first[1])
 
 
-def test_a_rate_limit_stops_the_walk_and_keeps_the_pages_read(monkeypatch):
+def test_a_cache_entry_with_a_more_flag_from_paging_reads_as_its_rows():
+    key = f"{HIMALAYAS.build('Finance Manager', '').url}|Finance Manager"
+    path = role_feeds._cache_path("himalayas", key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"fetched_at": 9e18, "rows": [{"title": "x"}], "more": True}), encoding="utf-8")
+    assert role_feeds.cached_rows("himalayas", key, 1.0, list) == ([{"title": "x"}], "cached")
+
+
+def test_the_local_limit_refuses_without_sending_and_serves_the_cache(monkeypatch):
     monkeypatch.setattr(request_limits, "REQUEST_LIMITS", BUNDLED)
     asked: list[httpx.URL] = []
-    terms = [f"Role {i}" for i in range(6)]
-    with _client(asked, dict.fromkeys([*terms, "Role 9"], 60), gate=request_limits.charge_api_request) as client:
-        status, rows = role_feeds.role_source_rows(HIMALAYAS, terms, client, 5)
-        assert len(asked) == 15 and status == {"status": "ok"}
-        # Another search within the minute: the 15 pages come from the cache and the five free requests go to the
-        # pages not read yet, then the limit refuses the rest without sending them.
-        status, more_rows = role_feeds.role_source_rows(HIMALAYAS, [*terms[3:], "Role 9"], client, 5)
+    with _client(asked, gate=request_limits.charge_api_request) as client:
+        for start in range(0, 18, 6):  # three searches of six new terms: 18 of the 20 a minute
+            role_feeds.role_source_rows(HIMALAYAS, [f"Role {start + i}" for i in range(6)], client, 5)
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, ["Role 0", "Role 1", "Role 18", "Role 19", "Role 20"],
+                                                   client, 5)
     assert len(asked) == 20
-    assert status == {"status": "partial", "error": role_feeds.RATE_LIMITED}
-    assert len(rows) == 15 * HIMALAYAS_PAGE_SIZE and more_rows
+    assert status == {"status": "partial", "error": role_feeds.RATE_LIMITED} and len(rows) == 4 * 3
 
 
 def test_a_failing_term_does_not_stop_the_others():
     asked: list[httpx.URL] = []
-    with _client(asked, {"Finance Manager": 25}, fail={"Controller"}) as client:
+    with _client(asked, fail=frozenset({"Controller"})) as client:
         status, rows = role_feeds.role_source_rows(HIMALAYAS, ["Controller", "Finance Manager"], client, 5)
-    assert status["status"] == "partial" and status["error"] == "HttpError"
-    assert len(rows) == 25 and ("Controller", 2) not in _pages(asked)
+    assert status["status"] == "partial" and status["error"] == "HttpError" and len(rows) == 3
 
 
-@pytest.mark.parametrize(("payload", "expected"), [
-    ({"offset": 0, "totalCount": 48, "jobs": [{}] * 20}, True),
-    ({"offset": 20, "totalCount": 40, "jobs": [{}] * 20}, False),
-    ({"offset": 0, "totalCount": 48, "jobs": [{}] * 19}, False),
-    ({"jobs": [{}] * 20}, True),  # a full page without counts may have a next one
-    ([{}] * 20, False),
-    ({"offset": "0", "totalCount": 48, "jobs": [{}] * 20}, True),
-])
-def test_more_pages_follow_only_a_full_page_short_of_the_total(payload, expected):
-    assert HIMALAYAS.more(payload) is expected
-
-
-def test_a_cache_entry_without_a_more_flag_reads_as_the_last_page(tmp_path):
-    path = tmp_path / "page.json"
-    path.write_text('{"fetched_at": 9e18, "rows": [{"title": "x"}]}', encoding="utf-8")
-    assert role_feeds._fresh(path, 1.0) == {"rows": [{"title": "x"}], "more": False}
-    path.write_text('["not", "a", "page"]', encoding="utf-8")
-    assert role_feeds._fresh(path, 1.0) is None
-
-
-def _transport(asked: list[httpx.URL], totals: dict[str, int], status: int = 200) -> httpx.MockTransport:
-    def handler(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url)
-        if status != 200:
-            return httpx.Response(status)
-        return httpx.Response(200, json=_payload(request.url.params["q"], int(request.url.params["page"]),
-                                                 totals.get(request.url.params["q"], 0)))
-    return httpx.MockTransport(handler)
-
-
-@pytest.mark.parametrize(("preset", "sent"), [("deep", 15), ("fast", 8)])
-def test_a_run_client_budget_cuts_the_walk_without_an_error(preset, sent):
+@pytest.mark.parametrize("preset", ["deep", "fast"])
+def test_a_run_client_sends_all_six_terms(preset):
     from ultron.core import presets
     from ultron.stages import http_factory
 
     asked: list[httpx.URL] = []
-    terms = [f"Role {i}" for i in range(6)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url)
+        return httpx.Response(200, json=_payload(request.url.params["q"]))
     client = http_factory.client_for_run({"settings": presets.resolve(preset)},
-                                         transport=_transport(asked, dict.fromkeys(terms, 100)),
+                                         transport=httpx.MockTransport(handler),
                                          resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None,
                                          min_interval_per_host=0.0)
     with client:
-        status, rows = role_feeds.role_source_rows(HIMALAYAS, terms, client, 5)
-    assert len(asked) == sent and status == {"status": "ok"} and len(rows) == sent * HIMALAYAS_PAGE_SIZE
+        status, _rows = role_feeds.role_source_rows(HIMALAYAS, [f"Role {i}" for i in range(8)], client, 5)
+    assert len(asked) == 6 and status == {"status": "ok"}
 
 
-def test_a_spent_client_budget_before_any_page_is_reported():
+def test_a_spent_client_budget_cuts_the_terms_without_an_error():
     asked: list[httpx.URL] = []
-    client = HttpClient(max_requests=0, max_requests_per_host=5, transport=_transport(asked, {}),
-                        resolver=lambda h, p: ["93.184.216.34"],
-                        sleep=lambda s: None, min_interval_per_host=0.0)
-    with client:
+    with _client(asked, per_host=2) as client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, [f"Role {i}" for i in range(6)], client, 5)
+    assert len(asked) == 2 and status == {"status": "ok"} and len(rows) == 6
+
+
+def test_a_spent_client_budget_before_any_request_is_reported():
+    asked: list[httpx.URL] = []
+    with _client(asked, max_requests=0, per_host=5) as client:
         status, rows = role_feeds.role_source_rows(HIMALAYAS, ["Role 0", "Role 1"], client, 5)
     assert asked == [] and rows == []
     assert status == {"status": "failed", "error": "RequestBudgetExceeded"}
 
 
-def test_a_429_from_himalayas_ends_the_walk():
+def test_a_429_from_himalayas_ends_its_terms():
     asked: list[httpx.URL] = []
-    client = HttpClient(max_requests=50, max_requests_per_host=50, transport=_transport(asked, {}, status=429),
-                        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0)
-    with client:
+    with _client(asked, status=429, max_requests=50, per_host=50) as client:
         status, rows = role_feeds.role_source_rows(HIMALAYAS, [f"Role {i}" for i in range(6)], client, 5)
-    assert {url.params["q"] for url in asked} == {"Role 0"}  # retries of the first page only
+    assert {url.params["q"] for url in asked} == {"Role 0"}  # retries of the first term only
     assert rows == [] and status["status"] == "failed"

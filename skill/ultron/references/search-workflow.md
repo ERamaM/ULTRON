@@ -105,7 +105,7 @@ company lists). No agent input is needed. It does three things:
   a hint. Feed rows are ranked by title fit and geography scope.
 - Besides the configured feeds, the keyless role-search APIs (Remotive, Himalayas, Jobicy) are asked for
   the profile's first target titles, without seniority words. Himalayas is asked for up to six target
-  titles and focus terms, up to three pages each while pages are full (at most 15 requests), narrowed to
+  titles and focus terms (first page only, at most 6 requests, AI-training gigs left out), narrowed to
   the profile's home country when it names one (that filter keeps worldwide and Europe-wide jobs). Their rows go through the same steps (`source_type` `feed:role_<api>`).
   Their links are the APIs' own pages, so they mostly give company hints.
 - Links to ATS boards found in the feeds are added to the inventory as seeds, so step 5 queries them

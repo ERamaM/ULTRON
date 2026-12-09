@@ -32,6 +32,7 @@ from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, top_hosts
 from ultron.profiles import store as profile_store
+from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import clean_posting, posting_candidate, seed_key
 from ultron.stages.fetch import fetch_posting, posting_status, successfactors_pages_for_inventory
@@ -232,13 +233,15 @@ def watch(profile_slug: str, preset: str = presets.DEFAULT_PRESET, overrides: di
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD)
     timeout = run["settings"]["ats_api_timeout"]
     errors, matched = [], []
+    claims = confirmed_board_claims(inventory_rows(None)) if seeds else frozenset()
     for seed in seeds:
         postings, error = _query(seed, client, timeout)
         if error:
             errors.append({"seed_key": seed_key(seed), "error": error})
             continue
         for posting in profile_matches(postings, profile):
-            if (candidate := posting_candidate(seed, posting, search_pass=WATCH_PASS)) is not None:
+            if (candidate := posting_candidate(seed, posting, search_pass=WATCH_PASS,
+                                               unverified_employer=is_unconfirmed_board(seed, claims))) is not None:
                 matched.append(candidate.model_dump(mode="json"))
     role_matched, sources = _role_candidates(run, client, timeout)
     matched.extend(role_matched)

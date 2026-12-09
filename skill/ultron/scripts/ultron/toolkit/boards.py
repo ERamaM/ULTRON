@@ -18,7 +18,7 @@ from ultron.core.models import AtsBoardSeed, ExtractedJob
 from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked
 from ultron.seeds import load_inventory
-from ultron.seeds.inventory import is_unconfirmed, make_seed_id
+from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, make_seed_id
 from ultron.seeds.naming import company_key, slug_candidates
 from ultron.seeds.ownership import guessed_board_ownership
 from ultron.seeds.store import SeedFileError, add_seeds
@@ -72,22 +72,21 @@ def list_board(seed: AtsBoardSeed, client, timeout: int) -> list[AtsPosting]:
 def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: ProfileContext, *,
                    detail: bool = False, skip: set[str] = frozenset(),
                    keep_all: bool = False, limit: int | None = MAX_LISTED_PER_BOARD,
-                   unverified_employer: bool = False) -> tuple[list[dict], list[dict]]:
+                   unverified_employer: bool | None = None) -> tuple[list[dict], list[dict]]:
     """``(dossiers, cache rows)`` of a board's postings that match the profile, leaving out ``skip`` identities.
 
     With ``keep_all`` every posting of the board comes back (so a requested posting is found even when its title
-    does not match the profile); those that do not match carry ``matches: False``. Callers that know a
-    dynamically discovered board has unconfirmed ownership can pass ``unverified_employer``.
+    does not match the profile); those that do not match carry ``matches: False``. ``unverified_employer`` is the
+    board's ownership verdict (``is_unconfirmed_board``); when ``None`` it is read from ``seed``'s own row.
     """
     dossiers, cache = [], []
     matching = profile_matches(postings, context.profile)
     chosen = postings if keep_all else matching[:limit]
     matched = {id(posting) for posting in matching}
     for posting in chosen:
-        candidate = posting_candidate(seed, posting)
+        candidate = posting_candidate(seed, posting, unverified_employer=unverified_employer)
         if candidate is None:
             continue
-        candidate.unverified_employer |= unverified_employer
         identity = candidate_identity(candidate.model_dump())
         if identity in skip:
             continue
@@ -159,7 +158,7 @@ def company_dossiers(name: str, client, timeout: int, context: ProfileContext, *
                      detail: bool = False) -> tuple[list[dict], list[dict], dict[str, Any] | None]:
     """``(dossiers, cache rows, miss)``: a company's matching postings, or a miss record when it has none."""
     seed = inventory_board(name)
-    confirmed = seed is not None and not is_unconfirmed(seed)
+    confirmed = seed is not None and not is_unconfirmed_board(seed, confirmed_board_claims(inventory_rows(None)))
     postings: list[AtsPosting] = []
     if seed is not None:
         try:

@@ -1,6 +1,8 @@
 """Public job APIs that take a role query: what ``ultron search`` asks beyond the boards ULTRON knows.
 
-Keyless sources (Remotive, Himalayas, Jobicy) accept a keyword. The keyed source (Adzuna) is used only when the user
+Keyless sources (Remotive, Himalayas, Jobicy) accept a keyword. Himalayas is read deeper than the others: more role
+terms and more 20-job pages per term (``max_terms``, ``max_pages``), within ``max_requests`` page requests per
+search, well under its limit of 20 a minute. The keyed source (Adzuna) is used only when the user
 sets its keys in the environment (and ``ADZUNA_COUNTRY``, such as ``es`` or ``gb``, when Adzuna does
 not serve the profile's home country). Every row keeps its source's label and its own posting link, as the sources' terms ask. The caller caches
 responses for ``ttl_hours`` and holds each source to its request limits. API keys are never put in error records.
@@ -20,6 +22,7 @@ from ultron.core.text_clean import clean_text
 ADZUNA_COUNTRIES = frozenset({"gb", "us", "at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "in", "it", "mx",
                               "nl", "nz", "pl", "sg", "za"})
 PAGE_SIZE = 50
+HIMALAYAS_PAGE_SIZE = 20  # its search API answers 20 jobs a page, whatever limit is asked
 
 
 @dataclass(frozen=True)
@@ -32,14 +35,23 @@ class SourceRequest:
 
 @dataclass(frozen=True)
 class RoleSource:
-    """A public job API that takes a role query; its JSON answer is read with ``parse(payload)``."""
+    """A public job API that takes a role query; its JSON answer is read with ``parse(payload)``.
+
+    ``build(term, country)`` makes the first page's request; a paged source (``max_pages`` over 1) also takes
+    ``build(term, country, page)`` and says with ``more(payload)`` whether a page after this one holds jobs. A search
+    sends at most ``max_requests`` page requests to the source, for its first ``max_terms`` role terms.
+    """
 
     name: str
     label: str
     ttl_hours: float
     keyed: bool
-    build: Callable[[str, str], SourceRequest | None]
+    build: Callable[..., SourceRequest | None]
     parse: Callable[[object], list[dict]]
+    max_terms: int = 3
+    max_pages: int = 1
+    max_requests: int = 3
+    more: Callable[[object], bool] = lambda _payload: False  # one page per term unless the source says otherwise
 
 
 def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
@@ -67,10 +79,22 @@ def _remotive_rows(payload: object) -> list[dict]:
         item.get("candidate_required_location"), item.get("description"), item.get("publication_date")))]
 
 
-def _himalayas_request(query: str, country: str) -> SourceRequest:
-    # Himalayas filters by the country a remote job is open to, by name ("spain", "united kingdom").
-    params = {"q": query, "page": 1, **({"country": country} if country else {})}
+def _himalayas_request(query: str, country: str, page: int = 1) -> SourceRequest:
+    # Himalayas filters by the country a remote job is open to, by name ("spain", "united kingdom"). That filter
+    # keeps the jobs open worldwide and region-wide (a "Europe" job lists every European country); it takes no
+    # region ("country=Europe" is refused), so one home-country search covers a Remote EU/Europe/EMEA scope.
+    params = {"q": query, "page": page, **({"country": country} if country else {})}
     return SourceRequest(f"https://himalayas.app/jobs/api/search?{urlencode(params)}", "himalayas.app")
+
+
+def _himalayas_more(payload: object) -> bool:
+    """Whether a Himalayas search page was full and its ``totalCount`` reaches past it."""
+    if not isinstance(payload, dict) or len(himalayas_jobs(payload)) < HIMALAYAS_PAGE_SIZE:
+        return False
+    offset, total = payload.get("offset"), payload.get("totalCount")
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (offset, total)):
+        return True  # a full page without counts: the next page may hold more
+    return offset + HIMALAYAS_PAGE_SIZE < total
 
 
 def _himalayas_rows(payload: object) -> list[dict]:
@@ -126,7 +150,9 @@ def _adzuna_rows(payload: object) -> list[dict]:
 
 SOURCES: tuple[RoleSource, ...] = (
     RoleSource("remotive", "Remotive", 6.0, False, _remotive_request, _remotive_rows),
-    RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows),
+    # 6 terms x 3 pages, cut to 15 page requests: 5 of Himalayas' 20 a minute stay free for another search.
+    RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows,
+               max_terms=6, max_pages=3, max_requests=15, more=_himalayas_more),
     RoleSource("jobicy", "Jobicy", 1.0, False, _jobicy_request, _jobicy_rows),
     RoleSource("adzuna", "Adzuna", 1.0, True, _adzuna_request, _adzuna_rows),
 )

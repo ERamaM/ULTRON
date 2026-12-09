@@ -494,10 +494,13 @@ def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int
             non_feed += 1
     feed_cap = limit - min(non_feed, ceil(limit * NON_FEED_RESERVE))
     unmeasured = [i for i, (seed, _order, _group) in enumerate(ranked) if not stat(seed).measured]
+    # Boards of employers seen hiring for the profile take their slots before any reserve quota, so a speculative
+    # seed brought in by the exploration or tail reserve can never displace one.
+    demand = [i for i, (_seed, _order, group) in enumerate(ranked) if group == "demand"]
     reserve = min(max(1, ceil(limit * EXPLORATION_RESERVE)), len(unmeasured)) if len(ranked) > limit else 0
 
     def fill(*quotas: tuple[list[int], int]) -> tuple[list[int], dict[int, str]]:
-        """Pick up to ``wanted`` of each ``(explore, wanted)`` quota first, then fill the rest in ranked order."""
+        """Pick demand boards, then up to ``wanted`` of each ``(explore, wanted)`` quota, then the rest in ranked order."""
         hosts = dict(occupied_hosts)
         chosen: list[int] = []
         reason: dict[int, str] = {}
@@ -519,6 +522,8 @@ def _pick(ranked: list, limit: int, per_host: int, occupied_hosts: dict[str, int
             reason.pop(i, None)
             return True
 
+        for i in demand:
+            consider(i)
         for explore, wanted in quotas:
             picked = 0
             for i in explore:

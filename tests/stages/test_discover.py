@@ -796,3 +796,18 @@ def test_a_demand_board_outranks_its_zero_keep_history():
     picked, _groups, _stats = _select_seeds(profiles.EXAMPLE_SLUG, None, 2, 5, yields=yields, profile=profile,
                                             demand=frozenset({"greenhouse:stale"}))
     assert [(seed.board_identifier, group) for seed, group in picked] == [("stale", "demand"), ("fresh", "other")]
+
+
+def test_a_demand_board_is_not_evicted_by_the_exploration_reserve():
+    # Codex review of #242: with the seed cap binding, the exploration reserve must not displace a demand board with
+    # a history of attempts in favour of an unmeasured speculative seed.
+    from ultron.stages.discover import _select_seeds
+
+    profiles.install_example()
+    seeds.add_seeds([_seed("greenhouse", "hiring"), _seed("greenhouse", "speculative", priority=1)],
+                    profile_slug=profiles.EXAMPLE_SLUG)
+    profile = profiles.load_profile(profiles.EXAMPLE_SLUG)
+    yields = {"greenhouse:hiring": (6, 1)}
+    picked, _groups, _stats = _select_seeds(profiles.EXAMPLE_SLUG, None, 1, 5, yields=yields, profile=profile,
+                                            demand=frozenset({"greenhouse:hiring"}))
+    assert [(seed.board_identifier, group) for seed, group in picked] == [("hiring", "demand")]

@@ -6,6 +6,10 @@ marker in the page only selects which vendor to ask, and the slug is a guess. Th
 vendor's public API for that slug lists a posting URL on the page's exact host that the page itself shows (the
 page's own URL or one of its same-host links): a tenant at a guessed slug cannot make the employer's page show its
 postings.
+
+A careers page can also show a vendor's board through a script widget that names only a numeric account (Workable's
+``whr_embed``), so the page links no board. The widget selects that vendor for the same slug guesses
+(``embedded_board_guesses``); the verification judges them as guesses, which never confirm a board on their own.
 """
 
 from __future__ import annotations
@@ -23,6 +27,10 @@ from ultron.seeds.naming import company_key, domain_slug
 CUSTOM_DOMAIN_VENDORS: dict[str, tuple[str, ...]] = {
     "recruitee": ("recruiteecdn.com",),
     "teamtailor": ("teamtailor-cdn.com",),
+}
+# Vendors whose careers-page widget loads the board by script and names no tenant slug (live: kantox.com/careers).
+EMBED_VENDOR_MARKERS: dict[str, tuple[str, ...]] = {
+    "workable": ("workable.com/assets/embed.js", "whr_embed("),
 }
 MAX_SLUGS = 3
 _MAX_ANCHORS = 2000
@@ -94,4 +102,22 @@ def custom_domain_boards(company: str, page_url: str, html: str, *, linked: froz
     host = urlsplit(page_url).hostname or ""
     slugs = board_slugs(company, host)
     return [(vendor, slug) for vendor in served_vendors(html) if vendor not in linked
+            for slug in slugs if board_is_valid(vendor, slug)]
+
+
+def embedded_vendors(html: str) -> list[str]:
+    """Vendors whose board widget markers appear in ``html`` (a hint of which vendor to guess, never proof)."""
+    low = (html or "").lower()
+    return [vendor for vendor, markers in EMBED_VENDOR_MARKERS.items() if any(m in low for m in markers)]
+
+
+def embedded_board_guesses(company: str, page_url: str, html: str, *, linked: frozenset[str] = frozenset()
+                           ) -> list[tuple[str, str]]:
+    """``(vendor, slug)`` guesses for a careers page that shows a vendor's board through a script widget.
+
+    Vendors in ``linked`` (the page links one of their boards) are skipped: the linked board is checked instead.
+    """
+    host = urlsplit(page_url).hostname or ""
+    slugs = board_slugs(company, host)
+    return [(vendor, slug) for vendor in embedded_vendors(html) if vendor not in linked
             for slug in slugs if board_is_valid(vendor, slug)]

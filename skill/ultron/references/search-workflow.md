@@ -309,7 +309,7 @@ tried, fetch stops early: the output has `"stopped": "navigation_failures"` and 
 ultron filter --run <run_id>
 ```
 
-Output (the geography rules follow the profile's scope, see `references/profile.md`): `{"kept": 0, "ambiguous": 65, "discarded": 145, "rescued_discards": 4, "discard_reasons": {"seniority_not_senior": 60, "non_matching_role_family": 50, "hybrid_or_not_explicit_remote": 35}}`
+Output (the geography rules follow the profile's scope, see `references/profile.md`): `{"kept": 0, "ambiguous": 65, "discarded": 145, "rescued_discards": 4, "semantic_rescues": 2, "discard_reasons": {"seniority_not_senior": 60, "non_matching_role_family": 50, "hybrid_or_not_explicit_remote": 35}}`
 
 - `discarded`: failed a strict rule (seniority, role family, remote, location, closed...). Final.
 - `ambiguous`: every posting that survived the strict rules (heuristic `keep` or `unsure`). This is
@@ -326,6 +326,12 @@ Output (the geography rules follow the profile's scope, see `references/profile.
   Manager"). Their row has
   `rescued_discard: {"reason", "stage"}` and the heuristic verdict is `discard`; closed, expired,
   profile-excluded and non-ATS postings are never rescued. Unevaluated, they stay discarded at finalize.
+- `semantic_rescues`: role-family discards whose title still reads as the profile's family, found offline from
+  the profile's own role terms ("Senior Accountant" for a profile listing "accounting manager"). A title that
+  holds only a weaker word of those terms also needs some of the profile's terms in its description. They are
+  part of `ambiguous`, at most 15 per run, 2 per employer and one per role, best score first, and only when the
+  posting would pass every other check. Their row has `semantic_rescue: {"reason", "stage", "score", "why", ...}`,
+  `evaluate pending` returns them last with the `why`, and unevaluated they stay discarded at finalize.
 - `kept`: postings that skip the queue; with default presets this is always 0, because every heuristic
   keep scores above the ambiguity threshold and goes to the ambiguous queue.
 
@@ -357,7 +363,8 @@ Output: `{"recorded": 10, "pending": 40, "pending_ambiguous": 35}`
 Rules:
 
 - `pending` returns unrecorded items with heuristic `unsure` first, then the rescued discards
-  (`heuristic.verdict: "discard"`), then the heuristic keeps (file order within each group). The queue only moves when you record: record every item of a batch
+  (`heuristic.verdict: "discard"`), then the heuristic keeps, then the semantic rescues (their item has a
+  `semantic_rescue` line saying why the title may fit; file order within each group). The queue only moves when you record: record every item of a batch
   before asking for the next one.
 - `record` is all-or-nothing: one bad line rejects the whole file with
   `{"error": "invalid_evaluation", "line": N, "identity_key": "...", "reason": "..."}`. Fix that line
@@ -366,7 +373,7 @@ Rules:
   discards and heuristic keeps as far as the preset allows: `fast` unsure only; `balanced` about 5
   batches in total; `deep` / `seed_boost` until done or the user's patience runs out. Heuristic keeps
   usually need only a quick confirmation. Items you never record keep their heuristic verdict at
-  finalize (keeps stay keeps, unsure stays unsure, rescued discards stay discarded). Tell the user how
+  finalize (keeps stay keeps, unsure stays unsure, rescued and semantic rescues stay discarded). Tell the user how
   many were left to the heuristic.
 - Keep evaluations out of the conversation: write them to the file, do not echo them back.
 

@@ -88,12 +88,14 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
     rows = runs.read_jsonl(out_dir / "ambiguous.jsonl") + runs.read_jsonl(out_dir / "kept.jsonl")
     todo = [r for r in rows if r["identity_key"] not in done]
     # R15: heuristic "unsure" rows first, then rescued heuristic discards (they stay discarded unless evaluated),
-    # then the keeps (stable sort keeps file order within each group).
-    todo.sort(key=lambda r: ((r.get("heuristic") or {}).get("verdict") != "unsure", "rescued_discard" not in r))
+    # then the keeps, and the semantic rescues of role-family discards last (stable sort keeps file order, which is
+    # best score first for the semantic rescues, within each group).
+    todo.sort(key=lambda r: ("semantic_rescue" in r, (r.get("heuristic") or {}).get("verdict") != "unsure",
+                             "rescued_discard" not in r))
     items = []
     for row in todo[: max(limit, 0)]:
         job, heuristic = row["job"], row["heuristic"]
-        items.append({
+        item = {
             "identity_key": row["identity_key"],
             "title": job.get("title", ""),
             "company": job.get("company", ""),
@@ -103,5 +105,8 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
             "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
             "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),
-        })
+        }
+        if "semantic_rescue" in row:
+            item["semantic_rescue"] = str((row["semantic_rescue"] or {}).get("why") or "")
+        items.append(item)
     return {"pending": len(todo), "returned": len(items), "items": items}

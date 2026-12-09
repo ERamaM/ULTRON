@@ -120,7 +120,8 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\w+", normalize_text(text))
 
 
-def _strings(criteria: Mapping[str, Any], keys: tuple[str, ...]) -> list[str]:
+def criteria_strings(criteria: Mapping[str, Any], keys: tuple[str, ...]) -> list[str]:
+    """The non-blank strings listed under ``keys`` of profile ``criteria`` (a mapping), in order."""
     return [term for key in keys if isinstance(criteria.get(key), (list, tuple))
             for term in criteria[key] if isinstance(term, str) and term.strip()]
 
@@ -138,23 +139,29 @@ class RoleTitleSignal:
 
     phrases: tuple[str, ...] = ()
     words: frozenset[str] = frozenset()
+    # The other non-level, non-noun words of the role terms ("accounting", "controlling"): too weak to mark a title
+    # alone, but ``core.decision.semantic_recall`` reads them as supporting evidence.
+    related: frozenset[str] = frozenset()
+    # Level, joining and seniority words and the bare family nouns: words that say nothing about the family.
+    ignored: frozenset[str] = frozenset()
 
     @classmethod
     def from_criteria(cls, criteria: Mapping[str, Any] | None) -> RoleTitleSignal:
         """Build the signal from profile ``criteria`` (no terms gives an empty signal, which never judges)."""
         criteria = criteria if isinstance(criteria, Mapping) else {}
         phrases = tuple(dict.fromkeys(" ".join(normalize_text(term).split())
-                                      for term in _strings(criteria, _ROLE_TERM_SOURCES)))
+                                      for term in criteria_strings(criteria, _ROLE_TERM_SOURCES)))
         seniority = criteria.get("seniority") if isinstance(criteria.get("seniority"), Mapping) else {}
-        level_terms = _strings(seniority, ("preferred_terms", "excluded_terms"))
+        level_terms = criteria_strings(seniority, ("preferred_terms", "excluded_terms"))
         ignored = {*ROLE_LEVEL_WORDS, *ROLE_FIELD_PREPOSITIONS, *_JOINING_WORDS,
                    *(word for term in level_terms for word in _words(term))}
         qualifiers = {word for phrase in phrases for word in _words(phrase)[:-1]}
-        ignored |= role_family_nouns(_strings(criteria, _ROLE_TITLE_SOURCES)) - qualifiers
+        ignored |= role_family_nouns(criteria_strings(criteria, _ROLE_TITLE_SOURCES)) - qualifiers
         counts = Counter(word for phrase in phrases for word in set(_words(phrase)))
         candidates = {word for word in counts if len(word) >= 2 and word not in ignored}
         core = {word for word in candidates if counts[word] >= 2} or candidates
-        return cls(phrases=phrases, words=frozenset(core))
+        return cls(phrases=phrases, words=frozenset(core), related=frozenset(candidates - core),
+                   ignored=frozenset(ignored))
 
     @property
     def configured(self) -> bool:

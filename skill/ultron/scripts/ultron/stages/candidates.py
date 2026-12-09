@@ -9,7 +9,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.urls import feed_link_kind
+from ultron.core.feeds.urls import feed_link_kind, is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
@@ -21,6 +21,8 @@ from ultron.storage import runs
 # query the agent added (adaptive follow-ups such as employer-scoped searches, cold-start ``site:`` searches).
 WEB_PLANNED_PASS = "web_planned"
 WEB_ADAPTIVE_PASS = "web_adaptive"
+# Employer names of dropped aggregator listings shown in the output, so the agent can propose their own boards.
+AGGREGATOR_COMPANIES_SHOWN = 20
 
 
 def candidate_identity(candidate: dict) -> str:
@@ -39,6 +41,22 @@ def web_search_pass(query: str, plan: set[str]) -> str:
     return WEB_PLANNED_PASS if query in plan else WEB_ADAPTIVE_PASS
 
 
+def hit_drop_reason(url: str) -> str:
+    """Why a web hit is not a candidate: ``blocked``, ``rejected``, ``aggregator`` or ``""`` (keep it).
+
+    ``blocked``: a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...). ``rejected``: not a
+    safe public http(s) URL. ``aggregator``: a job board's copy of a posting, which the filter always discards as
+    outside the ATS allowlist, so it is never fetched.
+    """
+    if is_blocked_source(url):
+        return "blocked"
+    try:
+        admit_url(url)
+    except URLRejected:
+        return "rejected"
+    return "aggregator" if is_aggregator_host(domain_of(normalize_url(url))) else ""
+
+
 def add_candidates(run_id: str, path: Path) -> dict:
     """Append deduplicated web-search candidate URLs from ``path`` into a sweep run.
 
@@ -54,17 +72,17 @@ def add_candidates(run_id: str, path: Path) -> dict:
     plan = {str(query).strip() for query in run.get("query_plan") or []}
 
     added: list[CandidateUrl] = []
-    duplicates = rejected = listings = blocked = 0
+    duplicates = listings = 0
+    dropped = dict.fromkeys(("blocked", "rejected", "aggregator"), 0)
+    aggregator_companies: set[str] = set()
     new_proposals: list[dict] = []
     for row in rows:
         url = str(row.get("url") or "").strip() if isinstance(row, dict) else ""
-        if is_blocked_source(url):  # LinkedIn, Indeed, Glassdoor...: their terms forbid automated access
-            blocked += 1
-            continue
-        try:
-            admit_url(url)
-        except URLRejected:
-            rejected += 1
+        drop = hit_drop_reason(url)
+        if drop:
+            dropped[drop] += 1
+            if drop == "aggregator" and (name := clean_text(row.get("company"))):
+                aggregator_companies.add(name)
             continue
         title = clean_text(row.get("title"))
         company = clean_text(row.get("company"))
@@ -112,5 +130,6 @@ def add_candidates(run_id: str, path: Path) -> dict:
     if new_proposals:
         runs.append_jsonl(out_dir / "seed_proposals_from_search.jsonl", new_proposals)
     runs.mark_stage(run_id, "candidates")
-    return {"added": len(added), "duplicates": duplicates, "rejected": rejected, "listings": listings,
-            "blocked": blocked, "seed_proposals": len(new_proposals)}
+    return {"added": len(added), "duplicates": duplicates, "rejected": dropped["rejected"], "listings": listings,
+            "blocked": dropped["blocked"], "seed_proposals": len(new_proposals), "aggregator_listings": dropped["aggregator"],
+            "aggregator_companies": sorted(aggregator_companies, key=str.casefold)[:AGGREGATOR_COMPANIES_SHOWN]}

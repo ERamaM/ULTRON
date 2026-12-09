@@ -14,8 +14,7 @@ from ultron import seeds
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import VendorBudget
 from ultron.profiles import store as profiles
-from ultron.stages import discover as discover_stage
-from ultron.stages import http_factory
+from ultron.stages import board_sweep, http_factory
 from ultron.stages.discover import discover_ats
 from ultron.storage import runs
 
@@ -45,14 +44,14 @@ def _discover(monkeypatch, cooldowns: dict[str, float], ats: str = "greenhouse")
     wall = [1_000.0]
     monkeypatch.setattr(http_factory, "VENDOR_COOLDOWNS", cooldowns)
     monkeypatch.setattr(http_factory, "VendorBudget", functools.partial(VendorBudget, clock=lambda: wall[0]))
-    defer = discover_stage._defer_paused
+    defer = board_sweep.defer_paused
 
     def defer_while_time_passes(*args):
         deferred = defer(*args)
         wall[0] += 120  # the other boards take time: the pause is over when the deferred board comes back
         return deferred
 
-    monkeypatch.setattr(discover_stage, "_defer_paused", defer_while_time_passes)
+    monkeypatch.setattr(board_sweep, "defer_paused", defer_while_time_passes)
     hits: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -114,8 +113,8 @@ def test_deferred_workday_boards_keep_their_share_of_the_pages(monkeypatch):
         deferred.add(seed.seed_id)
         return True
 
-    monkeypatch.setattr(discover_stage, "fetch_vendor_jobs", fake_fetch)
-    monkeypatch.setattr(discover_stage, "_defer_paused", defer_once)
+    monkeypatch.setattr(board_sweep, "fetch_vendor_jobs", fake_fetch)
+    monkeypatch.setattr(board_sweep, "defer_paused", defer_once)
     monkeypatch.setattr(HttpClient, "vendor_allowance", lambda self, vendor: 60)
     http_factory.set_test_overrides(transport=httpx.MockTransport(lambda r: httpx.Response(404)),
                                     resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None)
@@ -124,8 +123,11 @@ def test_deferred_workday_boards_keep_their_share_of_the_pages(monkeypatch):
     assert retries == [20, 30, 60]  # 60 pages split over the three boards still waiting, then two, then one
 
 
-def _discover_with_long_pause(monkeypatch, cooldown: float) -> tuple[dict, list[str], list[float]]:
+def _discover_with_long_pause(monkeypatch, cooldown: float, grace: float | None = None,
+                              ) -> tuple[dict, list[str], list[float]]:
     """Like ``_discover`` but no time passes while the other boards run: the pause is still on at the retry."""
+    if grace is not None:
+        monkeypatch.setattr(board_sweep, "PAUSED_LANE_GRACE_SECONDS", grace)
     profiles.install_example()
     seeds.add_seeds([_seed(name, "workable") for name in ("alpha", "beta", "gamma")],
                     profile_slug=profiles.EXAMPLE_SLUG)
@@ -145,20 +147,33 @@ def _discover_with_long_pause(monkeypatch, cooldown: float) -> tuple[dict, list[
 
     http_factory.set_test_overrides(transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
                                     sleep=sleep, min_interval_per_host=0.0)
-    out = discover_ats(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {}))
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "deep", {})
+    out = {**discover_ats(run_id), "run_id": run_id}
     return out, hits, [seconds for seconds in slept if seconds >= 60]  # pause waits, not retry backoffs
 
 
 def test_deferred_boards_wait_out_a_short_pause_instead_of_being_skipped(monkeypatch):
     # Campaign C25: Workable's pause was still on when its 25 deferred boards came back, and all were skipped.
-    out, hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    out, hits, slept = _discover_with_long_pause(monkeypatch, 130.0, grace=200.0)
     assert slept == [pytest.approx(130.0)]  # one wait, for the first deferred board; the pause is over for the rest
     assert {"alpha", "beta", "gamma"} <= set(hits[2:])
     assert out["seeds_queried"] == 3 and out["seeds_skipped"] == 0
 
 
+def test_a_pause_longer_than_the_grace_left_skips_the_paused_lane_without_waiting(monkeypatch):
+    # Owner direction: once only paused lanes are left, the stage waits at most PAUSED_LANE_GRACE_SECONDS more; the
+    # boards are skipped unrequested, so they are not counted as attempts and stay eligible next run.
+    out, hits, slept = _discover_with_long_pause(monkeypatch, 130.0)
+    assert board_sweep.PAUSED_LANE_GRACE_SECONDS < 130.0 and slept == []
+    assert hits == ["alpha", "alpha"]
+    assert out["seeds_skipped"] == 3 and out["seeds_queried"] == 0
+    errors = runs.read_jsonl(runs.run_dir(out["run_id"]) / "seed_errors.jsonl")
+    assert [e["error"] for e in errors] == ["vendor_paused_timeout"] * 3
+    assert not (runs.run_dir(out["run_id"]) / "seed_attempts.jsonl").read_text(encoding="utf-8").strip()
+
+
 def test_a_pause_longer_than_the_wait_cap_still_skips_the_boards(monkeypatch):
-    out, _hits, slept = _discover_with_long_pause(monkeypatch, discover_stage.MAX_PAUSE_WAIT_SECONDS + 1)
+    out, _hits, slept = _discover_with_long_pause(monkeypatch, board_sweep.MAX_PAUSE_WAIT_SECONDS + 1)
     assert slept == []
     assert out["seeds_skipped"] >= 1
 

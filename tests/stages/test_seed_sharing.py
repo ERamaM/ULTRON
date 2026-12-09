@@ -90,7 +90,8 @@ def test_every_preset_lets_discover_query_more_boards_per_host_than_the_request_
     for name in presets.PRESETS:
         settings = presets.resolve(name)
         assert discover_host_cap(settings) >= settings["max_requests_per_host"]
-    assert discover_host_cap(presets.resolve("deep")) >= presets.resolve("deep")["max_seeds_per_run"]
+    # The seed ceiling may exceed one host's cap: it bounds the boards of every vendor together.
+    assert discover_host_cap(presets.resolve("deep")) == 600
 
 
 # --- related profiles -------------------------------------------------------------------------------

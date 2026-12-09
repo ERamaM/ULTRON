@@ -532,6 +532,8 @@ class HttpClient:
         self._proxy_resolver = proxy_resolver
         self._proxy_client: httpx.Client | None = None
         self._proxy_lock = threading.Lock()
+        # Threads may share one client: the global and per-host counters are checked and charged under this lock.
+        self._counter_lock = threading.Lock()
         self._client = httpx.Client(
             # An injected transport (tests) sees the logical URL; the pinned addresses travel in the extension.
             transport=PinnedTransport() if transport is None else transport,
@@ -582,7 +584,7 @@ class HttpClient:
         self._sleep(seconds)
 
     def _lock_host(self, stack: ExitStack, key: str) -> None:
-        lock = self._gate.lock_for(key)
+        lock = self._host_policies.lock_for(key)
         if self.deadline is None:
             stack.enter_context(lock)
         elif lock.acquire(timeout=self._remaining(threading.TIMEOUT_MAX)):
@@ -731,13 +733,8 @@ class HttpClient:
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
         headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
     ) -> tuple[int, httpx.Headers, str]:
-        """Send one request; with a shared gate, never in parallel with another client's request to ``host`` or to
-        another tenant of its vendor, and spaced by both intervals across clients."""
-        if self._gate is None:
-            return self._send_unlocked(
-                method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy,
-                require_complete=require_complete,
-            )
+        """Send one request, never in parallel with another request to ``host`` or to another tenant of its vendor:
+        from another thread using this client, or with a shared gate from another client (spaced across clients)."""
         vendor = self.vendor_for(host)
         keys = sorted({host, *((_VENDOR_KEY + vendor,) if vendor else ())})  # one lock order: no deadlock
         with ExitStack() as stack:
@@ -770,12 +767,14 @@ class HttpClient:
                 self._gate.space(key, self.host_delay(key), self._clock, self._budget_sleep)
         # The local budgets come first: the request gate may claim a persistent per-source quota, which only an
         # attempt that is actually sent may use.
-        self._check_budget(host)
-        if self._request_gate is not None:
-            self._request_gate(url)
-        self._charge(host)
+        with self._counter_lock:
+            self._check_budget(host)
+            if self._request_gate is not None:
+                self._request_gate(url)
+            self._charge(host)
+            if vendor is not None:
+                self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
         if vendor is not None:
-            self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
             self.vendor_budget.charge(vendor, host=host if self._interactive_budget is not None else None)
         elif self._interactive_budget is not None:
             self._interactive_budget.charge_host(host)

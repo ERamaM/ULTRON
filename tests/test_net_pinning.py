@@ -117,11 +117,40 @@ def test_per_hostname_pools_are_bounded_and_evicted_pools_closed():
     transport = PinnedTransport(wire_factory=lambda: Recording(lambda r: httpx.Response(200)), max_pools=4)
     for i in range(10):
         request = httpx.Request("GET", f"https://h{i}.example.org/", extensions={PINNED_ADDRESSES: (PUBLIC_A,)})
-        assert transport.handle_request(request).status_code == 200
+        response = transport.handle_request(request)
+        assert response.status_code == 200
+        response.close()  # HttpClient reads and closes every response
     assert len(transport._wires) == 4 and Recording.closed == 6
     assert list(transport._wires) == [f"h{i}.example.org" for i in range(6, 10)]
     transport.close()
     assert Recording.closed == 10 and not transport._wires
+
+
+def test_a_pool_with_an_open_response_is_never_evicted():
+    # Threads share one transport: a pool another thread is still reading from must stay open.
+    class Body(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"ok"
+
+    # Streamed bodies stay open until the reader closes them, like real network responses.
+    transport = PinnedTransport(wire_factory=lambda: httpx.MockTransport(lambda r: httpx.Response(200, stream=Body())),
+                                max_pools=2)
+
+    def send(host: str) -> httpx.Response:
+        return transport.handle_request(
+            httpx.Request("GET", f"https://{host}/", extensions={PINNED_ADDRESSES: (PUBLIC_A,)}))
+
+    open_response = send("busy.example.org")
+    for i in range(4):
+        send(f"h{i}.example.org").close()
+    assert transport._wires.get("busy.example.org") is not None and len(transport._wires) == 2  # dict key, not a URL check
+    open_response.close()
+    send("next.example.org").close()
+    assert transport._wires.get("busy.example.org") is None and len(transport._wires) == 2
+    with pytest.raises(ValueError):  # a failed send releases its pool too
+        transport.handle_request(httpx.Request("GET", "https://x.example.org/",
+                                               extensions={PINNED_ADDRESSES: ("not-an-ip",)}))
+    assert transport._busy == {}
 
 
 def test_unpinned_request_fails_closed():

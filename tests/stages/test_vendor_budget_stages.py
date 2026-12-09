@@ -70,7 +70,8 @@ def test_two_429_responses_skip_every_other_workday_board(pack_dir):
     result = discover_ats(run_id)
     assert list(hits.values()) == [2]
     errors = runs.read_jsonl(runs.run_dir(run_id) / "seed_errors.jsonl")
-    vendor_rows = [e for e in errors if e.get("error") == "vendor_blocked"]
+    # Workday's 60 s pause outlasts the grace once only its lane is left: its deferred boards are skipped unrequested.
+    vendor_rows = [e for e in errors if e.get("error") in {"vendor_blocked", "vendor_paused_timeout"}]
     # The first board trips the breaker during its retry, so its HTML fallback is also blocked.
     assert len(vendor_rows) == len(hosts) and all(e.get("vendor") == "workday" for e in vendor_rows)
     assert result["vendors_blocked"] == ["workday"]

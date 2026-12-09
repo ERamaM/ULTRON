@@ -15,7 +15,8 @@ def test_unknown_preset_raises():
 
 def test_table_values():
     assert presets.resolve("fast")["max_search_queries"] == 20
-    assert presets.resolve("deep")["max_seeds_per_run"] == 400
+    assert presets.resolve("deep")["max_seeds_per_run"] == 1000
+    assert presets.resolve("balanced")["max_seeds_per_run"] == 600
     assert presets.resolve("seed_boost")["new_companies_per_run"] == 120
     assert presets.resolve("balanced")["llm_ambiguity_threshold"] == 50
 

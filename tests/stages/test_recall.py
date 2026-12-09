@@ -136,7 +136,11 @@ def test_host_cap_follows_group_order_and_frees_slots(pack_dir):
     # The host cap is the vendor share discover may spend (4 * 0.5 = 2 boards), see ``discover_host_cap``.
     run_id = _setup(auto, {"max_seeds_per_run": 3, "max_requests_per_host": 2, "max_requests_per_vendor": 4}, log)
     out = discover_ats(run_id)
-    assert log == [("greenhouse", "packa"), ("greenhouse", "packb"), ("lever", "packl")]
+    # Vendor lanes run in parallel: each vendor keeps its order, and the board report keeps the selection order.
+    assert [entry for entry in log if entry[0] == "greenhouse"] == [("greenhouse", "packa"), ("greenhouse", "packb")]
+    assert sorted(log) == [("greenhouse", "packa"), ("greenhouse", "packb"), ("lever", "packl")]
+    report = runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")
+    assert [row["seed_key"] for row in report] == ["greenhouse:packa", "greenhouse:packb", "lever:packl"]
     assert out["seeds_queried"] == 3 and out["seeds_skipped"] == 0
     assert out["seed_groups"]["feed"]["host_capped"] == 3
 

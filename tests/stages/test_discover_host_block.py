@@ -66,5 +66,6 @@ def test_rate_limited_vendor_host_is_blocked_for_the_rest_of_the_stage(pack_dir)
     assert hits["api.lever.co"] >= 1
     assert result["boards_recovered"] == [{"from": "workable:acme7", "to": "lever:acme7", "persisted": True}]
     assert hits["acme7.example"] == 1
-    blocked = [s for s, e in by_seed.items() if e.get("error") == "vendor_blocked"]
+    # Once Lever's lane is done, Workable's pause outlasts the grace: its deferred boards are skipped unrequested.
+    blocked = [s for s, e in by_seed.items() if e.get("error") in {"vendor_blocked", "vendor_paused_timeout"}]
     assert len(blocked) >= 5 and all(by_seed[s].get("skipped") for s in blocked)

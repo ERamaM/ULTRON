@@ -375,7 +375,7 @@ def test_search_blends_watched_and_eligible_inventory(monkeypatch, watched_count
     same_host = board("samehost", "greenhouse")
     inventory = [blocked, *followed, same_host, *(board(f"inventory{i}") for i in range(50))]
     monkeypatch.setattr(search, "watch_seeds", lambda _run: followed)
-    monkeypatch.setattr(discover, "inventory_rows", lambda _slug, _related=(): inventory)
+    monkeypatch.setattr(discover, "inventory_rows", lambda _slug, _related=(), **_options: inventory)
     with closing(ledger.connect()) as conn:
         watchlist.remove(conn, SLUG, discover.seed_key(blocked))
     run = {"profile_slug": SLUG, "profile_snapshot": {}, "settings": {"max_requests_per_host": 1}}

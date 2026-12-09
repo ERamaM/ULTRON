@@ -158,8 +158,12 @@ def _doubt_rank(verdict: Ownership, hinted: bool, domain_match: bool) -> tuple[b
 def verify_proposal(
     p: Proposal, *, client: HttpClient, timeout: int, verify_only: bool = False, page_hops: PageHops | None = None,
     excluded_vendors: frozenset[str] = frozenset(), excluded_seed_ids: frozenset[str] = frozenset(),
+    guesses: list[tuple[str, str]] | None = None,
 ) -> VerifyResult:
-    """Probe a proposed company/URL to verify a supported ATS board seed."""
+    """Probe a proposed company/URL to verify a supported ATS board seed.
+
+    ``guesses`` replaces the ``(vendor, slug)`` pairs guessed for a company named without a board.
+    """
     def unresolved(reason: str) -> VerifyResult:
         return VerifyResult(p, "unresolved", None, 0, reason)
 
@@ -185,7 +189,7 @@ def verify_proposal(
         if hit is not None:
             pairs.append((hit.ats, hit.board_identifier))
     if not has_explicit and not successfactors:
-        pairs.extend(guessed_boards(p.company, p.domain))
+        pairs.extend(guessed_boards(p.company, p.domain) if guesses is None else guesses)
     own_label = "" if has_explicit else domain_slug(p.domain)
     stop_on = _guess_stops(p, explicit=has_explicit)
 
@@ -341,6 +345,10 @@ def verify_proposal(
         return unresolved("host_budget_exhausted")
     if page_unchecked:
         return unresolved(page_unchecked)
+    if (target is None or page_skipped) and (vendor_budget or host_budget):
+        # Guessed boards the run's vendor or host budget kept from being requested, and no careers page checked
+        # instead: the company was never really checked.
+        return unresolved("vendor_budget_exhausted" if vendor_budget else "host_budget_exhausted")
     if page_skipped:  # the careers page was never opened: the call's page budget ran out, not the company
         return unresolved("page_budget_exhausted")
     return unresolved("no_board_found")

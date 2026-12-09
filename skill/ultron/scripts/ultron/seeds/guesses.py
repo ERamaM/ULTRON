@@ -48,3 +48,18 @@ def guessed_boards(company: str, domain: str) -> list[tuple[str, str]]:
         passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
     return [(vendor, slug) for slugs in passes for vendor in PROBE_VENDORS for slug in slugs
             if vendor not in DOMAIN_SLUG_ONLY_VENDORS or slug == own_slug]
+# Vendors whose slug guesses found no board in about 600 requests across recent runs: board-lead guessing tries them
+# only after every other lead, for a few leads per run (``stages.board_leads``).
+LOW_YIELD_VENDORS = frozenset({"homerun", "breezy", "jobvite", "bamboohr", "jazzhr", "factorial"})
+
+
+def domain_slug_guesses(domain: str, *, low_yield: bool = False) -> list[tuple[str, str]]:
+    """``(vendor, slug)`` pairs guessing a board from the company's domain slug only, in ``PROBE_VENDORS`` order.
+
+    One request or a few per vendor: the vendors outside ``LOW_YIELD_VENDORS``, or only those with ``low_yield``.
+    Empty when the domain has no usable slug.
+    """
+    slug = domain_slug(domain)
+    if not slug:
+        return []
+    return [(vendor, slug) for vendor in PROBE_VENDORS if (vendor in LOW_YIELD_VENDORS) == low_yield]

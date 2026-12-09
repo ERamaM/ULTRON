@@ -273,3 +273,44 @@ def test_free_slots_still_go_to_an_employers_further_roles(monkeypatch):
     rescued, left = filter_stage._take_rescues(candidates)
     assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:1", "id:2", "id:4"]
     assert [discard["identity_key"] for discard in left] == ["id:3"]
+
+
+def test_role_family_discard_needs_the_profiles_family_in_its_title(capsys):
+    # Live finance runs: about 20 of 39 queue items were off-family rescues ("Business Audit Manager").
+    body = "Senior role. Build LLM retrieval and evaluation pipelines in production. Applications open."
+    jobs = [_job(0, title="Senior AI Security Governance Architect", body_text=body),
+            _job(1, title="Senior Security Governance Architect", body_text=body)]
+    run_id = _run(jobs)
+    out = _filter(capsys, run_id)
+    d = runs.run_dir(run_id)
+    rescued = [row["identity_key"] for row in runs.read_jsonl(d / "ambiguous.jsonl") if "rescued_discard" in row]
+    assert rescued == ["id:0"]
+    discarded = {row["identity_key"]: row["reason"] for row in runs.read_jsonl(d / "discarded.jsonl")}
+    assert discarded == {"id:1": "non_matching_role_family"}
+    assert out["rescued_discards"] == 1
+
+
+def test_rows_without_a_home_place_take_at_most_their_share(monkeypatch):
+    # Live finance runs: every rescue slot went to rows naming no home place. Home-place rows keep the full cap.
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_AWAY_FROM_HOME", 2)
+    home = [_candidate(n, f"Home {n}", "Analyst") for n in range(2)]
+    away = [(1, *_candidate(n, f"Away {n}", "Analyst")[1:]) for n in range(2, 6)]
+    rescued, left = filter_stage._take_rescues(home + away)
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:1", "id:2", "id:3"]
+    assert [discard["identity_key"] for discard in left] == ["id:4", "id:5"]
+    only_away = [(2, *_candidate(n, f"Away {n}", "Analyst")[1:]) for n in range(4)]
+    rescued, left = filter_stage._take_rescues(only_away)
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:1"]
+    assert len(left) == 2
+
+
+def test_a_waiting_employer_row_also_respects_the_away_cap(monkeypatch):
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_AWAY_FROM_HOME", 1)
+    monkeypatch.setattr(filter_stage, "RESCUES_PER_EMPLOYER", 1)
+    candidates = [_candidate(0, "Acme", "Analyst"), (1, *_candidate(1, "Acme", "Controller")[1:]),
+                  (1, *_candidate(2, "Other", "Planner")[1:])]
+    rescued, left = filter_stage._take_rescues(candidates)
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:2"]
+    assert [discard["identity_key"] for discard in left] == ["id:1"]

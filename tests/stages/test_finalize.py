@@ -118,6 +118,7 @@ def test_ambiguous_heuristic_keep_without_evaluation_stays_keep(capsys):
     assert out["coverage"]["mode"] == "sweep"
     assert out["coverage"]["postings_fetched"] == 1
     assert out["coverage"]["heuristic_fallback"] == 1
+    assert out["coverage"]["web_queries_with_hits"] == out["coverage"]["web_adaptive_queries_with_hits"] == 0
     assert {item["id"] for item in out["next_actions"]} == {
         "web_viewer", "export_xlsx", "export_html", "tailor_cv", "cover_letter",
     }
@@ -377,3 +378,27 @@ def test_failed_report_publication_keeps_history_and_previous_report_consistent(
         assert main(["finalize", "--run", run_id]) == 0
         capsys.readouterr()
         assert _results(run_id)["rows"][0]["is_new"] is True
+
+
+def test_coverage_counts_adaptive_agent_queries_from_candidates_add(capsys, tmp_path):
+    from ultron.stages.candidates import add_candidates
+
+    run_id = make_run(KEEP[:2])
+    d = runs.run_dir(run_id)
+    planned = runs.load_run(run_id)["query_plan"][0]
+    hits = tmp_path / "agent_web.jsonl"
+    hits.write_text("\n".join(json.dumps(row) for row in [
+        {"url": "https://boards.greenhouse.io/example/jobs/1", "query": planned},
+        {"url": "https://boards.greenhouse.io/example/jobs/2", "query": "\"Example\" careers"},
+    ]), encoding="utf-8")
+    add_candidates(run_id, hits)
+    candidates = runs.read_jsonl(d / "candidates.jsonl")
+    postings = runs.read_jsonl(d / "postings.jsonl")
+    for posting, candidate in zip(postings, candidates, strict=True):
+        posting["candidate"] = candidate
+    runs.write_jsonl(d / "postings.jsonl", postings)
+    assert main(["filter", "--run", run_id]) == 0
+    capsys.readouterr()
+    assert main(["finalize", "--run", run_id]) == 0
+    coverage = json.loads(capsys.readouterr().out)["coverage"]
+    assert coverage["web_queries_with_hits"] == 2 and coverage["web_adaptive_queries_with_hits"] == 1

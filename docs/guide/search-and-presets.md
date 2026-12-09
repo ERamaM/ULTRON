@@ -43,9 +43,9 @@ Search presets control **how wide ULTRON casts the net**, **how many requests/pa
 ### What Key Preset Columns Mean
 
 - **Max Pages (`max_pages`):** Cap on posting HTML pages downloaded during `fetch` (ATS API JSON calls are additionally governed by `max_requests_per_host`, `max_requests_per_vendor`, and overall run client budget `max_pages + max_seeds_per_run * 2`).
-- **Max Seeds / Seed Target (Rounds):** `max_seeds_per_run` limits how many boards `discover ats` queries; `seed_target` is the desired count of fitting verified boards before crawling, populated across up to `seed_rounds` agent proposal rounds.
+- **Max Seeds / Seed Target (Rounds):** `max_seeds_per_run` limits how many boards `discover ats` queries; `seed_target` is the desired count of fitting verified boards before crawling, populated across up to `seed_rounds` agent proposal rounds. When no bundled seed pack fits the profile, `packless_seed_target` applies instead when it is lower (40 in `balanced`), since `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring for the profile.
 - **Ambiguity Threshold (`llm_ambiguity_threshold`):** Heuristic score threshold (out of 100) for rescuing borderline evaluator discards without hard exclusions (`expired_or_closed`, `location_excluded`, `outside_ats_allowlist`) into `ambiguous` review instead of final discard. Lowering it (e.g., `45` in `deep`) lets the AI agent review more edge cases.
-- **New Companies Target (`new_companies_per_run`):** Maximum new employers to verify and add per run to grow your local seed inventory over time.
+- **New Companies Target (`new_companies_per_run`):** Maximum new employers to verify and add per run to grow your local seed inventory over time. Boards that a web-search hit or feed posting of the profile's roles points to are verified first and do not count toward it.
 
 ## Customizing Preset Limits
 

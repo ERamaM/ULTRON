@@ -42,6 +42,7 @@ from ultron.stages.role_feeds import (
     local_feeds,
     query_terms,
     relevance,
+    role_query_terms,
     role_source_rows,
 )
 from ultron.stages.scout_finds import memory_flags, web_candidate
@@ -91,8 +92,9 @@ class _Searcher:
     """Queries each source with its own client; all clients share one host gate and one vendor budget."""
 
     def __init__(self, run: dict, terms: list[str], gate: HostGate, vendor_budget: VendorBudget | None,
-                 *, detail: bool = False, deadline: float | None = None) -> None:
+                 *, detail: bool = False, deadline: float | None = None, role_terms: list[str] | None = None) -> None:
         self.run, self.terms = run, terms
+        self.role_terms = role_terms or terms
         self.profile = run["profile_snapshot"]
         self.context = ProfileContext(self.profile)
         self.timeout = run["settings"]["ats_api_timeout"]
@@ -108,7 +110,7 @@ class _Searcher:
         """One role API; ``(name, status, dossiers)``."""
         with self._client() as client:
             country = profile_home_country(self.profile.get("criteria")) or ""
-            status, rows = role_source_rows(source, self.terms, client, self.timeout, country=country)
+            status, rows = role_source_rows(source, self.role_terms, client, self.timeout, country=country)
         found = matching_rows(rows, self.profile, source.label)
         return source.name, {**status, "results": len(found)} if rows else status, found, []
 
@@ -292,9 +294,13 @@ def search_seeds(run: dict) -> tuple[list, int, int]:
 
 
 def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget: VendorBudget | None, *,
-                     detail: bool = False, deadline: float | None = None) -> SourceDiscovery:
-    """Discover pending watch postings, ATS boards and feeds with shared network budgets."""
-    searcher = _Searcher(run, terms, gate, vendor_budget, detail=detail, deadline=deadline)
+                     detail: bool = False, deadline: float | None = None,
+                     role_terms: list[str] | None = None) -> SourceDiscovery:
+    """Discover pending watch postings, ATS boards and feeds with shared network budgets.
+
+    ``role_terms`` are what the role APIs are asked (default: ``terms``).
+    """
+    searcher = _Searcher(run, terms, gate, vendor_budget, detail=detail, deadline=deadline, role_terms=role_terms)
     profile_slug = run["profile_slug"]
     seeds, watched_count, inventory_count = search_seeds(run)
     boards_to_query = [(searcher.board, seed) for seed in seeds]
@@ -335,9 +341,10 @@ def search_jobs(profile_slug: str, query: str = "", *, new_only: bool = False, l
     run = run_context(profile_slug, preset)
     gather_metadata_path(profile_slug).unlink(missing_ok=True)
     terms = query_terms(run["profile_snapshot"], query)
+    role_terms = role_query_terms(run["profile_snapshot"], query)
     if query.strip():  # match titles against the asked role; location and eligibility rules stay the profile's
         run = {**run, "profile_snapshot": profile_for_query(run["profile_snapshot"], terms)}
-    found = discover_sources(run, terms, HostGate(), vendor_budget or load_vendor_budget(run))
+    found = discover_sources(run, terms, HostGate(), vendor_budget or load_vendor_budget(run), role_terms=role_terms)
     dossiers = found.dossiers
     # Memory first: with new_only, a seen posting must not hide a new opening of the same role.
     flag_memory(profile_slug, dossiers)

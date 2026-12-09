@@ -72,7 +72,8 @@ Use these estimates when presenting the choice:
   Judge dossiers in one pass. For an explicit quick interactive search or `gather`, use
   `gather_candidates` or `ultron gather --profile <slug> --new-only --new-search` and save with `save_shortlist`
   or `ultron shortlist save`. Follow `references/toolkit.md` for evidence, fallback and output.
-- **Full sweep (~20–35 minutes):** discover and verify companies, mine feeds, search the full query plan
+- **Full sweep (~20–35 minutes):** discover and verify companies, mine feeds, web-search the head of
+  the query plan plus adaptive follow-ups with your own web search tool (local SearXNG if you have none)
   and sweep up to 400 ATS boards across 21 vendors. For an explicit full or deep search or
   `search planned`, run the table below. Use the default `deep` preset; use `balanced` or `fast` only
   when the user asks for a shorter sweep.
@@ -86,9 +87,9 @@ A named saved search uses its saved profile. A standalone unattended command use
 |---|---|---|---|
 | 1 | CLI | `ultron run new --profile <slug> --preset <p>` → `run_id`, `query_plan`, `new_companies_target`, `seed_deficit` (above 0: generate seeds in rounds in step 2), `cold_start` (true: add ATS `site:` searches) | `references/search-workflow.md` (read once at start) |
 | 2 | you + CLI | `seed_deficit` above 0: loop `ultron seeds plan --run <id>` → write the requested proposals → `ultron seeds verify --run <id> --from <file> --round` while `more_rounds`. Otherwise propose companies (JSONL; 21 ATS vendors supported) → `ultron seeds verify --run <id> --from <file>`; retry unresolved | `references/seeds.md` |
-| 3 | CLI (+ you) | `ultron discover feeds --run <id>` (structured job feeds: candidates, ATS boards added as seeds, company names in `seed_proposals_from_feeds.jsonl`); then pass that file directly to `ultron seeds verify --run <id> --from <run>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>` (instead of copying a subset) | `references/search-workflow.md` §3 |
-| 4 | you + CLI | web-search the `query_plan` (`ultron runs show <id>` → `run.query_plan`), write posting URLs (JSONL) → `ultron candidates add --run <id> --from <file>` | `references/search-workflow.md` §4 |
-| 5 | CLI | `ultron discover ats --run <id>` (run after feed verification and web search: automatically verifies new ATS boards from `seed_proposals_from_search.jsonl`, saves them to the inventory, and queries all selected boards in this run) | `references/search-workflow.md` §5 |
+| 3 | CLI (+ you) | `ultron discover feeds --run <id>` (structured job feeds: candidates, ATS boards added as seeds, company names in `seed_proposals_from_feeds.jsonl`); then pass that file directly to `ultron seeds verify --run <id> --from <run>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>` (instead of copying a subset; names with no domain or board are checked only when a feed posting of the profile's roles named them) | `references/search-workflow.md` §3 |
+| 4 | you + CLI | with your own web search tool (none: local SearXNG), search the first ~12–15 `query_plan` strings (`ultron runs show <id>` → `run.query_plan`), then ~10–15 adaptive follow-ups (employers found so far, role-family variants); write posting URLs (JSONL) → `ultron candidates add --run <id> --from <file>` | `references/search-workflow.md` §4 |
+| 5 | CLI | `ultron discover ats --run <id>` (run after feed verification and web search: automatically verifies new ATS boards from `seed_proposals_from_search.jsonl`, saves them to the inventory, and queries all selected boards in this run; boards of employers whose web or feed postings fit the profile's roles are verified and queried first) | `references/search-workflow.md` §5 |
 | 6 | CLI | `ultron fetch --run <id>` | |
 | 7 | CLI | `ultron filter --run <id>` | |
 | 8 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
@@ -105,8 +106,8 @@ On later days, `ultron watch --profile <slug>` finds what is new and what closed
 tokens; the next `ultron gather` can serve eligible new postings (`references/toolkit.md`).
 
 No agent available or the user wants a zero-token/scheduled run: `ultron run --unattended --profile
-<slug> [--preset <p>]` runs new → discover feeds → verify feed companies → discover ats → fetch →
-filter → finalize with heuristics only (no web search, no evaluation).
+<slug> [--preset <p>]` runs new → discover feeds → verify feed companies (those with a domain, a board or a posting that fits the
+profile) → discover ats → fetch → filter → finalize with heuristics only (no web search, no evaluation).
 
 ## Local web search setup
 
@@ -116,6 +117,7 @@ reason and guidance in the user's language. Explain that coverage will be reduce
 and ask whether to fix or start it first, or continue with fallback. Wait for explicit approval
 before passing `--allow-fallback`, passing `allow_fallback: true` in MCP, or selecting another
 provider or no web search. An explicit SearXNG provider requires a healthy service.
+In a Full sweep, local SearXNG runs step 4 only when you have no web search tool of your own.
 
 Use `references/toolkit.md` for setup. Run `ultron searxng down` if the user asks to stop it.
 Ask before installing system software.
@@ -174,8 +176,9 @@ If no images are available, report that the DOCX was delivered without a visual 
   EU rules; any other region (or none) uses only the profile's own eligibility/excluded terms.
 - Companies on ATSs outside the 22 supported ones cannot be queried directly; their postings can
   still arrive through web search.
-- For a planned sweep, do not skip step 4 silently. If you have no web search tool (or it keeps failing), go on with step 5
-  and tell the user in the summary that the run has no web-search results.
+- For a planned sweep, do not skip step 4 silently. If you have no web search tool (or it keeps failing), run step 4
+  through local SearXNG; if that is unavailable too, go on with step 5 and tell the user in the summary
+  that the run has no web-search results.
 
 ## Context rules
 

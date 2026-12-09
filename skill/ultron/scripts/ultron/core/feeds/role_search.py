@@ -1,6 +1,8 @@
 """Public job APIs that take a role query: what ``ultron search`` asks beyond the boards ULTRON knows.
 
-Keyless sources (Remotive, Himalayas, Jobicy) accept a keyword. The keyed source (Adzuna) is used only when the user
+Keyless sources (Remotive, Himalayas, Jobicy) accept a keyword. Himalayas takes more role terms than the others
+(``max_terms``: 6, one request each, well under its limit of 20 a minute). Only the first page of each answer is
+read: Himalayas' robots.txt disallows ``/jobs*&page=``, so no request carries a ``page`` parameter. The keyed source (Adzuna) is used only when the user
 sets its keys in the environment (and ``ADZUNA_COUNTRY``, such as ``es`` or ``gb``, when Adzuna does
 not serve the profile's home country). Every row keeps its source's label and its own posting link, as the sources' terms ask. The caller caches
 responses for ``ttl_hours`` and holds each source to its request limits. API keys are never put in error records.
@@ -32,7 +34,11 @@ class SourceRequest:
 
 @dataclass(frozen=True)
 class RoleSource:
-    """A public job API that takes a role query; its JSON answer is read with ``parse(payload)``."""
+    """A public job API that takes a role query; its JSON answer is read with ``parse(payload)``.
+
+    ``build(term, country)`` makes the request for one term; a search sends one for each of its first ``max_terms``
+    role terms.
+    """
 
     name: str
     label: str
@@ -40,6 +46,7 @@ class RoleSource:
     keyed: bool
     build: Callable[[str, str], SourceRequest | None]
     parse: Callable[[object], list[dict]]
+    max_terms: int = 3
 
 
 def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
@@ -68,8 +75,12 @@ def _remotive_rows(payload: object) -> list[dict]:
 
 
 def _himalayas_request(query: str, country: str) -> SourceRequest:
-    # Himalayas filters by the country a remote job is open to, by name ("spain", "united kingdom").
-    params = {"q": query, "page": 1, **({"country": country} if country else {})}
+    # Himalayas filters by the country a remote job is open to, by name ("spain", "united kingdom"). That filter
+    # keeps the jobs open worldwide and region-wide (a "Europe" job lists every European country); it takes no
+    # region ("country=Europe" is refused), so one home-country search covers a Remote EU/Europe/EMEA scope.
+    # No ``page`` parameter: its robots.txt disallows ``/jobs*&page=``. ``ai_training=hide`` (documented) leaves out
+    # AI-training gigs, which match finance and engineering queries but are not jobs in the role.
+    params = {"q": query, **({"country": country} if country else {}), "ai_training": "hide"}
     return SourceRequest(f"https://himalayas.app/jobs/api/search?{urlencode(params)}", "himalayas.app")
 
 
@@ -126,7 +137,8 @@ def _adzuna_rows(payload: object) -> list[dict]:
 
 SOURCES: tuple[RoleSource, ...] = (
     RoleSource("remotive", "Remotive", 6.0, False, _remotive_request, _remotive_rows),
-    RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows),
+    # 6 terms, one request each: most of Himalayas' 20 a minute stay free for another search.
+    RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows, max_terms=6),
     RoleSource("jobicy", "Jobicy", 1.0, False, _jobicy_request, _jobicy_rows),
     RoleSource("adzuna", "Adzuna", 1.0, True, _adzuna_request, _adzuna_rows),
 )

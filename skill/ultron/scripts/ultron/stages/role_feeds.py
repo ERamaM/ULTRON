@@ -1,8 +1,9 @@
 """Role-searchable job APIs and keyless feeds, queried with a local cache: shared by ``search`` and the watch.
 
-Each source is asked once per role query and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the
-source's ``ttl_hours``. The HTTP client charges every API request to a limited source (``request_limits``), so
-ULTRON never sends more than the source's terms allow; a refused request is reported, and cached answers served.
+Each source is asked once per role query, first page only (Himalayas: up to 6 queries, so at most 6 requests per
+search), and its rows are cached under ``<ULTRON_HOME>/toolkit/cache`` for the source's ``ttl_hours``. The HTTP
+client charges every API request to a limited source (``request_limits``), so ULTRON never sends more than the
+source's terms allow; a refused request is reported, and cached answers served.
 Rows come back normalized (``title``, ``company_name``, ``url``, ``location``, ``posted``, ``source``); API keys
 never reach error records.
 """
@@ -27,6 +28,7 @@ from ultron.stages.request_limits import CACHE_DIR, QUOTA_STATE_ERROR, RATE_LIMI
 LOCAL_FEEDS = ("arbeitnow", "hn_who_is_hiring")
 FEED_TTL_HOURS = 6.0
 MAX_TERMS = 3
+MAX_ROLE_TERMS = 6  # role API terms; each source sends only its own ``max_terms`` of them
 NETWORK_ERRORS = (AtsClientError, HostBlocked, HttpError, URLRejected, RequestBudgetExceeded)
 PAYLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 _WORD_RE = re.compile(r"[a-z0-9+#&]+")
@@ -42,19 +44,34 @@ def query_terms(profile: dict, query: str = "") -> list[str]:
     return list(dict.fromkeys(titles or focus))[:MAX_TERMS]
 
 
+def role_query_terms(profile: dict, query: str = "") -> list[str]:
+    """The role API terms: the user's query, else target titles then focus terms without seniority, unique.
+
+    At most ``MAX_ROLE_TERMS``; "FP&A Manager" and "fp&a manager" count once.
+    """
+    if query.strip():
+        return api_terms([query.strip()[:100]])
+    criteria = profile.get("criteria") or {}
+    terms = [str(t).strip() for key in ("target_titles", "role_focus_terms") for t in (criteria.get(key) or [])]
+    return api_terms([t for t in terms if t])[:MAX_ROLE_TERMS]
+
+
 # Seniority and filler words: role APIs match a query literally, so they are left out of what is sent.
 _SENIORITY = frozenset({"senior", "sr", "junior", "jr", "lead", "staff", "principal", "mid", "head", "of", "the",
                         "and", "level", "ii", "iii", "iv"})
 
 
 def api_terms(terms: list[str]) -> list[str]:
-    """The role words of each term without seniority or filler ("Senior AI Engineer" -> "AI Engineer"), unique."""
-    out = []
+    """The role words of each term without seniority or filler ("Senior AI Engineer" -> "AI Engineer").
+
+    Unique regardless of case; the first spelling is kept.
+    """
+    out: dict[str, str] = {}
     for term in terms:
         words = [w for w in str(term).split() if w.casefold().strip(".,") not in _SENIORITY]
         if words:
-            out.append(" ".join(words))
-    return list(dict.fromkeys(out)) or list(terms)
+            out.setdefault(" ".join(words).casefold(), " ".join(words))
+    return list(out.values()) or list(terms)
 
 
 def _words(text: str) -> set[str]:
@@ -115,33 +132,64 @@ def _source_status(statuses: set[str], errors: list[str]) -> dict:
     return {"status": "partial" if statuses else "failed", "error": errors[0]}
 
 
-def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
-    """Ask one role API for every term: ``(status, rows)``; a keyed source without keys is ``not_configured``.
+def _error_name(exc: Exception) -> str:
+    """How a failed role API request is reported."""
+    if isinstance(exc, RateLimited):
+        return RATE_LIMITED
+    if isinstance(exc, QuotaStateError):
+        return QUOTA_STATE_ERROR
+    if isinstance(exc, PAYLOAD_ERRORS):
+        return f"unexpected_payload: {type(exc).__name__}"
+    return type(exc).__name__
 
-    ``country`` narrows the sources that filter by country (Himalayas). A term that fails does not cost the others:
-    their rows are kept and the source reports ``partial``. A request its source's limit does not allow yet is
-    not sent (``rate_limited``); cached answers are still served.
+
+class _OutboundStopped(Exception):
+    """A term missed the cache after its source stopped outbound requests: it is skipped, not reported."""
+
+
+def _ends_source(exc: Exception, read_any: bool, errors: list[str]) -> bool:
+    """Whether no further request can be sent: the source said 429, or the run client's budget is spent.
+
+    A spent client budget cuts the terms like ``max_terms`` does, so it is an error only when nothing was read.
     """
-    requests = [(term, req) for term in api_terms(terms) if (req := source.build(term, country)) is not None]
+    if isinstance(exc, HostBlocked) or (isinstance(exc, HttpError) and exc.status_code == 429):
+        errors.append(_error_name(exc))
+    elif not (isinstance(exc, RequestBudgetExceeded) and exc.scope in ("global", "host")):
+        return False
+    elif not read_any:
+        errors.append(_error_name(exc))
+    return True
+
+
+def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
+    """Ask one role API for its first ``max_terms`` terms, one request each: ``(status, rows)``.
+
+    A keyed source without keys reports ``not_configured``. ``country`` narrows the sources that filter by country
+    (Himalayas). A term that fails does not cost the others: their rows are kept and the source reports
+    ``partial``. A request its source's limit does not allow yet is not sent (``rate_limited``); cached answers are
+    still served. A 429 from the source, or a spent run client budget, stops the source's outbound requests; the
+    remaining terms are still served from fresh cache entries.
+    """
+    requests = [(term, req) for term in api_terms(terms)[:source.max_terms]
+                if (req := source.build(term, country)) is not None]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []
+    stopped = False
     for term, req in requests:
-        def fetch(r=req) -> list[dict]:
+        def fetch(r=req, stop=stopped) -> list[dict]:
+            if stop:
+                raise _OutboundStopped
             return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,)))
         try:
             got, status = cached_rows(source.name, f"{req.url}|{term}", source.ttl_hours, fetch)
-        except RateLimited:
-            errors.append(RATE_LIMITED)
+        except _OutboundStopped:
             continue
-        except QuotaStateError:
-            errors.append(QUOTA_STATE_ERROR)
-            continue
-        except NETWORK_ERRORS as exc:
-            errors.append(type(exc).__name__)
-            continue
-        except PAYLOAD_ERRORS as exc:
-            errors.append(f"unexpected_payload: {type(exc).__name__}")
+        except (*NETWORK_ERRORS, *PAYLOAD_ERRORS) as exc:
+            if _ends_source(exc, bool(statuses), errors):
+                stopped = True
+            else:
+                errors.append(_error_name(exc))
             continue
         rows.extend(got)
         statuses.add(status)

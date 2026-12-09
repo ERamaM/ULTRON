@@ -11,7 +11,7 @@ from collections import Counter
 
 from ultron.core import presets
 from ultron.core.decision.evaluation_profile import _profile_values, _seniority_from_criteria
-from ultron.core.decision.unit import _role_terms
+from ultron.core.decision.unit import profile_role_terms
 from ultron.core.discovery.query_plan import build_query_plan
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.remote_requirement import is_remote_required, remote_required_value
@@ -123,7 +123,7 @@ def explain(profile: dict, *, preset: str = presets.DEFAULT_PRESET) -> dict:
         "role_match": {
             "effect": "strict: a posting must match one of these role terms (title synonyms included)",
             "source": _role_source(criteria, bool(pack.role_terms)),
-            "terms": list(_role_terms(profile, pack)) or list(pack.role_terms),
+            "terms": list(profile_role_terms(profile, pack)) or list(pack.role_terms),
             "vocabulary_packs": _list(criteria.get("vocabulary_packs")),
             "target_titles": _list(criteria.get("target_titles")),
             "body_signal_terms": _list(criteria.get("role_signal_terms")),

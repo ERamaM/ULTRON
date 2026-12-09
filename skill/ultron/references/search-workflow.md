@@ -28,12 +28,16 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 
 ## Presets
 
-| preset | max roles kept | pages fetched | seeds queried | web queries | new companies | seed target (rounds) |
+| preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3) |
+| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
 | `deep` (default) | 250 | 4000 | 400 | 120 | 60 | 100 (3) |
 | `seed_boost` | 250 | 4000 | 400 | 220 | 120 | 130 (4) |
+
+A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
+for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring
+for the profile (step 5). An explicit lower `seed_target` override still wins.
 
 Use the default `deep` unless the user asks otherwise ("quick" or "shorter" → `balanced` or `fast`, "find more
 companies" → `seed_boost`).
@@ -52,7 +56,7 @@ Output:
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: web-search queries for step 4, stored in the run's `run.json` (already capped to the preset; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
+- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 4 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its
@@ -104,8 +108,9 @@ company lists). No agent input is needed. It does three things:
   not fetched as a posting either (`feed_links_not_postings`): its board becomes a seed and its company
   a hint. Feed rows are ranked by title fit and geography scope.
 - Besides the configured feeds, the keyless role-search APIs (Remotive, Himalayas, Jobicy) are asked for
-  the profile's first target titles, without seniority words; Himalayas is narrowed to the profile's home
-  country when it names one. Their rows go through the same steps (`source_type` `feed:role_<api>`).
+  the profile's first target titles, without seniority words. Himalayas is asked for up to six target
+  titles and focus terms (first page only, at most 6 requests, AI-training gigs left out), narrowed to
+  the profile's home country when it names one (that filter keeps worldwide and Europe-wide jobs). Their rows go through the same steps (`source_type` `feed:role_<api>`).
   Their links are the APIs' own pages, so they mostly give company hints.
 - Links to ATS boards found in the feeds are added to the inventory as seeds, so step 5 queries them
   (`seeds_added`), when at least one posting of that board passes the profile's title filter (boards of
@@ -117,6 +122,10 @@ company lists). No agent input is needed. It does three things:
   `--limit` instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` when the
   input file is `seed_proposals_from_feeds.jsonl`):
   `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`.
+  Within that limit, a name with no `domain` (or board) is checked only when the feed posting that named it fits
+  the profile's roles: such a name can only be guessed, which never confirms the board, so the guesses are spent
+  only on employers seen hiring for the profile. The others are counted in `skipped_no_demand` and the limit is
+  not refilled from later lines.
   Boards verified from that file are stored as `feed_company` seeds (not as your proposals), so they
   rank with the feed seeds in step 5. A board that lists the feed posting that named the company is
   stored as `feed_hint` and is queried right after your own proposals.
@@ -128,21 +137,39 @@ or `discover feeds` (either one is enough), but running both gives the best cove
 
 ## 4. Web search
 
-No web search tool available? Skip this section, continue with step 5 (`discover ats`), and say so in the final summary.
+In an interactive sweep, your own web search tool, if you have one, is the main web discovery. Run
+two passes and keep a search log of every query you submit, its pass and the URLs it returned.
 
-Read the plan with `ultron runs show <run_id>` (`run.query_plan`); do not retype it from the `run new` output.
-Submit each `query_plan` string in order with its quotes, spelling, region, job-search words and `site:`
-operator intact. The plan already reflects the profile's regions, remote scope and site scopes. For a web search tool, use the
-string as the query. For a SearXNG instance, send that same string as the URL-encoded `q`
-parameter. If you add a supplementary query using a profile technology, record it separately
-and use the same query with each provider when comparing them. Record how many planned queries
-you actually submitted if you stopped early.
+**Planned pass (about 12–15 queries).** Read the plan with `ultron runs show <run_id>` (`run.query_plan`);
+do not retype it from the `run new` output. Submit the first 12–15 strings in order. The plan rotates
+target titles and regions from the top, so this slice spreads across them. Keep each string's
+quotes, spelling, region, job-search words and `site:` operator intact, and copy it unchanged into
+the hit's `query` field: `candidates add` marks a hit as planned only when its `query` matches a plan
+string exactly.
 
-**Cold start** (`cold_start: true` in `run new`): after the plan, also search the profile's two or three
+**Adaptive pass (about 10–15 queries).** Then write follow-up queries from what you have found so far:
+
+- Employer-scoped searches for the employers that appeared in the planned hits, the feeds (step 3) or
+  the verified seeds, e.g. `"<employer>" "<target title>" careers` or `"<employer>" jobs <region>`.
+- Role-family variants the plan does not cover: another common wording, seniority or language of the
+  profile's target titles, still with the profile's region or remote scope.
+
+Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
+query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
+such a result: submit every hit through `candidates add`, which drops those sites.
+
+**No web search tool?** Use local SearXNG as the fallback. Run `ultron searxng status`; if
+`json_healthy` is not true, run `ultron searxng up` (ask before installing Docker). When it is healthy,
+run both passes through it: send each query as the URL-encoded `q` parameter to
+`<url>/search?format=json`, where `<url>` is the `url` it reports. If SearXNG is not available either,
+skip this section, continue with step 5 (`discover ats`) and say so in the final summary.
+
+Record how many planned and adaptive queries you submitted, and which provider ran them.
+
+**Cold start** (`cold_start: true` in `run new`): after the planned pass, also search the profile's two or three
 main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <region>`, then
 `site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:apply.workable.com` and
-`site:*.recruitee.com` (about 10 extra queries; record them
-separately from the plan). Every posting URL on a new board becomes a seed proposal that step 5
+`site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that step 5
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
 Collect **individual job-posting URLs** (one opening per URL), excluding portals and aggregator
@@ -168,7 +195,9 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked":
   them automatically, saves them to the inventory for future runs, and queries their boards in this
   same run.
 
-You can call `candidates add` several times; it appends.
+You can call `candidates add` several times; it appends. Each added hit records whether its query
+came from the plan or from your follow-ups; finalize's `coverage` reports `web_queries_with_hits` and,
+of those, `web_adaptive_queries_with_hits`.
 
 ## 5. Query ATS boards (21 vendors)
 
@@ -178,19 +207,28 @@ ultron discover ats --run <run_id>
 
 Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidates": 310, "requests": 50,
 "requests_by_domain": [{"host": "boards-api.greenhouse.io", "requests": 12}, ...],
-"seed_groups": {"agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
+"seed_groups": {"demand": {...}, "agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
 "seeds_deprioritized": 3, "seeds_exploration_reserved": 1, "seeds_tail_reserved": 0,
-"search_proposals_verified": 2, "search_proposals_added": 2}`
+"search_proposals_verified": 2, "search_proposals_added": 2, "demand_boards": 4}`
 
-First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`)
-and adds them to the profile's inventory. Discovery reuses the postings gathered during verification.
+**Employer expansion.** A web-search or feed candidate whose title fits the profile's roles shows that its
+employer is hiring for this search. The ATS board its own URL points to is a demand board (`demand_boards`):
+the URL is evidence for that board only, never for a board named after the company the hit claims. When such a
+hit is on the employer's own site instead (its domain names the company, as `careers.acme.com` for Acme),
+discover opens that page once and keeps only an ATS board it links directly.
+
+First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`;
+demand boards and employer pages are verified first and do not count toward that limit) and adds them to the
+profile's inventory. Discovery reuses the postings gathered during verification.
 Proposals that did not verify, or were left untried by that limit or an exhausted budget, are listed with
 their reason in `search_proposals_unresolved.jsonl`.
 Workday verification samples up to two pages, so discovery queries those boards with the normal request
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.
 
-Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Order: companies you
+Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Order: demand boards first
+(`demand`, whatever group their inventory row is in, even a pack row of another sector and even a board whose
+past runs kept nothing), then companies you
 verified for the profile (and ATS boards discovered via web search) first, then bundled pack seeds in
 the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
 family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds
@@ -268,12 +306,16 @@ Output (the geography rules follow the profile's scope, see `references/profile.
 - `discarded`: failed a strict rule (seniority, role family, remote, location, closed...). Final.
 - `ambiguous`: every posting that survived the strict rules (heuristic `keep` or `unsure`). This is
   your evaluation queue. It also holds borderline heuristic discards (`rescued_discards` in the
-  output, at most 20 per run and one per role, so per-city copies of one role take one slot; postings
+  output, at most 20 per run, at most 8 of them from postings that name none of the profile's home
+  places, and one per role, so per-city copies of one role take one slot; postings
   that name one of the profile's home places come first, postings limited to another country last,
   then highest ambiguity; one employer takes at most 3 slots unless slots are left once every
   other candidate has one): postings that passed the domain, remote,
   geography and open-status gates but that the heuristic evaluator rejected (role family, seniority,
-  remote policy) with an ambiguity score at or above the preset threshold. Their row has
+  remote policy) with an ambiguity score at or above the preset threshold. A role-family discard is
+  rescued only when its title holds a word of the profile's own role terms that is not a level word
+  or a bare role noun (a finance profile rescues "Financial Risk Manager", not "Business Audit
+  Manager"). Their row has
   `rescued_discard: {"reason", "stage"}` and the heuristic verdict is `discard`; closed, expired,
   profile-excluded and non-ATS postings are never rescued. Unevaluated, they stay discarded at finalize.
 - `kept`: postings that skip the queue; with default presets this is always 0, because every heuristic
@@ -362,7 +404,8 @@ Report three concise blocks in the user's language.
   `results.md` path. Read only the part of the report needed for the summary. When a row's `source`
   names a job source with its listing link (`Remotive: <url>`), show both next to the posting's link:
   the source's terms ask for that credit.
-- **Coverage:** Full sweep, attempted web queries and unique URLs from your search log, ATS boards
+- **Coverage:** Full sweep, attempted planned and adaptive web queries, the provider that ran them and
+  unique URLs from your search log, ATS boards
   queried and new boards added, feed counts, postings skipped by memory when measured, and agent versus
   heuristic judgments. Use the stage outputs and finalize's `coverage` field.
 - **Next steps:** offer the interactive local dashboard (Cards, Table, Kanban, Salaries, Watchlist),
@@ -374,7 +417,8 @@ Report three concise blocks in the user's language.
 ultron run --unattended --profile <slug> [--preset deep]
 ```
 
-Chains new → discover feeds → verify the feed company hints (up to `new_companies_per_run`) →
+Chains new → discover feeds → verify the feed company hints (up to `new_companies_per_run`, bare names only
+when a posting of the profile's roles named them) →
 discover ats → fetch → filter → finalize with no company generation by you, no web search and no
 agent evaluation (ambiguous postings keep their heuristic verdict). Output: the finalize payload
 plus `run_id` and a `stages` object with each stage's counts. Suggest it for scheduled or

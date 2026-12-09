@@ -563,17 +563,38 @@ def test_seeds_verify_reports_new_count_and_respects_limit(capsys, tmp_path):
     assert main(["seeds", "verify", "--run", run_id, "--from", str(feed_file)]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out == {"verified": 10, "new": 10, "unresolved": 0, "ownership_unknown": 0, "wrong_tenant": 0,
-                   "unresolved_sample": []}
+                   "unresolved_sample": [], "skipped_no_demand": 0}
 
     # Re-verifying with explicit --limit 3 processes 3 rows and reports new=0 for already-stored boards.
     assert main(["seeds", "verify", "--run", run_id, "--from", str(feed_file), "--limit", "3"]) == 0
     out2 = json.loads(capsys.readouterr().out)
     assert out2 == {"verified": 3, "new": 0, "unresolved": 0, "ownership_unknown": 0, "wrong_tenant": 0,
-                   "unresolved_sample": []}
+                   "unresolved_sample": [], "skipped_no_demand": 0}
 
     # Negative --limit is rejected as usage error.
     assert main(["seeds", "verify", "--run", run_id, "--from", str(feed_file), "--limit", "-1"]) == 2
     assert json.loads(capsys.readouterr().out)["error"] == "usage"
+
+
+def test_seeds_verify_skips_bare_feed_names_without_a_role_family_posting(capsys, tmp_path):
+    # Employer expansion: inside the --limit window, a name with no domain or board is guessed only when the feed
+    # posting that named it fits the profile; the window is not refilled from later rows.
+    profiles.install_example()
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "fast")
+    requests: list[str] = []
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(lambda r: requests.append(r.url.host) or httpx.Response(404)),
+        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+    rows = [{"company": "Salesco", "title": "Sales Director"}, {"company": "Mlco", "title": "Senior ML Engineer"},
+            {"company": "Lateco", "title": "Senior ML Engineer"}]
+    feed_file = tmp_path / seeds.FEED_PROPOSALS_FILE
+    feed_file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert main(["seeds", "verify", "--run", run_id, "--from", str(feed_file), "--limit", "2"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["skipped_no_demand"], out["unresolved"]) == (1, 1)
+    assert [row["company"] for row in runs.read_jsonl(runs.run_dir(run_id) / "seeds_unresolved.jsonl")] == ["Mlco"]
+    assert requests
 
 
 def test_run_new_flags_cold_start_below_fifteen_eligible_seeds(capsys, tmp_path, monkeypatch):

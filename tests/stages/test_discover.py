@@ -135,6 +135,36 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
     assert any(r["source_type"] == "web_search" for r in rows)
 
 
+def test_add_candidates_tags_planned_and_adaptive_queries(tmp_path):
+    from ultron.stages.candidates import WEB_ADAPTIVE_PASS, WEB_PLANNED_PASS, add_candidates
+
+    run_id = _setup(_handler, [])
+    planned = runs.load_run(run_id)["query_plan"][0]
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://jobs.ashbyhq.com/newco/1", "title": "AI Engineer", "query": f" {planned} "},
+        {"url": "https://jobs.ashbyhq.com/newco/2", "title": "AI Engineer", "query": "NewCo AI Engineer jobs"},
+        {"url": "https://jobs.ashbyhq.com/newco/3", "title": "AI Engineer"},
+        {"url": "https://www.linkedin.com/jobs/view/123", "title": "AI Engineer", "query": "NewCo AI Engineer jobs"},
+    ]), encoding="utf-8")
+    assert add_candidates(run_id, src)["blocked"] == 1
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert [r["search_pass"] for r in rows] == [WEB_PLANNED_PASS, WEB_ADAPTIVE_PASS, ""]
+
+
+def test_add_candidates_without_stored_plan_tags_every_query_adaptive(tmp_path):
+    from ultron.stages.candidates import WEB_ADAPTIVE_PASS, add_candidates
+
+    run_id = _setup(_handler, [])
+    run = runs.load_run(run_id)
+    run.pop("query_plan")
+    runs._write_run(run_id, run)
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://jobs.ashbyhq.com/newco/1", "query": "AI Engineer"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    assert runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")[0]["search_pass"] == WEB_ADAPTIVE_PASS
+
+
 def test_discover_global_budget_stop_records_skipped():
     from ultron.stages.discover import discover_ats
 
@@ -282,7 +312,7 @@ def test_discover_ignores_invalid_search_proposals(tmp_path):
     assert "greenhouse:goodco" in inv_ids
     assert "greenhouse:missing" not in inv_ids
     # Campaign C21: a proposal that does not verify leaves a record with its reason.
-    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE
+    from ultron.stages.expansion import SEARCH_UNRESOLVED_FILE
     (row,) = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
     assert row["company"] == "MissingCo" and row["reason"] and row["proposal"]["board"] == "missing"
 
@@ -465,7 +495,8 @@ def test_a_board_root_hit_is_proposed_but_not_fetched_and_workday_sites_are_neit
 
 def test_search_proposals_beyond_the_limit_are_recorded_as_not_tried(tmp_path):
     from ultron.stages.candidates import add_candidates
-    from ultron.stages.discover import SEARCH_UNRESOLVED_FILE, discover_ats
+    from ultron.stages.discover import discover_ats
+    from ultron.stages.expansion import SEARCH_UNRESOLVED_FILE
 
     run_id = _setup(lambda request: httpx.Response(404), [])
     run = runs.load_run(run_id)
@@ -473,13 +504,98 @@ def test_search_proposals_beyond_the_limit_are_recorded_as_not_tried(tmp_path):
     runs._write_run(run_id, run)
     src = tmp_path / "hits.jsonl"
     src.write_text("\n".join(json.dumps(r) for r in [
-        {"url": "https://boards.greenhouse.io/firstco/jobs/1", "title": "AI Engineer", "company": "FirstCo"},
-        {"url": "https://boards.greenhouse.io/secondco/jobs/2", "title": "AI Engineer", "company": "SecondCo"},
+        {"url": "https://boards.greenhouse.io/firstco/jobs/1", "title": "Office Manager", "company": "FirstCo"},
+        {"url": "https://boards.greenhouse.io/secondco/jobs/2", "title": "Office Manager", "company": "SecondCo"},
     ]), encoding="utf-8")
     add_candidates(run_id, src)
     discover_ats(run_id)
     rows = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
     assert [(r["company"], r["reason"] == "not_tried_limit") for r in rows] == [("FirstCo", False), ("SecondCo", True)]
+
+
+def _board_handler(boards: dict[str, str]):
+    """Greenhouse boards (board -> one posting title); every other request is a 404."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        for board, title in boards.items():
+            if "greenhouse" in request.url.host and f"/{board}/" in request.url.path:
+                return httpx.Response(200, json={"jobs": [{
+                    "id": 1, "title": title, "absolute_url": f"https://boards.greenhouse.io/{board}/jobs/1",
+                    "location": {"name": "Remote - Spain"},
+                }]})
+        return httpx.Response(404)
+    return handler
+
+
+def test_role_family_search_hits_are_verified_first_and_beyond_the_limit(tmp_path):
+    # Employer expansion: a web hit whose title fits the profile makes its board a demand board. It is verified
+    # ahead of the other proposals, outside new_companies_per_run, and swept first as the ``demand`` group.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+    from ultron.stages.expansion import SEARCH_UNRESOLVED_FILE
+
+    handler = _board_handler({"offco": "Office Manager", "mlco": "Senior Machine Learning Engineer"})
+    run_id = _setup(handler, [_seed("greenhouse", "acme")])
+    run = runs.load_run(run_id)
+    run["settings"]["new_companies_per_run"] = 1
+    runs._write_run(run_id, run)
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://boards.greenhouse.io/offco/jobs/1", "title": "Office Manager", "company": "OffCo"},
+        {"url": "https://boards.greenhouse.io/nextco/jobs/2", "title": "Office Manager", "company": "NextCo"},
+        {"url": "https://boards.greenhouse.io/mlco/jobs/1", "title": "Senior ML Engineer", "company": "MlCo"},
+    ]), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    assert res["demand_boards"] == 1 and res["search_proposals_verified"] == 2
+    assert res["seed_groups"]["demand"]["queried"] == 1
+    unresolved = runs.read_jsonl(runs.run_dir(run_id) / SEARCH_UNRESOLVED_FILE)
+    assert [(r["company"], r["reason"]) for r in unresolved] == [("NextCo", "not_tried_limit")]
+    report = runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")
+    assert report[0]["seed_key"] == "greenhouse:mlco" and report[0]["group"] == "demand"
+
+
+def test_demand_board_already_in_the_inventory_is_swept_before_curated_seeds(tmp_path):
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    handler = _board_handler({"acme": "Office Manager", "late": "Senior Machine Learning Engineer"})
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "late", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://boards.greenhouse.io/late/jobs/1", "title": "Senior ML Engineer",
+                               "company": "Late"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    groups = res["seed_groups"]
+    assert groups["demand"]["queried"] == 1 and sum(g["capped"] for g in groups.values()) == 1
+    assert [r["seed_key"] for r in runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")] == ["greenhouse:late"]
+
+
+def test_role_family_hit_on_the_employer_site_is_followed_through_its_careers_page(tmp_path):
+    # A role-family hit on the employer's own site (not an ATS) is opened once; the board it links is confirmed.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    page = '<a href="https://boards.greenhouse.io/sitecorp">Open roles</a>'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "careers.sitecorp.com":
+            return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        return _board_handler({"sitecorp": "Senior Machine Learning Engineer"})(request)
+
+    run_id = _setup(handler, [])
+    src = tmp_path / "hits.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in [
+        {"url": "https://careers.sitecorp.com/jobs/42-senior-ml-engineer", "title": "Senior ML Engineer",
+         "company": "SiteCorp"},
+        {"url": "https://careers.othername.com/jobs/7", "title": "Senior ML Engineer", "company": "SiteCorp"},
+        {"url": "https://careers.sitecorp.com/jobs/43", "title": "Office Manager", "company": "SiteCorp"},
+    ]), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    assert res["search_proposals_verified"] == 1
+    (seed,) = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if s.seed_id == "greenhouse:sitecorp"]
+    assert not seeds.is_unconfirmed(seed) and seed.verification["method"] == "company_page"
 
 
 def test_add_candidates_never_takes_sites_whose_terms_forbid_automated_access(tmp_path):
@@ -616,3 +732,82 @@ def test_discover_recovers_only_a_first_party_alternative(evidence, recovered):
     assert {row["source_key"] for row in candidates} == ({"lever:acme"} if recovered else set())
     attempts = runs.read_jsonl(directory / SEED_ATTEMPTS_FILE)
     assert {row["seed_key"] for row in attempts} == stored
+
+
+def test_a_board_resolved_from_an_employer_page_is_swept_as_demand_within_the_seed_cap(tmp_path):
+    # The board a demanded careers page links directly joins ``demand``: the seed cap cannot drop it in favour
+    # of a higher-priority seed, so the postings its verification prefetched are consumed.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    page = '<a href="https://boards.greenhouse.io/sitecorp">Open roles</a>'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "careers.sitecorp.com":
+            return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        return _board_handler({"acme": "Office Manager", "sitecorp": "Senior Machine Learning Engineer"})(request)
+
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "sitecorp", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://careers.sitecorp.com/jobs/42-senior-ml-engineer",
+                               "title": "Senior ML Engineer", "company": "SiteCorp"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    assert res["demand_boards"] == 1 and res["seed_groups"]["demand"]["queried"] == 1
+    report = runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")
+    assert [(r["seed_key"], r["group"]) for r in report] == [("greenhouse:sitecorp", "demand")]
+
+
+def test_a_board_a_demanded_careers_page_does_not_link_is_not_demand(tmp_path):
+    # Ownership (#207/#219): only a board the careers page links directly counts; an unlinked page adds nothing.
+    from ultron.stages.candidates import add_candidates
+    from ultron.stages.discover import discover_ats
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "careers.sitecorp.com":
+            return httpx.Response(200, text="<p>https://boards.greenhouse.io/sitecorp</p>",
+                                  headers={"content-type": "text/html"})
+        return _board_handler({"acme": "Office Manager", "sitecorp": "Senior Machine Learning Engineer"})(request)
+
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "sitecorp", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    src = tmp_path / "hits.jsonl"
+    src.write_text(json.dumps({"url": "https://careers.sitecorp.com/jobs/42-senior-ml-engineer",
+                               "title": "Senior ML Engineer", "company": "SiteCorp"}), encoding="utf-8")
+    add_candidates(run_id, src)
+    res = discover_ats(run_id)
+    assert res["demand_boards"] == 0
+    report = runs.read_jsonl(runs.run_dir(run_id) / "board_report.jsonl")
+    assert [r["seed_key"] for r in report] == ["greenhouse:acme"]
+
+
+def test_a_demand_board_outranks_its_zero_keep_history():
+    # Fresh demand evidence beats a board's history of runs without a kept posting, which would put it last.
+    from ultron.stages.discover import _select_seeds
+
+    profiles.install_example()
+    seeds.add_seeds([_seed("greenhouse", "stale"), _seed("greenhouse", "fresh", priority=1)],
+                    profile_slug=profiles.EXAMPLE_SLUG)
+    profile = profiles.load_profile(profiles.EXAMPLE_SLUG)
+    yields = {"greenhouse:stale": (6, 0)}
+    plain, _groups, _stats = _select_seeds(profiles.EXAMPLE_SLUG, None, 2, 5, yields=yields, profile=profile)
+    assert [seed.board_identifier for seed, _group in plain] == ["fresh", "stale"]
+    picked, _groups, _stats = _select_seeds(profiles.EXAMPLE_SLUG, None, 2, 5, yields=yields, profile=profile,
+                                            demand=frozenset({"greenhouse:stale"}))
+    assert [(seed.board_identifier, group) for seed, group in picked] == [("stale", "demand"), ("fresh", "other")]
+
+
+def test_a_demand_board_is_not_evicted_by_the_exploration_reserve():
+    # Codex review of #242: with the seed cap binding, the exploration reserve must not displace a demand board with
+    # a history of attempts in favour of an unmeasured speculative seed.
+    from ultron.stages.discover import _select_seeds
+
+    profiles.install_example()
+    seeds.add_seeds([_seed("greenhouse", "hiring"), _seed("greenhouse", "speculative", priority=1)],
+                    profile_slug=profiles.EXAMPLE_SLUG)
+    profile = profiles.load_profile(profiles.EXAMPLE_SLUG)
+    yields = {"greenhouse:hiring": (6, 1)}
+    picked, _groups, _stats = _select_seeds(profiles.EXAMPLE_SLUG, None, 1, 5, yields=yields, profile=profile,
+                                            demand=frozenset({"greenhouse:hiring"}))
+    assert [(seed.board_identifier, group) for seed, group in picked] == [("hiring", "demand")]

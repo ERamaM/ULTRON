@@ -29,7 +29,7 @@ def load_allowed_domains() -> list[str]:
     return [str(domain) for domain in rules.get("allowed_ats_domains") or []]
 
 
-def _role_terms(profile: dict[str, Any], vocabulary: VocabularyPack) -> tuple[str, ...]:
+def profile_role_terms(profile: dict[str, Any], vocabulary: VocabularyPack) -> tuple[str, ...]:
     """Profile role terms: ``role_focus_terms``; else, only when the pack has no family default, ``target_titles``.
 
     With a pack, empty role terms keep MARK III behaviour (the pack's ``role_terms`` are the
@@ -48,7 +48,7 @@ def _config(
     profile: dict[str, Any], vocabulary: VocabularyPack, geo: GeoScope, role_negatives: RoleNegatives
 ) -> HeuristicConfig:
     return HeuristicConfig(
-        role_focus_terms=_role_terms(profile, vocabulary),
+        role_focus_terms=profile_role_terms(profile, vocabulary),
         search_profile_snapshot=profile,
         vocabulary=vocabulary,
         geo=geo,
@@ -113,7 +113,7 @@ def characterize_job(
     if role_negatives is None:
         role_negatives = role_negatives_for(profile)
     cfg = _config(profile, vocabulary, geo, role_negatives)
-    role_terms = _role_terms(profile, vocabulary)
+    role_terms = profile_role_terms(profile, vocabulary)
     signals = build_classification_signals(
         job,
         role_focus_terms=role_terms,

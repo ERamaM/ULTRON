@@ -150,9 +150,31 @@ def fitting_seeds(run: dict) -> tuple[int, list[str]]:
     return sum(1 for seed, _group in selected if _counts(seed)), full
 
 
+def has_fitting_pack(run: dict) -> bool:
+    """Whether a bundled seed pack has a board that fits the run's profile (its sectors and region)."""
+    profile = run.get("profile_snapshot") or {}
+    sectors = profile_sector_values((profile.get("criteria") or {}).get("sectors"))
+    geo, region_text = geo_scope(profile), _profile_region_text(profile)
+    slug = run["profile_slug"]
+    for seed in seeds.inventory_rows(slug):
+        order, group = _rank(seed, slug, sectors, geo, region_text)
+        if group == "pack" and order < WIDE_SCOPE_RANK:
+            return True
+    return False
+
+
+def seed_target(run: dict) -> int:
+    """The run's seed target: ``seed_target``, or ``packless_seed_target`` when it is lower and no pack fits."""
+    settings = run_settings(run)
+    target = settings["seed_target"]
+    if settings["packless_seed_target"] < target and not has_fitting_pack(run):
+        return settings["packless_seed_target"]
+    return target
+
+
 def coverage(run: dict) -> dict:
     """``seed_target``, ``fitting_seeds`` and ``seed_deficit`` for ``run new`` and unattended runs."""
-    target = run_settings(run)["seed_target"]
+    target = seed_target(run)
     fitting = fitting_seeds(run)[0]
     return {"seed_target": target, "fitting_seeds": fitting, "seed_deficit": max(0, target - fitting)}
 
@@ -214,10 +236,10 @@ def tried(run: dict, rounds: list[dict]) -> tuple[set[str], set[str], list[str]]
     return companies, boards, names
 
 
-def round_status(run: dict, rounds: list[dict], fitting: int) -> str:
-    """Determine whether seed generation met target, stalled, or can continue."""
+def round_status(run: dict, rounds: list[dict], fitting: int, target: int | None = None) -> str:
+    """Determine whether seed generation met ``target`` (default ``seed_target(run)``), stalled, or can continue."""
     settings = run_settings(run)
-    if fitting >= settings["seed_target"]:
+    if fitting >= (seed_target(run) if target is None else target):
         return "target_met"
     if len(rounds) >= settings["seed_rounds"]:
         return "max_rounds"
@@ -239,16 +261,17 @@ def plan(run_id: str) -> dict:
     settings = run_settings(run)
     rounds = load_rounds(run_id)
     fitting, full_hosts = fitting_seeds(run)
-    deficit = max(0, settings["seed_target"] - fitting)
-    status = round_status(run, rounds, fitting)
+    target = seed_target(run)
+    deficit = max(0, target - fitting)
+    status = round_status(run, rounds, fitting, target)
     rate = observed_yield(rounds)
-    ask = min(settings["seed_target"], ceil(deficit / rate)) if status == "open" else 0
+    ask = min(target, ceil(deficit / rate)) if status == "open" else 0
     _companies, _boards, names = tried(run, rounds)
     number = len(rounds) + 1
     out = {
         "round": number if status == "open" else len(rounds),
         "max_rounds": settings["seed_rounds"],
-        "seed_target": settings["seed_target"],
+        "seed_target": target,
         "fitting_seeds": fitting,
         "seed_deficit": deficit,
         "status": status,

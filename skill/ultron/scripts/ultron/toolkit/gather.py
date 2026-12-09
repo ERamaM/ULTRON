@@ -23,7 +23,7 @@ from ultron.infra.net import HostGate, VendorBudget
 from ultron.infra.searxng import json_health, prepare_search
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.http_factory import load_vendor_budget
-from ultron.stages.role_feeds import known_resolutions, query_terms, remember_resolutions
+from ultron.stages.role_feeds import known_resolutions, query_terms, remember_resolutions, role_query_terms
 from ultron.stages.scout_finds import memory_flags
 from ultron.stages.scout_resolve import classify_find
 from ultron.toolkit.aggregators import aggregator_company, lookup_query, matches_lookup, title_company
@@ -327,7 +327,8 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     discovery_deadline = start + DISCOVERY_SECONDS
     with ThreadPoolExecutor(max_workers=2) as pool:
         web_task = pool.submit(search_web, queries, mode, deadline=discovery_deadline)
-        sources = discover_sources(run, terms, gate, budget, detail=detail, deadline=discovery_deadline)
+        sources = discover_sources(run, terms, gate, budget, detail=detail, deadline=discovery_deadline,
+                                   role_terms=role_query_terms(profile, query))
         web = web_task.result()
 
     aliases = board_aliases(cached_postings(profile_slug))

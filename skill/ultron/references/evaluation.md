@@ -1,4 +1,4 @@
-# Evaluating ambiguous postings (step 8)
+# Evaluating ambiguous postings (step 5)
 
 You judge postings from `ultron evaluate pending` against the **active profile** and record one
 `JobEvaluation` per posting with `ultron evaluate record`. The criteria always come from the profile

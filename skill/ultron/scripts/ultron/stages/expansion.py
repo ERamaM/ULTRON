@@ -111,8 +111,8 @@ class _Pass:
     stored: list = field(default_factory=list)
     unresolved: list[dict] = field(default_factory=list)
 
-    def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> bool:
-        """Keep the board ``result`` found (a guessed board stays tagged); True when the request budget ran out.
+    def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> None:
+        """Keep the board ``result`` found (a guessed board stays tagged), or list the proposal as unresolved.
 
         A board that a ``demanded`` proposal's careers page confirms becomes a demand board.
         """
@@ -127,9 +127,31 @@ class _Pass:
             # Workday verification only samples two pages: discover queries it with its own budget and locations.
             if result.seed.ats != "workday":
                 self.result.prefetched[result.seed.seed_id] = list(result.jobs)
-            return False
+            return
         self.unresolved.append({"company": result.proposal.company, "reason": result.reason, "proposal": row})
-        return result.reason == "budget_exhausted"
+
+
+def _plan_rows(rows: list[tuple[dict, bool]], known: set[tuple[str, str]], limit: int) -> list[tuple[dict, bool, str]]:
+    """``(row, demanded, reason not tried)`` in order for boards not known yet, each board once.
+
+    The reason is ``""`` for a proposal to verify. Once ``limit`` undemanded proposals are planned, every later
+    proposal is ``not_tried_limit``, demanded ones included.
+    """
+    planned: list[tuple[dict, bool, str]] = []
+    queued: set[tuple[str, str]] = set()
+    tried = 0
+    stop = ""
+    for row, demanded in rows:
+        board = _row_board(row)
+        if board in known or board in queued:
+            continue
+        stop = stop or ("not_tried_limit" if not demanded and tried >= limit else "")
+        if not stop:
+            tried += not demanded
+            if board is not None:
+                queued.add(board)
+        planned.append((row, demanded, stop))
+    return planned
 
 
 def verify_search_proposals(
@@ -147,23 +169,19 @@ def verify_search_proposals(
         return SearchVerification()
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
     state = _Pass({seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(run["profile_slug"])})
-    limit = run["settings"]["new_companies_per_run"]
-    page_hops = seed_store.PageHops()
-    tried = 0
-    stop = ""
-    for row, demanded in rows:
-        if _row_board(row) in state.known:
-            continue
-        stop = stop or ("not_tried_limit" if not demanded and tried >= limit else "")
-        if stop:
-            state.unresolved.append({"company": row.get("company"), "reason": stop, "proposal": row})
-            continue
-        tried += not demanded
-        result = seed_store.verify_proposal(
-            seed_store.proposal_from_row(row), client=client, timeout=timeout, verify_only=True, page_hops=page_hops,
-        )
-        if state.record(row, result, demanded=demanded):
-            stop = "not_tried_budget"
+    planned = _plan_rows(rows, state.known, run["settings"]["new_companies_per_run"])
+    outcomes = iter(seed_store.verify_proposals(
+        [seed_store.proposal_from_row(row) for row, _demanded, stop in planned if not stop],
+        client=client, timeout=timeout, verify_only=True,
+    ))
+    # Recorded in plan order, so the result does not depend on which verification finished first.
+    for row, demanded, stop in planned:
+        result = None if stop else next(outcomes)
+        if result is None:  # over the limit, or left unstarted once the request budget ran out
+            reason = stop or "not_tried_budget"
+            state.unresolved.append({"company": row.get("company"), "reason": reason, "proposal": row})
+        elif _row_board(row) not in state.known:  # an earlier proposal already found this board
+            state.record(row, result, demanded=demanded)
     runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
     out = state.result
     out.added = _save(state.stored, run["profile_slug"], country_scope)

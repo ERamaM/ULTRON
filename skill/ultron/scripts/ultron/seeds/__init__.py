@@ -48,6 +48,7 @@ from ultron.seeds.verify import (
     unconfirmed_seed,
     verify_proposal,
 )
+from ultron.seeds.verify_batch import VERIFY_WORKERS, verify_proposals
 
 __all__ = [
     "BLOCKED_GENERIC_SLUGS",
@@ -66,6 +67,7 @@ __all__ = [
     "THIRD_PARTY_DOMAINS",
     "UNCONFIRMED_SEED_PRIORITY",
     "UNCONFIRMED_SOURCE_TYPE",
+    "VERIFY_WORKERS",
     "PageHops",
     "Proposal",
     "SeedFileError",
@@ -90,4 +92,5 @@ __all__ = [
     "stored_seed",
     "unconfirmed_seed",
     "verify_proposal",
+    "verify_proposals",
 ]

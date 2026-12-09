@@ -1,0 +1,222 @@
+"""Concurrent seed verification: input-order results, serial page-hop allocation and low-yield guess deferral."""
+
+from __future__ import annotations
+
+import random
+import threading
+import time
+import zlib
+
+import httpx
+import pytest
+
+from ultron.core.ats.registry import infer_vendor_from_host
+from ultron.infra.net import HttpClient
+from ultron.seeds import (
+    PAGE_HOP_TOTAL,
+    PageHops,
+    Proposal,
+    VerifyResult,
+    verify_batch,
+    verify_proposal,
+    verify_proposals,
+)
+from ultron.seeds.guess_deferral import (
+    LOW_YIELD_GUESS_CAP,
+    LOW_YIELD_VENDORS,
+    deferred_guesses,
+    evidenced_vendors,
+    split_guesses,
+)
+from ultron.seeds.guesses import guessed_boards
+
+
+def make_client(handler, *, max_requests: int = 5000) -> HttpClient:
+    return HttpClient(max_requests=max_requests, max_requests_per_host=5000, min_interval_per_host=0.0,
+                      transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+                      sleep=lambda s: None)
+
+
+def gh_jobs(board: str) -> dict:
+    return {"jobs": [{"id": 1, "title": "Engineer", "absolute_url": f"https://boards.greenhouse.io/{board}/jobs/1",
+                      "location": {"name": "Madrid"}}]}
+
+
+def _jitter(url: str) -> None:
+    """A small delay that differs per URL, so concurrent verifications finish in a shuffled order."""
+    time.sleep(random.Random(zlib.crc32(url.encode())).random() * 0.002)
+
+
+def site_handler(request: httpx.Request) -> httpx.Response:
+    """``coN.com/careers`` links greenhouse board ``coNboard`` for even N; that board lists one posting."""
+    _jitter(str(request.url))
+    host, path = request.url.host, request.url.path
+    if host.startswith("co") and host.endswith(".com") and path == "/careers":
+        number = int(host[2:-4])
+        link = f'<a href="https://job-boards.greenhouse.io/co{number}board">Jobs</a>' if number % 2 == 0 else ""
+        return httpx.Response(200, html=f"<html><body>{link}</body></html>")
+    if host == "boards-api.greenhouse.io" and path.startswith("/v1/boards/co") and path.endswith("board/jobs"):
+        return httpx.Response(200, json=gh_jobs(path.split("/")[3]))
+    return httpx.Response(404)
+
+
+def _summary(results: list[VerifyResult | None]) -> list[tuple]:
+    return [None if r is None else (r.proposal.company, r.status, r.reason, r.seed.seed_id if r.seed else None)
+            for r in results]
+
+
+# --- deferral helpers ---------------------------------------------------------------------------------------------
+
+def test_split_guesses_keeps_order_and_moves_low_yield_vendors_apart():
+    pairs = guessed_boards("Zeta Analytics Labs", "")
+    main, low = split_guesses(pairs)
+    assert main and low and len(main) + len(low) == len(pairs)
+    assert all(v not in LOW_YIELD_VENDORS for v, _ in main) and all(v in LOW_YIELD_VENDORS for v, _ in low)
+    assert main == [p for p in pairs if p[0] not in LOW_YIELD_VENDORS]
+
+
+def test_deferred_guesses_send_one_slug_per_vendor_unless_evidence_points_to_it():
+    _main, low = split_guesses(guessed_boards("Zeta Analytics Labs", ""))
+    capped = deferred_guesses(low, frozenset())
+    assert len(capped) <= LOW_YIELD_GUESS_CAP
+    assert len({v for v, _ in capped}) == len(capped)  # one guess per vendor
+    assert all(capped[i] == next(p for p in low if p[0] == v) for i, (v, _) in enumerate(capped))  # its first slug
+    backed = deferred_guesses(low, frozenset({"breezy"}))
+    assert [p for p in backed if p[0] == "breezy"] == [p for p in low if p[0] == "breezy"]
+    assert deferred_guesses([], frozenset({"breezy"})) == []
+
+
+def test_evidenced_vendors_read_the_proposal_urls_and_the_page_links():
+    assert evidenced_vendors(Proposal("Acme", domain="acme.breezy.hr")) == {"breezy"}
+    assert evidenced_vendors(Proposal("Acme", careers_url="https://acme.bamboohr.com/careers")) == {"bamboohr"}
+    links = ["https://acme.homerun.co/", "https://jobs.lever.co/acme", "not a url", "mailto:x@acme.com"]
+    assert evidenced_vendors(Proposal("Acme", domain="acme.com"), links) == {"homerun"}
+    assert evidenced_vendors(Proposal("Acme")) == frozenset()
+
+
+def _low_yield_requests(seen: list[str]) -> list[str]:
+    return [url for url in seen if infer_vendor_from_host(httpx.URL(url).host) in LOW_YIELD_VENDORS]
+
+
+def test_low_yield_guesses_come_last_and_are_capped():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(404)
+
+    res = verify_proposal(Proposal("Zeta Analytics Labs"), client=make_client(handler), timeout=5)
+    assert res.reason == "no_board_found"
+    low = _low_yield_requests(seen)
+    assert low and seen[-len(low):] == low  # after every other guess
+    _main, all_low = split_guesses(guessed_boards("Zeta Analytics Labs", ""))
+    assert len({infer_vendor_from_host(httpx.URL(u).host) for u in low}) == len(LOW_YIELD_VENDORS)
+    assert len(all_low) > LOW_YIELD_GUESS_CAP  # the cap left guesses unsent
+
+
+def test_a_capped_low_yield_guess_still_finds_a_board_on_its_first_slug():
+    def handler(request):
+        if request.url.host == "zetaanalyticslabs.breezy.hr":
+            return httpx.Response(200, json=[{"id": "1", "name": "Engineer", "url": "https://zetaanalyticslabs.breezy.hr/p/1",
+                                              "location": {"name": "Madrid"}}])
+        return httpx.Response(404)
+
+    res = verify_proposal(Proposal("Zeta Analytics Labs"), client=make_client(handler), timeout=5)
+    assert res.candidate is not None and res.candidate["ats"] == "breezy"
+
+
+def test_a_careers_page_link_to_a_low_yield_vendor_lifts_the_cap_for_that_vendor():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        if request.url.host == "zeta.com" and request.url.path == "/careers":
+            return httpx.Response(200, html='<a href="https://widgets.breezy.hr/embed.js">Open roles</a>')
+        return httpx.Response(404)
+
+    verify_proposal(Proposal("Zeta Analytics Labs", domain="zeta.com"), client=make_client(handler), timeout=5)
+    breezy = [u for u in _low_yield_requests(seen) if "breezy.hr" in u]
+    _main, low = split_guesses(guessed_boards("Zeta Analytics Labs", "zeta.com"))
+    guessed_hosts = {u.split("/")[2] for u in breezy} - {"widgets.breezy.hr"}  # the linked board itself
+    assert guessed_hosts == {f"{slug}.breezy.hr" for vendor, slug in low if vendor == "breezy"}
+    careers = seen.index("https://zeta.com/careers")
+    assert all(seen.index(u) > careers for u in breezy)
+
+
+# --- concurrency and determinism ----------------------------------------------------------------------------------
+
+def test_results_follow_input_order_when_workers_finish_in_reverse(monkeypatch):
+    count = 6
+    finished = [threading.Event() for _ in range(count)]
+
+    def fake(p, **_kwargs):
+        index = int(p.company[3:])
+        if index + 1 < count:  # finish only after every later proposal has finished
+            assert finished[index + 1].wait(5)
+        finished[index].set()
+        return VerifyResult(p, "unresolved", None, 0, f"reason{index}")
+
+    monkeypatch.setattr(verify_batch, "verify_proposal", fake)
+    results = verify_proposals([Proposal(f"Co {i}") for i in range(count)], client=None, timeout=5, workers=count)
+    assert [r.reason for r in results] == [f"reason{i}" for i in range(count)]
+
+
+def test_page_hops_go_to_the_earliest_proposals_even_when_a_later_one_asks_first(monkeypatch):
+    count = 4
+    asked = [threading.Event() for _ in range(count)]
+    granted: dict[int, bool] = {}
+
+    def fake(p, *, page_hops, **_kwargs):
+        index = int(p.company[3:])
+        if index + 1 < count:  # ask only after every later proposal has asked (and is waiting for its turn)
+            assert asked[index + 1].wait(5)
+            time.sleep(0.01)
+        asked[index].set()
+        granted[index] = page_hops.take("same.example")
+        return VerifyResult(p, "unresolved", None, 0, "no_board_found")
+
+    monkeypatch.setattr(verify_batch, "verify_proposal", fake)
+    hops = PageHops(total=2, per_host=5)
+    verify_proposals([Proposal(f"Co {i}") for i in range(count)], client=None, timeout=5, page_hops=hops,
+                     workers=count)
+    assert granted == {0: True, 1: True, 2: False, 3: False}
+    assert hops.used == {"same.example": 2}
+
+
+def test_concurrent_verification_matches_a_serial_pass():
+    proposals = [Proposal(f"Co{i}", domain=f"co{i}.com") for i in range(PAGE_HOP_TOTAL + 4)]
+    serial_hops, parallel_hops = PageHops(), PageHops()
+    serial = verify_proposals(proposals, client=make_client(site_handler), timeout=5, page_hops=serial_hops, workers=1)
+    for _attempt in range(3):
+        parallel_hops = PageHops()
+        parallel = verify_proposals(proposals, client=make_client(site_handler), timeout=5, page_hops=parallel_hops)
+        assert _summary(parallel) == _summary(serial)
+        assert parallel_hops.used == serial_hops.used
+    reasons = [r.reason for r in serial]
+    assert reasons.count("page_budget_exhausted") == 4  # the hop budget ran out after PAGE_HOP_TOTAL proposals
+    assert [r.status for r in serial[:PAGE_HOP_TOTAL:2]] == ["verified"] * (PAGE_HOP_TOTAL // 2)
+
+
+def test_proposals_not_started_after_the_budget_ran_out_are_not_tried():
+    proposals = [Proposal(f"Zeta {i} Labs") for i in range(20)]
+    results = verify_proposals(proposals, client=make_client(lambda r: httpx.Response(404), max_requests=30),
+                               timeout=5, workers=2)
+    assert len(results) == 20
+    assert any(r is not None and r.reason == "budget_exhausted" for r in results)
+    assert results[-1] is None
+
+
+def test_an_empty_batch_returns_nothing():
+    assert verify_proposals([], client=None, timeout=5) == []
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_a_failing_verification_still_releases_its_page_hop_turn(monkeypatch, workers):
+    def fake(p, *, page_hops, **_kwargs):
+        if p.company == "Co 0":
+            raise RuntimeError("boom")
+        return VerifyResult(p, "unresolved", None, 0, str(page_hops.take("h")))
+
+    monkeypatch.setattr(verify_batch, "verify_proposal", fake)
+    with pytest.raises(RuntimeError):
+        verify_proposals([Proposal(f"Co {i}") for i in range(3)], client=None, timeout=5, workers=workers)

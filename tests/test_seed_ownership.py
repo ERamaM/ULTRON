@@ -99,7 +99,10 @@ def test_short_name_with_a_domain_probes_the_domain_slug_on_every_vendor_first()
     res = verify_proposal(Proposal("Acme", domain="acmeinsurance.com"), client=make_client(recording), timeout=5)
     assert res.reason == "ownership_unknown" and res.candidate["board"] == "acme"
     first_name_guess = next(i for i, url in enumerate(seen) if "/boards/acme/" in url)
-    assert sum("acmeinsurance" in url for url in seen[:first_name_guess]) >= 15
+    # The domain slug goes to every vendor guessed early (low-yield vendors are guessed last) before any name slug.
+    assert sum("acmeinsurance" in url for url in seen[:first_name_guess]) >= 13
+    # The first answer to a short name ends guessing, so the deferred low-yield guesses are never sent.
+    assert not any(host in url for url in seen for host in ("homerun.co", "breezy.hr", "bamboohr.com", "jobvite.com"))
 
 
 def test_short_name_without_a_domain_stops_at_the_first_board_that_answers():

@@ -146,14 +146,14 @@ def test_host_cap_follows_group_order_and_frees_slots(pack_dir):
 
 
 def test_feed_company_seeds_are_not_labelled_agent_generated(pack_dir, monkeypatch):
-    from ultron.stages import unattended
+    from ultron.stages import sweep
     from ultron.stages.feeds import PROPOSALS_FILE
 
     log: list = []
     run_id = _setup([], None, log)
     runs.write_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE, [{"company": "Nimbus", "board": "nimbus",
                                                               "ats": "greenhouse"}])
-    assert unattended.verify_feed_companies(run_id)["verified"] == 1
+    assert sweep.verify_feed_companies(run_id)["verified"] == 1
     seed = next(s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if s.board_identifier == "nimbus")
     assert seed.source_type == "feed_company"
 

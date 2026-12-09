@@ -95,13 +95,21 @@ def test_candidate_examples_have_url_title_company_query():
 
 def test_workflow_describes_two_pass_web_search_with_searxng_fallback():
     text = (REFERENCES / "search-workflow.md").read_text(encoding="utf-8")
-    section = text.split("## 4. Web search", 1)[1].split("## 5.", 1)[0]
+    section = text.split("## 3. Web search", 1)[1].split("## 4.", 1)[0]
     for phrase in ("your own web search tool", "Planned pass (about 12–15 queries)",
                    "Adaptive pass (about 10–15 queries)", "ultron searxng status", "ultron searxng up",
                    "candidates add"):
         assert phrase in section, phrase
     skill = SKILL_MD.read_text(encoding="utf-8")
     assert "~12–15 `query_plan` strings" in skill and "~10–15 adaptive follow-ups" in skill
+
+
+def test_skill_workflow_runs_the_sweep_after_web_search():
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert skill.index("ultron candidates add --run") < skill.index("ultron run sweep --run") < skill.index(
+        "ultron evaluate pending --run")
+    workflow = (REFERENCES / "search-workflow.md").read_text(encoding="utf-8")
+    assert "## 4. Sweep" in workflow and "ultron run sweep --run <run_id>" in workflow
 
 
 def test_profile_schema_example_is_valid():

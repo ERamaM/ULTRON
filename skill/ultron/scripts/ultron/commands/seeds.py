@@ -119,13 +119,17 @@ def _verify(args: argparse.Namespace) -> int:
     page_hops = seeds.PageHops()
     results: list[seeds.VerifyResult] = []
     fitting_before = seed_rounds.fitting_seeds(run)[0] if round_info else 0
+    valid = [row for row in rows if isinstance(row, dict) and str(row.get("company") or "").strip()]
+    outcomes = iter(seeds.verify_proposals(
+        [seeds.proposal_from_row(row) for row in valid], client=client, timeout=timeout, verify_only=True,
+        page_hops=page_hops,
+    ))
     for row in rows:
         if not isinstance(row, dict) or not str(row.get("company") or "").strip():
             failed.append({"company": None, "reason": "invalid_proposal", "proposal": row})
             continue
-        result = seeds.verify_proposal(
-            seeds.proposal_from_row(row), client=client, timeout=timeout, verify_only=True, page_hops=page_hops,
-        )
+        result = next(outcomes) or seeds.VerifyResult(
+            seeds.proposal_from_row(row), "unresolved", None, 0, "budget_exhausted")
         results.append(result)
         if result.status == "verified":
             verified.append(result)

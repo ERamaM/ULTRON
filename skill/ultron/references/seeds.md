@@ -172,7 +172,7 @@ If the careers page neither links nor serves the board, leave the company unveri
 
 A proposal on an ATS outside the 21 (a custom careers site, an unknown vendor) comes back as
 `vendor_not_supported_yet`, or `no_board_found` when nothing was found at all. Those companies can
-still contribute postings through web search in step 4.
+still contribute postings through web search in step 3.
 
 ## One file per run
 
@@ -194,7 +194,7 @@ next call.
 | reason | what to do |
 |---|---|
 | `no_board_found` | Search the web for "<company> careers" / "<company> jobs" and look for a link to a supported ATS (including the careers-URL-only vendors); if found, retry with `ats` + `board` or `careers_url`. Otherwise drop it. |
-| `vendor_not_supported_yet` | The company uses an ATS outside the 21. Drop it for now (its postings can still arrive through web search in step 4). |
+| `vendor_not_supported_yet` | The company uses an ATS outside the 21. Drop it for now (its postings can still arrive through web search in step 3). |
 | `budget_exhausted` | That call's overall request budget ran out. Verify the affected companies again in a new call. |
 | `host_budget_exhausted` | The call's request budget for that ATS host ran out before the board was checked. Verify the company again in a new call. |
 | `vendor_budget_exhausted` | The run's request cap for that ATS vendor (all its hosts together) left no room for verification: verification may use half of it, discover gets its own part after it, and fetch keeps at least a quarter. Keep the company: it can be verified in a later run. |
@@ -210,8 +210,8 @@ Put retries in a new file (e.g. `agent_proposals_retry.jsonl`) with only the cor
 Do not spend more than one retry round per company; an unverified company is not a failure of the
 run. Report to the user how many companies were added.
 
-`discover feeds` (step 3) also writes company names it found to `seed_proposals_from_feeds.jsonl`, in
-this same proposal format; pass that file directly to `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`
+`discover feeds` (step 4a, run by `ultron run sweep`) also writes company names it found to
+`seed_proposals_from_feeds.jsonl`, in this same proposal format. The sweep verifies them; after `discover feeds` on its own, pass that file directly to `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`
 instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` for that file).
 The limit takes lines in this order: first those whose `title` (the feed posting that named the company) fits
 the profile's roles, then those with a `domain`, `ats` + `board` or `careers_url`, then the rest, keeping the

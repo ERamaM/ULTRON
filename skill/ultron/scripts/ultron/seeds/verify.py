@@ -16,6 +16,7 @@ from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.custom_domain import custom_domain_boards, page_posting_urls, serves_page_posting
+from ultron.seeds.guess_deferral import deferred_guesses, evidenced_vendors, split_guesses
 from ultron.seeds.guesses import guessed_boards
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
@@ -32,7 +33,14 @@ from ultron.seeds.ownership import (
     lists_title,
     vendor_company_display,
 )
-from ultron.seeds.page_hops import PAGE_HOP_MAX_BOARDS, DomainScopedPages, PageHops, linked_boards, page_hop_target
+from ultron.seeds.page_hops import (
+    PAGE_HOP_MAX_BOARDS,
+    DomainScopedPages,
+    PageHopBudget,
+    PageHops,
+    linked_boards,
+    page_hop_target,
+)
 from ultron.seeds.proposal import Proposal
 
 
@@ -156,7 +164,7 @@ def _doubt_rank(verdict: Ownership, hinted: bool, domain_match: bool) -> tuple[b
 
 
 def verify_proposal(
-    p: Proposal, *, client: HttpClient, timeout: int, verify_only: bool = False, page_hops: PageHops | None = None,
+    p: Proposal, *, client: HttpClient, timeout: int, verify_only: bool = False, page_hops: PageHopBudget | None = None,
     excluded_vendors: frozenset[str] = frozenset(), excluded_seed_ids: frozenset[str] = frozenset(),
 ) -> VerifyResult:
     """Probe a proposed company/URL to verify a supported ATS board seed."""
@@ -184,12 +192,15 @@ def verify_proposal(
         hit = extract_seed_from_url(p.careers_url, p.company)
         if hit is not None:
             pairs.append((hit.ats, hit.board_identifier))
-    if not has_explicit and not successfactors:
-        pairs.extend(guessed_boards(p.company, p.domain))
+    # Low-yield vendors are guessed last, after the careers page, and only a few times without evidence.
+    main_guesses, low_yield = split_guesses(guessed_boards(p.company, p.domain)) if not (
+        has_explicit or successfactors) else ([], [])
+    pairs.extend(main_guesses)
     own_label = "" if has_explicit else domain_slug(p.domain)
     stop_on = _guess_stops(p, explicit=has_explicit)
 
     unsupported = invalid = unparseable = host_budget = vendor_budget = budget_spent = rate_limited = False
+    stopped = False  # a guess answered in a way that ends guessing
     # (rank, verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.
     doubtful: tuple[tuple[bool, bool, int], Ownership, dict, AtsBoardSeed | None] | None = None
     skipped_vendors = set(excluded_vendors)
@@ -201,6 +212,7 @@ def verify_proposal(
 
         ``accept(jobs)``, when given, must hold for a board to be verified (its other boards are not stored)."""
         nonlocal unsupported, invalid, unparseable, host_budget, vendor_budget, budget_spent, rate_limited, doubtful
+        nonlocal stopped
         for ats, board in candidates:
             if excluded_seed_ids and make_seed_id(ats, board) in excluded_seed_ids:
                 continue
@@ -263,6 +275,7 @@ def verify_proposal(
                     doubtful = (rank, verdict, {"ats": ats, "board": board, "postings": len(jobs)},
                                 unconfirmed_seed(p, ats, board, jobs, verdict))
                 if mode == "guess" and (hinted or (verdict in stop_on and board != own_label)):
+                    stopped = True
                     return None
                 continue
             if mode == "company_page" and guessed_board_ownership(p, jobs) == "wrong_tenant":
@@ -287,9 +300,10 @@ def verify_proposal(
     target = None if successfactors else page_hop_target(p, explicit=has_explicit)
     page_skipped = False
     page_unchecked = ""  # why the careers page (or the ATS board it redirects to) was not checked
+    links: list[str] = []
     if target is not None:
         url, reg, kind = target
-        hops = page_hops if page_hops is not None else PageHops()
+        hops: PageHopBudget = page_hops if page_hops is not None else PageHops()
         page_skipped = not hops.take((urlparse(url).hostname or "").lower())
         if not page_skipped:
             first_party = kind == "company"
@@ -323,6 +337,10 @@ def verify_proposal(
                 return found
             if budget_spent:
                 return budget_exhausted()
+    if not stopped and (found := probe(deferred_guesses(low_yield, evidenced_vendors(p, links)), "guess")):
+        return found
+    if budget_spent:
+        return budget_exhausted()
     if doubtful is not None:
         _rank, verdict, candidate, seed = doubtful
         reason = "wrong_tenant" if verdict == "wrong_tenant" else "ownership_unknown"

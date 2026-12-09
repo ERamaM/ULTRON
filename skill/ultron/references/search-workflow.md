@@ -28,7 +28,7 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 
 ## Presets
 
-| preset | max roles kept | pages fetched | seeds queried | web queries | new companies | seed target (rounds) |
+| preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
 | `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3) |
@@ -52,7 +52,7 @@ Output:
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: web-search queries for step 4, stored in the run's `run.json` (already capped to the preset; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
+- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 4 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its
@@ -132,8 +132,8 @@ In an interactive sweep, your own web search tool, if you have one, is the main 
 two passes and keep a search log of every query you submit, its pass and the URLs it returned.
 
 **Planned pass (about 12–15 queries).** Read the plan with `ultron runs show <run_id>` (`run.query_plan`);
-do not retype it from the `run new` output. Submit the first 12–15 strings in order. The plan puts
-every target title and region near the top, so this slice covers the profile. Keep each string's
+do not retype it from the `run new` output. Submit the first 12–15 strings in order. The plan rotates
+target titles and regions from the top, so this slice spreads across them. Keep each string's
 quotes, spelling, region, job-search words and `site:` operator intact, and copy it unchanged into
 the hit's `query` field: `candidates add` marks a hit as planned only when its `query` matches a plan
 string exactly.

@@ -22,6 +22,7 @@ from ultron.core.rules.hard_filters import is_full_remote_only, location_exclude
 from ultron.core.rules.role_matching import role_negatives_for
 from ultron.core.rules.term_matching import normalize_text
 from ultron.core.vocabulary import active_pack
+from ultron.stages.feed_listing import is_feed_listing
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -50,12 +51,14 @@ def allows_outside_allowlist(row: dict) -> bool:
     whose fetched page carries an ATS fingerprint (``ats_fingerprint``, set by ``fetch``) is not
     discarded as ``outside_ats_allowlist`` when its apply URL is on the company's own domain. The
     fingerprint never counts on an aggregator page (it is a substring match, and aggregator pages
-    link to ATS boards).
+    link to ATS boards). A posting built from a Himalayas feed listing is not discarded either.
     """
     candidate = row.get("candidate") or {}
     if candidate.get("source_type") == "ats_api":
         return True
     domain = str((row.get("job") or {}).get("domain") or "")
+    if is_feed_listing(candidate, domain):
+        return True  # built from a job feed's API answer, never from the aggregator page (``stages.feed_listing``)
     return row.get("ats_fingerprint") is True and not is_aggregator_host(domain)
 
 

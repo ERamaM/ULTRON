@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html as html_lib
 import json
 import re
 from collections import deque
@@ -31,6 +30,7 @@ from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_so
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint, parse_generic
+from ultron.core.extractors.text import html_to_text
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
@@ -48,7 +48,8 @@ from ultron.infra.net import (
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
-from ultron.stages.board_listing import BOARD_LISTING_FIELDS, board_listing_job, greenhouse_job
+from ultron.stages.board_listing import BOARD_LISTING_FIELDS, board_listing_job, listed_job
+from ultron.stages.feed_listing import feed_listing_job
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -80,14 +81,6 @@ def _host_is(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
-def _html_to_text(raw: str) -> str:
-    if not raw:
-        return ""
-    unescaped = html_lib.unescape(raw)
-    soup = BeautifulSoup(unescaped, "html.parser")
-    return "\n".join(line.strip() for line in soup.get_text("\n").splitlines() if line.strip())
-
-
 def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[ExtractedJob, str] | None:
     parsed = urlsplit(candidate.normalized_url)
     host = (parsed.hostname or "").lower()
@@ -112,11 +105,11 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
     if not isinstance(payload, dict) or not payload.get("title"):
         return None
     loc_obj = payload.get("location")
-    job = greenhouse_job(
+    job = listed_job(
         candidate, title=str(payload.get("title") or ""),
         company=str(payload.get("company_name") or candidate.ats_company or board),
         location=str(loc_obj.get("name") or "") if isinstance(loc_obj, dict) else "",
-        body_text=_html_to_text(str(payload.get("content") or "")),
+        body_text=html_to_text(str(payload.get("content") or "")),
         apply_url=str(payload.get("absolute_url") or ""),
         published=str(payload.get("first_published") or ""), updated_at=str(payload.get("updated_at") or ""),
     )
@@ -191,7 +184,7 @@ def _workable_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> 
     if not isinstance(payload, dict):
         return job
     sections = [
-        _html_to_text(str(payload.get(k) or ""))
+        html_to_text(str(payload.get(k) or ""))
         for k in ("description", "requirements", "benefits")
     ]
     body_text = "\n\n".join(s for s in sections if s)
@@ -296,7 +289,7 @@ def _workday_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> t
     info = payload.get("jobPostingInfo") if isinstance(payload, dict) else None
     if not isinstance(info, dict):
         return job, False
-    desc = _html_to_text(str(info.get("jobDescription") or ""))
+    desc = html_to_text(str(info.get("jobDescription") or ""))
     if len(desc) <= len(body):
         return job, False
     remote_type = str(info.get("remoteType") or "").strip()
@@ -335,7 +328,7 @@ def _bamboohr_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> 
         opening = result.get("jobOpening") if isinstance(result, dict) else None
         if not isinstance(opening, dict):
             return job, False
-        desc = _html_to_text(str(opening.get("description") or ""))
+        desc = html_to_text(str(opening.get("description") or ""))
         if len(desc) <= len(body):
             return job, False
         loc_obj = opening.get("location") if isinstance(opening.get("location"), dict) else {}
@@ -487,7 +480,7 @@ def unusable_page_reason(html: str, job: ExtractedJob) -> str | None:
     body = (job.body_text or "").strip()
     if len(body) >= _CHALLENGE_MAX_VISIBLE_CHARS:
         return None
-    visible = _html_to_text(html)
+    visible = html_to_text(html)
     low = " ".join(visible.lower().split())  # text nodes are joined with newlines: "verify you are\nhuman"
     if len(visible) < _CHALLENGE_MAX_VISIBLE_CHARS and (
         _CHALLENGE_RE.search(low)
@@ -750,7 +743,13 @@ def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, a
 
 
 def _listed_posting_row(candidate: CandidateUrl, identity: str, allowed_domains: list[str]) -> dict | None:
-    """The posting row of a candidate its Greenhouse board listing fully described (no request), else ``None``."""
+    """The posting row of a candidate its listing fully described (no request), else ``None``.
+
+    A Greenhouse board listing gives a Greenhouse posting; a Himalayas feed listing gives a posting on its
+    Himalayas page (``stages.feed_listing``), which has no ATS fingerprint.
+    """
+    if (job := feed_listing_job(candidate)) is not None:
+        return _posting_row(candidate, job, identity, ats_fingerprint=False)
     job = board_listing_job(candidate)
     if job is None:
         return None

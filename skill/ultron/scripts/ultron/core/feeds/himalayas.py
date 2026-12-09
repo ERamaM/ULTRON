@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from ultron.core.extractors.text import html_to_text
 from ultron.core.feeds.attribution import listing_url
 
 # Where a Himalayas job carries its application link, in order of preference; ``guid`` (its Himalayas page) last.
@@ -41,16 +42,25 @@ def _posted(value: object) -> str:
     return _text(value)[:10]
 
 
+def _description(item: dict) -> tuple[str, bool]:
+    """The job's text and whether it is the full one: its HTML ``description`` as plain text, else its ``excerpt``."""
+    if full := html_to_text(_text(item.get("description"))):
+        return full, True
+    return _text(item.get("excerpt")), False
+
+
 def himalayas_job_fields(item: dict) -> dict | None:
     """One Himalayas job's fields (``url`` is its application link as given), or ``None`` without a link.
 
-    ``listing_url`` is the job's page on Himalayas when it has one.
+    ``listing_url`` is the job's page on Himalayas when it has one; ``description`` is the job's text, one line per
+    block, and ``full_description`` says whether the API gave its full text (``False``: only its one-line excerpt).
     """
     url = next((link for field in URL_FIELDS if (link := _text(item.get(field)))), "")
     if not url:
         return None
+    description, full = _description(item)
     fields = {"title": _text(item.get("title") or item.get("jobTitle")), "company_name": _company(item), "url": url,
-              "location": _location(item), "description": _text(item.get("excerpt") or item.get("description")),
+              "location": _location(item), "description": description, "full_description": full,
               "posted": _posted(item.get("pubDate"))}
     if listing := listing_url(item.get("guid")):
         fields["listing_url"] = listing

@@ -17,11 +17,15 @@ from urllib.parse import urlencode
 
 from ultron.core.discovery.localization_data import COUNTRY_CODES
 from ultron.core.feeds.himalayas import himalayas_job_fields, himalayas_jobs
-from ultron.core.text_clean import clean_text
+from ultron.core.text_clean import clean_lines, clean_text
 
 ADZUNA_COUNTRIES = frozenset({"gb", "us", "at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "in", "it", "mx",
                               "nl", "nz", "pl", "sg", "za"})
 PAGE_SIZE = 50
+DESCRIPTION_CHARS = 2000
+# Himalayas rows keep the job's whole text, one line per block (the language rule reads line boundaries): a
+# posting whose only link is its Himalayas page is built from it.
+LISTING_TEXT_CHARS = 30_000
 
 
 @dataclass(frozen=True)
@@ -49,12 +53,14 @@ class RoleSource:
     max_terms: int = 3
 
 
-def _row(source: str, title, company, url, location="", description="", posted="") -> dict | None:
+def _row(source: str, title, company, url, location="", description="", posted="", *,
+         text_chars: int = DESCRIPTION_CHARS, keep_lines: bool = False) -> dict | None:
     link = str(url or "").strip()
     if not link.startswith(("https://", "http://")):
         return None
+    body = (clean_lines if keep_lines else clean_text)(description)[:text_chars]
     return {"title": clean_text(title), "company_name": clean_text(company), "url": link,
-            "location": clean_text(location), "description": clean_text(description)[:2000],
+            "location": clean_text(location), "description": body,
             "posted": str(posted or "")[:10], "source": source}
 
 
@@ -88,7 +94,10 @@ def _himalayas_rows(payload: object) -> list[dict]:
     rows = []
     for fields in filter(None, map(himalayas_job_fields, himalayas_jobs(payload))):
         if r := _row("himalayas", fields["title"], fields["company_name"], fields["url"],
-                     fields["location"] or "Worldwide", fields["description"], fields["posted"]):
+                     fields["location"] or "Worldwide", fields["description"], fields["posted"],
+                     text_chars=LISTING_TEXT_CHARS, keep_lines=True):
+            # Only the API's full description can stand for the posting; an excerpt leaves the row a company hint.
+            r["full_description"] = fields["full_description"]
             # The terms ask for ``applicationLink`` unchanged and a visible link to the posting on Himalayas.
             if fields.get("listing_url"):
                 r["listing_url"] = fields["listing_url"]

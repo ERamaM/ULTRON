@@ -6,6 +6,7 @@ Patch a function where it is defined (for example ``seeds.inventory.packs_dir``)
 
 from __future__ import annotations
 
+from ultron.seeds.guesses import PROBE_VENDORS
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
     UNCONFIRMED_SEED_PRIORITY,
@@ -30,6 +31,8 @@ from ultron.seeds.naming import (
     slug_candidates,
 )
 from ultron.seeds.ownership import guessed_board_ownership, lists_title
+from ultron.seeds.page_hops import PAGE_HOP_MAX_BOARDS, PAGE_HOP_PER_HOST, PAGE_HOP_TOTAL, PageHops
+from ultron.seeds.proposal import PROPOSAL_FIELDS, Proposal, proposal_from_row
 from ultron.seeds.store import (
     SEED_LOCK_TIMEOUT,
     SeedFileError,
@@ -38,17 +41,9 @@ from ultron.seeds.store import (
 from ultron.seeds.verify import (
     FEED_HINT_SOURCE_TYPE,
     FEED_PROPOSALS_FILE,
-    PAGE_HOP_MAX_BOARDS,
-    PAGE_HOP_PER_HOST,
-    PAGE_HOP_TOTAL,
-    PROBE_VENDORS,
-    PROPOSAL_FIELDS,
     SEARCH_PROPOSALS_FILE,
-    PageHops,
-    Proposal,
     VerifyResult,
     as_feed_company,
-    proposal_from_row,
     stored_seed,
     unconfirmed_seed,
     verify_proposal,

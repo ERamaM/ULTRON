@@ -14,8 +14,10 @@ from ultron.infra.net import HttpClient, URLRejected
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import is_unconfirmed
 from ultron.seeds.naming import registrable_domain
+from ultron.seeds.page_hops import PageHops
+from ultron.seeds.proposal import Proposal
 from ultron.seeds.store import SeedFileError, add_seeds
-from ultron.seeds.verify import PageHops, Proposal, verify_proposal
+from ultron.seeds.verify import verify_proposal
 
 MAX_RECOVERY_PAGES = 5
 

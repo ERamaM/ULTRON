@@ -39,7 +39,14 @@ VENDOR_MIN_INTERVALS = {"workday": 1.0, "workable": 2.0, "hirehive": 3.0, "occup
 # tenants at once now and then and serves again after a short pause (seen in live sweeps); its two strikes cost a
 # materials sweep 37 verified Workday boards and 32 unchecked proposals. Workable's pause covers its 120 s worst case.
 # A vendor that rate-limits again after a pause is paused twice as long each time, never blocked for the run.
-VENDOR_COOLDOWNS = {"workable": 130.0, "workday": 60.0}
+# Personio is paused too, as a precaution (its rate limit was not measured): in the six runs of A/B session ab-fin2
+# the strikes that blocked it all came from the vendor company's own careers site (see ``VENDOR_BOARD_HOSTS``).
+VENDOR_COOLDOWNS = {"workable": 130.0, "workday": 60.0, "personio": 120.0}
+# Vendors whose domains also serve the vendor company's own website: only these job-board hosts (and their
+# subdomains) count for the vendor. ``personio.com/careers/...`` is the company Personio hiring, behind its own
+# rate limit: its 429 answers (a request and its retry) blocked every Personio board in fetch in all six runs of
+# A/B session ab-fin2.
+VENDOR_BOARD_HOSTS = {"personio": ("jobs.personio.de", "jobs.personio.com")}
 # Ceiling on the run's total per vendor for the stages before fetch: verification (``seeds verify`` rounds, feed
 # companies, search proposals) and discover stop once the run has spent half the vendor cap, so fetch (posting pages
 # and enrichment calls) always keeps at least half. Fetch and ``diagnose`` may use the whole cap.
@@ -69,10 +76,21 @@ def reset_test_overrides() -> None:
     TEST_OVERRIDES.clear()
 
 
+def _on_board_host(host: str, board_hosts: tuple[str, ...]) -> bool:
+    host = host.lower().rstrip(".")
+    return any(host == board or host.endswith("." + board) for board in board_hosts)
+
+
 def vendor_for_host(host: str) -> str | None:
-    """The supported ATS vendor serving ``host`` (any of its tenant or API hosts), else ``None``."""
+    """The supported ATS vendor serving ``host`` (any of its tenant or API hosts), else ``None``.
+
+    For a vendor in ``VENDOR_BOARD_HOSTS`` only its job-board hosts count: its company website is a plain host.
+    """
     item = match_vendor_by_domain(host)
-    return item.name if item else None
+    if item is None:
+        return None
+    board_hosts = VENDOR_BOARD_HOSTS.get(item.name)
+    return item.name if board_hosts is None or _on_board_host(host, board_hosts) else None
 
 
 def _vendor_cap(run: dict) -> int:

@@ -1,0 +1,73 @@
+slug: finance-fpna-remote-eu
+name: Finance, FP&A & Controlling - Remote EU
+description: Test fixture (A/B session ab-fin2) for Senior Finance Manager, Financial Controller and FP&A
+  roles open to full-remote work in Europe (no pack).
+enabled: true
+source_kind: custom
+criteria:
+  sectors:
+  - finance_insurance
+  - technology
+  - professional_services
+  vocabulary_packs: []
+  role_family_label: Finance, FP&A & Controlling
+  role_focus_terms:
+  - finance manager
+  - financial controller
+  - fp&a manager
+  - senior fp&a analyst
+  - head of finance
+  - accounting manager
+  - finance business partner
+  - revenue operations finance
+  target_titles:
+  - Finance Manager
+  - Financial Controller
+  - Senior FP&A Analyst
+  - FP&A Manager
+  - Accounting Manager
+  - Senior Financial Analyst
+  - Finance Business Partner
+  role_signal_terms:
+  - fp&a
+  - financial planning
+  - budgeting
+  - forecasting
+  - p&l
+  - ifrs
+  - gaap
+  - month-end close
+  - controlling
+  - cash flow
+  - variance analysis
+  - netsuite
+  - sap
+  - consolidation
+  seniority:
+    required: true
+    preferred_terms:
+    - senior
+    - manager
+    - controller
+    - lead
+    - head
+    - principal
+    excluded_terms:
+    - intern
+    - junior
+    - entry
+    - graduate
+    - clerk
+    - assistant
+  remote_policy:
+    required: full_remote
+  location_scope:
+    preferred:
+    - Spain
+    - Remote EU
+    - Remote Europe
+    - Remote EMEA
+    excluded_terms:
+    - us only
+    - united states only
+    - uk only

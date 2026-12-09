@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Collection
 
+from ultron.core.feeds.attribution import credited_source
 from ultron.core.models import COMPANY_NOT_FOUND, LOCATION_NOT_SHOWN, TITLE_NOT_FOUND, FinalRow
 from ultron.core.rules.geo_eu import EU_COUNTRY_TERMS, SPAIN_LOCALITY_TERMS, US_CITY_TERMS
 
@@ -104,12 +105,15 @@ def _tier(row: FinalRow) -> int:
     return 0 if row.found_by == VERIFIED_FOUND_BY else 1
 
 
-def _duplicate_quality(row: FinalRow) -> tuple[int, int, int, int, float, bool]:
+def _duplicate_quality(row: FinalRow) -> tuple[int, int, bool, int, int, float, bool]:
     # A verified find wins its group; then the agent's scout priority comes before the heuristic signals. Sweep rows
     # have no ``found_by`` and no priority, so they all tie on the first two keys and sweep results do not change.
+    # A posting on a job source's own site (a Himalayas listing kept for want of an employer link) yields to the
+    # employer's posting of the same job.
     return (
         _tier(row),
         _VERDICT_RANK.get(row.evaluation_verdict, 2),
+        bool(credited_source(row.apply_url)),
         row.priority if row.priority is not None else 2,
         _ELIGIBILITY_RANK.get(row.eligibility, 4),
         -row.match_score if row.match_score is not None else float("inf"),

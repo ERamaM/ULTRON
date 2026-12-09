@@ -37,7 +37,9 @@ Bundled packs cover only some sectors and regions (technology in Europe and Lati
 in the US and Ireland). A pack of another sector is never queried; a pack of the profile's sector for another
 region only fills leftover slots of a fully remote profile and never counts as fitting. A profile with fewer
 fitting boards than its preset's `seed_target` (35 `fast`, 75 `balanced`, 100 `deep`, 130 `seed_boost`)
-gets the rest from you, in rounds:
+gets the rest from you, in rounds. When no bundled pack fits the profile at all, `balanced` aims at 40
+(`packless_seed_target`), because `discover ats` also sweeps the boards of employers that the run's web search
+and feeds show hiring for the profile; `seeds plan` and `run new` print the target that applies:
 
 1. `ultron seeds plan --run <run_id>` prints the next round: `ask` (how many companies to propose; it
    already allows for proposals that will not verify), `proposals_file` (the file name to write in the
@@ -193,6 +195,9 @@ run. Report to the user how many companies were added.
 `discover feeds` (step 3) also writes company names it found to `seed_proposals_from_feeds.jsonl`, in
 this same proposal format; pass that file directly to `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`
 instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` for that file).
+Within that limit, a line with only a company name (no `domain`, `ats` + `board` or `careers_url`) is checked
+only when its `title`, the feed posting that named the company, fits the profile's roles: its board can only be
+guessed, and a guess never confirms it. The output counts the other lines in `skipped_no_demand`.
 A slug match, a vendor-reported name, or a matching job title can rank a candidate but cannot confirm the employer. A careers page on the employer's own site can confirm its ATS board through a direct link. Discovery can check up to five previously confirmed employer sites for a live board on another vendor after a 404 or a blocked host or vendor, within the same request budget. A recovered board is added to the inventory. The original board remains available for a later run.
 Results from a board are labelled "Unverified employer" unless one inventory row confirms that board for the same company: an `ats` + `board` or ATS-board URL proposal, a link from the employer's own careers page, or a bundled pack row. Rows saved before the verification method was recorded count as confirmed only when their `source_url` links to the same ATS board. Re-verify any other old board with `ats` + `board` to remove its label.
 

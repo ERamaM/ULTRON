@@ -91,7 +91,8 @@ def test_unattended_stores_unconfirmed_guessed_boards_tagged(monkeypatch):
     gh = {"jobs": [{"id": 1, "title": ML, "absolute_url": "https://boards.greenhouse.io/novaco/jobs/1",
                     "location": {"name": "Remote"}}]}
     run_id = _run_with(monkeypatch, [], {"boards-api.greenhouse.io": gh})
-    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE, [{"company": "Novaco"}])
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE,
+                     [{"company": "Novaco", "title": "Machine Learning Engineer"}])
     out = verify_feed_companies(run_id)
     assert (out["verified"], out["unconfirmed"], out["seeds_added"]) == (0, 1, 1)
     (stored,) = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if profiles.EXAMPLE_SLUG in s.profiles]
@@ -120,3 +121,29 @@ def test_a_title_hint_keeps_feed_priority_without_confirming_the_employer(monkey
     [seed] = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if s.company == "Novaco"]
     assert seed.source_type == seeds.FEED_HINT_SOURCE_TYPE
     assert seeds.is_unconfirmed(seed)
+
+
+def test_unattended_skips_feed_names_no_role_family_posting_named(monkeypatch):
+    # Employer expansion: a bare company name can only be guessed, so it is guessed only for a fitting posting.
+    requests: list[str] = []
+    run_id = _run_with(monkeypatch, [], {})
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(lambda request: requests.append(str(request.url)) or httpx.Response(404)),
+        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE, [
+        {"company": "Salesco", "title": "Sales Director"},
+        {"company": "Listco"},
+    ])
+    assert verify_feed_companies(run_id) == {"tried": 0, "verified": 0, "skipped_no_demand": 2}
+    assert requests == []
+
+
+def test_unattended_still_verifies_feed_names_with_a_domain(monkeypatch):
+    run_id = _run_with(monkeypatch, [], {})
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE, [
+        {"company": "Salesco", "title": "Sales Director", "domain": "salesco.example"},
+        {"company": "Bareco", "title": "Sales Director"},
+    ])
+    out = verify_feed_companies(run_id)
+    assert (out["tried"], out["skipped_no_demand"]) == (1, 1)

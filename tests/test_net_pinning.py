@@ -143,10 +143,10 @@ def test_a_pool_with_an_open_response_is_never_evicted():
     open_response = send("busy.example.org")
     for i in range(4):
         send(f"h{i}.example.org").close()
-    assert "busy.example.org" in transport._wires and len(transport._wires) == 2
+    assert transport._wires.get("busy.example.org") is not None and len(transport._wires) == 2  # dict key, not a URL check
     open_response.close()
     send("next.example.org").close()
-    assert "busy.example.org" not in transport._wires and len(transport._wires) == 2
+    assert transport._wires.get("busy.example.org") is None and len(transport._wires) == 2
     with pytest.raises(ValueError):  # a failed send releases its pool too
         transport.handle_request(httpx.Request("GET", "https://x.example.org/",
                                                extensions={PINNED_ADDRESSES: ("not-an-ip",)}))

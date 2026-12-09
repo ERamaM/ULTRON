@@ -37,6 +37,8 @@ from ultron.profiles.families import load_saved_profiles, related_profiles, rela
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
 from ultron.seeds.inventory import confirmed_board_claims, is_unconfirmed_board
 from ultron.seeds.recovery import BoardRecovery
+from ultron.stages.board_catalog import CatalogOffer, listing_row, load_catalog_offer
+from ultron.stages.board_leads import LEAD_SOURCE_TYPE
 from ultron.stages.board_listing import board_listing_fields
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.expansion import first_party_proposals, verify_search_proposals
@@ -48,14 +50,17 @@ from ultron.stages.http_factory import (
     discover_host_cap,
 )
 from ultron.storage import ledger, runs
+from ultron.storage.board_catalog import LISTINGS_FILE
 
 # Seed groups, in query order. ``demand`` = boards that this run's role-family web hits or feed postings point to
 # (employer expansion, ``core.discovery.demand``). ``other`` = profile-linked auto seeds that are neither agent nor
-# feed seeds (manual, imported). Pack seeds outside the profile's sectors or regions are never queried.
-GROUPS = ("demand", "agent", "hint", "pack", "related", "other", "feed")
+# feed seeds (manual, imported). ``catalog`` = boards of other role families' profiles or packs that the board
+# catalog offers (``stages.board_catalog``). Pack seeds outside the profile's sectors or regions are never queried.
+GROUPS = ("demand", "agent", "hint", "pack", "related", "catalog", "other", "feed")
 # Rank of a ``demand`` board: before every other group, whatever group its inventory row would rank in.
 DEMAND_RANK = -1
-FEED_SOURCE_TYPES = {"feed_discovered", "feed_company"}
+# Board leads from earlier runs (``stages.board_leads``) are opportunistic like feed boards: they rank and count as such.
+FEED_SOURCE_TYPES = {"feed_discovered", "feed_company", LEAD_SOURCE_TYPE}
 NON_FEED_RESERVE = 0.5
 # Share of seed slots kept for seeds without enough history, so new boards still get explored (at least 1 when capped).
 EXPLORATION_RESERVE = 0.1
@@ -349,20 +354,31 @@ def eligible_seed_count(profile_slug: str, profile: dict) -> int:
     geo = geo_scope(profile)
     region_text = _profile_region_text(profile)
     related = related_profile_slugs(profile_slug, profile)
-    rows = best_ranked_rows(profile_slug, related, lambda seed: _rank(seed, profile_slug, sectors, geo, region_text,
-                                                                      related))
+    offer = load_catalog_offer(profile_slug, profile)
+    rows = best_ranked_rows(profile_slug, related, lambda seed: _catalog_rank(
+        offer, seed, _rank(seed, profile_slug, sectors, geo, region_text, related), profile_slug, related, geo,
+        region_text), extra=offer.keys)
     return sum(1 for _seed, order, _group in rows if order < WIDE_SCOPE_RANK)
 
 
-def best_ranked_rows(profile_slug: str, related, rank, exclude=frozenset()) -> list[tuple]:
+def _catalog_rank(offer: CatalogOffer, seed, base: tuple, profile_slug: str, related, geo: GeoScope,
+                  region_text: str, *, broad: bool = True) -> tuple:
+    """``base``, or the board catalog's rank for a board of another role family whose stored region fits."""
+    linked = profile_slug in seed.profiles or bool(set(related).intersection(seed.profiles))
+    return offer.rank(seed, seed_key(seed), base, linked=linked, broad=broad, fits=lambda row: seed_scope_fits(
+        str(getattr(row, "country_scope", "") or ""), None, geo=geo, region_text=region_text))
+
+
+def best_ranked_rows(profile_slug: str, related, rank, exclude=frozenset(), extra=frozenset()) -> list[tuple]:
     """``(seed, order, group)`` for each inventory board, from its best-ranked row (the first on a tie).
 
     A board can have several rows, such as its pack row and a related profile's verified row. In campaign C22
     Canonical's pack row, stored for Latin America, hid the row a related profile verified for Europe, so the
-    junior Madrid profile never queried the board. Boards in ``exclude`` (``seed_key`` values) are left out.
+    junior Madrid profile never queried the board. Boards in ``exclude`` (``seed_key`` values) are left out;
+    ``extra`` adds other profiles' confirmed boards the board catalog offers.
     """
     best: dict[str, tuple] = {}
-    for seed in inventory_rows(profile_slug, related):
+    for seed in inventory_rows(profile_slug, related, extra=extra):
         key = seed_key(seed)
         if key in exclude:
             continue
@@ -423,18 +439,22 @@ def _select_seeds(
     related = frozenset(related_sectors)
     remote_only = wide_scope and states_remote_only((profile or {}).get("criteria"))
 
+    offer = load_catalog_offer(profile_slug, profile)
+
     def rank(seed) -> tuple[int, str]:
         if seed_key(seed) in demand:
             return DEMAND_RANK, "demand"
-        return _rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only)
+        base = _rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only)
+        return _catalog_rank(offer, seed, base, profile_slug, related, geo, region_text, broad=wide_scope)
 
-    best = best_ranked_rows(profile_slug, related, rank, excluded)
+    best = best_ranked_rows(profile_slug, related, rank, excluded, extra=offer.keys)
     ranked = sorted(
         (item for item in best if item[1] < EXCLUDED_RANK),
         key=lambda item: (
             stat(item[0]).deprioritized and item[2] != "demand",
             item[1],
             *stat(item[0]).rank(),
+            offer.family_order(seed_key(item[0])),
             1 if (item[0].verification or {}).get("postings") == 0 else 0,
             item[0].priority,
         ),
@@ -654,6 +674,7 @@ def discover_ats(run_id: str) -> dict:
     seen_urls: set[str] = set()
     errors: list[dict] = []
     claims = confirmed_board_claims(inventory_rows(None))
+    listings: list[dict] = []
     queried = 0
     budget_spent = False
     # Workday boards paginate: each one gets an equal share of what the vendor budget leaves for this stage.
@@ -770,6 +791,7 @@ def discover_ats(run_id: str) -> dict:
         )
         board_report.append({"seed_key": seed_key(seed), "company": seed.company, "group": _group,
                              "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - per_seed)})
+        listings.append(listing_row(seed_key(seed), seed.company, [p.title for p in postings], len(kept), profile))
         for posting in kept[:per_seed]:
             candidate = posting_candidate(seed, posting, unverified_employer=is_unconfirmed_board(seed, claims))
             if candidate is None or candidate.normalized_url in seen_urls:
@@ -790,6 +812,7 @@ def discover_ats(run_id: str) -> dict:
     runs.write_jsonl(out_dir / "candidates.jsonl", merged)
     runs.write_jsonl(out_dir / "seed_errors.jsonl", errors)
     runs.write_jsonl(out_dir / BOARD_REPORT_FILE, board_report)
+    runs.write_jsonl(out_dir / LISTINGS_FILE, listings)
     skipped_ids = {e["seed_id"] for e in errors if e.get("skipped")}
     runs.write_jsonl(
         out_dir / SEED_ATTEMPTS_FILE,

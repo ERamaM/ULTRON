@@ -136,19 +136,23 @@ def _read_pack_seeds() -> list[AtsBoardSeed]:
 
 def inventory_rows(
     profile_slug: str | None, related: Iterable[str] = (), *, retired: bool = False,
+    extra: Iterable[str] = (),
 ) -> list[AtsBoardSeed]:
     """Every enabled row of ``load_inventory`` in its order, before dedup: one board may appear more than once.
 
     ``discover`` ranks each row and keeps a board's best one, so a related profile's verified row (for example
     stored for Europe) is not hidden by the same board's pack row stored for another region.
+    ``extra`` (seed ids) adds the confirmed auto seeds of any other profile with those ids:
+    the board catalog offers them across role families (``stages.board_catalog``).
     Set retired=True to return only seeds whose vendors have been retired.
     """
     auto = [s for s in read_yaml_seeds(auto_seeds_path()) if s.enabled]
     shared: list[AtsBoardSeed] = []
     if profile_slug is not None:
         others = set(related) - {profile_slug}
-        shared = [s for s in auto if profile_slug not in s.profiles and others.intersection(s.profiles)
-                  and not is_unconfirmed(s)]
+        offered = frozenset(extra)
+        shared = [s for s in auto if profile_slug not in s.profiles and not is_unconfirmed(s)
+                  and (others.intersection(s.profiles) or make_seed_id(s.ats, s.board_identifier) in offered)]
         auto = [s for s in auto if profile_slug in s.profiles]
     rows = [*auto, *(s for s in _read_pack_seeds() if s.enabled), *shared]
     return [seed for seed in rows if (seed.ats not in SUPPORTED_ATS_NAMES) == retired]

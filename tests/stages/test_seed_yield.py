@@ -300,3 +300,18 @@ def test_no_tail_reserve_for_small_limits_or_when_everything_fits(pack_dir):
     assert _select(20, {}, per_host=100)[2]["tail_reserved"] == 0  # int(4% of 20) = 0
     selected, _counts, stats = _select(40, {}, per_host=100)
     assert stats["tail_reserved"] == 0 and len(selected) == 32
+
+
+def test_finalize_records_the_runs_board_listings_in_the_catalog(capsys):
+    from ultron.storage import board_catalog
+
+    run_id = _ats_run(capsys, ["greenhouse:example"])
+    runs.write_jsonl(runs.run_dir(run_id) / board_catalog.LISTINGS_FILE, [
+        {"seed_key": "greenhouse:example", "company": "Example", "listed": 2, "matched": 1, "candidates": 2,
+         "fingerprint": "fp", "titles": ["Senior ML Engineer", "Office Manager"]},
+    ])
+    assert main(["finalize", "--run", run_id]) == 0
+    with closing(ledger.connect()) as conn:
+        listing = board_catalog.read_listings(conn)["greenhouse:example"]
+        assert listing.titles == ("Senior ML Engineer", "Office Manager") and listing.listed == 2
+        assert board_catalog.read_family_counts(conn, SLUG, "fp") == {"greenhouse:example": (2, 1)}

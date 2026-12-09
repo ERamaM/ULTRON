@@ -140,7 +140,7 @@ def test_authenticated_mutations_use_selected_ledger(db):
             "profile": EXAMPLE_SLUG, "seed_key": board["seed_key"],
         }) == {"removed": "greenhouse:acme"}
         snapshot = json.loads(_request(endpoint, "GET", "/api/ledger")[2])
-        assert snapshot["meta"]["editable"] and snapshot["meta"]["schema_version"] == 9
+        assert snapshot["meta"]["editable"] and snapshot["meta"]["schema_version"] == 10
         [job] = snapshot["jobs"]
         assert job["review_state"] == "interview" and job["feedback_relevance"] == "relevant"
         assert "Contacted recruiter." in job["notes"]
@@ -177,7 +177,7 @@ def test_migration_preserves_v8_data_and_references(tmp_path):
                      " VALUES ('p1', 'k', 'keep', 'r1', '2026-11-02')")
         conn.commit()
         conn.execute("PRAGMA foreign_keys = ON")
-        assert ledger.migrate(conn) == 9
+        assert ledger.migrate(conn) == 10
         assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("SELECT published_at FROM jobs WHERE identity_key='k'").fetchone() == ("2026-11-01",)

@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from ultron.core.job_identity import final_row_identity
 from ultron.core.models import DiscardRecord, FinalRow, RunSummary
 from ultron.infra.fs import atomic_write_text
-from ultron.storage import ledger, runs, scout_memory
+from ultron.storage import board_catalog, ledger, runs, scout_memory
 
 _FILES = {
     "results_md": "results.md", "results_json": "results.json", "run_summary_md": "run_summary.md",
@@ -63,6 +63,9 @@ def publish_run(
             conn, summary, rows, profile_slug=profile, preset=run["preset"], seed_kept=seeds, saved_search_id=search_id,
         ) as is_new,
     ):
+        listings = directory / board_catalog.LISTINGS_FILE
+        if listings.is_file():
+            board_catalog.record_run_listings(conn, run_id, profile, runs.read_jsonl(listings))
         first_seen = ledger.first_observations(conn, run_id)
         new_to_search = ledger.new_keys_in_saved_search(conn, run_id) if search_id else None
         annotations = []

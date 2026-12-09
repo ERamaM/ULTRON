@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -89,3 +92,44 @@ def related_profiles_by_role_word(profile_slug: str, profile: dict, saved: dict[
     if not words:
         return []
     return sorted(slug for slug, other in saved.items() if slug != profile_slug and words & distinctive_role_words(other))
+
+
+# Titles of a board that ``family_title_hits`` confirms with the profile's full title matcher, at most: that matcher
+# is precise but slow (about 10 ms a title), so titles are first narrowed by the profile's distinctive role words.
+FAMILY_CHECKS_PER_BOARD = 3
+
+
+def family_fingerprint(profile: dict) -> str:
+    """A short hash of what decides which titles belong to the profile's role family.
+
+    Cached per-board family counts are stored under it, so editing the profile's role terms recounts them.
+    """
+    criteria = profile.get("criteria") if isinstance(profile, dict) else None
+    criteria = criteria if isinstance(criteria, dict) else {}
+    keys = ("role_family_label", "role_focus_terms", "target_titles", "role_signal_terms", "specialties",
+            "vocabulary_packs")
+    payload = json.dumps({key: criteria.get(key) for key in keys}, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def title_words(title: str) -> frozenset[str]:
+    """The normalized words of a posting title."""
+    return frozenset(re.findall(r"[a-z0-9]+", normalize_text(str(title or ""))))
+
+
+def family_title_hits(titles: list[str], profile: dict, matches: Callable[[str], bool],
+                      max_checks: int = FAMILY_CHECKS_PER_BOARD) -> tuple[int, int]:
+    """``(candidates, matched)`` among a board's ``titles`` for the profile's role family.
+
+    ``candidates`` counts titles that name one of the profile's distinctive role words; ``matched`` counts those the
+    profile's title matcher ``matches`` confirms, checking at most ``max_checks`` of them (it stops at the first
+    confirmed title, enough to show the board lists the family).
+    """
+    words = distinctive_role_words(profile)
+    candidates = [title for title in titles if words & title_words(title)] if words else []
+    matched = 0
+    for title in candidates[:max(0, max_checks)]:
+        if matches(title):
+            matched += 1
+            break
+    return len(candidates), matched

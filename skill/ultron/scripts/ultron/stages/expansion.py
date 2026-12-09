@@ -23,6 +23,7 @@ from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.seeds.ownership import company_keys
+from ultron.stages.board_leads import collect_board_leads, verify_board_leads
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
@@ -140,13 +141,16 @@ def verify_search_proposals(
 
     Proposals of ``demand`` boards and ``first_party`` sites go first and do not count toward
     ``new_companies_per_run``; the request budget still bounds them. Proposals that were not verified, including
-    those left untried by that limit or an exhausted budget, are written to ``SEARCH_UNRESOLVED_FILE``.
+    those left untried by that limit or an exhausted budget, are written to ``SEARCH_UNRESOLVED_FILE``. Board leads
+    from earlier runs (``stages.board_leads``) are verified last, when the budget was not spent.
     """
     rows = _ordered_proposals(runs.read_jsonl(out_dir / seed_store.SEARCH_PROPOSALS_FILE), demand, first_party or [])
-    if not rows:
+    state = _Pass({seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(run["profile_slug"])})
+    known = {*state.known, *(_row_board(row) for row, _demanded in rows if _row_board(row))}
+    leads = collect_board_leads(known)
+    if not rows and not leads:
         return SearchVerification()
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
-    state = _Pass({seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(run["profile_slug"])})
     limit = run["settings"]["new_companies_per_run"]
     page_hops = seed_store.PageHops()
     tried = 0
@@ -164,8 +168,14 @@ def verify_search_proposals(
         )
         if state.record(row, result, demanded=demanded):
             stop = "not_tried_budget"
-    runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
+    if rows:
+        runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
     out = state.result
+    if stop != "not_tried_budget":
+        found = verify_board_leads(leads, client=client, timeout=timeout)
+        state.stored.extend(found.stored)
+        out.verified += found.verified
+        out.prefetched.update(found.prefetched)
     out.added = _save(state.stored, run["profile_slug"], country_scope)
     out.requests_by_host = client.requests_by_host()
     out.requests_by_vendor = client.requests_by_vendor()

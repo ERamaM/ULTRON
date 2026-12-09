@@ -11,9 +11,9 @@ from ultron import seeds
 from ultron.core.models import CandidateUrl
 from ultron.diagnostics import diagnose
 from ultron.profiles import store as profiles
-from ultron.stages import fetch as fetch_stage
 from ultron.stages import http_factory
 from ultron.stages.fetch import fetch
+from ultron.stages.fetch_order import round_robin
 from ultron.storage import runs
 
 PAGE = (Path(__file__).resolve().parents[1] / "fixtures" / "pages" / "greenhouse_job.html").read_text(encoding="utf-8")
@@ -83,7 +83,7 @@ def test_each_submitted_web_query_gets_its_own_round_robin_lane():
 
 def test_web_rows_without_a_query_share_one_lane():
     items = [(c, c.normalized_url) for c in [*_web("", 2, "one.example.org"), *_ats("a", 2)]]
-    order = [c.domain for c, _ in fetch_stage._round_robin(items)]
+    order = [c.domain for c, _ in round_robin(items)]
     assert order == ["one.example.org", "boards.greenhouse.io", "one.example.org", "boards.greenhouse.io"]
 
 

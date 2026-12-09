@@ -29,12 +29,29 @@ REMOTE_TECH_CONTEXT = (
 STRONG_REMOTE_PHRASES = (*STRONG_REMOTE_POSITIVE_TERMS, "remote position", "work from home")
 
 
+_BLOCK_TAGS = frozenset({
+    "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "footer", "form",
+    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
+    "table", "td", "th", "tr", "ul",
+})
+
+
 def html_to_text(raw: str) -> str:
-    """The visible text of an HTML fragment (entities decoded), one non-empty line per block."""
+    """The visible text of an HTML fragment (entities decoded), one non-empty line per block.
+
+    Only block elements and ``<br>`` start a new line; inline formatting (``<strong>German</strong> required``)
+    stays on one line so a clause is never split.
+    """
     if not raw:
         return ""
     soup = BeautifulSoup(html_lib.unescape(raw), "html.parser")
-    return "\n".join(line.strip() for line in soup.get_text("\n").splitlines() if line.strip())
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for tag in soup.find_all(_BLOCK_TAGS):
+        tag.insert_before("\n")
+        tag.insert_after("\n")
+    lines = (collapse_whitespace(line) for line in soup.get_text("").splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 def collapse_whitespace(value: str) -> str:

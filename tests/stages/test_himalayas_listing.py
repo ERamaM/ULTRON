@@ -179,3 +179,12 @@ def test_the_listing_text_keeps_its_lines_so_a_required_language_is_caught_witho
     kept, ambiguous, discarded, _reasons = classify_postings([posting], profile, 0.5)
     assert kept == ambiguous == [] and len(discarded) == 1
     assert "required_language_mismatch" in json.dumps(discarded[0])
+
+
+def test_inline_formatting_keeps_a_language_clause_on_one_line():
+    # Codex review of #244: inline tags must not split "German required" across lines.
+    from ultron.core.extractors.text import html_to_text
+
+    text = html_to_text("<p>Requirements</p><ul><li><strong>German</strong> required</li>"
+                        "<li>Advanced <em>Excel</em> skills<br>and SQL</li></ul>")
+    assert text.splitlines() == ["Requirements", "German required", "Advanced Excel skills", "and SQL"]

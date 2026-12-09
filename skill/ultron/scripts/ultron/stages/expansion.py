@@ -22,8 +22,9 @@ from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
 from ultron.core.feeds.urls import is_aggregator_host
+from ultron.infra.net import HttpClient
 from ultron.seeds.ownership import company_keys
-from ultron.stages.board_leads import collect_board_leads, record_lead_outcomes, verify_board_leads
+from ultron.stages.board_leads import BoardLead, collect_board_leads, record_lead_outcomes, verify_board_leads
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
@@ -113,7 +114,8 @@ class _Pass:
     unresolved: list[dict] = field(default_factory=list)
 
     def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> bool:
-        """Keep the board ``result`` found (a guessed board stays tagged); True when the request budget ran out.
+        """Keep the board ``result`` found (a guessed board stays tagged), or list the proposal as unresolved; True
+        when the request budget ran out.
 
         A board that a ``demanded`` proposal's careers page confirms becomes a demand board.
         """
@@ -133,6 +135,62 @@ class _Pass:
         return result.reason == "budget_exhausted"
 
 
+def _plan_rows(rows: list[tuple[dict, bool]], known: set[tuple[str, str]], limit: int) -> list[tuple[dict, bool, str]]:
+    """``(row, demanded, reason not tried)`` in order for boards not known yet, each board once.
+
+    The reason is ``""`` for a proposal to verify. Once ``limit`` undemanded proposals are planned, every later
+    proposal is ``not_tried_limit``, demanded ones included.
+    """
+    planned: list[tuple[dict, bool, str]] = []
+    queued: set[tuple[str, str]] = set()
+    tried = 0
+    stop = ""
+    for row, demanded in rows:
+        board = _row_board(row)
+        if board in known or board in queued:
+            continue
+        stop = stop or ("not_tried_limit" if not demanded and tried >= limit else "")
+        if not stop:
+            tried += not demanded
+            if board is not None:
+                queued.add(board)
+        planned.append((row, demanded, stop))
+    return planned
+
+
+def _verify_planned(state: _Pass, planned: list[tuple[dict, bool, str]], *, client: HttpClient, timeout: int) -> bool:
+    """Verify the ``planned`` proposals concurrently and record them in plan order; True when the budget ran out.
+
+    Recording in plan order keeps the result independent of which verification finished first.
+    """
+    outcomes = iter(seed_store.verify_proposals(
+        [seed_store.proposal_from_row(row) for row, _demanded, stop in planned if not stop],
+        client=client, timeout=timeout, verify_only=True,
+    ))
+    budget_spent = False
+    for row, demanded, stop in planned:
+        result = None if stop else next(outcomes)
+        if result is None:  # over the limit, or left unstarted once the request budget ran out
+            budget_spent = budget_spent or not stop
+            state.unresolved.append({"company": row.get("company"), "reason": stop or "not_tried_budget",
+                                     "proposal": row})
+        elif _row_board(row) not in state.known:  # an earlier proposal already found this board
+            budget_spent = state.record(row, result, demanded=demanded) or budget_spent
+        else:
+            budget_spent = budget_spent or result.reason == "budget_exhausted"
+    return budget_spent
+
+
+def pending_board_leads(profile_slug: str, proposal_rows: Iterable[object]) -> list[BoardLead]:
+    """The board leads ``verify_search_proposals`` verifies for these search proposal rows (no request).
+
+    Boards in the profile's inventory or named by a proposal are left out.
+    """
+    boards = (_row_board(row) for row in proposal_rows if isinstance(row, dict))
+    known = {seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(profile_slug)}
+    return collect_board_leads({*known, *(board for board in boards if board)})
+
+
 def verify_search_proposals(
     run: dict, out_dir: Path, *, timeout: int, country_scope: str,
     demand: frozenset[str] = frozenset(), first_party: list[dict] | None = None,
@@ -146,32 +204,16 @@ def verify_search_proposals(
     """
     rows = _ordered_proposals(runs.read_jsonl(out_dir / seed_store.SEARCH_PROPOSALS_FILE), demand, first_party or [])
     state = _Pass({seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(run["profile_slug"])})
-    known = {*state.known, *(_row_board(row) for row, _demanded in rows if _row_board(row))}
-    leads = collect_board_leads(known)
+    leads = pending_board_leads(run["profile_slug"], (row for row, _demanded in rows))
     if not rows and not leads:
         return SearchVerification()
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
-    limit = run["settings"]["new_companies_per_run"]
-    page_hops = seed_store.PageHops()
-    tried = 0
-    stop = ""
-    for row, demanded in rows:
-        if _row_board(row) in state.known:
-            continue
-        stop = stop or ("not_tried_limit" if not demanded and tried >= limit else "")
-        if stop:
-            state.unresolved.append({"company": row.get("company"), "reason": stop, "proposal": row})
-            continue
-        tried += not demanded
-        result = seed_store.verify_proposal(
-            seed_store.proposal_from_row(row), client=client, timeout=timeout, verify_only=True, page_hops=page_hops,
-        )
-        if state.record(row, result, demanded=demanded):
-            stop = "not_tried_budget"
+    planned = _plan_rows(rows, state.known, run["settings"]["new_companies_per_run"])
+    budget_spent = _verify_planned(state, planned, client=client, timeout=timeout)
     if rows:
         runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
     out = state.result
-    found = verify_board_leads(leads, client=client, timeout=timeout) if stop != "not_tried_budget" else None
+    found = verify_board_leads(leads, client=client, timeout=timeout) if not budget_spent else None
     if found is not None:
         state.stored.extend(found.stored)
         out.verified += found.verified

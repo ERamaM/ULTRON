@@ -226,47 +226,59 @@ def _as_lead_seed(result: seed_store.VerifyResult):
     return seed_store.stored_seed(result)
 
 
+def _lead_reason(out: LeadVerification, result: seed_store.VerifyResult) -> str:
+    """Add the board ``result`` found (or the tagged guessed board) to ``out``; the lead's outcome."""
+    seed = _as_lead_seed(result)
+    if seed is not None:
+        out.stored.append(seed)
+    if result.status == "verified" and result.seed is not None:
+        out.verified += 1
+        if result.seed.ats != "workday":  # Workday verification only samples pages
+            out.prefetched[result.seed.seed_id] = list(result.jobs)
+        return "verified"
+    # The careers page is never opened (no page hops): a lead whose guesses found nothing found no board.
+    return "no_board_found" if result.reason == "page_budget_exhausted" else result.reason
+
+
+def _check_leads(out: LeadVerification, leads: list[BoardLead], guesses: list[list[tuple[str, str]] | None], *,
+                 client: HttpClient, timeout: int) -> tuple[list[str], bool]:
+    """Verify ``leads`` concurrently (``seeds.verify_batch``); ``(outcomes in lead order, budget_spent)``.
+
+    Results are added to ``out`` in lead order. A lead left unstarted once the request budget ran out is
+    ``budget_exhausted``.
+    """
+    results = seed_store.verify_proposals(
+        [lead.proposal() for lead in leads], client=client, timeout=timeout, verify_only=True,
+        page_hops=seed_store.PageHops(total=0), guesses=guesses,
+    )
+    reasons = ["budget_exhausted" if result is None else _lead_reason(out, result) for result in results]
+    return reasons, "budget_exhausted" in reasons
+
+
 def verify_leads(leads: Iterable[BoardLead], *, client: HttpClient, timeout: int) -> tuple[LeadVerification, bool]:
-    """Verify board and domain leads in order; ``(found, budget_spent)``.
+    """Verify board and domain leads concurrently, results kept in lead order; ``(found, budget_spent)``.
 
     Domain leads are guessed on the vendors outside ``LOW_YIELD_VENDORS``; the first ``DEFERRED_LEADS_PER_RUN`` that
     found no board are then guessed on those vendors too, after every other lead.
     """
     out = LeadVerification()
+    leads = list(leads)
+    reasons, spent = _check_leads(out, leads, [domain_slug_guesses(lead.domain) if lead.domain else None
+                                               for lead in leads], client=client, timeout=timeout)
     retry: list[BoardLead] = []
-    no_pages = seed_store.PageHops(total=0)
-
-    def check(lead: BoardLead, guesses: list[tuple[str, str]] | None) -> str:
-        result = seed_store.verify_proposal(lead.proposal(), client=client, timeout=timeout, verify_only=True,
-                                            page_hops=no_pages, guesses=guesses)
-        seed = _as_lead_seed(result)
-        if seed is not None:
-            out.stored.append(seed)
-        if result.status == "verified" and result.seed is not None:
-            out.verified += 1
-            if result.seed.ats != "workday":  # Workday verification only samples pages
-                out.prefetched[result.seed.seed_id] = list(result.jobs)
-            return "verified"
-        # The careers page is never opened (``no_pages``): a lead whose guesses found nothing found no board.
-        return "no_board_found" if result.reason == "page_budget_exhausted" else result.reason
-
-    for lead in leads:
-        guesses = domain_slug_guesses(lead.domain) if lead.domain else None
-        reason = check(lead, guesses)
-        if reason == "budget_exhausted":
-            return out, True
+    for lead, reason in zip(leads, reasons):
         if lead.domain and reason == "no_board_found" and len(retry) < DEFERRED_LEADS_PER_RUN:
-            retry.append(lead)
-            continue
+            retry.append(lead)  # not recorded yet: the low-yield vendors are still to try
+        elif reason not in _UNCHECKED:
+            out.outcomes[lead.key] = reason
+    if spent or not retry:
+        return out, spent
+    reasons, spent = _check_leads(out, retry, [domain_slug_guesses(lead.domain, low_yield=True) for lead in retry],
+                                  client=client, timeout=timeout)
+    for lead, reason in zip(retry, reasons):
         if reason not in _UNCHECKED:
             out.outcomes[lead.key] = reason
-    for lead in retry:
-        reason = check(lead, domain_slug_guesses(lead.domain, low_yield=True))
-        if reason == "budget_exhausted":
-            return out, True
-        if reason not in _UNCHECKED:
-            out.outcomes[lead.key] = reason
-    return out, False
+    return out, spent
 
 
 def collect_board_leads(known: Iterable[tuple[str, str]]) -> list[BoardLead]:

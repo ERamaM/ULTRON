@@ -87,17 +87,16 @@ A named saved search uses its saved profile. A standalone unattended command use
 |---|---|---|---|
 | 1 | CLI | `ultron run new --profile <slug> --preset <p>` → `run_id`, `query_plan`, `new_companies_target`, `seed_deficit` (above 0: generate seeds in rounds in step 2), `cold_start` (true: add ATS `site:` searches) | `references/search-workflow.md` (read once at start) |
 | 2 | you + CLI | `seed_deficit` above 0: loop `ultron seeds plan --run <id>` → write the requested proposals → `ultron seeds verify --run <id> --from <file> --round` while `more_rounds`. Otherwise propose companies (JSONL; 21 ATS vendors supported) → `ultron seeds verify --run <id> --from <file>`; retry unresolved | `references/seeds.md` |
-| 3 | CLI (+ you) | `ultron discover feeds --run <id>` (structured job feeds: candidates, ATS boards added as seeds, company names in `seed_proposals_from_feeds.jsonl`); then pass that file directly to `ultron seeds verify --run <id> --from <run>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>` (instead of copying a subset; names with no domain or board are checked only when a feed posting of the profile's roles named them) | `references/search-workflow.md` §3 |
-| 4 | you + CLI | with your own web search tool (none: local SearXNG), search the first ~12–15 `query_plan` strings (`ultron runs show <id>` → `run.query_plan`), then ~10–15 adaptive follow-ups (employers found so far, role-family variants); write posting URLs (JSONL) → `ultron candidates add --run <id> --from <file>` | `references/search-workflow.md` §4 |
-| 5 | CLI | `ultron discover ats --run <id>` (run after feed verification and web search: automatically verifies new ATS boards from `seed_proposals_from_search.jsonl`, saves them to the inventory, and queries all selected boards in this run; boards of employers whose web or feed postings fit the profile's roles are verified and queried first) | `references/search-workflow.md` §5 |
-| 6 | CLI | `ultron fetch --run <id>` | |
-| 7 | CLI | `ultron filter --run <id>` | |
-| 8 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
-| 9 | CLI | `ultron finalize --run <id>` | |
-| 10 | you | summarize the matches, coverage and next actions | `references/search-workflow.md` §10 |
+| 3 | you + CLI | with your own web search tool (none: local SearXNG), search the first ~12–15 `query_plan` strings (`ultron runs show <id>` → `run.query_plan`), then ~10–15 adaptive follow-ups (employers found so far, role-family variants); write posting URLs (JSONL) → `ultron candidates add --run <id> --from <file>` | `references/search-workflow.md` §3 |
+| 4 | CLI | `ultron run sweep --run <id>`: in one process runs `discover feeds`, verifies the companies the feeds named, `discover ats` (verifies the boards of your search hits first), `fetch` and `filter`, then prints each stage's counts and `evaluation_queue`. Add every hit before it; run it again only to finish an interrupted sweep | `references/search-workflow.md` §4 |
+| 5 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
+| 6 | CLI | `ultron finalize --run <id>` | |
+| 7 | you | summarize the matches, coverage and next actions | `references/search-workflow.md` §7 |
 
 Order is enforced: fetch needs `discover ats` or `discover feeds` (running both gives the best coverage), filter needs fetch, evaluate and finalize need filter.
-In step 8 `evaluate pending` serves heuristic `unsure` items first, then heuristic keeps. Evaluate at
+The sweep runs them in that order. The stage commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`,
+`ultron filter`) still work, for example to re-run one stage.
+In step 5 `evaluate pending` serves heuristic `unsure` items first, then heuristic keeps. Evaluate at
 least all the unsure ones, then as many keeps as the preset's budget allows (see the workflow
 reference); unevaluated postings keep the heuristic verdict at finalize. Say how many were left to
 the heuristic.
@@ -117,7 +116,7 @@ reason and guidance in the user's language. Explain that coverage will be reduce
 and ask whether to fix or start it first, or continue with fallback. Wait for explicit approval
 before passing `--allow-fallback`, passing `allow_fallback: true` in MCP, or selecting another
 provider or no web search. An explicit SearXNG provider requires a healthy service.
-In a Full sweep, local SearXNG runs step 4 only when you have no web search tool of your own.
+In a Full sweep, local SearXNG runs step 3 only when you have no web search tool of your own.
 
 Use `references/toolkit.md` for setup. Run `ultron searxng down` if the user asks to stop it.
 Ask before installing system software.
@@ -176,8 +175,8 @@ If no images are available, report that the DOCX was delivered without a visual 
   EU rules; any other region (or none) uses only the profile's own eligibility/excluded terms.
 - Companies on ATSs outside the 22 supported ones cannot be queried directly; their postings can
   still arrive through web search.
-- For a planned sweep, do not skip step 4 silently. If you have no web search tool (or it keeps failing), run step 4
-  through local SearXNG; if that is unavailable too, go on with step 5 and tell the user in the summary
+- For a planned sweep, do not skip step 3 silently. If you have no web search tool (or it keeps failing), run step 3
+  through local SearXNG; if that is unavailable too, go on with step 4 and tell the user in the summary
   that the run has no web-search results.
 
 ## Context rules

@@ -1,0 +1,234 @@
+"""``ultron run sweep``: every deterministic stage of a Full sweep in one process, up to the evaluation queue.
+
+The agent creates the run, verifies its own company proposals and adds its web-search hits with ``candidates add``;
+the sweep then runs, in order, ``discover feeds``, verification of the companies the feeds named, ``discover ats``
+(which verifies the boards of the agent's search hits), ``fetch`` and ``filter``, and reports the evaluation queue.
+
+It can run again on the same run. A stage already done is skipped unless its input changed since the sweep last ran
+it: ``discover ats`` when web-search hits, feed postings, search proposals, the profile's seed inventory, the board
+catalog's offer or the board leads still to verify changed (a later ``discover feeds`` adds both of the first),
+``fetch`` when the candidates changed. A
+stage that runs again does exactly what its own command does (a fetch cut short resumes; a new fetch replaces the
+postings and clears the evaluations, so add every hit before evaluating). The inputs each stage last saw are kept in
+``SWEEP_STATE_FILE``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+
+from ultron import seeds
+from ultron.infra.file_lock import open_file_lock
+from ultron.infra.fs import atomic_write_text
+from ultron.seeds import rounds as seed_rounds
+from ultron.stages.board_catalog import load_catalog_offer
+from ultron.stages.discover import discover_ats, profile_seed_scope, related_profile_slugs
+from ultron.stages.evaluate import pending_batch
+from ultron.stages.expansion import feed_hint_window, pending_board_leads
+from ultron.stages.feeds import PROPOSALS_FILE, discover_feeds
+from ultron.stages.fetch import fetch
+from ultron.stages.filter import filter_run
+from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
+from ultron.storage import runs
+
+SWEEP_STATE_FILE = "sweep_state.json"
+_LOCK_FILE = ".sweep.lock"
+_SKIPPED = {"skipped": "already_done"}
+_FEED_COMPANIES = "feed_companies"
+
+
+class SweepRunning(RuntimeError):
+    """Another sweep of the same run holds its lock."""
+
+
+def verify_feed_companies(run_id: str) -> dict:
+    """Verify company names found by feeds (``new_companies_per_run`` of them, role-family hints first) and store
+    the boards found.
+
+    Like ``seeds verify``, names with no domain or board are verified only when a role-family posting named them.
+    """
+    run = runs.load_run(run_id)
+    settings = run["settings"]
+    rows = runs.read_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE)
+    rows, skipped = feed_hint_window(rows, run.get("profile_snapshot"), settings["new_companies_per_run"])
+    if not rows:
+        return {"tried": 0, "verified": 0, "skipped_no_demand": skipped}
+    # Like ``seeds verify``: probing tries many slugs on few ATS hosts, so only the global budget bounds it.
+    client = client_for_run(
+        run, max_requests_per_host=settings["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
+        vendor_share=VERIFY_VENDOR_SHARE,
+    )
+    verified = []
+    unconfirmed_seeds = []
+    # Proposals left unstarted once the request budget ran out come back as None: not tried.
+    results = [r for r in seeds.verify_proposals(
+        [seeds.proposal_from_row(row) for row in rows], client=client, timeout=settings["ats_api_timeout"],
+    ) if r is not None]
+    for result in results:
+        if result.status == "verified" and result.seed:
+            verified.append(seeds.as_feed_company(result))
+        elif (unconfirmed := seeds.stored_seed(result)) is not None:
+            unconfirmed_seeds.append(unconfirmed)  # tagged guessed board, low priority (seed_yield decides)
+    added = 0
+    if verified or unconfirmed_seeds:
+        try:
+            added = seeds.add_seeds([*verified, *unconfirmed_seeds], profile_slug=run["profile_slug"],
+                                    country_scope=profile_seed_scope(run.get("profile_snapshot")))
+        except seeds.SeedFileError:
+            added = 0
+    return {"tried": len(results), "verified": len(verified), "unconfirmed": len(unconfirmed_seeds),
+            "seeds_added": added, "skipped_no_demand": skipped}
+
+
+def _digest(*parts: bytes) -> str:
+    hasher = hashlib.sha256()
+    for part in parts:
+        hasher.update(len(part).to_bytes(8, "big"))
+        hasher.update(part)
+    return hasher.hexdigest()
+
+
+def _read_bytes(path: Path) -> bytes:
+    return path.read_bytes() if path.is_file() else b""
+
+
+def _inventory_input(run_id: str) -> bytes:
+    """What ``discover ats`` selects boards by: the board catalog's offer to the profile and the fields of the
+    inventory rows it ranks (the profile's, its related profiles' and the offered boards'), in inventory order."""
+    run = runs.load_run(run_id)
+    slug = run["profile_slug"]
+    profile = run.get("profile_snapshot") or {}
+    offer = load_catalog_offer(slug, profile)
+    rows = seeds.inventory_rows(slug, related_profile_slugs(slug, profile), extra=offer.keys)
+    return "\n".join([
+        json.dumps([sorted(offer.family), sorted(offer.broad), sorted(offer.misses)]),
+        *(json.dumps([row.seed_id, row.priority, row.tags, row.sectors, row.country_scope, row.source_type,
+                      row.profiles]) for row in rows),
+    ]).encode()
+
+
+def _leads_input(run_id: str) -> bytes:
+    """The board leads from earlier runs that ``discover ats`` would verify next, in verification order."""
+    run = runs.load_run(run_id)
+    proposals = runs.read_jsonl(runs.run_dir(run_id) / seeds.SEARCH_PROPOSALS_FILE)
+    return "\n".join(lead.key for lead in pending_board_leads(run["profile_slug"], proposals)).encode()
+
+
+def _discover_input(run_id: str) -> str:
+    """What ``discover ats`` reads besides its own ATS rows: search proposals, the agent's and the feeds' candidates
+    (demand boards, first-party proposals), the profile's seed inventory with the board catalog's offer, and the
+    board leads still to verify.
+
+    The sweep records it after the stage ran, so feed rows the stage replaced with ATS rows and boards it stored
+    itself are part of the recorded input: an unchanged re-run matches it.
+    """
+    out_dir = runs.run_dir(run_id)
+    upstream_rows = [
+        json.dumps(row, sort_keys=True) for row in runs.read_jsonl(out_dir / "candidates.jsonl")
+        if row.get("source_type") != "ats_api"
+    ]
+    return _digest(_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(upstream_rows).encode(),
+                   _inventory_input(run_id), _leads_input(run_id))
+
+
+def _fetch_input(run_id: str) -> str:
+    return _digest(_read_bytes(runs.run_dir(run_id) / "candidates.jsonl"))
+
+
+class _Sweep:
+    """One sweep of a run: the stages done, the inputs each stage last saw, and the stage outputs."""
+
+    def __init__(self, run_id: str) -> None:
+        self.run_id = run_id
+        self.out_dir = runs.run_dir(run_id)
+        path = self.out_dir / SWEEP_STATE_FILE
+        loaded = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        self.state: dict = loaded if isinstance(loaded, dict) else {}
+        self.stages: dict[str, dict] = {}
+
+    def _done(self, stage: str) -> bool:
+        return stage in runs.load_run(self.run_id)["stages_done"]
+
+    def _save(self) -> None:
+        atomic_write_text(self.out_dir / SWEEP_STATE_FILE, json.dumps(self.state, indent=2, sort_keys=True))
+
+    def _current(self, stage: str, digest: str) -> bool:
+        """Whether ``stage`` is done and saw ``digest``; a stage done by its own command adopts the input it has."""
+        if not self._done(stage):
+            return False
+        recorded = self.state.setdefault(stage, digest)
+        return recorded == digest
+
+    def step(self, key: str, stage: str, func: Callable[[str], dict],
+             digest: Callable[[str], str] | None = None) -> None:
+        """Run ``func`` unless ``stage`` is done (and, with ``digest``, saw the same input); record the input as it
+        stands after the stage ran, so the stage's own writes to it do not make the next sweep run it again."""
+        current = self._current(stage, digest(self.run_id)) if digest is not None else self._done(stage)
+        if current:
+            self.stages[key] = dict(_SKIPPED)
+            self._save()
+            return
+        self.stages[key] = func(self.run_id)
+        if digest is not None:
+            self.state[stage] = digest(self.run_id)
+        self._save()
+
+    def feed_companies(self) -> None:
+        """Verify the feeds' company names once per run (the agent's own ``seeds verify`` calls do not count)."""
+        if _FEED_COMPANIES in self.state:
+            self.stages[_FEED_COMPANIES] = dict(_SKIPPED)
+            return
+        self.stages[_FEED_COMPANIES] = verify_feed_companies(self.run_id)
+        self.state[_FEED_COMPANIES] = True
+        self._save()
+
+    def fetch(self) -> None:
+        """Fetch when the candidates changed; report the evaluations a new fetch clears."""
+        evaluations = len(runs.read_jsonl(self.out_dir / "evaluations.jsonl"))
+        self.step("fetch", "fetch", fetch, _fetch_input)
+        if evaluations and "skipped" not in self.stages["fetch"]:
+            self.stages["fetch"]["evaluations_cleared"] = evaluations
+
+
+def run_deterministic_stages(run_id: str) -> dict[str, dict]:
+    """Feeds, feed-company verification, seed coverage, ``discover ats``, ``fetch`` and ``filter`` for ``run_id``.
+
+    Each stage's output is keyed by stage; a stage that did not need to run is ``{"skipped": "already_done"}``.
+    """
+    sweep = _Sweep(run_id)
+    sweep.step("discover_feeds", "discover_feeds", discover_feeds)
+    sweep.feed_companies()
+    # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
+    sweep.stages["seed_coverage"] = seed_rounds.coverage(runs.load_run(run_id))
+    sweep.step("discover", "discover_ats", discover_ats, _discover_input)
+    sweep.fetch()
+    sweep.step("filter", "filter", filter_run)
+    return sweep.stages
+
+
+def sweep_run(run_id: str) -> dict:
+    """Run every deterministic stage of ``run_id`` that is due, then report the evaluation queue.
+
+    Raises ``SweepRunning`` when another sweep of the run is in progress.
+    """
+    out_dir = runs.run_dir(run_id)
+    runs.load_run(run_id)  # RunNotFoundError before any lock file is created
+    try:
+        lock = open_file_lock(out_dir / _LOCK_FILE, exclusive=True, timeout=0.1)
+    except sqlite3.OperationalError as exc:
+        raise SweepRunning(f"a sweep of run {run_id} is already running") from exc
+    with closing(lock):
+        stages = run_deterministic_stages(run_id)
+    pending = pending_batch(run_id, limit=0)["pending"]
+    return {
+        "run_id": run_id,
+        "stages": stages,
+        "ran": [key for key, out in stages.items() if "skipped" not in out and key != "seed_coverage"],
+        "evaluation_queue": {"pending": pending},
+        "next": "evaluate pending" if pending else "finalize",
+    }

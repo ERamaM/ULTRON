@@ -48,8 +48,11 @@ def guessed_boards(company: str, domain: str) -> list[tuple[str, str]]:
         passes = [[own_slug], [s for s in primary if s != own_slug], [s for s in normalized if s != own_slug]]
     return [(vendor, slug) for slugs in passes for vendor in PROBE_VENDORS for slug in slugs
             if vendor not in DOMAIN_SLUG_ONLY_VENDORS or slug == own_slug]
-# Vendors whose slug guesses found no board in about 600 requests across recent runs: board-lead guessing tries them
-# only after every other lead, for a few leads per run (``stages.board_leads``).
+
+
+# Vendors whose slug guesses found no board in about 600 requests across recent runs: verification guesses them last
+# and only a few times without evidence (``seeds.guess_deferral``), and board-lead guessing tries them only after
+# every other lead, for a few leads per run (``stages.board_leads``).
 LOW_YIELD_VENDORS = frozenset({"homerun", "breezy", "jobvite", "bamboohr", "jazzhr", "factorial"})
 
 

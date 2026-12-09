@@ -1,0 +1,227 @@
+"""``ultron run sweep``: the deterministic stages in one call, skipped or re-run exactly as their own commands."""
+
+from __future__ import annotations
+
+import json
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+
+from ultron import seeds
+from ultron.cli import main
+from ultron.core.models import AtsBoardSeed
+from ultron.infra.file_lock import open_file_lock
+from ultron.profiles import store as profiles
+from ultron.stages import http_factory, sweep
+from ultron.stages.board_catalog import CatalogOffer
+from ultron.stages.candidates import add_candidates
+from ultron.stages.sweep import SWEEP_STATE_FILE, sweep_run
+from ultron.storage import runs
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures"
+PAGE = (FIX / "pages" / "greenhouse_job.html").read_text(encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def _no_packs(tmp_path, monkeypatch):
+    empty = tmp_path / "no_packs"
+    empty.mkdir()
+    monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: empty)
+
+
+@pytest.fixture
+def requests_log() -> list[str]:
+    log: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        log.append(str(request.url))
+        if "greenhouse" in request.url.host and request.url.path.startswith("/v1/boards/acme"):
+            return httpx.Response(200, content=(FIX / "ats" / "greenhouse_board.json").read_bytes())
+        if request.url.host == "boards.greenhouse.io":
+            return httpx.Response(200, text=PAGE)
+        return httpx.Response(404)
+
+    profiles.install_example()
+    seeds.add_seeds(
+        [AtsBoardSeed(seed_id="greenhouse:acme", company="Acme", ats="greenhouse", board_identifier="acme",
+                      priority=1, profiles=[profiles.EXAMPLE_SLUG])],
+        profile_slug=profiles.EXAMPLE_SLUG,
+    )
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+        sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+    return log
+
+
+def _new_run() -> str:
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    runs.mark_stage(run_id, "new")
+    return run_id
+
+
+def test_sweep_runs_every_deterministic_stage_and_reports_the_queue(requests_log, capsys):
+    run_id = _new_run()
+    code = main(["run", "sweep", "--run", run_id])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    assert out["ran"] == ["discover_feeds", "feed_companies", "discover", "fetch", "filter"]
+    assert runs.load_run(run_id)["stages_done"] == ["new", "discover_feeds", "discover_ats", "fetch", "filter"]
+    assert out["stages"]["fetch"]["fetched"] >= 1
+    assert out["evaluation_queue"]["pending"] >= 1 and out["next"] == "evaluate pending"
+    assert "seed_deficit" in out["stages"]["seed_coverage"]
+
+
+def test_a_second_sweep_sends_no_request_and_keeps_the_evaluations(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    evaluations = runs.run_dir(run_id) / "evaluations.jsonl"
+    evaluations.write_text('{"identity_key": "x", "evaluation": {}}\n', encoding="utf-8")
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["ran"] == [] and requests_log == []
+    assert all(stage == {"skipped": "already_done"} for key, stage in out["stages"].items() if key != "seed_coverage")
+    assert evaluations.is_file()
+
+
+def test_an_unchanged_sweep_after_web_hits_sends_no_request_and_keeps_the_evaluations(requests_log, tmp_path):
+    run_id = _new_run()
+    hits = tmp_path / "agent_web.jsonl"
+    hits.write_text(json.dumps({"url": "https://boards.greenhouse.io/newco/jobs/77", "title": "Engineer",
+                                "company": "NewCo", "query": "q"}) + "\n", encoding="utf-8")
+    add_candidates(run_id, hits)
+    first = sweep_run(run_id)
+    assert "discover" in first["ran"] and "fetch" in first["ran"]
+    evaluations = runs.run_dir(run_id) / "evaluations.jsonl"
+    evaluations.write_text('{"identity_key": "x", "evaluation": {}}\n', encoding="utf-8")
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["ran"] == [] and requests_log == []
+    assert evaluations.is_file()
+
+
+def test_new_web_hits_rerun_discover_and_fetch(requests_log, tmp_path):
+    run_id = _new_run()
+    sweep_run(run_id)
+    runs.write_jsonl(runs.run_dir(run_id) / "evaluations.jsonl", [{"identity_key": "x", "evaluation": {}}])
+    hits = tmp_path / "agent_web.jsonl"
+    hits.write_text(json.dumps({"url": "https://boards.greenhouse.io/newco/jobs/77", "title": "Engineer",
+                                "company": "NewCo", "query": "q"}) + "\n", encoding="utf-8")
+    add_candidates(run_id, hits)
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["ran"] == ["discover", "fetch", "filter"]
+    assert out["stages"]["fetch"]["evaluations_cleared"] == 1
+    assert any("/boards/newco/" in url for url in requests_log)  # the hit's board was verified
+    assert any("/newco/jobs/77" in url for url in requests_log)  # and the hit fetched
+
+
+def test_a_new_inventory_board_reruns_discover(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    seeds.add_seeds(  # as a later ``discover feeds`` storing a board it found
+        [AtsBoardSeed(seed_id="greenhouse:feedco", company="FeedCo", ats="greenhouse", board_identifier="feedco",
+                      profiles=[profiles.EXAMPLE_SLUG], source_type="feed_hint")],
+        profile_slug=profiles.EXAMPLE_SLUG,
+    )
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert "discover" in out["ran"]
+    assert any("/boards/feedco/" in url for url in requests_log)
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == [] and requests_log == []
+
+
+def test_a_new_board_lead_from_an_earlier_run_reruns_discover_once(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    earlier = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    runs.write_jsonl(runs.run_dir(earlier) / seeds.SEARCH_PROPOSALS_FILE,
+                     [{"company": "LeadCo", "ats": "greenhouse", "board": "leadco"}])
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert "discover" in out["ran"]
+    assert any("/boards/leadco" in url for url in requests_log)  # the lead was verified
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == [] and requests_log == []
+
+
+def test_a_changed_board_catalog_offer_reruns_discover(requests_log, monkeypatch):
+    run_id = _new_run()
+    sweep_run(run_id)
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == []
+    monkeypatch.setattr(sweep, "load_catalog_offer", lambda slug, profile: CatalogOffer(family=frozenset({"x:y"})))
+    assert "discover" in sweep_run(run_id)["ran"]
+
+
+def test_a_new_feed_row_reruns_discover_and_its_replacement_is_not_a_change(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    path = runs.run_dir(run_id) / "candidates.jsonl"
+    rows = runs.read_jsonl(path)
+    ats_row = next(r for r in rows if r.get("source_type") == "ats_api")
+    # As a later ``discover feeds`` adding a feed posting that the ATS board also lists.
+    runs.write_jsonl(path, [*rows, {**ats_row, "source_type": "feed:remotive", "source_label": "Remotive"}])
+    out = sweep_run(run_id)
+    assert "discover" in out["ran"]
+    assert not any(r.get("source_type") == "feed:remotive" for r in runs.read_jsonl(path))  # yielded to ATS row
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == [] and requests_log == []
+
+
+def test_a_fetch_run_by_its_own_command_is_not_repeated(requests_log):
+    from ultron.stages.discover import discover_ats
+    from ultron.stages.feeds import discover_feeds
+    from ultron.stages.fetch import fetch
+
+    run_id = _new_run()
+    discover_feeds(run_id)
+    discover_ats(run_id)
+    fetch(run_id)
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["ran"] == ["feed_companies", "filter"]
+    assert not any(urlsplit(url).hostname == "boards.greenhouse.io" for url in requests_log)  # none fetched again
+    state = json.loads((runs.run_dir(run_id) / SWEEP_STATE_FILE).read_text(encoding="utf-8"))
+    assert {"discover_ats", "fetch", "feed_companies"} <= set(state)
+
+
+def test_a_fetch_cut_short_resumes(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    runs.invalidate_stages(run_id, "fetch", "filter")  # as when a fetch stopped before writing its results
+    out = sweep_run(run_id)
+    assert out["ran"] == ["fetch", "filter"]
+
+
+def test_sweep_errors_are_json(requests_log, capsys):
+    assert main(["run", "sweep", "--run", "20990101-000000-abcdef"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "run_not_found"
+    run_id = _new_run()
+    with closing(open_file_lock(runs.run_dir(run_id) / ".sweep.lock", exclusive=True)):
+        assert main(["run", "sweep", "--run", run_id]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "sweep_running"
+
+
+def test_sweep_reports_a_stage_failure(requests_log, capsys, monkeypatch):
+
+    def broken(_run_id):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sweep, "discover_feeds", broken)
+    assert main(["run", "sweep", "--run", _new_run()]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "stage_failed", "detail": "disk full"}
+
+
+def test_sweep_maps_a_stage_order_error(requests_log, capsys, monkeypatch):
+
+    def out_of_order(_run_id):
+        raise runs.StageOrderError("fetch", "discover_ats")
+
+    monkeypatch.setattr(sweep, "discover_feeds", out_of_order)
+    assert main(["run", "sweep", "--run", _new_run()]) == 3
+    assert json.loads(capsys.readouterr().out)["error"] == "stage_order"

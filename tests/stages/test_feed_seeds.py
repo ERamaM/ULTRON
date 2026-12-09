@@ -9,7 +9,7 @@ from ultron import seeds
 from ultron.profiles import store as profiles
 from ultron.stages import feeds as feeds_stage
 from ultron.stages import http_factory
-from ultron.stages.unattended import verify_feed_companies
+from ultron.stages.sweep import verify_feed_companies
 from ultron.storage import runs
 
 

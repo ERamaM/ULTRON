@@ -11,15 +11,15 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
   `agent_` prefix, e.g. `agent_proposals.jsonl`, `agent_web.jsonl`, `agent_eval_01.jsonl`. Never write to
   a file the CLI owns (`run.json`, `candidates.jsonl`, `postings.jsonl`, `kept.jsonl`, `ambiguous.jsonl`,
   `discarded.jsonl`, `evaluations.jsonl`, `seeds_*.jsonl`, `seed_*.jsonl`, `fetch_errors.jsonl`, `fetch_capped.jsonl`,
-  `finalize_discards.jsonl`, `feed_errors.jsonl`, `seed_proposals_from_*.jsonl`, `results.*`,
+  `finalize_discards.jsonl`, `feed_errors.jsonl`, `seed_proposals_from_*.jsonl`, `sweep_state.json`, `results.*`,
   `run_summary.md`).
 - **JSONL** = one JSON object per line, UTF-8 without BOM, no surrounding array. Write these files with
   your file-writing tool, not shell redirection (PowerShell redirection writes UTF-16/BOM).
 - **Errors:** `{"error": "<code>", "detail": "..."}` with a non-zero exit code. `stage_order` (exit 3)
   means a prerequisite stage has not run: fetch needs `discover ats` or `discover feeds`, filter needs fetch, finalize needs
   filter, `evaluate` needs filter. Other codes: `run_not_found`, `profile_not_found`, `unknown_preset`,
-  `usage`, `invalid_proposals`, `seed_file_corrupt`, `invalid_evaluation`, `stage_failed`.
-- **Slow commands:** `seeds verify`, `discover feeds`, `discover ats` and `fetch` make many HTTP requests and can take
+  `usage`, `invalid_proposals`, `seed_file_corrupt`, `invalid_evaluation`, `stage_failed`, `sweep_running`.
+- **Slow commands:** `run sweep`, `seeds verify`, `discover feeds`, `discover ats` and `fetch` make many HTTP requests and can take
   several minutes (more with `deep` / `seed_boost`). Give them a generous timeout and wait; do not
   start a second copy of the same command for the same run. A `fetch` cut short (for example when the
   session ended) resumes when run again: pages it already read are not requested again.
@@ -37,7 +37,7 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 
 A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
 for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring
-for the profile (step 5). An explicit lower `seed_target` override still wins.
+for the profile (step 4b). An explicit lower `seed_target` override still wins.
 
 Use the default `deep` unless the user asks otherwise ("quick" or "shorter" → `balanced` or `fast`, "find more
 companies" → `seed_boost`).
@@ -56,13 +56,13 @@ Output:
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 4 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
+- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 3 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its
   sectors and region). `cold_start: true` means fewer than 15: add the extra ATS `site:` searches of
-  step 4 (see "Cold start" there).
-- `fitting_seeds`: the boards that count toward the preset's `seed_target`, counted the way step 5 selects
+  step 3 (see "Cold start" there).
+- `fitting_seeds`: the boards that count toward the preset's `seed_target`, counted the way step 4b selects
   them (seed and per-host limits). Feed seeds, guessed boards of unknown ownership and boards with no openings
   do not count. `seed_deficit` above 0: generate the missing companies in rounds in step 2 (`references/seeds.md`,
   "Seed rounds").
@@ -91,54 +91,7 @@ Verified companies are stored for this profile and used by `discover ats` from n
 main label. To confirm one, propose the board as `ats` + `board` with the company's own careers page that links
 it as `source_url`, or that page as `careers_url` (`references/seeds.md`).
 
-## 3. Structured feeds
-
-```
-ultron discover feeds --run <run_id>
-```
-
-Output: `{"sources_ok": 12, "sources_failed": 1, "sources_skipped": 0, "candidates": 140, "seeds_added": 6, "feed_boards_irrelevant": 9, "company_hints": 35, "feed_links_not_postings": 4, "requests": 40,
-"requests_by_domain": [{"host": "www.arbeitnow.com", "requests": 3}, ...]}`
-
-Reads the public job feeds listed in the skill's `data/feeds.yaml` (remote-job APIs, RSS feeds and
-company lists). No agent input is needed. It does three things:
-
-- Postings that pass the profile's coarse title filter become candidates (`source_type` `feed:<id>`),
-  fetched in step 6 like any other candidate. The candidate URL is the posting's direct ATS link when
-  the feed gives one. A posting whose only link is the aggregator's own page (arbeitnow, remotive,
-  remoteok, jobicy...) is not a candidate: such pages are never kept, and the board it links to is
-  still picked up as a seed. A link to a whole ATS board or to a company home page or careers index is
-  not fetched as a posting either (`feed_links_not_postings`): its board becomes a seed and its company
-  a hint. Feed rows are ranked by title fit and geography scope.
-- Besides the configured feeds, the keyless role-search APIs (Remotive, Himalayas, Jobicy) are asked for
-  the profile's first target titles, without seniority words. Himalayas is asked for up to six target
-  titles and focus terms (first page only, at most 6 requests, AI-training gigs left out), narrowed to
-  the profile's home country when it names one (that filter keeps worldwide and Europe-wide jobs). Their rows go through the same steps (`source_type` `feed:role_<api>`).
-  Their links are the APIs' own pages, so they mostly give company hints.
-- Links to ATS boards found in the feeds are added to the inventory as seeds, so step 5 queries them
-  (`seeds_added`), when at least one posting of that board passes the profile's title filter (boards of
-  company-list feeds always count); boards seen only in other professions' postings are skipped
-  (`feed_boards_irrelevant`).
-- Company names whose ATS is unknown are written to `seed_proposals_from_feeds.jsonl` (`company_hints`,
-  proposal format of `references/seeds.md`): companies a role-search API answered first, then the most
-  mentioned. Optionally verify them by passing that file directly with
-  `--limit` instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` when the
-  input file is `seed_proposals_from_feeds.jsonl`):
-  `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`.
-  Within that limit, a name with no `domain` (or board) is checked only when the feed posting that named it fits
-  the profile's roles: such a name can only be guessed, which never confirms the board, so the guesses are spent
-  only on employers seen hiring for the profile. The others are counted in `skipped_no_demand` and the limit is
-  not refilled from later lines.
-  Boards verified from that file are stored as `feed_company` seeds (not as your proposals), so they
-  rank with the feed seeds in step 5. A board that lists the feed posting that named the company is
-  stored as `feed_hint` and is queried right after your own proposals.
-  Do this before step 5 so the verified boards are queried in this run.
-
-A feed that fails or changes format is recorded in `feed_errors.jsonl` and never stops the stage.
-Running it again rewrites only the feed rows of `candidates.jsonl`. `fetch` needs `discover ats`
-or `discover feeds` (either one is enough), but running both gives the best coverage.
-
-## 4. Web search
+## 3. Web search
 
 In an interactive sweep, your own web search tool, if you have one, is the main web discovery. Run
 two passes and keep a search log of every query you submit, its pass and the URLs it returned.
@@ -152,27 +105,27 @@ string exactly.
 
 **Adaptive pass (about 10–15 queries).** Then write follow-up queries from what you have found so far:
 
-- Employer-scoped searches for the employers that appeared in the planned hits, the feeds (step 3) or
-  the verified seeds, e.g. `"<employer>" "<target title>" careers` or `"<employer>" jobs <region>`.
+- Employer-scoped searches for the employers that appeared in the planned hits or the verified seeds, e.g. `"<employer>" "<target title>" careers` or `"<employer>" jobs <region>`.
 - Role-family variants the plan does not cover: another common wording, seniority or language of the
   profile's target titles, still with the profile's region or remote scope.
 
 Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
 query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
-such a result: submit every hit through `candidates add`, which drops those sites.
+such a result: submit every hit through `candidates add`, which drops those sites. Add every hit before the
+sweep (step 4).
 
 **No web search tool?** Use local SearXNG as the fallback. Run `ultron searxng status`; if
 `json_healthy` is not true, run `ultron searxng up` (ask before installing Docker). When it is healthy,
 run both passes through it: send each query as the URL-encoded `q` parameter to
 `<url>/search?format=json`, where `<url>` is the `url` it reports. If SearXNG is not available either,
-skip this section, continue with step 5 (`discover ats`) and say so in the final summary.
+skip this section, continue with the sweep (step 4) and say so in the final summary.
 
 Record how many planned and adaptive queries you submitted, and which provider ran them.
 
 **Cold start** (`cold_start: true` in `run new`): after the planned pass, also search the profile's two or three
 main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <region>`, then
 `site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:apply.workable.com` and
-`site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that step 5
+`site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that the sweep
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
 Collect **individual job-posting URLs** (one opening per URL), excluding portals and aggregator
@@ -199,7 +152,7 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked":
   ATS board and propose it to `seeds verify` (`references/seeds.md`). Prefer the employer's own posting URL
   when you collect hits.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
-  `seed_proposals_from_search.jsonl` in the proposal format; step 5 (`ultron discover ats`) verifies
+  `seed_proposals_from_search.jsonl` in the proposal format; the sweep's `discover ats` (step 4b) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this
   same run.
 
@@ -207,7 +160,82 @@ You can call `candidates add` several times; it appends. Each added hit records 
 came from the plan or from your follow-ups; finalize's `coverage` reports `web_queries_with_hits` and,
 of those, `web_adaptive_queries_with_hits`.
 
-## 5. Query ATS boards (21 vendors)
+## 4. Sweep: every deterministic stage in one call
+
+```
+ultron run sweep --run <run_id>
+```
+
+Run it once your proposals are verified (step 2) and your web hits are added (step 3). In one process it runs
+`discover feeds` (4a), verifies the company names the feeds found (like `seeds verify` on
+`seed_proposals_from_feeds.jsonl` with the run's `new_companies_per_run`), `discover ats` (4b, which first verifies
+the boards of your search hits), `fetch` (4c) and `filter` (4d). It stops where your judgement is needed.
+
+Output: `{"run_id": "...", "ran": ["discover_feeds", "feed_companies", "discover", "fetch", "filter"],
+"stages": {"discover_feeds": {...}, "feed_companies": {"tried": 25, "verified": 6, ...}, "seed_coverage": {...},
+"discover": {...}, "fetch": {...}, "filter": {...}}, "evaluation_queue": {"pending": 45}, "next": "evaluate pending"}`
+
+- Each entry of `stages` is that stage's own output (sections 4a–4d); a stage that did not need to run is
+  `{"skipped": "already_done"}`. `seed_coverage` reports `fitting_seeds` and `seed_deficit` after verification.
+- It makes many HTTP requests: give it a long timeout and wait. A second sweep of the same run while one is
+  running fails with `sweep_running`.
+- Run it again to finish a sweep that was interrupted: finished stages are skipped and a fetch cut short resumes.
+  With nothing new it sends no request and keeps your evaluations.
+- Hits added after a sweep make the next sweep run `discover ats` again and fetch every page again, against vendor
+  budgets the first pass already spent, and clear recorded evaluations (`fetch.evaluations_cleared`). Treat that as
+  a costly last resort: add every hit first.
+- The individual commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`, `ultron filter`) still
+  work, for example to re-run one stage. The sweep skips a stage they already ran, so hits added after running
+  `discover ats` or `fetch` by hand are not picked up by a later sweep: run those commands again instead.
+
+### 4a. Structured feeds
+
+```
+ultron discover feeds --run <run_id>
+```
+
+Output: `{"sources_ok": 12, "sources_failed": 1, "sources_skipped": 0, "candidates": 140, "seeds_added": 6, "feed_boards_irrelevant": 9, "company_hints": 35, "feed_links_not_postings": 4, "requests": 40,
+"requests_by_domain": [{"host": "www.arbeitnow.com", "requests": 3}, ...]}`
+
+Reads the public job feeds listed in the skill's `data/feeds.yaml` (remote-job APIs, RSS feeds and
+company lists). No agent input is needed. It does three things:
+
+- Postings that pass the profile's coarse title filter become candidates (`source_type` `feed:<id>`),
+  fetched in step 4c like any other candidate. The candidate URL is the posting's direct ATS link when
+  the feed gives one. A posting whose only link is the aggregator's own page (arbeitnow, remotive,
+  remoteok, jobicy...) is not a candidate: such pages are never kept, and the board it links to is
+  still picked up as a seed. A link to a whole ATS board or to a company home page or careers index is
+  not fetched as a posting either (`feed_links_not_postings`): its board becomes a seed and its company
+  a hint. Feed rows are ranked by title fit and geography scope.
+- Besides the configured feeds, the keyless role-search APIs (Remotive, Himalayas, Jobicy) are asked for
+  the profile's first target titles, without seniority words. Himalayas is asked for up to six target
+  titles and focus terms (first page only, at most 6 requests, AI-training gigs left out), narrowed to
+  the profile's home country when it names one (that filter keeps worldwide and Europe-wide jobs). Their rows go through the same steps (`source_type` `feed:role_<api>`).
+  Their links are the APIs' own pages, so they mostly give company hints.
+- Links to ATS boards found in the feeds are added to the inventory as seeds, so step 4b queries them
+  (`seeds_added`), when at least one posting of that board passes the profile's title filter (boards of
+  company-list feeds always count); boards seen only in other professions' postings are skipped
+  (`feed_boards_irrelevant`).
+- Company names whose ATS is unknown are written to `seed_proposals_from_feeds.jsonl` (`company_hints`,
+  proposal format of `references/seeds.md`): companies a role-search API answered first, then the most
+  mentioned. The sweep verifies the first `new_companies_per_run` of them. Run on its own, `discover feeds` leaves
+  that to you: pass the file directly instead of copying a subset (`--limit` defaults to the run's
+  `new_companies_per_run` for this file):
+  `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`.
+  Within that limit, a name with no `domain` (or board) is checked only when the feed posting that named it fits
+  the profile's roles: such a name can only be guessed, which never confirms the board, so the guesses are spent
+  only on employers seen hiring for the profile. The others are counted in `skipped_no_demand` and the limit is
+  not refilled from later lines.
+  Boards verified from that file are stored as `feed_company` seeds (not as your proposals), so they
+  rank with the feed seeds in step 4b. A board that lists the feed posting that named the company is
+  stored as `feed_hint` and is queried right after your own proposals.
+  Do this before step 4b so the verified boards are queried in this run.
+
+A feed that fails or changes format is recorded in `feed_errors.jsonl` and never stops the stage.
+Running it again rewrites only the feed rows of `candidates.jsonl`. `fetch` needs `discover ats`
+or `discover feeds` (either one is enough), but running both gives the best coverage.
+
+### 4b. Query ATS boards (21 vendors)
 
 ```
 ultron discover ats --run <run_id>
@@ -289,7 +317,7 @@ get explored. When the `other` or `feed` group gets no slot at all, 4% of the sl
 boards, alternating between the two groups, skipping boards already tried in 3 or more runs without a kept role
 (`seeds_tail_reserved` counts them), so boards found through feeds still get tried as the inventory grows.
 
-## 6. Fetch postings
+### 4c. Fetch postings
 
 ```
 ultron fetch --run <run_id>
@@ -307,13 +335,13 @@ the five domains with most requests, busiest first, to show where the request bu
 Failures (closed postings, 404, blocked hosts) are in `fetch_errors.jsonl`. Rows with `blocked` (captcha or
 bot-challenge page) or `js_shell` (script-rendered page with no readable text) are worth opening manually.
 `host_blocked` rows are URLs skipped because their host kept answering 403/429 during this run;
-`vendor_blocked` rows are URLs of a vendor whose hosts did so (see the vendor budget in step 5), and
+`vendor_blocked` rows are URLs of a vendor whose hosts did so (see the vendor budget in step 4b), and
 `vendor_budget_exhausted` / `skipped_vendor_budget_exhausted` rows are URLs left out by the vendor's request cap.
 If at least 50 URLs failed to load at all (DNS failures, connection errors, timeouts) and they are at least half of the URLs
 tried, fetch stops early: the output has `"stopped": "navigation_failures"` and the remaining URLs are recorded as
 `skipped_navigation_failures`. Check the network or proxy, then run a new search.
 
-## 7. Filter
+### 4d. Filter
 
 ```
 ultron filter --run <run_id>
@@ -345,7 +373,7 @@ Output (the geography rules follow the profile's scope, see `references/profile.
 - `kept`: postings that skip the queue; with default presets this is always 0, because every heuristic
   keep scores above the ambiguity threshold and goes to the ambiguous queue.
 
-## 8. Evaluate the ambiguous queue (batches)
+## 5. Evaluate the ambiguous queue (batches)
 
 Get the next batch (default 10, never more than ~15):
 
@@ -387,7 +415,7 @@ Rules:
   many were left to the heuristic.
 - Keep evaluations out of the conversation: write them to the file, do not echo them back.
 
-## 9. Finalize
+## 6. Finalize
 
 ```
 ultron finalize --run <run_id> [--xlsx] [--html]
@@ -421,7 +449,7 @@ Output:
 - `results.json` rows carry `is_new` (never seen in an earlier run). Running finalize twice gives
   the same result and does not double-count history.
 
-## 10. Summarize for the user
+## 7. Summarize for the user
 
 Report three concise blocks in the user's language.
 

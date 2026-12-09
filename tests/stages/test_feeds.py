@@ -14,7 +14,8 @@ from ultron.profiles import store as profiles
 from ultron.stages import feeds as feeds_stage
 from ultron.stages import http_factory
 from ultron.stages.discover import discover_ats
-from ultron.stages.unattended import run_unattended, verify_feed_companies
+from ultron.stages.sweep import verify_feed_companies
+from ultron.stages.unattended import run_unattended
 from ultron.storage import runs
 
 

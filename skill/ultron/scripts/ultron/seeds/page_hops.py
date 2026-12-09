@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Protocol
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
@@ -20,6 +21,13 @@ PAGE_HOP_TOTAL = 10
 PAGE_HOP_PER_HOST = 2
 PAGE_HOP_MAX_BOARDS = 3
 _AGGREGATOR_REGISTRABLE = frozenset(d.removeprefix("www.") for d in AGGREGATOR_DOMAINS)
+
+
+class PageHopBudget(Protocol):
+    """What a verification asks of its page-hop budget: ``PageHops`` or a per-proposal view of a shared one."""
+
+    def take(self, host: str) -> bool:
+        """Consume one page hop on ``host``; False when the budget is spent."""
 
 
 @dataclass

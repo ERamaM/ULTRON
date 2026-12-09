@@ -87,6 +87,9 @@ Output: `{"verified": 7, "new": 6, "unresolved": 3, "ownership_unknown": 1, "wro
 
 Details are in `seeds_verified.jsonl` and `seeds_unresolved.jsonl` (both rewritten on every call).
 Verified companies are stored for this profile and used by `discover ats` from now on.
+`ownership_unknown` counts guessed boards: a guess is never verified, even when its slug is the domain's
+main label. To confirm one, propose the board as `ats` + `board` with the company's own careers page that links
+it as `source_url`, or that page as `careers_url` (`references/seeds.md`).
 
 ## 3. Structured feeds
 

@@ -9,7 +9,8 @@ this profile, so later runs reuse them.
 - When `run new` printed `seed_deficit` above 0, follow "Seed rounds" below instead of this list's
   count: the CLI tells you how many companies to propose in each round.
 - Otherwise propose about `new_companies_target` companies (printed by `run new`). A few extra is fine,
-  since some will not resolve. Give `domain` for each so guessed boards can be tied to the company.
+  since some will not resolve. Give `domain` for each: the CLI opens that site's careers page and follows the
+  board it links, which is how a proposal without a known board gets verified.
 - Run `ultron seeds list --profile <slug>` first. It prints the inventory size, up to 30 sample seeds
   (`linked: true` = already verified for this profile) and `companies`, every company already in the
   inventory (boards of related profiles included). Use the samples as examples of the kind of company
@@ -83,7 +84,8 @@ more reliable:
 | `domain` | main website domain, e.g. `example.com` |
 | `ats` | ATS name, if known (lowercase; see Supported job boards) |
 | `board` | board identifier on that ATS, if known (see below) |
-| `careers_url` | a URL of the company's ATS board or one of its postings; or its own careers page (on `domain`), which the CLI opens once to find the ATS board it links |
+| `careers_url` | a URL of the company's ATS board or one of its postings; or its own careers page (on `domain`), which the CLI opens once to find the ATS board it links or serves |
+| `source_url` | with `ats` + `board`: the page where you saw that board linked, normally the company's own careers page (stored with the board as its source) |
 
 ```jsonl
 {"company": "Example Labs", "domain": "examplelabs.com", "ats": "greenhouse", "board": "examplelabs"}
@@ -110,27 +112,42 @@ ultron seeds verify --run <run_id> --from <run folder>/agent_proposals.jsonl
 
 Output: `{"verified": 7, "new": 6, "unresolved": 3, "ownership_unknown": 1, "wrong_tenant": 0, "unresolved_sample": [{"company": "...", "reason": "..."}]}`.
 
-When `ats` + `board` or `careers_url` is given, the CLI checks only that board (no slug guessing;
-a `careers_url` that is the company's own careers page is opened once and the ATS boards it links are
-checked) and reports its failure reason if it does not resolve; a given board is verified when its public API
-answers (even with zero open postings). When neither is given, it probes slug guesses built from the
-company name and domain on the probed ATSs (below), then opens the `/careers` page of `domain` once and
-checks the ATS boards it links, which finds boards whose identifier differs from the company name. A guessed board must have open postings, and it is
-**verified** for the company only when it provably belongs to it (another company may own the same slug):
+When `ats` + `board` is given, the CLI checks only that board, and it is **verified** when its public API
+answers (even with zero open postings). Give `ats` + `board` only for a board you saw linked from the
+company's own careers page (put that page in `source_url`) or that the company names as its own.
 
-- a slug equal to the main label of the proposal's `domain` (`acme` for `careers.acme.com`) is accepted;
-- otherwise, for a name with two or more words (legal forms such as GmbH or Inc do not count), the ATS
-  must report the same company name in its postings (only some ATS APIs include it, e.g. a
-  `company_name` field);
-- a one-word or short name ("Acme", "Acme GmbH") needs the domain slug.
+When `careers_url` is given (alone or with `ats` + `board`), the name-based slug guesses are skipped too: an ATS
+board or posting URL is checked directly, and the company's own careers page is opened once. That page
+verifies a board in two ways:
 
-A guessed board that answers without that proof is **still stored** (its postings are real, and each
-result's company comes from the posting, not from the seed), but it is not counted as verified: it comes
-back as `ownership_unknown` (no proof; stored under the proposal's name, tagged `ownership:unknown`) or
-`wrong_tenant` (the ATS names another company; stored under that company's name, tagged
-`discovered_via:<your proposal>`). Both are stored with a low priority (900) so their later yield decides
-how often they are queried; `seeds_unresolved.jsonl` shows the board under `candidate` and how it was
-stored under `stored_as`. Giving `domain` gets the company's own board verified instead.
+- it links an ATS board directly;
+- it is served by Recruitee or Teamtailor on the company's own host (`jobs.acme.com`, `careers.acme.com`):
+  the CLI asks that vendor for a few slugs built from the host and company name, and verifies a board only when
+  the vendor lists a posting URL on that same host that the page shows. When the page is an expired posting,
+  the site's home page is read instead.
+
+When neither is given, the CLI probes slug guesses built from the company name and `domain` on the probed ATSs
+(below), then opens the `/careers` page of `domain` once and checks the ATS boards it links (this finds boards
+whose identifier differs from the company name). **A guessed board is never verified**, whatever matches: the
+slug equals the domain's main label (`acme` for `acme.com`), the ATS reports the same company name, or a
+posting title matches. Anyone can register a board at a predictable slug under another employer's name, so a
+match only ranks the guess. Only a board linked from the company's own careers page (or served on its host, as
+above) is verified.
+
+A guessed board that has open postings is **still stored** (its postings are real, and each result's company
+comes from the posting, not from the seed), but it is not counted as verified: it comes back as
+`ownership_unknown` (stored under the proposal's name, tagged `ownership:unknown`) or `wrong_tenant` (the ATS
+names another company; stored under that company's name, tagged `discovered_via:<your proposal>`). Both are
+stored with a low priority (900) so their later yield decides how often they are queried;
+`seeds_unresolved.jsonl` shows the board under `candidate` and how it was stored under `stored_as`.
+
+To confirm an `ownership_unknown` board cheaply (one or two requests, no guessing), find the company's own
+careers page (web search "<company> careers") and check that it links that board, then send one of:
+
+- `{"company": "Acme", "ats": "recruitee", "board": "acme", "source_url": "https://acme.com/careers"}`
+- `{"company": "Acme", "domain": "acme.com", "careers_url": "https://acme.com/careers"}` (the CLI follows the link)
+
+If the careers page neither links nor serves the board, leave the company unverified.
 
 ## Supported job boards
 
@@ -161,7 +178,8 @@ still contribute postings through web search in step 4.
 
 Put all of this run's proposals in one file and call `seeds verify` once. Each call has an overall
 request budget (`max_pages` + 2 x `max_seeds_per_run` of the preset; about 300 requests with `fast`).
-A proposal with a known `ats` + `board` (or a `careers_url` on the ATS) costs about 1 request; one
+A proposal with a known `ats` + `board` (or a `careers_url` on the ATS) costs about 1 request, a careers page
+1 more (up to about 7 when a vendor serves it on the company's host); one
 without costs up to 5 guesses on each of the 14 probed ATSs (about 22 requests per guess). If the budget runs out, the remaining companies
 come back as `budget_exhausted`; verify those again in a new call, which starts with a fresh budget.
 
@@ -184,7 +202,7 @@ next call.
 | `host_blocked` | The ATS host, or other hosts of the same vendor, kept answering "too many requests" (or "forbidden"), so the board was not checked; the CLI stops calling that host for the rest of the call, and that vendor for the rest of the run. Keep the company and verify it again in a later run; do not drop it. |
 | `invalid_board` | The `board` is not a valid identifier for that ATS (a slug for most vendors; for workday, icims and taleo, a host on the vendor's own domain plus an optional path). Retry with the board's `careers_url` (or the company's own careers page, which the CLI follows to its board). |
 | `unparseable_board` | The board page loaded but no listings could be read (e.g. a script-rendered Taleo career section). Drop it; its postings can still arrive through web search. |
-| `ownership_unknown` | A guessed board answered (see `candidate`) and was stored tagged `ownership:unknown`, but nothing ties it to the company. Optional: if you know the company's domain or real board, retry with `domain` or `ats` + `board` to get it verified. |
+| `ownership_unknown` | A guessed board answered (see `candidate`) and was stored tagged `ownership:unknown`; a guess never verifies, even when its slug is the domain's main label. Optional: confirm it as described above (an `ats` + `board` proposal for a board the company's own careers page links, with that page as `source_url`, or that page as `careers_url`). Retrying with the same fields only repeats the guesses. |
 | `wrong_tenant` | The guessed board belongs to another company (stored under that company's name). To find the proposed company's own board, look for its careers page and retry with that board; do not retry the `candidate` board. |
 | `invalid_proposal` | The line had no `company`. Fix it. |
 
@@ -198,7 +216,7 @@ instead of copying a subset (`--limit` defaults to the run's `new_companies_per_
 Within that limit, a line with only a company name (no `domain`, `ats` + `board` or `careers_url`) is checked
 only when its `title`, the feed posting that named the company, fits the profile's roles: its board can only be
 guessed, and a guess never confirms it. The output counts the other lines in `skipped_no_demand`.
-A slug match, a vendor-reported name, or a matching job title can rank a candidate but cannot confirm the employer. A careers page on the employer's own site can confirm its ATS board through a direct link. Discovery can check up to five previously confirmed employer sites for a live board on another vendor after a 404 or a blocked host or vendor, within the same request budget. A recovered board is added to the inventory. The original board remains available for a later run.
+A slug match, a vendor-reported name, or a matching job title can rank a candidate but cannot confirm the employer. A careers page on the employer's own site can confirm its ATS board through a direct link, or by being served by that board's vendor on the employer's own host. Discovery can check up to five previously confirmed employer sites for a live board on another vendor after a 404 or a blocked host or vendor, within the same request budget. A recovered board is added to the inventory. The original board remains available for a later run.
 Results from a board are labelled "Unverified employer" unless one inventory row confirms that board for the same company: an `ats` + `board` or ATS-board URL proposal, a link from the employer's own careers page, or a bundled pack row. Rows saved before the verification method was recorded count as confirmed only when their `source_url` links to the same ATS board. Re-verify any other old board with `ats` + `board` to remove its label.
 
 Boards verified from a file named `seed_proposals_from_feeds.jsonl` are stored with

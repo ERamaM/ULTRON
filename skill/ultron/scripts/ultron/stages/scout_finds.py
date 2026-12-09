@@ -24,7 +24,7 @@ from ultron.core.text_clean import clean_text
 from ultron.infra import home
 from ultron.infra.net import VendorBudget
 from ultron.seeds import Proposal, load_inventory
-from ultron.seeds.inventory import is_unconfirmed, make_seed_id
+from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, make_seed_id
 from ultron.stages import scout_verified
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run
@@ -95,7 +95,9 @@ class _Batch:
         self.by_identity = {candidate_identity(row): row for row in self.candidates}
         inventory = load_inventory(run["profile_slug"])
         self.known = {seed_identity(seed.ats, seed.board_identifier) for seed in inventory}
-        self.unconfirmed = {make_seed_id(seed.ats, seed.board_identifier) for seed in inventory if is_unconfirmed(seed)}
+        claims = confirmed_board_claims(inventory_rows(None))
+        self.unconfirmed = {make_seed_id(seed.ats, seed.board_identifier) for seed in inventory
+                            if is_unconfirmed_board(seed, claims)}
         self.proposed = {(r.get("ats"), r.get("board"))
                          for r in runs.read_jsonl(self.out_dir / "seed_proposals_from_search.jsonl")}
         self.added = 0

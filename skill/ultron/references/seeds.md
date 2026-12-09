@@ -194,6 +194,7 @@ run. Report to the user how many companies were added.
 this same proposal format; pass that file directly to `ultron seeds verify --run <run_id> --from <run folder>/seed_proposals_from_feeds.jsonl --limit <new_companies_target>`
 instead of copying a subset (`--limit` defaults to the run's `new_companies_per_run` for that file).
 A slug match, a vendor-reported name, or a matching job title can rank a candidate but cannot confirm the employer. A careers page on the employer's own site can confirm its ATS board through a direct link. Discovery can check up to five previously confirmed employer sites for a live board on another vendor after a 404 or a blocked host or vendor, within the same request budget. A recovered board is added to the inventory. The original board remains available for a later run.
+Results from a board are labelled "Unverified employer" unless one inventory row confirms that board for the same company: an `ats` + `board` or ATS-board URL proposal, a link from the employer's own careers page, or a bundled pack row. Rows saved before the verification method was recorded count as confirmed only when their `source_url` links to the same ATS board. Re-verify any other old board with `ats` + `board` to remove its label.
 
 Boards verified from a file named `seed_proposals_from_feeds.jsonl` are stored with
 `source_type: feed_company`, or `feed_hint` when the board lists the feed posting that named the

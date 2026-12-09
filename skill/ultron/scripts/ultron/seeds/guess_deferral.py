@@ -12,9 +12,9 @@ from collections.abc import Iterable, Sequence
 from urllib.parse import urlparse
 
 from ultron.core.ats.registry import infer_vendor_from_host
+from ultron.seeds.guesses import LOW_YIELD_VENDORS
 from ultron.seeds.proposal import Proposal
 
-LOW_YIELD_VENDORS = frozenset({"homerun", "breezy", "jobvite", "bamboohr", "jazzhr", "factorial"})
 # Low-yield guesses a proposal may still send without evidence: the first slug on each low-yield vendor.
 LOW_YIELD_GUESS_CAP = len(LOW_YIELD_VENDORS)
 

@@ -5,8 +5,9 @@ the sweep then runs, in order, ``discover feeds``, verification of the companies
 (which verifies the boards of the agent's search hits), ``fetch`` and ``filter``, and reports the evaluation queue.
 
 It can run again on the same run. A stage already done is skipped unless its input changed since the sweep last ran
-it: ``discover ats`` when web-search hits, feed postings, search proposals or the profile's seed inventory changed
-(a later ``discover feeds`` adds both), ``fetch`` when the candidates changed. A
+it: ``discover ats`` when web-search hits, feed postings, search proposals, the profile's seed inventory, the board
+catalog's offer or the board leads still to verify changed (a later ``discover feeds`` adds both of the first),
+``fetch`` when the candidates changed. A
 stage that runs again does exactly what its own command does (a fetch cut short resumes; a new fetch replaces the
 postings and clears the evaluations, so add every hit before evaluating). The inputs each stage last saw are kept in
 ``SWEEP_STATE_FILE``.
@@ -25,9 +26,10 @@ from ultron import seeds
 from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
+from ultron.stages.board_catalog import load_catalog_offer
 from ultron.stages.discover import discover_ats, profile_seed_scope, related_profile_slugs
 from ultron.stages.evaluate import pending_batch
-from ultron.stages.expansion import feed_hint_window
+from ultron.stages.expansion import feed_hint_window, pending_board_leads
 from ultron.stages.feeds import PROPOSALS_FILE, discover_feeds
 from ultron.stages.fetch import fetch
 from ultron.stages.filter import filter_run
@@ -96,19 +98,31 @@ def _read_bytes(path: Path) -> bytes:
 
 
 def _inventory_input(run_id: str) -> bytes:
-    """The fields of the profile's inventory rows that ``discover ats`` selects boards by, in inventory order."""
+    """What ``discover ats`` selects boards by: the board catalog's offer to the profile and the fields of the
+    inventory rows it ranks (the profile's, its related profiles' and the offered boards'), in inventory order."""
     run = runs.load_run(run_id)
     slug = run["profile_slug"]
-    rows = seeds.inventory_rows(slug, related_profile_slugs(slug, run.get("profile_snapshot") or {}))
-    return "\n".join(
-        json.dumps([row.seed_id, row.priority, row.tags, row.sectors, row.country_scope, row.source_type])
-        for row in rows
-    ).encode()
+    profile = run.get("profile_snapshot") or {}
+    offer = load_catalog_offer(slug, profile)
+    rows = seeds.inventory_rows(slug, related_profile_slugs(slug, profile), extra=offer.keys)
+    return "\n".join([
+        json.dumps([sorted(offer.family), sorted(offer.broad), sorted(offer.misses)]),
+        *(json.dumps([row.seed_id, row.priority, row.tags, row.sectors, row.country_scope, row.source_type,
+                      row.profiles]) for row in rows),
+    ]).encode()
+
+
+def _leads_input(run_id: str) -> bytes:
+    """The board leads from earlier runs that ``discover ats`` would verify next, in verification order."""
+    run = runs.load_run(run_id)
+    proposals = runs.read_jsonl(runs.run_dir(run_id) / seeds.SEARCH_PROPOSALS_FILE)
+    return "\n".join(lead.key for lead in pending_board_leads(run["profile_slug"], proposals)).encode()
 
 
 def _discover_input(run_id: str) -> str:
     """What ``discover ats`` reads besides its own ATS rows: search proposals, the agent's and the feeds' candidates
-    (demand boards, first-party proposals) and the profile's seed inventory.
+    (demand boards, first-party proposals), the profile's seed inventory with the board catalog's offer, and the
+    board leads still to verify.
 
     The sweep records it after the stage ran, so feed rows the stage replaced with ATS rows and boards it stored
     itself are part of the recorded input: an unchanged re-run matches it.
@@ -119,7 +133,7 @@ def _discover_input(run_id: str) -> str:
         if row.get("source_type") != "ats_api"
     ]
     return _digest(_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(upstream_rows).encode(),
-                   _inventory_input(run_id))
+                   _inventory_input(run_id), _leads_input(run_id))
 
 
 def _fetch_input(run_id: str) -> str:

@@ -22,7 +22,9 @@ from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
 from ultron.core.feeds.urls import is_aggregator_host
+from ultron.infra.net import HttpClient
 from ultron.seeds.ownership import company_keys
+from ultron.stages.board_leads import BoardLead, collect_board_leads, record_lead_outcomes, verify_board_leads
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
 
@@ -111,8 +113,9 @@ class _Pass:
     stored: list = field(default_factory=list)
     unresolved: list[dict] = field(default_factory=list)
 
-    def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> None:
-        """Keep the board ``result`` found (a guessed board stays tagged), or list the proposal as unresolved.
+    def record(self, row: dict, result: seed_store.VerifyResult, *, demanded: bool) -> bool:
+        """Keep the board ``result`` found (a guessed board stays tagged), or list the proposal as unresolved; True
+        when the request budget ran out.
 
         A board that a ``demanded`` proposal's careers page confirms becomes a demand board.
         """
@@ -127,8 +130,9 @@ class _Pass:
             # Workday verification only samples two pages: discover queries it with its own budget and locations.
             if result.seed.ats != "workday":
                 self.result.prefetched[result.seed.seed_id] = list(result.jobs)
-            return
+            return False
         self.unresolved.append({"company": result.proposal.company, "reason": result.reason, "proposal": row})
+        return result.reason == "budget_exhausted"
 
 
 def _plan_rows(rows: list[tuple[dict, bool]], known: set[tuple[str, str]], limit: int) -> list[tuple[dict, bool, str]]:
@@ -154,6 +158,39 @@ def _plan_rows(rows: list[tuple[dict, bool]], known: set[tuple[str, str]], limit
     return planned
 
 
+def _verify_planned(state: _Pass, planned: list[tuple[dict, bool, str]], *, client: HttpClient, timeout: int) -> bool:
+    """Verify the ``planned`` proposals concurrently and record them in plan order; True when the budget ran out.
+
+    Recording in plan order keeps the result independent of which verification finished first.
+    """
+    outcomes = iter(seed_store.verify_proposals(
+        [seed_store.proposal_from_row(row) for row, _demanded, stop in planned if not stop],
+        client=client, timeout=timeout, verify_only=True,
+    ))
+    budget_spent = False
+    for row, demanded, stop in planned:
+        result = None if stop else next(outcomes)
+        if result is None:  # over the limit, or left unstarted once the request budget ran out
+            budget_spent = budget_spent or not stop
+            state.unresolved.append({"company": row.get("company"), "reason": stop or "not_tried_budget",
+                                     "proposal": row})
+        elif _row_board(row) not in state.known:  # an earlier proposal already found this board
+            budget_spent = state.record(row, result, demanded=demanded) or budget_spent
+        else:
+            budget_spent = budget_spent or result.reason == "budget_exhausted"
+    return budget_spent
+
+
+def pending_board_leads(profile_slug: str, proposal_rows: Iterable[object]) -> list[BoardLead]:
+    """The board leads ``verify_search_proposals`` verifies for these search proposal rows (no request).
+
+    Boards in the profile's inventory or named by a proposal are left out.
+    """
+    boards = (_row_board(row) for row in proposal_rows if isinstance(row, dict))
+    known = {seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(profile_slug)}
+    return collect_board_leads({*known, *(board for board in boards if board)})
+
+
 def verify_search_proposals(
     run: dict, out_dir: Path, *, timeout: int, country_scope: str,
     demand: frozenset[str] = frozenset(), first_party: list[dict] | None = None,
@@ -162,42 +199,45 @@ def verify_search_proposals(
 
     Proposals of ``demand`` boards and ``first_party`` sites go first and do not count toward
     ``new_companies_per_run``; the request budget still bounds them. Proposals that were not verified, including
-    those left untried by that limit or an exhausted budget, are written to ``SEARCH_UNRESOLVED_FILE``.
+    those left untried by that limit or an exhausted budget, are written to ``SEARCH_UNRESOLVED_FILE``. Board leads
+    from earlier runs (``stages.board_leads``) are verified last, when the budget was not spent.
     """
     rows = _ordered_proposals(runs.read_jsonl(out_dir / seed_store.SEARCH_PROPOSALS_FILE), demand, first_party or [])
-    if not rows:
+    state = _Pass({seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(run["profile_slug"])})
+    leads = pending_board_leads(run["profile_slug"], (row for row, _demanded in rows))
+    if not rows and not leads:
         return SearchVerification()
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
-    state = _Pass({seed_identity(s.ats, s.board_identifier) for s in seed_store.load_inventory(run["profile_slug"])})
     planned = _plan_rows(rows, state.known, run["settings"]["new_companies_per_run"])
-    outcomes = iter(seed_store.verify_proposals(
-        [seed_store.proposal_from_row(row) for row, _demanded, stop in planned if not stop],
-        client=client, timeout=timeout, verify_only=True,
-    ))
-    # Recorded in plan order, so the result does not depend on which verification finished first.
-    for row, demanded, stop in planned:
-        result = None if stop else next(outcomes)
-        if result is None:  # over the limit, or left unstarted once the request budget ran out
-            reason = stop or "not_tried_budget"
-            state.unresolved.append({"company": row.get("company"), "reason": reason, "proposal": row})
-        elif _row_board(row) not in state.known:  # an earlier proposal already found this board
-            state.record(row, result, demanded=demanded)
-    runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
+    budget_spent = _verify_planned(state, planned, client=client, timeout=timeout)
+    if rows:
+        runs.write_jsonl(out_dir / SEARCH_UNRESOLVED_FILE, state.unresolved)
     out = state.result
-    out.added = _save(state.stored, run["profile_slug"], country_scope)
+    found = verify_board_leads(leads, client=client, timeout=timeout) if not budget_spent else None
+    if found is not None:
+        state.stored.extend(found.stored)
+        out.verified += found.verified
+        out.prefetched.update(found.prefetched)
+    out.added, saved = _save(state.stored, run["profile_slug"], country_scope)
+    if found is not None:
+        # Only once the boards are saved: a verified lead whose seed could not be saved stays retryable.
+        record_lead_outcomes(found.outcomes, seeds_saved=saved)
     out.requests_by_host = client.requests_by_host()
     out.requests_by_vendor = client.requests_by_vendor()
     return out
 
 
-def _save(stored: list, profile_slug: str, country_scope: str) -> int:
-    """Store the boards for the profile; how many are new (0 when the seed file is corrupt or nothing was found)."""
+def _save(stored: list, profile_slug: str, country_scope: str) -> tuple[int, bool]:
+    """Store the boards for the profile: ``(how many are new, whether the seed file was saved)``.
+
+    Nothing to store counts as saved; a corrupt or unwritable seed file gives ``(0, False)``.
+    """
     if not stored:
-        return 0
+        return 0, True
     try:
-        return seed_store.add_seeds(stored, profile_slug=profile_slug, country_scope=country_scope)
+        return seed_store.add_seeds(stored, profile_slug=profile_slug, country_scope=country_scope), True
     except seed_store.SeedFileError:
-        return 0
+        return 0, False
 
 
 def _feed_hint_rank(row: object, titles: RoleFamilyTitles) -> int:

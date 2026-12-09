@@ -15,7 +15,8 @@ from ultron.cli import main
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.file_lock import open_file_lock
 from ultron.profiles import store as profiles
-from ultron.stages import http_factory
+from ultron.stages import http_factory, sweep
+from ultron.stages.board_catalog import CatalogOffer
 from ultron.stages.candidates import add_candidates
 from ultron.stages.sweep import SWEEP_STATE_FILE, sweep_run
 from ultron.storage import runs
@@ -134,6 +135,29 @@ def test_a_new_inventory_board_reruns_discover(requests_log):
     assert sweep_run(run_id)["ran"] == [] and requests_log == []
 
 
+def test_a_new_board_lead_from_an_earlier_run_reruns_discover_once(requests_log):
+    run_id = _new_run()
+    sweep_run(run_id)
+    earlier = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    runs.write_jsonl(runs.run_dir(earlier) / seeds.SEARCH_PROPOSALS_FILE,
+                     [{"company": "LeadCo", "ats": "greenhouse", "board": "leadco"}])
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert "discover" in out["ran"]
+    assert any("/boards/leadco" in url for url in requests_log)  # the lead was verified
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == [] and requests_log == []
+
+
+def test_a_changed_board_catalog_offer_reruns_discover(requests_log, monkeypatch):
+    run_id = _new_run()
+    sweep_run(run_id)
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == []
+    monkeypatch.setattr(sweep, "load_catalog_offer", lambda slug, profile: CatalogOffer(family=frozenset({"x:y"})))
+    assert "discover" in sweep_run(run_id)["ran"]
+
+
 def test_a_new_feed_row_reruns_discover_and_its_replacement_is_not_a_change(requests_log):
     run_id = _new_run()
     sweep_run(run_id)
@@ -184,7 +208,6 @@ def test_sweep_errors_are_json(requests_log, capsys):
 
 
 def test_sweep_reports_a_stage_failure(requests_log, capsys, monkeypatch):
-    from ultron.stages import sweep
 
     def broken(_run_id):
         raise OSError("disk full")
@@ -195,7 +218,6 @@ def test_sweep_reports_a_stage_failure(requests_log, capsys, monkeypatch):
 
 
 def test_sweep_maps_a_stage_order_error(requests_log, capsys, monkeypatch):
-    from ultron.stages import sweep
 
     def out_of_order(_run_id):
         raise runs.StageOrderError("fetch", "discover_ats")

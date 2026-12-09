@@ -243,7 +243,7 @@ ultron discover ats --run <run_id>
 
 Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidates": 310, "requests": 50,
 "requests_by_domain": [{"host": "boards-api.greenhouse.io", "requests": 12}, ...],
-"seed_groups": {"demand": {...}, "agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "other": {...}, "feed": {...}},
+"seed_groups": {"demand": {...}, "agent": {...}, "hint": {...}, "pack": {...}, "related": {...}, "catalog": {...}, "other": {...}, "feed": {...}},
 "seeds_deprioritized": 3, "seeds_exploration_reserved": 1, "seeds_tail_reserved": 0,
 "search_proposals_verified": 2, "search_proposals_added": 2, "demand_boards": 4}`
 
@@ -258,6 +258,10 @@ demand boards and employer pages are verified first and do not count toward that
 profile's inventory. Discovery reuses the postings gathered during verification.
 Proposals that did not verify, or were left untried by that limit or an exhausted budget, are listed with
 their reason in `search_proposals_unresolved.jsonl`.
+Then, while the budget lasts, a few board leads from earlier runs are verified: ATS boards that their web-search
+hits, feed postings or search proposals named, and employer domains from feed company hints (guessed by domain
+slug on the ATS vendors only; no careers page is opened). A lead that links a blocked source is never used, and a
+lead that found no board waits two weeks before one more try. Boards found this way rank and count like feed boards.
 Workday verification samples up to two pages, so discovery queries those boards with the normal request
 budget. When a Workday board offers a country facet matching a preferred location, discovery interleaves
 pages for those countries with unfiltered pages within the same budget.
@@ -267,11 +271,15 @@ Seeds can be on any of the 21 supported ATS vendors (`references/seeds.md`). Ord
 past runs kept nothing), then companies you
 verified for the profile (and ATS boards discovered via web search) first, then bundled pack seeds in
 the profile's sectors, then `related` seeds (boards verified for another saved profile of the same role
-family, such as a second AI/ML profile, when their country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds
+family, such as a second AI/ML profile, when their country scope fits), then `catalog` boards (boards verified
+for a profile of another role family, or pack boards of another sector, whose recorded postings include titles of
+this profile's family and whose country scope fits), then other seeds linked to the profile, then seeds found in feeds (feed seeds
 never take more than half of the seed slots while curated seeds are left). Pack seeds for another sector
 (a technology pack for a nursing profile) are never queried. Pack and related seeds of the profile's sector
 stored for another region are queried last, with the leftover slots, only when the profile sets
-`remote_policy.required: full_remote`; otherwise they are never queried. Each ATS API host gets at most
+`remote_policy.required: full_remote`; otherwise they are never queried. Large boards verified for a profile of
+another role family (30 or more postings), whose postings may include the family, are queried as `catalog` with
+the leftover slots too, and do not count toward a cold start. Within each group, boards whose recorded postings include the family go first. Each ATS API host gets at most
 the boards that discover's share of the vendor budget allows (half of `max_requests_per_vendor`: 200 with
 `balanced`, 600 with `deep`), filled in that order; boards over it show as `host_capped` in `seed_groups`
 and do not use a seed slot. This is why the companies

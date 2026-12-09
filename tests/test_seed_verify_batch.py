@@ -220,3 +220,33 @@ def test_a_failing_verification_still_releases_its_page_hop_turn(monkeypatch, wo
     monkeypatch.setattr(verify_batch, "verify_proposal", fake)
     with pytest.raises(RuntimeError):
         verify_proposals([Proposal(f"Co {i}") for i in range(3)], client=None, timeout=5, workers=workers)
+
+
+def test_explicit_guesses_are_sent_as_given_without_deferral():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(404)
+
+    guesses = [("breezy", "zeta"), ("greenhouse", "zeta")]
+    [res] = verify_proposals([Proposal("Zeta", domain="zeta.com")], client=make_client(handler), timeout=5,
+                             page_hops=PageHops(total=0), guesses=[guesses])
+    assert res is not None and res.status == "unresolved"
+    vendors = [infer_vendor_from_host(httpx.URL(url).host) for url in seen]
+    assert vendors[0] == "breezy" and set(vendors) == {"breezy", "greenhouse"}  # a low-yield guess, first
+
+
+def test_guesses_go_to_their_own_proposal():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(404)
+
+    proposals = [Proposal("Alpha", domain="alpha.com"), Proposal("Beta", domain="beta.com")]
+    verify_proposals(proposals, client=make_client(handler), timeout=5, page_hops=PageHops(total=0),
+                     guesses=[[("greenhouse", "alphaguess")], [("lever", "betaguess")]])
+    assert any("alphaguess" in u and "greenhouse" in u for u in seen)
+    assert any("betaguess" in u and "lever" in u for u in seen)
+    assert not any("alphaguess" in u and "lever" in u for u in seen)

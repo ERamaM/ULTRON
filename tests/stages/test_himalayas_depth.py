@@ -155,3 +155,50 @@ def test_a_cache_entry_without_a_more_flag_reads_as_the_last_page(tmp_path):
     assert role_feeds._fresh(path, 1.0) == {"rows": [{"title": "x"}], "more": False}
     path.write_text('["not", "a", "page"]', encoding="utf-8")
     assert role_feeds._fresh(path, 1.0) is None
+
+
+def _transport(asked: list[httpx.URL], totals: dict[str, int], status: int = 200) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url)
+        if status != 200:
+            return httpx.Response(status)
+        return httpx.Response(200, json=_payload(request.url.params["q"], int(request.url.params["page"]),
+                                                 totals.get(request.url.params["q"], 0)))
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.parametrize(("preset", "sent"), [("deep", 15), ("fast", 8)])
+def test_a_run_client_budget_cuts_the_walk_without_an_error(preset, sent):
+    from ultron.core import presets
+    from ultron.stages import http_factory
+
+    asked: list[httpx.URL] = []
+    terms = [f"Role {i}" for i in range(6)]
+    client = http_factory.client_for_run({"settings": presets.resolve(preset)},
+                                         transport=_transport(asked, dict.fromkeys(terms, 100)),
+                                         resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None,
+                                         min_interval_per_host=0.0)
+    with client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, terms, client, 5)
+    assert len(asked) == sent and status == {"status": "ok"} and len(rows) == sent * HIMALAYAS_PAGE_SIZE
+
+
+def test_a_spent_client_budget_before_any_page_is_reported():
+    asked: list[httpx.URL] = []
+    client = HttpClient(max_requests=0, max_requests_per_host=5, transport=_transport(asked, {}),
+                        resolver=lambda h, p: ["93.184.216.34"],
+                        sleep=lambda s: None, min_interval_per_host=0.0)
+    with client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, ["Role 0", "Role 1"], client, 5)
+    assert asked == [] and rows == []
+    assert status == {"status": "failed", "error": "RequestBudgetExceeded"}
+
+
+def test_a_429_from_himalayas_ends_the_walk():
+    asked: list[httpx.URL] = []
+    client = HttpClient(max_requests=50, max_requests_per_host=50, transport=_transport(asked, {}, status=429),
+                        resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None, min_interval_per_host=0.0)
+    with client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, [f"Role {i}" for i in range(6)], client, 5)
+    assert {url.params["q"] for url in asked} == {"Role 0"}  # retries of the first page only
+    assert rows == [] and status["status"] == "failed"

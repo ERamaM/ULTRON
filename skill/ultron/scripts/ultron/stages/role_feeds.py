@@ -166,6 +166,20 @@ class _Walk:
         page, status = cached_page(self.source.name, f"{req.url}|{term}", self.source.ttl_hours, fetch)
         return page["rows"], page["more"], status
 
+    def _ends_walk(self, exc: Exception) -> bool:
+        """Whether no further page can be asked: the source said 429, or the run client's budget is spent.
+
+        A spent client budget cuts the walk like ``max_requests`` does, so it is an error only when no page was read.
+        """
+        if isinstance(exc, HostBlocked) or (isinstance(exc, HttpError) and exc.status_code == 429):
+            self.errors.append(_error_name(exc))
+        elif not (isinstance(exc, RequestBudgetExceeded) and exc.scope in ("global", "host")):
+            return False
+        elif not self.statuses:
+            self.errors.append(_error_name(exc))
+        self.left = 0
+        return True
+
     def round(self, requests: list[tuple[str, SourceRequest]]) -> list[str]:
         """Read one page per request while requests are left; the terms whose page says more pages follow."""
         following = []
@@ -174,6 +188,8 @@ class _Walk:
             try:
                 got, more, status = self._page(term, req)
             except (*NETWORK_ERRORS, *PAYLOAD_ERRORS) as exc:
+                if self._ends_walk(exc):
+                    break
                 self.errors.append(_error_name(exc))
                 continue  # a refused or failed page ends its term's walk, not the others'
             self.rows.extend(got)
@@ -190,7 +206,7 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
     term, then page 2 of the terms whose page 1 was full, up to ``max_pages``, so the ``max_requests`` bound cuts the
     deepest pages first. A term that fails does not cost the others: their rows are kept and the source reports
     ``partial``. A request its source's limit does not allow yet is not sent (``rate_limited``) and ends that term;
-    cached pages are still served.
+    cached pages are still served. A 429 from the source, or a spent run client budget, ends the whole walk.
     """
     requests = [(term, req) for term in api_terms(terms)[:source.max_terms]
                 if (req := source.build(term, country)) is not None]

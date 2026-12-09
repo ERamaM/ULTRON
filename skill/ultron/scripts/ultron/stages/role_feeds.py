@@ -143,8 +143,12 @@ def _error_name(exc: Exception) -> str:
     return type(exc).__name__
 
 
+class _OutboundStopped(Exception):
+    """A term missed the cache after its source stopped outbound requests: it is skipped, not reported."""
+
+
 def _ends_source(exc: Exception, read_any: bool, errors: list[str]) -> bool:
-    """Whether no further term can be asked: the source said 429, or the run client's budget is spent.
+    """Whether no further request can be sent: the source said 429, or the run client's budget is spent.
 
     A spent client budget cuts the terms like ``max_terms`` does, so it is an error only when nothing was read.
     """
@@ -163,22 +167,29 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
     A keyed source without keys reports ``not_configured``. ``country`` narrows the sources that filter by country
     (Himalayas). A term that fails does not cost the others: their rows are kept and the source reports
     ``partial``. A request its source's limit does not allow yet is not sent (``rate_limited``); cached answers are
-    still served. A 429 from the source, or a spent run client budget, ends the source's terms.
+    still served. A 429 from the source, or a spent run client budget, stops the source's outbound requests; the
+    remaining terms are still served from fresh cache entries.
     """
     requests = [(term, req) for term in api_terms(terms)[:source.max_terms]
                 if (req := source.build(term, country)) is not None]
     if not requests:
         return {"status": "not_configured" if source.keyed else "no_query"}, []
     rows, statuses, errors = [], set(), []
+    stopped = False
     for term, req in requests:
-        def fetch(r=req) -> list[dict]:
+        def fetch(r=req, stop=stopped) -> list[dict]:
+            if stop:
+                raise _OutboundStopped
             return source.parse(client.request_json(r.url, timeout=timeout, allowed_domains=(r.host,)))
         try:
             got, status = cached_rows(source.name, f"{req.url}|{term}", source.ttl_hours, fetch)
+        except _OutboundStopped:
+            continue
         except (*NETWORK_ERRORS, *PAYLOAD_ERRORS) as exc:
             if _ends_source(exc, bool(statuses), errors):
-                break
-            errors.append(_error_name(exc))
+                stopped = True
+            else:
+                errors.append(_error_name(exc))
             continue
         rows.extend(got)
         statuses.add(status)

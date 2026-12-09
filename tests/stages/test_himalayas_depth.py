@@ -160,3 +160,27 @@ def test_a_429_from_himalayas_ends_its_terms():
         status, rows = role_feeds.role_source_rows(HIMALAYAS, [f"Role {i}" for i in range(6)], client, 5)
     assert {url.params["q"] for url in asked} == {"Role 0"}  # retries of the first term only
     assert rows == [] and status["status"] == "failed"
+
+
+def test_a_429_stops_requests_but_later_terms_are_still_served_from_the_cache():
+    asked: list[httpx.URL] = []
+    with _client(asked) as client:
+        role_feeds.role_source_rows(HIMALAYAS, ["Role 2"], client, 5)
+    asked.clear()
+    with _client(asked, status=429, max_requests=50, per_host=50) as client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, ["Role 0", "Role 1", "Role 2"], client, 5)
+    assert {url.params["q"] for url in asked} == {"Role 0"}  # "Role 1" is never sent
+    assert [row["title"] for row in rows] == ["Role 2 0", "Role 2 1", "Role 2 2"]
+    assert status == {"status": "partial", "error": "HttpError"}
+
+
+def test_a_spent_client_budget_stops_requests_but_serves_later_cached_terms():
+    asked: list[httpx.URL] = []
+    with _client(asked) as client:
+        role_feeds.role_source_rows(HIMALAYAS, ["Role 3"], client, 5)
+    asked.clear()
+    with _client(asked, per_host=1) as client:
+        status, rows = role_feeds.role_source_rows(HIMALAYAS, ["Role 0", "Role 1", "Role 2", "Role 3"], client, 5)
+    assert [url.params["q"] for url in asked] == ["Role 0"]
+    assert len(rows) == 6 and status == {"status": "ok"}
+    assert all("page=" not in str(url) for url in asked)

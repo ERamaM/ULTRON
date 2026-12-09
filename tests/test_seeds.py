@@ -577,8 +577,8 @@ def test_seeds_verify_reports_new_count_and_respects_limit(capsys, tmp_path):
 
 
 def test_seeds_verify_skips_bare_feed_names_without_a_role_family_posting(capsys, tmp_path):
-    # Employer expansion: inside the --limit window, a name with no domain or board is guessed only when the feed
-    # posting that named it fits the profile; the window is not refilled from later rows.
+    # Employer expansion: a name with no domain or board is guessed only when the feed posting that named it fits
+    # the profile, and those names enter the --limit window before bare names that cannot be verified.
     profiles.install_example()
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "fast")
     requests: list[str] = []
@@ -592,8 +592,11 @@ def test_seeds_verify_skips_bare_feed_names_without_a_role_family_posting(capsys
     feed_file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     assert main(["seeds", "verify", "--run", run_id, "--from", str(feed_file), "--limit", "2"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert (out["skipped_no_demand"], out["unresolved"]) == (1, 1)
-    assert [row["company"] for row in runs.read_jsonl(runs.run_dir(run_id) / "seeds_unresolved.jsonl")] == ["Mlco"]
+    assert (out["skipped_no_demand"], out["unresolved"]) == (0, 2)
+    unresolved = runs.read_jsonl(runs.run_dir(run_id) / "seeds_unresolved.jsonl")
+    assert [row["company"] for row in unresolved] == ["Mlco", "Lateco"]
+    assert main(["seeds", "verify", "--run", run_id, "--from", str(feed_file), "--limit", "3"]) == 0
+    assert json.loads(capsys.readouterr().out)["skipped_no_demand"] == 1
     assert requests
 
 

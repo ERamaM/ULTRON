@@ -20,7 +20,7 @@ from ultron import seeds as seed_store
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
-from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint
+from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.seeds.ownership import company_keys
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
@@ -182,11 +182,34 @@ def _save(stored: list, profile_slug: str, country_scope: str) -> int:
         return 0
 
 
-def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None) -> tuple[list, int]:
+def _feed_hint_rank(row: object, titles: RoleFamilyTitles) -> int:
+    """0: the feed posting that named the company fits the role family; 1: it names a board or a site; 2: other."""
+    if not isinstance(row, dict):
+        return 2
+    if titles.matches(str(row.get("title") or "")):
+        return 0
+    return 1 if has_board_evidence(row) else 2
+
+
+def feed_hint_window(rows: list, profile: Mapping[str, Any] | None, limit: int | None) -> tuple[list, int]:
+    """``(rows to verify, rows skipped)`` among the first ``limit`` feed hints in verification order.
+
+    Hints whose posting title fits the profile's role family come first, then hints that name a board or a site,
+    then the rest (file order kept within each group), so a window that only fits ``limit`` names spends it on
+    employers a fitting posting named. ``demanded_feed_hints`` then skips the bare names in the window.
+    """
+    titles = RoleFamilyTitles.from_profile(profile)
+    ordered = sorted(rows, key=lambda row: _feed_hint_rank(row, titles))
+    window = ordered if limit is None else ordered[:limit]
+    return demanded_feed_hints(window, profile, titles=titles)
+
+
+def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None,
+                        titles: RoleFamilyTitles | None = None) -> tuple[list, int]:
     """``(rows to verify, rows skipped)``: feed hints that name a board, a domain or a role-family posting.
 
     Rows that are not objects are kept so the caller still reports them as invalid proposals.
     """
-    titles = RoleFamilyTitles.from_profile(profile)
+    titles = titles or RoleFamilyTitles.from_profile(profile)
     kept = [row for row in rows if not isinstance(row, dict) or demanded_hint(row, titles)]
     return kept, len(rows) - len(kept)

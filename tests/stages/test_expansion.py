@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ultron.core.discovery.demand import RoleFamilyTitles
-from ultron.stages.expansion import _ordered_proposals, demanded_feed_hints, first_party_proposals
+from ultron.stages.expansion import _ordered_proposals, demanded_feed_hints, feed_hint_window, first_party_proposals
 
 PROFILE = {"criteria": {"vocabulary_packs": [], "role_focus_terms": ["financial controller"],
                         "role_signal_terms": ["ifrs"]}}
@@ -58,3 +58,15 @@ def test_a_corrupt_seed_file_stores_nothing():
     seed = AtsBoardSeed(seed_id="lever:acme", company="Acme", ats="lever", board_identifier="acme")
     assert _save([seed], "profile", "EU") == 0
     assert _save([], "profile", "EU") == 0
+
+
+def test_feed_hint_window_tries_role_family_titles_first_then_evidence_then_the_rest():
+    rows = [{"company": "Bare"}, {"company": "Dom", "domain": "dom.example"}, ["bad"],
+            {"company": "Fit1", "title": "Financial Controller"}, {"company": "Other", "title": "Sales Director"},
+            {"company": "Fit2", "title": "Senior Financial Controller", "ats": "lever", "board": "fit2"}]
+    kept, skipped = feed_hint_window(rows, PROFILE, 3)
+    assert [r["company"] for r in kept] == ["Fit1", "Fit2", "Dom"] and skipped == 0
+    kept, skipped = feed_hint_window(rows, PROFILE, None)
+    assert [r["company"] if isinstance(r, dict) else r for r in kept] == ["Fit1", "Fit2", "Dom", ["bad"]]
+    assert skipped == 2
+    assert feed_hint_window(rows, PROFILE, 0) == ([], 0)

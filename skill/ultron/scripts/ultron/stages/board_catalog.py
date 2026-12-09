@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.infra import home
-from ultron.profiles.families import FAMILY_CHECKS_PER_BOARD, family_fingerprint, family_title_hits
+from ultron.profiles.families import FAMILY_CHECKS_PER_BOARD, distinctive_words, family_fingerprint, family_title_hits
 from ultron.seeds.inventory import auto_seeds_path, is_unconfirmed, make_seed_id, read_yaml_seeds
 from ultron.storage import ledger
 from ultron.storage.board_catalog import (
@@ -118,8 +118,18 @@ def verified_board_sizes() -> dict[str, int]:
     return sizes
 
 
-def count_missing_families(listings: Mapping[str, BoardListing], counted: Mapping[str, object], profile: dict,
-                           matches: Callable[[str], bool], budget: int = FAMILY_CHECK_BUDGET,
+def family_words(matcher: RoleFamilyTitles) -> frozenset[str]:
+    """The distinctive words of the role terms ``matcher`` really matches titles with.
+
+    These are the profile's role focus terms, else its target titles (and their synonyms), else its vocabulary pack's
+    default role and title terms, so a profile with target titles but no focus terms still narrows titles.
+    """
+    pack_terms = () if matcher.role_terms else matcher.vocabulary.role_terms
+    return distinctive_words((*matcher.role_terms, *matcher.title_vocabulary.role_terms, *pack_terms))
+
+
+def count_missing_families(listings: Mapping[str, BoardListing], counted: Mapping[str, object],
+                           words: frozenset[str], matches: Callable[[str], bool], budget: int = FAMILY_CHECK_BUDGET,
                            ) -> dict[str, tuple[int, int]]:
     """``{seed_key: (candidates, matched)}`` for listings not in ``counted``, largest boards first.
 
@@ -139,7 +149,7 @@ def count_missing_families(listings: Mapping[str, BoardListing], counted: Mappin
             continue
         if calls >= budget:
             break
-        out[key] = family_title_hits(list(row.titles), profile, counted_match,
+        out[key] = family_title_hits(list(row.titles), words, counted_match,
                                      max_checks=min(FAMILY_CHECKS_PER_BOARD, budget - calls))
     return out
 
@@ -161,7 +171,8 @@ def load_catalog_offer(profile_slug: str, profile: dict | None) -> CatalogOffer:
                 return build_offer({}, {}, sizes)
             fingerprint = family_fingerprint(profile)
             counts = read_family_counts(conn, profile_slug, fingerprint)
-            fresh = count_missing_families(listings, counts, profile, RoleFamilyTitles.from_profile(profile).matches)
+            matcher = RoleFamilyTitles.from_profile(profile)
+            fresh = count_missing_families(listings, counts, family_words(matcher), matcher.matches)
             if fresh:
                 with conn:
                     for key, (candidates, matched) in fresh.items():
@@ -173,13 +184,14 @@ def load_catalog_offer(profile_slug: str, profile: dict | None) -> CatalogOffer:
     return build_offer(listings, counts, sizes)
 
 
-def listing_row(seed_key: str, company: str, titles: list[str], matched: int, profile: dict) -> dict:
+def listing_row(seed_key: str, company: str, titles: list[str], profile: dict, matcher: RoleFamilyTitles) -> dict:
     """The ``storage.board_catalog.LISTINGS_FILE`` row of one queried board (its titles sampled, all counted).
 
-    ``matched`` is how many postings matched the run's ``profile``; ``candidates`` how many titles name one of its
-    distinctive role words (at least ``matched``).
+    The run profile's family count comes from the title sample with its title-only ``matcher``, exactly as
+    ``count_missing_families`` counts it for other profiles, so the cached count never depends on the run's location
+    or remote filters.
     """
-    candidates, _matched = family_title_hits(titles, profile, lambda _title: False, max_checks=0)
+    sample = title_sample(titles)
+    candidates, matched = family_title_hits(sample, family_words(matcher), matcher.matches)
     return {"seed_key": seed_key, "company": company, "listed": len(titles), "matched": matched,
-            "candidates": max(candidates, matched), "fingerprint": family_fingerprint(profile),
-            "titles": title_sample(titles)}
+            "candidates": candidates, "fingerprint": family_fingerprint(profile), "titles": sample}

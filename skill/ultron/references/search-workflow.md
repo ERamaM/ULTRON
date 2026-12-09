@@ -31,9 +31,9 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 | preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` | 250 | 400 | 180 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
-| `deep` (default) | 250 | 4000 | 400 | 120 | 60 | 100 (3) |
-| `seed_boost` | 250 | 4000 | 400 | 220 | 120 | 130 (4) |
+| `balanced` | 250 | 400 | 600 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
+| `deep` (default) | 250 | 4000 | 1000 | 120 | 60 | 100 (3) |
+| `seed_boost` | 250 | 4000 | 1000 | 220 | 120 | 130 (4) |
 
 A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
 for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring
@@ -270,7 +270,9 @@ and across every stage and `seeds verify` call of that run, one request cap (the
 (HTTP 403) with no success between them, block the vendor for the rest of the run: its remaining boards and
 postings are recorded as `vendor_blocked` and get no request. Workable (90 seconds) and Workday (60 seconds) are
 only paused, at most three times per run each, because their rate limits lift by themselves; discover retries the boards it skipped during a pause once,
-after the other boards. Verification stops at half of the cap. Discover may spend another half on top of what
+after the other boards. Discover lists each vendor's boards in its own lane, with the lanes in parallel, so a slow
+or paused vendor only delays its own boards. Once only paused vendors are left, it waits at most 30 seconds more:
+boards whose pause lasts longer are recorded as `vendor_paused_timeout`, get no request and stay eligible next run. Verification stops at half of the cap. Discover may spend another half on top of what
 verification spent, but never more than three quarters of the cap, so fetch always keeps at least a quarter; discover splits its part evenly between the run's Workday boards. Boards or postings left
 out by the cap are recorded as `vendor_budget_exhausted`. The `discover ats` and `fetch` outputs add
 `requests_by_vendor` and `vendors_blocked`; the run folder keeps the state in `vendor_budget.json`. A blocked
@@ -317,7 +319,7 @@ tried, fetch stops early: the output has `"stopped": "navigation_failures"` and 
 ultron filter --run <run_id>
 ```
 
-Output (the geography rules follow the profile's scope, see `references/profile.md`): `{"kept": 0, "ambiguous": 65, "discarded": 145, "rescued_discards": 4, "discard_reasons": {"seniority_not_senior": 60, "non_matching_role_family": 50, "hybrid_or_not_explicit_remote": 35}}`
+Output (the geography rules follow the profile's scope, see `references/profile.md`): `{"kept": 0, "ambiguous": 65, "discarded": 145, "rescued_discards": 4, "semantic_rescues": 2, "discard_reasons": {"seniority_not_senior": 60, "non_matching_role_family": 50, "hybrid_or_not_explicit_remote": 35}}`
 
 - `discarded`: failed a strict rule (seniority, role family, remote, location, closed...). Final.
 - `ambiguous`: every posting that survived the strict rules (heuristic `keep` or `unsure`). This is
@@ -334,6 +336,12 @@ Output (the geography rules follow the profile's scope, see `references/profile.
   Manager"). Their row has
   `rescued_discard: {"reason", "stage"}` and the heuristic verdict is `discard`; closed, expired,
   profile-excluded and non-ATS postings are never rescued. Unevaluated, they stay discarded at finalize.
+- `semantic_rescues`: role-family discards whose title still reads as the profile's family, found offline from
+  the profile's own role terms ("Senior Accountant" for a profile listing "accounting manager"). A title that
+  holds only a weaker word of those terms also needs some of the profile's terms in its description. They are
+  part of `ambiguous`, at most 15 per run, 2 per employer and one per role, best score first, and only when the
+  posting would pass every other check. Their row has `semantic_rescue: {"reason", "stage", "score", "why", ...}`,
+  `evaluate pending` returns them last with the `why`, and unevaluated they stay discarded at finalize.
 - `kept`: postings that skip the queue; with default presets this is always 0, because every heuristic
   keep scores above the ambiguity threshold and goes to the ambiguous queue.
 
@@ -365,7 +373,8 @@ Output: `{"recorded": 10, "pending": 40, "pending_ambiguous": 35}`
 Rules:
 
 - `pending` returns unrecorded items with heuristic `unsure` first, then the rescued discards
-  (`heuristic.verdict: "discard"`), then the heuristic keeps (file order within each group). The queue only moves when you record: record every item of a batch
+  (`heuristic.verdict: "discard"`), then the heuristic keeps, then the semantic rescues (their item has a
+  `semantic_rescue` line saying why the title may fit; file order within each group). The queue only moves when you record: record every item of a batch
   before asking for the next one.
 - `record` is all-or-nothing: one bad line rejects the whole file with
   `{"error": "invalid_evaluation", "line": N, "identity_key": "...", "reason": "..."}`. Fix that line
@@ -374,7 +383,7 @@ Rules:
   discards and heuristic keeps as far as the preset allows: `fast` unsure only; `balanced` about 5
   batches in total; `deep` / `seed_boost` until done or the user's patience runs out. Heuristic keeps
   usually need only a quick confirmation. Items you never record keep their heuristic verdict at
-  finalize (keeps stay keeps, unsure stays unsure, rescued discards stay discarded). Tell the user how
+  finalize (keeps stay keeps, unsure stays unsure, rescued and semantic rescues stay discarded). Tell the user how
   many were left to the heuristic.
 - Keep evaluations out of the conversation: write them to the file, do not echo them back.
 

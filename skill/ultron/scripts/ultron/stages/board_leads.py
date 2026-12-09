@@ -203,12 +203,18 @@ def _skipped_leads() -> frozenset[str]:
         return frozenset()
 
 
-def _record_outcomes(outcomes: Mapping[str, str]) -> None:
-    if not outcomes or not _ledger_ready():
+def record_lead_outcomes(outcomes: Mapping[str, str], *, seeds_saved: bool) -> None:
+    """Remember the checked leads, so a lead without a board waits before a retry.
+
+    Call it once the boards the leads found were saved: when the seed file could not be saved (``seeds_saved`` false),
+    verified leads are not recorded, so a later run verifies and stores them again.
+    """
+    kept = outcomes if seeds_saved else {key: status for key, status in outcomes.items() if status != "verified"}
+    if not kept or not _ledger_ready():
         return
     try:
         with closing(ledger.connect()) as conn, conn:
-            board_catalog.record_lead_attempts(conn, outcomes)
+            board_catalog.record_lead_attempts(conn, kept)
     except sqlite3.Error:
         return
 
@@ -280,9 +286,8 @@ def collect_board_leads(known: Iterable[tuple[str, str]]) -> list[BoardLead]:
 
 
 def verify_board_leads(leads: list[BoardLead], *, client: HttpClient, timeout: int) -> LeadVerification:
-    """Verify ``leads`` and remember which ones were checked, so a lead without a board waits before a retry."""
+    """Verify ``leads``; the caller saves the boards found, then records the outcomes (``record_lead_outcomes``)."""
     if not leads:
         return LeadVerification()
     found, _spent = verify_leads(leads, client=client, timeout=timeout)
-    _record_outcomes(found.outcomes)
     return found

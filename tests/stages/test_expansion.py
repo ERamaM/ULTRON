@@ -56,8 +56,8 @@ def test_a_corrupt_seed_file_stores_nothing():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("seeds: [unclosed", encoding="utf-8")
     seed = AtsBoardSeed(seed_id="lever:acme", company="Acme", ats="lever", board_identifier="acme")
-    assert _save([seed], "profile", "EU") == 0
-    assert _save([], "profile", "EU") == 0
+    assert _save([seed], "profile", "EU") == (0, False)
+    assert _save([], "profile", "EU") == (0, True)
 
 
 def test_feed_hint_window_tries_role_family_titles_first_then_evidence_then_the_rest():

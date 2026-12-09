@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
+from ultron.core.decision.semantic_recall import RecallMatch, SemanticRecall
 from ultron.core.decision.unit import characterize_job, load_allowed_domains
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
@@ -42,6 +44,13 @@ _TOKEN_RE = re.compile(r"[^\s,;|/()]+")
 _GROUP_FIELD_CHARS = 300
 _COUNTRY_WORDS = frozenset(term for term in COUNTRY_TERMS if " " not in term)
 HARD_EVIDENCE_REASONS = frozenset({"expired_or_closed", "location_excluded", "outside_ats_allowlist"})
+# Role-family discards whose title still reads as the profile's family (``core.decision.semantic_recall``) go to the
+# agent after every other rescue: at most this many per run and per employer, one per role, best score first.
+SEMANTIC_RESCUE_REASON = "non_matching_role_family"
+MAX_SEMANTIC_RESCUES = 15
+SEMANTIC_RESCUES_PER_EMPLOYER = 2
+# Candidates characterized once more with their title as a role term, at most (one more heuristic pass each).
+MAX_SEMANTIC_CHECKS = 60
 
 
 def allows_outside_allowlist(row: dict) -> bool:
@@ -78,10 +87,17 @@ def _rescuable(
         return False
     return (
         result["pipeline_characterization"]["stage"] == "heuristic_evaluator"
-        and result["hard_filter"]["keep"]
-        and evaluation.open_status_ok
         and evaluation.discard_category != "closed_or_invalid"
         and evaluation.discard_reason not in HARD_EVIDENCE_REASONS
+        and _passes_hard_gates(result, job, excluded_locations)
+    )
+
+
+def _passes_hard_gates(result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...]) -> bool:
+    """Whether the hard filters keep the posting, it is open and it names none of the profile's excluded locations."""
+    return bool(
+        result["hard_filter"]["keep"]
+        and result["_evaluation"].open_status_ok
         and not (
             excluded_locations
             and location_excluded(f"{job.location}\n{job.remote_text}\n{job.body_text}", excluded_locations)
@@ -198,6 +214,94 @@ def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize)
             "heuristic": evaluation.model_dump(mode="json")}
 
 
+@dataclass(frozen=True, slots=True)
+class _RoleDiscard:
+    """A role-family discard the semantic recall may send to the agent."""
+
+    job: ExtractedJob
+    result: dict
+    discard: dict
+    ambiguity: Callable[[], int]
+    # The posting characterized again with its own title added to the profile's role terms.
+    recheck: Callable[[], dict]
+
+
+def with_title_as_role_term(profile: dict, title: str) -> dict:
+    """A copy of ``profile`` whose ``role_focus_terms`` also hold ``title``: every other check stays the same."""
+    criteria = dict(profile.get("criteria") or {})
+    criteria["role_focus_terms"] = [*(criteria.get("role_focus_terms") or ()), title]
+    return {**profile, "criteria": criteria}
+
+
+def _passes_with_title_as_role(result: dict) -> bool:
+    """Whether a posting checked with its title as a role term is kept, or discarded only on a soft evaluator reason.
+
+    The heuristic evaluator stops at its first discard reason, so the role-family discard hid every later check:
+    with the role match taken away, a hybrid, closed or excluded posting is still never rescued.
+    """
+    decision = result["pipeline_characterization"]
+    if decision["outcome"] != "discard":
+        return True
+    evaluation = result["_evaluation"]
+    return (decision["stage"] == "heuristic_evaluator"
+            and evaluation.discard_category not in {"role_family", "closed_or_invalid"}
+            and evaluation.discard_reason not in HARD_EVIDENCE_REASONS)
+
+
+def _semantic_entry(candidate: _RoleDiscard, match: RecallMatch) -> dict:
+    heuristic = candidate.result["_evaluation"].model_copy(update={
+        "keep": False, "verdict": "discard", "discard_reason": candidate.discard["reason"],
+        "discard_category": "role_family",
+    })
+    return {
+        "identity_key": candidate.discard["identity_key"],
+        "job": candidate.job.model_dump(mode="json"),
+        "heuristic": heuristic.model_dump(mode="json"),
+        "ambiguity": candidate.ambiguity(),
+        "semantic_rescue": {
+            "reason": candidate.discard["reason"], "stage": candidate.discard["stage"], "score": match.score,
+            "title_words": list(match.title_words), "body_terms": list(match.body_terms), "why": match.reason(),
+        },
+    }
+
+
+def semantic_rescues(
+    candidates: list[_RoleDiscard], recall: SemanticRecall, criteria: dict | None,
+    taken_groups: Iterable[tuple[str, str]] = (),
+) -> list[dict]:
+    """Ambiguous-queue entries for the role-family discards whose title reads as the profile's family, best first.
+
+    Only rows that pass the hard gates and are not limited to another country are scored. Each role takes one slot
+    (none when an earlier rescue already holds its ``rescue_group``), an employer at most
+    ``SEMANTIC_RESCUES_PER_EMPLOYER`` and the run at most ``MAX_SEMANTIC_RESCUES``; a candidate is taken only when,
+    with its title as a role term, it would pass every other check (``_passes_with_title_as_role``).
+    """
+    scored: list[tuple[float, int, _RoleDiscard, RecallMatch]] = []
+    for position, candidate in enumerate(candidates):
+        match = recall.match(candidate.job.title, candidate.job.body_text)
+        if match is not None and location_order(candidate.job, criteria) != 2:
+            scored.append((-match.score, position, candidate, match))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    groups = set(taken_groups)
+    per_employer: Counter[str] = Counter()
+    entries: list[dict] = []
+    checks = 0
+    for _score, _position, candidate, match in scored:
+        if len(entries) >= MAX_SEMANTIC_RESCUES or checks >= MAX_SEMANTIC_CHECKS:
+            break
+        group = rescue_group(candidate.job)
+        if group is not None and (group in groups or per_employer[group[0]] >= SEMANTIC_RESCUES_PER_EMPLOYER):
+            continue
+        checks += 1
+        if not _passes_with_title_as_role(candidate.recheck()):
+            continue
+        if group is not None:
+            groups.add(group)
+            per_employer[group[0]] += 1
+        entries.append(_semantic_entry(candidate, match))
+    return entries
+
+
 def filter_run(run_id: str) -> dict:
     """Apply deterministic filters and ambiguity scoring to fetched postings."""
     runs.require_stage(run_id, "filter")
@@ -217,6 +321,7 @@ def filter_run(run_id: str) -> dict:
         "ambiguous": len(ambiguous),
         "discarded": len(discarded),
         "rescued_discards": sum(1 for entry in ambiguous if "rescued_discard" in entry),
+        "semantic_rescues": sum(1 for entry in ambiguous if "semantic_rescue" in entry),
         "discard_reasons": dict(reasons.most_common()),
     }
 
@@ -227,7 +332,8 @@ def classify_postings(
     """Split fetched posting rows into ``(kept, ambiguous, discarded, discard reasons)`` for ``profile``.
 
     Pure: it reads and writes nothing, so ``profile explain --run`` can replay a run with a draft profile.
-    Rescued discards (``rescued_discard`` set) are part of ``ambiguous``, exactly as ``filter_run`` writes them.
+    Rescued discards (``rescued_discard`` or ``semantic_rescue`` set) are part of ``ambiguous``, exactly as
+    ``filter_run`` writes them.
     """
     allowed = load_allowed_domains()
     pack = active_pack(profile)
@@ -243,11 +349,25 @@ def classify_postings(
     ambiguous: list[dict] = []
     discarded: list[dict] = []
     rescue_candidates: list[tuple[int, float, int, dict, dict]] = []
+    role_discards: list[_RoleDiscard] = []
+    titles: list[str] = []
     reasons: Counter[str] = Counter()
+
+    def role_discard(job: ExtractedJob, row: dict, result: dict, discard: dict) -> _RoleDiscard:
+        return _RoleDiscard(
+            job, result, discard,
+            ambiguity=lambda: scorer.score(job, result["_evaluation"], classification_signals=result["_signals"]),
+            recheck=lambda: characterize_job(
+                job, with_title_as_role_term(profile, job.title), allowed, vocabulary=pack, geo=geo,
+                role_negatives=role_negatives, allow_outside_ats_allowlist=allows_outside_allowlist(row),
+                target_regions=target_regions,
+            ),
+        )
 
     for order, row in enumerate(rows):
         job = ExtractedJob(**row["job"])
         identity = row["identity_key"]
+        titles.append(job.title)
         result = characterize_job(
             job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
             allow_outside_ats_allowlist=allows_outside_allowlist(row),
@@ -262,6 +382,8 @@ def classify_postings(
                 location=job.location, remote_text=job.remote_text,
             ).model_dump(mode="json")
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
+            if reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations):
+                role_discards.append(role_discard(job, row, result, discard))
             web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
                 job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
                 allow_outside_ats_allowlist=True, target_regions=target_regions,
@@ -312,4 +434,30 @@ def classify_postings(
     for discard in left:
         discarded.append(discard)
         reasons[discard["reason"]] += 1
+    # Then role-family discards whose title still reads as the profile's family, after every other rescue.
+    taken = (group for entry in rescued if (group := rescue_group(ExtractedJob(**entry["job"]))) is not None)
+    recall = SemanticRecall(profile.get("criteria"), titles)
+    discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
+                                       ambiguous=ambiguous, discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
+
+
+def _move_semantic_rescues(
+    role_discards: list[_RoleDiscard], recall: SemanticRecall, criteria: dict | None,
+    taken: Iterable[tuple[str, str]], *, ambiguous: list[dict], discarded: list[dict], reasons: Counter[str],
+) -> list[dict]:
+    """Append the semantic rescues of the still-discarded rows to ``ambiguous``; return the remaining discards.
+
+    ``reasons`` loses the moved rows' reasons in place; the other discards keep their order.
+    """
+    still_discarded = {discard["identity_key"] for discard in discarded}
+    semantic = semantic_rescues([item for item in role_discards if item.discard["identity_key"] in still_discarded],
+                                recall, criteria, taken)
+    moved = {entry["identity_key"] for entry in semantic}
+    if not moved:
+        return discarded
+    ambiguous.extend(semantic)
+    reasons.subtract(discard["reason"] for discard in discarded if discard["identity_key"] in moved)
+    for reason in [reason for reason, count in reasons.items() if count <= 0]:
+        del reasons[reason]
+    return [discard for discard in discarded if discard["identity_key"] not in moved]

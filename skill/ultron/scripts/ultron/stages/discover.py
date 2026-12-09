@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections import deque
+import threading
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -13,7 +13,6 @@ from math import ceil
 from urllib.parse import urlparse
 
 from ultron import seeds as seed_store
-from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.ashby import ASHBY_API_HOST
 from ultron.core.ats.identity import seed_identity
 from ultron.core.discovery.demand import RoleFamilyTitles, demand_board_keys
@@ -32,7 +31,7 @@ from ultron.core.sectors import profile_sector_values
 from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
 from ultron.infra import home
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked, top_hosts
+from ultron.infra.net import top_hosts
 from ultron.profiles.families import load_saved_profiles, related_profiles, related_profiles_by_role_word, role_family
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
 from ultron.seeds.inventory import confirmed_board_claims, is_unconfirmed_board
@@ -40,6 +39,7 @@ from ultron.seeds.recovery import BoardRecovery
 from ultron.stages.board_catalog import CatalogOffer, listing_row, load_catalog_offer
 from ultron.stages.board_leads import LEAD_SOURCE_TYPE
 from ultron.stages.board_listing import board_listing_fields
+from ultron.stages.board_sweep import BoardFetch, sweep_boards
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.expansion import first_party_proposals, verify_search_proposals
 from ultron.stages.http_factory import (
@@ -293,34 +293,6 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
 # Fewer seeds than this that fit the profile make a run a cold start: the skill then proposes more companies
 # and runs more ATS ``site:`` searches (MARK II cold-start mode).
 COLD_START_SEEDS = 15
-
-
-def _defer_paused(client, vendor: str, seed, deferred: set[str]) -> bool:
-    """Whether to retry ``seed`` after the other boards: its vendor is paused (not blocked) and it was not deferred."""
-    budget = client.vendor_budget
-    if budget is None or vendor in budget.blocked or vendor not in budget.paused_until or seed.seed_id in deferred:
-        return False
-    deferred.add(seed.seed_id)
-    return True
-
-
-# A deferred board waits out at most this much of its vendor's pause before its one retry (campaign C25: Workable's
-# second pause, 260 s, was still running when its 25 deferred boards came back, so all were skipped unqueried).
-MAX_PAUSE_WAIT_SECONDS = 300.0
-
-
-def wait_out_pause(client, vendor: str, seed, deferred: set[str]) -> None:
-    """Before the retry of a deferred board, sleep through what is left of its vendor's pause when that is short."""
-    budget = client.vendor_budget
-    if budget is None or seed.seed_id not in deferred:
-        return
-    remaining = budget.pause_remaining(vendor)
-    allowance = client.vendor_allowance(vendor)
-    # No request can follow the pause when the vendor's allowance or the client's global budget is spent: no wait
-    # (Codex review of #211).
-    spent = client.requests_made >= client.max_requests or (allowance is not None and allowance <= 0)
-    if remaining and remaining <= MAX_PAUSE_WAIT_SECONDS and not spent:
-        client.wait(remaining)
 
 
 def related_profile_sectors(profile_slug: str, profile: dict | None) -> dict[str, frozenset[str]]:
@@ -627,6 +599,61 @@ def _merge_counts(*counts: dict[str, int]) -> dict[str, int]:
     return dict(sorted(merged.items()))
 
 
+def _sweep_selected(seeds: list, prefetched: Mapping[str, list], client, *, timeout: float,
+                    preferred_locations) -> tuple[dict[int, BoardFetch], bool]:
+    """Outcomes of the selected boards by selection index: prefetched postings, the rest listed by the sweep."""
+    outcomes = {index: BoardFetch(postings=prefetched[seed.seed_id])
+                for index, (seed, _group) in enumerate(seeds) if seed.seed_id in prefetched}
+    budget_spent = threading.Event()
+    outcomes.update(sweep_boards(
+        [(index, seed) for index, (seed, _group) in enumerate(seeds) if index not in outcomes], client,
+        timeout=timeout, preferred_locations=preferred_locations, budget_spent=budget_spent,
+    ))
+    return outcomes, budget_spent.is_set()
+
+
+@dataclass(frozen=True, slots=True)
+class _BoardMatcher:
+    """Turns one board's postings into its ``board_report`` row and its candidate rows (best matches first)."""
+
+    title_vocabulary: object
+    pack: object
+    geo: GeoScope
+    remote_required: bool
+    scope: Mapping
+    per_seed: int
+    claims: object
+
+    def __call__(self, seed, group: str, postings: list) -> tuple[dict, list[CandidateUrl]]:
+        """Return the board's report row and the candidates of its first ``per_seed`` matching postings."""
+        scope = self.scope
+        kept = [
+            p for p in postings
+            if passes_coarse_prefilter(p, title_vocabulary=self.title_vocabulary, vocabulary=self.pack)
+            and not is_clearly_ineligible_at_discovery(
+                p, geo=self.geo, remote_required=self.remote_required, excluded_location_terms=scope["excluded_terms"],
+            )
+        ]
+        kept.sort(
+            key=lambda p: posting_rank_score(
+                p,
+                title_vocabulary=self.title_vocabulary,
+                vocabulary=self.pack,
+                geo=self.geo,
+                remote_required=self.remote_required,
+                preferred_regions=scope["preferred"],
+                eligibility_terms=scope["eligibility_terms"],
+                excluded_location_terms=scope["excluded_terms"],
+            ),
+            reverse=True,
+        )
+        report = {"seed_key": seed_key(seed), "company": seed.company, "group": group,
+                  "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - self.per_seed)}
+        unverified = is_unconfirmed_board(seed, self.claims)
+        rows = [posting_candidate(seed, posting, unverified_employer=unverified) for posting in kept[:self.per_seed]]
+        return report, [row for row in rows if row is not None]
+
+
 def discover_ats(run_id: str) -> dict:
     """Query ATS board APIs for active profile seeds and record candidate URLs."""
     run = runs.load_run(run_id)
@@ -651,7 +678,7 @@ def discover_ats(run_id: str) -> dict:
         first_party=first_party_proposals(run_candidates, titles),
     )
     demand |= search.demand  # boards that demanded employer pages link directly
-    prefetched = {seed_id: [clean_posting(p) for p in jobs] for seed_id, jobs in search.prefetched.items()}
+    prefetched = {seed_id: list(jobs) for seed_id, jobs in search.prefetched.items()}  # cleaned when matched
     verify_requests = search.requests_by_host
     per_host = discover_host_cap(settings)
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=DISCOVER_VENDOR_SHARE,
@@ -670,134 +697,45 @@ def discover_ats(run_id: str) -> dict:
         for seed in retired_seeds
     ]
 
+    claims = confirmed_board_claims(inventory_rows(None))
+    recovery = BoardRecovery(run["profile_slug"], profile_seed_scope(profile))
+    outcomes, budget_spent = _sweep_selected(seeds, prefetched, client, timeout=timeout,
+                                             preferred_locations=scope["preferred"])
+    for index, (seed, group) in enumerate(seeds):
+        if outcomes[index].offer_recovery:
+            recovery.offer(seed, group)
+    known_seed_ids = {seed.seed_id for seed, _group in seeds}
+    while recovery.pending and not budget_spent:
+        alternative = recovery.resolve(client, timeout, known_seed_ids)
+        if alternative is None:
+            continue
+        recovered_seed, group, jobs = alternative
+        known_seed_ids.add(recovered_seed.seed_id)
+        outcomes[len(seeds)] = BoardFetch(postings=list(jobs))
+        seeds.append((recovered_seed, group))
+
+    # Assembled in selection order (recovered boards last), whatever order the vendor lanes finished in.
+    match = _BoardMatcher(title_vocabulary, pack, geo, remote_required, scope, per_seed, claims)
     candidates: list[CandidateUrl] = []
     seen_urls: set[str] = set()
     errors: list[dict] = []
-    claims = confirmed_board_claims(inventory_rows(None))
     listings: list[dict] = []
     queried = 0
-    budget_spent = False
-    # Workday boards paginate: each one gets an equal share of what the vendor budget leaves for this stage.
-    workday_left = sum(1 for seed, _group in seeds if seed.ats == "workday" and seed.seed_id not in prefetched)
-
-    # Boards of a vendor whose breaker only paused it are retried once, after the other boards.
-    queue = deque(seeds)
-    deferred: set[str] = set()
-    recovery = BoardRecovery(run["profile_slug"], profile_seed_scope(profile))
-    known_seed_ids = {seed.seed_id for seed, _group in seeds}
-    while queue or (recovery.pending and not budget_spent):
-        if not queue:
-            alternative = recovery.resolve(client, timeout, known_seed_ids)
-            if alternative is None:
-                continue
-            recovered_seed, group, jobs = alternative
-            known_seed_ids.add(recovered_seed.seed_id)
-            prefetched[recovered_seed.seed_id] = [clean_posting(job) for job in jobs]
-            seeds.append((recovered_seed, group))
-            queue.append((recovered_seed, group))
-        seed, _group = queue.popleft()
-        if seed.seed_id in prefetched:
-            queried += 1
-            postings = prefetched[seed.seed_id]
-        else:
-            if budget_spent:
-                errors.append({"seed_id": seed.seed_id, "error": "request_budget_exhausted", "skipped": True})
-                continue
-            wait_out_pause(client, seed.ats, seed, deferred)
-            queried += 1
-            try:
-                options = {}
-                if seed.ats == "workday":
-                    options["preferred_locations"] = scope["preferred"]
-                    allowance = client.vendor_allowance("workday")
-                    if allowance is not None:
-                        options["max_pages"] = max(1, allowance // max(1, workday_left))
-                    workday_left -= 1
-                elif seed.ats == "greenhouse":
-                    options["include_content"] = True  # fetch then builds Greenhouse-hosted postings with no request
-                postings = [clean_posting(p) for p in fetch_vendor_jobs(
-                    seed.ats, seed.board_identifier, client=client, timeout=timeout, **options)]
-            except RequestBudgetExceeded as exc:
-                if exc.scope == "host":
-                    errors.append({
-                        "seed_id": seed.seed_id, "error": "host_budget_exhausted", "host": exc.host, "skipped": True,
-                    })
-                elif exc.scope == "vendor":
-                    errors.append({
-                        "seed_id": seed.seed_id, "error": "vendor_budget_exhausted", "vendor": exc.vendor,
-                        "skipped": True,
-                    })
-                else:
-                    budget_spent = True
-                    errors.append({"seed_id": seed.seed_id, "error": "request_budget_exhausted", "skipped": True})
-                continue
-            except AtsClientError as exc:
-                errors.append({"seed_id": seed.seed_id, "error": str(exc)})
-                continue
-            except VendorBlocked as exc:
-                if _defer_paused(client, exc.vendor, seed, deferred):
-                    queried -= 1
-                    workday_left += seed.ats == "workday"  # its share of the Workday pages waits for the retry
-                    queue.append((seed, _group))
-                    continue
-                # Hosts of this vendor (any tenant) answered 429/403 too often in this run: no request was sent.
-                errors.append({"seed_id": seed.seed_id, "error": "vendor_blocked", "vendor": exc.vendor,
-                               "host": exc.host, "skipped": True})
-                if exc.vendor in client.vendors_blocked():
-                    recovery.offer(seed, _group)
-                continue
-            except HostBlocked as exc:
-                # The host kept answering 429/403: no request was sent for this board.
-                errors.append({"seed_id": seed.seed_id, "error": "host_blocked", "host": str(exc).split(": ", 1)[-1],
-                               "skipped": True})
-                recovery.offer(seed, _group)
-                continue
-            except HttpError as exc:
-                # The rate-limited answer that started a vendor pause: this board is retried after the others too.
-                if exc.status_code == 429 and _defer_paused(client, seed.ats, seed, deferred):
-                    queried -= 1
-                    workday_left += seed.ats == "workday"
-                    queue.append((seed, _group))
-                    continue
-                if exc.status_code == 404 or seed.ats in client.vendors_blocked():
-                    recovery.offer(seed, _group)
-                errors.append({"seed_id": seed.seed_id, "error": f"http_error: {exc} (status={exc.status_code})"})
-                continue
-            except URLRejected as exc:
-                errors.append({"seed_id": seed.seed_id, "error": f"url_rejected: {exc}"})
-                continue
-            except (ValueError, KeyError, TypeError, AttributeError) as exc:
-                errors.append({"seed_id": seed.seed_id, "error": f"unexpected_payload: {exc!r}"})
-                continue
-        kept = [
-            p for p in postings
-            if passes_coarse_prefilter(p, title_vocabulary=title_vocabulary, vocabulary=pack)
-            and not is_clearly_ineligible_at_discovery(
-                p, geo=geo, remote_required=remote_required, excluded_location_terms=scope["excluded_terms"],
-            )
-        ]
-        kept.sort(
-            key=lambda p: posting_rank_score(
-                p,
-                title_vocabulary=title_vocabulary,
-                vocabulary=pack,
-                geo=geo,
-                remote_required=remote_required,
-                preferred_regions=scope["preferred"],
-                eligibility_terms=scope["eligibility_terms"],
-                excluded_location_terms=scope["excluded_terms"],
-            ),
-            reverse=True,
-        )
-        board_report.append({"seed_key": seed_key(seed), "company": seed.company, "group": _group,
-                             "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - per_seed)})
-        listings.append(listing_row(seed_key(seed), seed.company, [p.title for p in postings], len(kept), profile))
-        for posting in kept[:per_seed]:
-            candidate = posting_candidate(seed, posting, unverified_employer=is_unconfirmed_board(seed, claims))
-            if candidate is None or candidate.normalized_url in seen_urls:
-                continue
-            seen_urls.add(candidate.normalized_url)
-            candidates.append(candidate)
+    for index, (seed, group) in enumerate(seeds):
+        outcome = outcomes[index]
+        queried += outcome.queried
+        if outcome.error is not None:
+            errors.append(outcome.error)
+        if outcome.postings is None:
+            continue
+        postings = [clean_posting(p) for p in outcome.postings]
+        report, board_candidates = match(seed, group, postings)
+        board_report.append(report)
+        listings.append(listing_row(seed_key(seed), seed.company, [p.title for p in postings], profile, titles))
+        for candidate in board_candidates:
+            if candidate.normalized_url not in seen_urls:
+                seen_urls.add(candidate.normalized_url)
+                candidates.append(candidate)
 
     # Keep candidates added by other stages (web search, feeds); ATS rows are rebuilt on every run.
     # A feed row for a posting this run also found through its ATS board yields to the ATS row.

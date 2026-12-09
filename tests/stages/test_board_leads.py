@@ -17,6 +17,7 @@ from ultron.stages.board_leads import (
     BoardLead,
     collect_board_leads,
     harvest_board_leads,
+    record_lead_outcomes,
     row_lead,
     verify_board_leads,
     verify_leads,
@@ -198,12 +199,85 @@ def test_tried_leads_are_remembered_and_skipped(monkeypatch):
     with closing(ledger.connect()) as conn, conn:
         pass  # the ledger exists after a first finalize
     lead = BoardLead("board:greenhouse:gone", "Gone", ats="greenhouse", board="gone")
-    verify_board_leads([lead], client=_client([]), timeout=5)
+    found = verify_board_leads([lead], client=_client([]), timeout=5)
+    record_lead_outcomes(found.outcomes, seeds_saved=True)
     with closing(ledger.connect()) as conn:
         assert "board:greenhouse:gone" in board_catalog.leads_to_skip(conn)
     _write_run("20261201-100000-aaaaaa", {seeds.SEARCH_PROPOSALS_FILE: [
         {"company": "Gone", "ats": "greenhouse", "board": "gone"}]})
     assert collect_board_leads(set()) == []
+
+
+def test_verified_leads_stay_retryable_when_their_seeds_were_not_saved():
+    with closing(ledger.connect()) as conn, conn:
+        pass
+    record_lead_outcomes({"board:greenhouse:acme": "verified", "board:lever:gone": "no_board_found"},
+                         seeds_saved=False)
+    with closing(ledger.connect()) as conn:
+        assert board_catalog.leads_to_skip(conn) == {"board:lever:gone"}
+    record_lead_outcomes({"board:greenhouse:acme": "verified"}, seeds_saved=True)
+    with closing(ledger.connect()) as conn:
+        assert "board:greenhouse:acme" in board_catalog.leads_to_skip(conn)
+
+
+def test_a_lead_verified_while_the_seed_file_is_corrupt_is_tried_again(tmp_path, monkeypatch):
+    from ultron.profiles import store as profiles
+    from ultron.stages import http_factory
+    from ultron.stages.expansion import verify_search_proposals
+
+    empty = tmp_path / "no_packs"
+    empty.mkdir()
+    monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: empty)
+    profiles.install_example()
+    with closing(ledger.connect()) as conn, conn:
+        pass
+    _write_run("20261101-100000-aaaaaa", {seeds.SEARCH_PROPOSALS_FILE: [
+        {"company": "Acme", "ats": "greenhouse", "board": "acme"}]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, content=GREENHOUSE_JOBS)
+        return httpx.Response(404)
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+                                    sleep=lambda s: None, min_interval_per_host=0.0)
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    monkeypatch.setattr(seeds, "add_seeds", lambda *a, **k: (_ for _ in ()).throw(seeds.SeedFileError("corrupt")))
+    out = verify_search_proposals(runs.load_run(run_id), runs.run_dir(run_id), timeout=5, country_scope="EU")
+    assert out.verified == 1 and out.added == 0
+    with closing(ledger.connect()) as conn:
+        assert "board:greenhouse:acme" not in board_catalog.leads_to_skip(conn)
+
+
+def test_budget_blocked_domain_guesses_are_not_recorded_as_no_board_found(monkeypatch):
+    from ultron.infra.net import RequestBudgetExceeded
+    from ultron.seeds import verify
+
+    def blocked(ats, board, **_kwargs):
+        raise RequestBudgetExceeded("spent", scope="vendor", vendor=ats)
+
+    monkeypatch.setattr(verify, "fetch_vendor_jobs", blocked)
+    lead = BoardLead("domain:acme.com", "Acme", domain="acme.com")
+    found, spent = verify_leads([lead], client=_client([]), timeout=5)
+    assert not spent and found.outcomes == {}  # unchecked: neither tried now nor in the deferred pass
+
+
+def test_a_deferred_domain_lead_blocked_by_the_budget_stays_unchecked(monkeypatch):
+    from ultron.infra.net import RequestBudgetExceeded
+    from ultron.seeds import verify
+
+    low_yield: list[str] = []
+
+    def fetch(ats, board, **_kwargs):
+        if ats in LOW_YIELD_VENDORS:
+            low_yield.append(ats)
+            raise RequestBudgetExceeded("spent", scope="host", host=f"{ats}.example")
+        raise verify.AtsClientError("not_found")
+
+    monkeypatch.setattr(verify, "fetch_vendor_jobs", fetch)
+    lead = BoardLead("domain:acme.com", "Acme", domain="acme.com")
+    found, _spent = verify_leads([lead], client=_client([]), timeout=5)
+    assert low_yield and found.outcomes == {}
 
 
 def test_leads_to_skip_rules():

@@ -345,6 +345,10 @@ def verify_proposal(
         return unresolved("host_budget_exhausted")
     if page_unchecked:
         return unresolved(page_unchecked)
+    if (target is None or page_skipped) and (vendor_budget or host_budget):
+        # Guessed boards the run's vendor or host budget kept from being requested, and no careers page checked
+        # instead: the company was never really checked.
+        return unresolved("vendor_budget_exhausted" if vendor_budget else "host_budget_exhausted")
     if page_skipped:  # the careers page was never opened: the call's page budget ran out, not the company
         return unresolved("page_budget_exhausted")
     return unresolved("no_board_found")

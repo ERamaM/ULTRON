@@ -9,11 +9,19 @@ import pytest
 import yaml
 
 from ultron import seeds
+from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.models import AtsBoardSeed
 from ultron.profiles import store as profiles
-from ultron.profiles.families import family_fingerprint, family_title_hits
+from ultron.profiles.families import distinctive_role_words, family_fingerprint, family_title_hits
 from ultron.stages import board_catalog as catalog
-from ultron.stages.board_catalog import CatalogOffer, build_offer, count_missing_families, load_catalog_offer
+from ultron.stages.board_catalog import (
+    CatalogOffer,
+    build_offer,
+    count_missing_families,
+    family_words,
+    listing_row,
+    load_catalog_offer,
+)
 from ultron.stages.discover import EXCLUDED_RANK, WIDE_SCOPE_RANK, _select_seeds, eligible_seed_count
 from ultron.storage import board_catalog, ledger
 from ultron.storage.board_catalog import BoardListing
@@ -87,10 +95,11 @@ def test_family_title_hits_checks_only_titles_naming_a_distinctive_word():
         return "Controller" in title
 
     titles = ["Backend Engineer", "Financial Analyst", "Financial Controller", "Controller"]
-    assert family_title_hits(titles, _finance_profile(), matches) == (3, 1)
+    words = distinctive_role_words(_finance_profile())
+    assert family_title_hits(titles, words, matches) == (3, 1)
     assert checked == ["Financial Analyst", "Financial Controller"]  # stops at the first confirmed title
-    assert family_title_hits(["Backend Engineer"], _finance_profile(), matches) == (0, 0)
-    assert family_title_hits(titles, {"criteria": {}}, matches) == (0, 0)
+    assert family_title_hits(["Backend Engineer"], words, matches) == (0, 0)
+    assert family_title_hits(titles, frozenset(), matches) == (0, 0)
 
 
 def test_family_fingerprint_changes_with_role_terms_only():
@@ -112,13 +121,44 @@ def test_count_missing_families_skips_counted_boards_and_respects_the_budget():
         calls.append(title)
         return False
 
-    out = count_missing_families(listings, {"greenhouse:b0": 1}, _finance_profile(), never, budget=4)
+    words = distinctive_role_words(_finance_profile())
+    out = count_missing_families(listings, {"greenhouse:b0": 1}, words, never, budget=4)
     assert "greenhouse:b0" not in out
     assert len(calls) == 4  # largest boards first, stopped at the budget
     assert set(out) == {"greenhouse:b1", "greenhouse:b2"}
     # A board without a candidate title costs no check.
-    assert count_missing_families({"greenhouse:eng": listings["greenhouse:eng"]}, {}, _finance_profile(),
-                                  never, budget=1) == {"greenhouse:eng": (0, 0)}
+    assert count_missing_families({"greenhouse:eng": listings["greenhouse:eng"]}, {}, words, never,
+                                  budget=1) == {"greenhouse:eng": (0, 0)}
+
+
+def test_family_words_use_target_titles_when_focus_terms_are_empty():
+    # A profile with target titles but no role focus terms still narrows titles (and counts a family board).
+    profile = {"criteria": {"target_titles": ["Financial Controller"]}}
+    assert distinctive_role_words(profile) == frozenset()
+    matcher = RoleFamilyTitles.from_profile(profile)
+    words = family_words(matcher)
+    assert {"financial", "controller"} <= words
+    assert family_title_hits(["Financial Controller", "Backend Engineer"], words, matcher.matches) == (1, 1)
+
+
+def test_family_words_fall_back_to_the_vocabulary_pack_defaults():
+    matcher = RoleFamilyTitles.from_profile({"criteria": {"vocabulary_packs": ["ai-ml"]}})
+    assert matcher.role_terms == ()
+    assert family_words(matcher)
+
+
+def test_listing_row_counts_the_family_with_the_title_only_matcher():
+    # The cached count never depends on the run's location filters: only the titles and the matcher decide it.
+    profile = _finance_profile()
+    matcher = RoleFamilyTitles.from_profile(profile)
+    row = listing_row("greenhouse:fin", "Fin", ["Financial Controller", "Backend Engineer", "Financial Controller"],
+                      profile, matcher)
+    assert row["listed"] == 3
+    assert row["titles"] == ["Financial Controller", "Backend Engineer"]
+    assert (row["candidates"], row["matched"]) == (1, 1)
+    assert row["fingerprint"] == family_fingerprint(profile)
+    empty = listing_row("greenhouse:eng", "Eng", ["Backend Engineer"], profile, matcher)
+    assert (empty["candidates"], empty["matched"]) == (0, 0)
 
 
 # --- storage ----------------------------------------------------------------------------------------

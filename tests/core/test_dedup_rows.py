@@ -307,3 +307,16 @@ def test_provider_job_key_keeps_different_titles_apart():
     kept, duplicates = dedupe_final_rows([cost, revenue], merge_locations=True)
     assert kept == [cost, revenue]
     assert duplicates == []
+
+
+def test_provider_job_key_group_keeps_the_confirmed_employer_over_a_higher_scored_guess():
+    # Codex review of #241: the title in the group key must not switch off the confirmed-employer preference.
+    common_key = "greenhouse:us:301"
+    confirmed = _row(company="Parent", title="FP&A Manager", match_score=70, apply_url="https://boards.greenhouse.io/p/jobs/9",
+                     source_type="ats_api", source_key="greenhouse:parent", provider_job_key=common_key)
+    guessed = _row(company="Guessed", title="FP&A Manager", match_score=95, apply_url="https://boards.greenhouse.io/a/jobs/1",
+                   source_type="ats_api", source_key="greenhouse:guess", provider_job_key=common_key,
+                   unverified_employer=True)
+    kept, duplicates = dedupe_final_rows([guessed, confirmed], merge_locations=True)
+    assert kept == [confirmed]
+    assert duplicates == [guessed]

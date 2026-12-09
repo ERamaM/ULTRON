@@ -32,6 +32,7 @@ from ultron.seeds.naming import (
 )
 from ultron.seeds.ownership import guessed_board_ownership, lists_title
 from ultron.seeds.page_hops import PAGE_HOP_MAX_BOARDS, PAGE_HOP_PER_HOST, PAGE_HOP_TOTAL, PageHops
+from ultron.seeds.proposal import PROPOSAL_FIELDS, Proposal, proposal_from_row
 from ultron.seeds.store import (
     SEED_LOCK_TIMEOUT,
     SeedFileError,
@@ -40,12 +41,9 @@ from ultron.seeds.store import (
 from ultron.seeds.verify import (
     FEED_HINT_SOURCE_TYPE,
     FEED_PROPOSALS_FILE,
-    PROPOSAL_FIELDS,
     SEARCH_PROPOSALS_FILE,
-    Proposal,
     VerifyResult,
     as_feed_company,
-    proposal_from_row,
     stored_seed,
     unconfirmed_seed,
     verify_proposal,

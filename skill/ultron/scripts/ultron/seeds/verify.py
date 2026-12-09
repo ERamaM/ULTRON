@@ -33,27 +33,7 @@ from ultron.seeds.ownership import (
     vendor_company_display,
 )
 from ultron.seeds.page_hops import PAGE_HOP_MAX_BOARDS, DomainScopedPages, PageHops, linked_boards, page_hop_target
-
-
-@dataclass
-class Proposal:
-    """Company or career-site candidate proposed for ATS verification."""
-    company: str
-    domain: str = ""
-    ats: str = ""
-    board: str = ""
-    careers_url: str = ""
-    source_url: str = ""
-    # A title from a feed can help rank candidates but does not prove ownership.
-    title: str = ""
-
-
-PROPOSAL_FIELDS = ("company", "domain", "ats", "board", "careers_url", "source_url", "title")
-
-
-def proposal_from_row(row: dict) -> Proposal:
-    """A ``Proposal`` from one JSON row (a proposals file or the agent's input), text fields stripped."""
-    return Proposal(**{k: str(row.get(k) or "").strip() for k in PROPOSAL_FIELDS})
+from ultron.seeds.proposal import Proposal
 
 
 @dataclass

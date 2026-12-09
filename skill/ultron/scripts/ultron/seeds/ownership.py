@@ -14,7 +14,7 @@ from ultron.seeds.naming import ascii_fold, company_key, core_company_words
 
 
 class Claim(Protocol):
-    """The proposal fields ownership is judged on (``seeds.verify.Proposal`` provides them)."""
+    """The proposal fields ownership is judged on (``seeds.proposal.Proposal`` provides them)."""
 
     company: str
 

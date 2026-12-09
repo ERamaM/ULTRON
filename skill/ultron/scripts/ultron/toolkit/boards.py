@@ -21,8 +21,8 @@ from ultron.seeds import load_inventory
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, make_seed_id
 from ultron.seeds.naming import company_key, slug_candidates
 from ultron.seeds.ownership import guessed_board_ownership
+from ultron.seeds.proposal import Proposal
 from ultron.seeds.store import SeedFileError, add_seeds
-from ultron.seeds.verify import Proposal
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import clean_posting, posting_candidate, profile_seed_scope, seed_key
 from ultron.stages.watch import profile_matches

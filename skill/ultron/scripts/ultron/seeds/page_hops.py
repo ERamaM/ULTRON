@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
@@ -13,9 +12,7 @@ from ultron.infra.net import HttpClient
 from ultron.seeds.custom_domain import served_vendors
 from ultron.seeds.naming import domain_slug, registrable_domain
 from ultron.seeds.ownership import company_keys
-
-if TYPE_CHECKING:
-    from ultron.seeds.verify import Proposal
+from ultron.seeds.proposal import Proposal
 
 # One capped hop from a company careers page (or an aggregator posting page) to the ATS boards it links
 # (MARK II seed discovery expansion pass). Totals are per ``PageHops`` (one per ``seeds verify`` call or stage).

@@ -18,7 +18,8 @@ from ultron.diagnostics.diagnose import _replay
 from ultron.infra.net import HttpClient, HttpError, URLRejected
 from ultron.profiles import store as profiles
 from ultron.seeds import add_seeds
-from ultron.seeds.verify import Proposal, verify_proposal
+from ultron.seeds.proposal import Proposal
+from ultron.seeds.verify import verify_proposal
 from ultron.stages import http_factory
 from ultron.stages.discover import posting_candidate
 from ultron.stages.fetch import fetch_posting

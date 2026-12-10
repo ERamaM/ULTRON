@@ -204,6 +204,22 @@ def test_the_merged_row_is_the_same_whatever_order_the_cities_arrive_in():
     backward = dedupe_final_rows(rows()[::-1], merge_locations=True)[0]
     assert [row.apply_url for row in forward] == [row.apply_url for row in backward] == ["https://x.com/j/1"]
 
+@pytest.mark.parametrize("unknown_first", [False, True])
+def test_a_missing_location_matches_only_one_confirmed_location_regardless_of_order(unknown_first):
+    unknown = _row(location="", apply_url="https://boards.greenhouse.io/acme/jobs/9")
+    paris = _row(location="Paris", apply_url="https://boards.greenhouse.io/acme/jobs/1")
+    lyon = _row(location="Lyon", apply_url="https://boards.greenhouse.io/acme/jobs/2")
+    rows = [unknown, paris, lyon] if unknown_first else [paris, lyon, unknown]
+
+    kept, duplicates = dedupe_final_rows(rows)
+
+    assert kept == [paris, lyon] and duplicates == [unknown]
+    index = RoleIdentityIndex()
+    for row in rows:
+        index.add(row)
+    assert index.unique_count == 2
+
+
 def test_web_results_on_different_domains_never_merge():
     rows = [
         _row(location="Madrid, Spain", apply_url="https://careers.acme.example/jobs/1", source_type="web_search",

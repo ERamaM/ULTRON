@@ -48,6 +48,9 @@ def normalize_title_for_dedup(title: str) -> str:
     return re.sub(r"\s+", " ", low).strip(" -–—|,")
 
 
+_UNKNOWN_LOCATIONS = ("", LOCATION_NOT_SHOWN)
+
+
 class RoleIdentityIndex:
     """Own the arrival-based identities shared by capacity and final deduplication."""
 
@@ -69,28 +72,42 @@ class RoleIdentityIndex:
 
     def group_key(self, row: FinalRow) -> str | None:
         """Return an existing deduplication group key matching ``row``, or None."""
-        url, role, location = self._keys(row)
+        return self._group_key(*self._keys(row))
+
+    def _group_key(self, url: str, role: tuple[str, str] | None, location: str) -> str | None:
         if url and url in self._urls:
             return self._urls[url]
         locations = self._roles.get(role) if role is not None else None
-        if locations:
-            if not location or location == LOCATION_NOT_SHOWN:
-                return next(iter(locations.values()))
-            return locations.get(location)
-        return None
+        if not locations:
+            return None
+        if location in _UNKNOWN_LOCATIONS:
+            return next(iter(locations.values()))
+        return locations.get(location) or locations.get("") or locations.get(LOCATION_NOT_SHOWN)
 
     def add(self, row: FinalRow) -> bool:
         """Register ``row`` and return True, or return False if already seen."""
-        if self.group_key(row) is not None:
+        url, role, location = self._keys(row)
+        existing = self._group_key(url, role, location)
+        if existing is not None:
+            if role is not None and location not in _UNKNOWN_LOCATIONS:
+                self._bind_location(role, location, existing)
             return False
         group = str(self._count)
         self._count += 1
-        url, role, location = self._keys(row)
         if url:
             self._urls[url] = group
         if role is not None:
             self._roles.setdefault(role, {})[location] = group
         return True
+
+    def _bind_location(self, role: tuple[str, str], location: str, group: str) -> None:
+        locations = self._roles.get(role, {})
+        for unknown in _UNKNOWN_LOCATIONS:
+            if locations.get(unknown) == group:
+                # Bind the provisional group to its first known location. Another city stays its own vacancy.
+                del locations[unknown]
+                locations[location] = group
+                return
 
     @property
     def unique_count(self) -> int:
@@ -155,7 +172,9 @@ def dedupe_final_rows(
         at = positions[int(group)]
         if _both_verified_apart(row, kept[at]):
             kept.append(row)  # the agent opened both postings and judged each: two vacancies, not one
-        elif _duplicate_quality(row, agent_keeps) < _duplicate_quality(kept[at], agent_keeps):
+            continue
+        identities.add(row)
+        if _duplicate_quality(row, agent_keeps) < _duplicate_quality(kept[at], agent_keeps):
             duplicates.append(kept[at])
             kept[at] = row
         else:

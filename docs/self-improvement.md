@@ -311,9 +311,16 @@ outcomes are:
 - not evaluated;
 - rejected by the agent;
 - fetch failed;
+- capped by `max_pages` before its fetch;
 - a candidate never fetched;
 - an employer queried without listing the job;
+- an employer the run saw (a search hit, feed posting or proposal naming it) whose board it never queried;
 - an employer never queried.
+
+A job is matched by its pooled URLs and also by its company and title, since a run often holds it
+under another URL (a feed page instead of the employer's board). Company names match only whole,
+with accents, case and punctuation folded. An outcome found only by company and title ends in
+`:by_title`.
 
 **Second phase.** `--phase 2` stores a repetition as `<arm>@2`. Run it on the `ULTRON_HOME` the
 first phase left behind, one day later or after the boards changed. Second-phase repetitions are

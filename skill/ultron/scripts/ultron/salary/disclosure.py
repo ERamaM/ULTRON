@@ -61,8 +61,10 @@ _SUFFIX_CURRENCIES: dict[str, str] = {
 
 _US_GROUPED = r"\d{1,3}(?:,\d{3}){1,3}(?:\.\d{1,2})?"
 _EU_GROUPED = r"\d{1,3}(?:\.\d{3}){1,3}(?:,\d{1,2})?"
+# Space, NBSP or narrow-NBSP thousands grouping ("1 200", "80 000"), common in French and Nordic postings.
+_SPACE_GROUPED = "\\d{1,3}(?:[ \u00a0\u202f]\\d{3}){1,3}(?:,\\d{1,2})?"
 _UNGROUPED = r"\d{1,9}(?:[.,]\d{1,2})?"
-_NUM = rf"(?:{_US_GROUPED}|{_EU_GROUPED}|{_UNGROUPED})(?!\d|[.,]\d)"
+_NUM = rf"(?:{_SPACE_GROUPED}|{_US_GROUPED}|{_EU_GROUPED}|{_UNGROUPED})(?!\d|[.,]\d)"
 _PRE_TOKEN = r"(?:€|£|₹|US\$|CA\$|C\$|AU\$|A\$|R\$|\$|\b(?:EUR|USD|GBP|CHF|CAD|AUD|PLN|SEK|NOK|DKK|BRL|MXN|INR)\b)"
 _SUF_TOKEN = r"(?:€|£|zł|\b(?:EUR|USD|GBP|CHF|CAD|AUD|PLN|SEK|NOK|DKK|BRL|MXN|INR|zl)\b)"
 _RANGE_JOIN = r"[ \t]{0,3}(?:[-–—]{1,2}|\b(?:to|and|a|bis)\b)[ \t]{0,3}"
@@ -74,6 +76,10 @@ _TRAILING_AMOUNT = re.compile(
     rf"{_RANGE_JOIN}(?!{_BENEFIT_COUNT})(?:{_PRE_TOKEN}[ \t]{{0,3}})?\d", re.IGNORECASE,
 )
 _LEADING_AMOUNT = re.compile(rf"\d[kK]?{_RANGE_JOIN}$", re.IGNORECASE)
+# ISO codes that qualify a generic "$" amount written just before or after it ("$90,000 CAD", "CAD $90,000").
+_DOLLAR_ISO = r"(?:USD|CAD|AUD|NZD|SGD|HKD|MXN|BRL|ARS|CLP|COP)"
+_DOLLAR_ISO_AFTER = re.compile(rf"[ \t]{{0,3}}(?P<iso>{_DOLLAR_ISO})\b", re.IGNORECASE)
+_DOLLAR_ISO_BEFORE = re.compile(rf"\b(?P<iso>{_DOLLAR_ISO})[ \t]{{0,3}}$", re.IGNORECASE)
 
 _PREFIX_SALARY_RE = re.compile(
     rf"(?P<curr>{_PRE_TOKEN})[ \t]{{0,3}}(?P<low>{_NUM})[ \t]{{0,2}}(?P<low_k>[kK])?"
@@ -82,7 +88,7 @@ _PREFIX_SALARY_RE = re.compile(
     re.UNICODE,
 )
 _SUFFIX_SALARY_RE = re.compile(
-    rf"(?<!\d)(?<!\d[.,])(?P<low>{_NUM})[ \t]{{0,2}}(?P<low_k>[kK])?"
+    rf"(?<!\d)(?<!\d[.,])(?<!\d[ \u00a0\u202f])(?P<low>{_NUM})[ \t]{{0,2}}(?P<low_k>[kK])?"
     rf"(?:{_RANGE_JOIN}(?P<high>{_NUM})[ \t]{{0,2}}(?P<high_k>[kK])?)?"
     rf"[ \t]{{0,3}}(?P<curr>{_SUF_TOKEN})",
     re.UNICODE,
@@ -244,6 +250,8 @@ def _parse_amount(raw: str, has_k: bool) -> float | None:
             return float(normalized) * 1000.0
         except ValueError:
             return None
+    if re.fullmatch(_SPACE_GROUPED, cleaned):
+        return float(re.sub(r"\s", "", cleaned).replace(",", "."))
     if re.fullmatch(_US_GROUPED, cleaned):
         return float(cleaned.replace(",", ""))
     if re.fullmatch(_EU_GROUPED, cleaned):
@@ -404,12 +412,21 @@ def _disclosure_context(clause: str, window: str, attached: str | None = None) -
     }
 
 
+def _dollar_currency(text: str, match: re.Match[str]) -> str:
+    """Resolve a bare ``$`` amount to the ISO code written next to it, defaulting to USD."""
+    after = _DOLLAR_ISO_AFTER.match(text, match.end())
+    before = _DOLLAR_ISO_BEFORE.search(text[max(0, match.start() - 8) : match.start()])
+    found = after or before
+    return found.group("iso").upper() if found else "USD"
+
+
 def _build_salary_hit(
     text: str,
     match: re.Match[str],
     currency_map: dict[str, str],
 ) -> dict[str, Any] | None:
-    currency = currency_map.get(match.group("curr").strip().lower())
+    token = match.group("curr").strip().lower()
+    currency = _dollar_currency(text, match) if token == "$" else currency_map.get(token)
     if not currency:
         return None
     if _SCALE_MILLION_RE.match(text[match.end() : match.end() + 20]):
@@ -482,7 +499,9 @@ def extract_salaries_from_text(text: str) -> list[dict[str, Any]]:
                 continue
             hit = _build_salary_hit(body, match, cmap)
             if hit is not None:
-                span = hit.pop("span")
-                occupied.append(span)
+                occupied.append(hit["span"])
                 hits.append(hit)
+    hits.sort(key=lambda hit: hit["span"][0])
+    for hit in hits:
+        del hit["span"]
     return hits

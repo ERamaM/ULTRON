@@ -393,7 +393,8 @@ def _read_registry_file() -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {key: value for key in ("links", "installs") if isinstance(value := data.get(key), dict)}
+    # No assignment expression: the file must still compile on old Pythons so main() can report python_too_old.
+    return {key: data[key] for key in ("links", "installs") if isinstance(data.get(key), dict)}
 
 
 def _read_registry() -> dict:

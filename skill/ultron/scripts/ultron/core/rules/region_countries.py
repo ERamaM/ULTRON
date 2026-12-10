@@ -108,9 +108,12 @@ def widest_covered_region(places: Iterable[str]) -> str:
 
 def _scope_lies_outside_emea(preferred: Iterable[str]) -> bool:
     """Whether every ``location_scope.preferred`` entry is a known country outside EMEA or a region that is neither
-    European nor EMEA ("Brazil", "Remote LATAM"), with at least one country among them."""
+    European nor EMEA ("Brazil", "Remote LATAM"), with at least one country among them. An unrestricted entry
+    ("Worldwide", "Remote - Global") holds EMEA too."""
     countries = 0
     for entry in preferred:
+        if find_terms(normalize_text(entry), OPEN_REGIONS):
+            return False
         text = " ".join(w for w in re.findall(r"\w+", normalize_text(entry)) if w not in GENERIC_REGION_TOKENS)
         if not text:
             continue

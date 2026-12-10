@@ -75,3 +75,10 @@ def test_emea_regions_are_out_of_scope_only_for_profiles_outside_emea():
     city = {"location_scope": {"preferred": ["São Paulo"]}}
     assert not names_only_emea_regions_outside_scope("Remote - Europe", "", city)
     assert not names_only_emea_regions_outside_scope("Remote - Europe", "", None)
+
+
+def test_an_unrestricted_preferred_region_keeps_emea_in_scope():
+    # Codex review of #265: "Worldwide" next to a country holds EMEA too.
+    for open_region in ("Worldwide", "Remote - Global", "Anywhere"):
+        criteria = {"location_scope": {"preferred": ["Brazil", open_region]}}
+        assert not names_only_emea_regions_outside_scope("Remote - EMEA", "Remote", criteria)

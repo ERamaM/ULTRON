@@ -67,6 +67,14 @@ UNCHECKED_REASONS = frozenset({
 })
 
 
+def _answers_missing_board(exc: Exception) -> bool:
+    """Whether ``exc`` is a definitive answer that the board does not exist: HTTP 404/410 or the vendor's own
+    not-found answer (``board_not_found``). A 5xx, a transport failure or a block leaves the board's existence open."""
+    if isinstance(exc, AtsClientError):
+        return str(exc) == "board_not_found"
+    return isinstance(exc, HttpError) and exc.status_code in (404, 410)
+
+
 def blocked_reason(client: object, exc: HostBlocked) -> str:
     """``vendor_paused`` when the block is a vendor's running rate-limit pause, else ``host_blocked``.
 
@@ -244,6 +252,10 @@ def verify_proposal(
     if not has_explicit and not successfactors:
         main_guesses, low_yield = split_guesses(guessed_boards(p.company, p.domain)) if guesses is None else (
             list(guesses), [])
+    # Boards the proposal names (``ats`` + ``board``, or an ATS ``careers_url``), and those that answered they do not
+    # exist (``_answers_missing_board``).
+    named_boards = {seed_identity(ats, board) for ats, board in pairs}
+    missing_boards: set[tuple[str, str]] = set()
     pairs.extend(main_guesses)
     own_label = "" if has_explicit else domain_slug(p.domain)
     stop_on = _guess_stops(p, explicit=has_explicit)
@@ -304,6 +316,8 @@ def verify_proposal(
             except AtsClientError as exc:
                 if successfactors:
                     return unresolved(str(exc))
+                if _answers_missing_board(exc):
+                    missing_boards.add(key)
                 unsupported = unsupported or str(exc) == "vendor_not_supported_yet"
                 invalid = invalid or str(exc) == "invalid_board"
                 unparseable = unparseable or str(exc) == "unparseable_board"
@@ -315,6 +329,8 @@ def verify_proposal(
                     paused = True
                 elif isinstance(exc, HostBlocked) or exc.status_code in (403, 429):
                     rate_limited = True
+                elif _answers_missing_board(exc):
+                    missing_boards.add(key)
                 continue
             except URLRejected as exc:
                 if successfactors:
@@ -435,6 +451,10 @@ def verify_proposal(
         # Guessed boards the run's vendor or host budget kept from being requested, and no careers page checked
         # instead: the company was never really checked.
         return unresolved("vendor_budget_exhausted" if vendor_budget else "host_budget_exhausted")
-    if page_skipped:  # the careers page was never opened: the call's page budget ran out, not the company
-        return unresolved("page_budget_exhausted")
+    if page_skipped:  # the careers page was never opened: the call's page budget ran out
+        # Every named board answered that it does not exist (404/410 or the vendor's not-found answer): say so, not
+        # only that the page fallback went unchecked (A/B sessions ab-bk2 and ab-sc2). A board that failed otherwise
+        # (a 5xx, a transport error) was never shown missing, so the outcome stays one a later call retries.
+        missing = has_explicit and named_boards and named_boards <= missing_boards
+        return unresolved("board_not_found" if missing else "page_budget_exhausted")
     return unresolved("no_board_found")

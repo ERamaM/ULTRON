@@ -605,3 +605,25 @@ def test_unjudged_keeps_whose_fields_limit_them_to_another_country_need_review(c
         assert "location limited to" in rows[place]["eligibility_evidence"], place
     assert rows["Berlin, Germany"]["evaluation_verdict"] == "keep"  # fully remote, no country in its remote field
     assert rows["Germany"]["evaluation_verdict"] == "keep"  # a sentence about where the hire may work opens it
+
+
+def test_a_company_presence_sentence_is_no_eligibility_evidence(capsys):
+    # A/B session fs1: a Dublin row was "remote_spain"/"confirmed" from "we have a presence in ... Spain" and a Milan
+    # row "confirmed" from "we're expanding to help millions more drivers in the UK and Spain".
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Dublin, Ireland", "Dublin, Ireland",
+         ML_BODY + " In Europe, we have a presence in Dublin, Germany, France, Spain and Italy currently."),
+        ("Senior Machine Learning Engineer", "Milan", "Remote",
+         ML_BODY + " And now we’re expanding to help millions more drivers in the UK and Spain."),
+        ("Senior Machine Learning Engineer", "Valencia", "Remote - Spain", ML_BODY),
+        ("Senior Machine Learning Engineer", "Germany", "Remote", ML_BODY + " We have offices in Berlin and Madrid."),
+    ], profile)
+    assert rows["Germany"]["evaluation_verdict"] == "unsure"  # the offices sentence no longer lifts the limit
+    for place, phrase in (("Dublin, Ireland", "presence"), ("Milan", "expanding")):
+        assert rows[place]["eligibility"] != "confirmed", place
+        assert rows[place]["remote_policy"] != "remote_spain", place
+        assert phrase not in rows[place]["eligibility_evidence"], place
+        assert rows[place]["match_score"] < rows["Valencia"]["match_score"], place
+    assert rows["Valencia"]["eligibility"] == "confirmed"

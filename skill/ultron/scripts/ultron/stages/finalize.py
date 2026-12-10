@@ -12,6 +12,7 @@ from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluat
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
+from ultron.core.rules.eligibility_evidence import drop_company_presence
 from ultron.core.rules.geography import (
     body_states_open_eligibility,
     geo_scope,
@@ -153,12 +154,13 @@ def finalize(run_id: str) -> dict:
             for field in (job.location, job.remote_text)
         )
         needs_role_scope = agent_read or country_qualified_remote or not fields_remote
+        place_body = drop_company_presence(job.body_text)  # "we have offices in ... Spain" is not this job's place
         limited_to = other_country_restriction(
-            job.location, job.remote_text, criteria, job.body_text,
+            job.location, job.remote_text, criteria, place_body,
             remote_job=remote_job and (agent_read or fields_remote), body_lifts=not needs_role_scope,
         )
         if limited_to and ((agent_keep and names_open_country_list(job.location, job.remote_text))
-                           or (needs_role_scope and remote_job and body_states_open_eligibility(job.body_text, criteria))):
+                           or (needs_role_scope and remote_job and body_states_open_eligibility(place_body, criteria))):
             limited_to = None
         # Every listed country counts: "Canada; Portugal" is still open to a profile that takes jobs across Europe.
         open_country = limited_to and any(

@@ -25,6 +25,7 @@ from ultron.core.models import (
 from ultron.core.ranker.match_score import compute_match_score
 from ultron.core.ranker.profile_terms import collect_profile_term_hits
 from ultron.core.remote_requirement import is_remote_required
+from ultron.core.rules.eligibility_evidence import drop_company_presence, is_company_presence
 from ultron.core.rules.geo_eu import SPAIN_LOCALITY_TERMS
 from ultron.core.rules.geography import (
     GeoAssessment,
@@ -117,6 +118,19 @@ def _cap_at_agent_eligibility(extracted: ExtractedJob, evaluation: Any, eligibil
     return agent if _ELIGIBILITY_ORDER.index(agent) > _ELIGIBILITY_ORDER.index(eligibility) else eligibility
 
 
+def _without_presence_evidence(evaluation: Any) -> Any:
+    """``evaluation`` without the eligibility its heuristic read from a company-presence sentence.
+
+    The heuristic rates eligibility from the first sentence naming a place of the profile, which may be the company
+    blurb ("we have a presence in ... France"): that rating and quote are dropped, so the row's eligibility comes
+    from its location statements. The agent's own rating is kept: it read the whole posting.
+    """
+    if getattr(evaluation, "evaluation_source", None) == "agent" or not is_company_presence(
+            getattr(evaluation, "eligibility_evidence", "") or ""):
+        return evaluation
+    return evaluation.model_copy(update={"eligibility": None, "eligibility_evidence": ""})
+
+
 def _assemble_final_row(
     extracted: ExtractedJob,
     evaluation: Any,
@@ -133,6 +147,7 @@ def _assemble_final_row(
 ) -> FinalRow:
     """Build a kept FinalRow: fill geo defaults, assemble eligibility evidence, map source fields."""
     remote_required = is_remote_required(profile_criteria)
+    evaluation = _without_presence_evidence(evaluation)
     remote_policy = heur_remote_policy
     eligibility = heur_eligibility
     if (
@@ -260,6 +275,8 @@ def prepare_geography(
     ``geo_risk_non_eu`` note. Other scopes: no European rules; only the profile's
     ``location_scope.excluded_terms`` discard (``location_excluded``).
     """
+    # A sentence about where the company is present ("we have a presence in ... Spain") says nothing of this job.
+    extracted = extracted.model_copy(update={"body_text": drop_company_presence(extracted.body_text)})
     if geo != "eu":
         return _scoped_geography(extracted, criteria, geo)
     geography = assess_geography(

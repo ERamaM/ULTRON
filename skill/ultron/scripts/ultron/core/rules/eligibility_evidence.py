@@ -45,3 +45,42 @@ def eligibility_quotes(sentences: Iterable[str], max_chars: int) -> tuple[list[s
         quotes.append(sentence)
         remaining -= len(sentence)
     return quotes, omitted
+
+
+# Sentences about where the company is, not where this job is ("In Europe, we have a presence in Dublin, ..., Spain",
+# "we're expanding to help drivers in the UK and Spain", "Headquartered in Berlin"). A place they name is no
+# eligibility evidence (A/B session fs1: both rows above were rated eligible for a profile in Spain from them).
+# Each pattern is a closed phrase of bounded word alternatives; none names a place.
+_COMPANY_PRESENCE_RE = re.compile(
+    r"\b(?:we|it|the company|the group) (?:also |now |already )?(?:have|has) (?:an? )?"
+    r"(?:strong |global |growing |local |international )?(?:presence|offices|hubs|operations|teams|entities) "
+    r"(?:in|across)\b"
+    r"|\bwith (?:an? )?(?:strong |global |growing )?(?:presence|offices|hubs|operations) (?:in|across)\b"
+    r"|\b(?:expanding|expand|expanded|expands|expansion) (?:to|into|across)\b"
+    r"|\bheadquartered in\b|\bheadquarters (?:are |is )?in\b"
+    r"|\b(?:tenemos|con) (?:presencia|oficinas|sedes) en\b|\bsede (?:central |principal )?en\b"
+    r"|\b(?:expandiendo|expandimos|expandirnos|expansion) (?:a|en|hacia|por)\b"
+    r"|\b(?:standorte|buros|niederlassungen) in\b|\bprasenz in\b"
+    r"|\bnous sommes presents (?:en|dans|a)\b|\bimplantes? (?:en|dans|a)\b"
+)
+# A sentence addressed to the applicant or about the role states where the job is, even with such a phrase
+# ("you'll join our offices in Madrid as we expand to Portugal").
+_ROLE_SENTENCE_RE = re.compile(
+    r"\b(?:you|your|this role|the role|this position|the position|candidates?|applicants?"
+    r"|tu|tus|puesto|candidat[oa]s?|ihr|sie|vous|votre|poste)\b"
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def is_company_presence(sentence: str) -> bool:
+    """Whether ``sentence`` only tells where the company is present, not where this job may be done."""
+    normalized = normalize_text(sentence).replace("’", "'")
+    return bool(_COMPANY_PRESENCE_RE.search(normalized)) and not _ROLE_SENTENCE_RE.search(normalized)
+
+
+def drop_company_presence(text: str) -> str:
+    """``text`` without its company-presence sentences (``is_company_presence``), line breaks kept."""
+    return "\n".join(
+        " ".join(sentence for sentence in _SENTENCE_SPLIT_RE.split(line) if not is_company_presence(sentence))
+        for line in str(text or "").split("\n")
+    )

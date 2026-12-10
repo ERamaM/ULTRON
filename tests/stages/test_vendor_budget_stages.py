@@ -166,7 +166,7 @@ def test_seeds_verify_reports_a_spent_vendor_budget_as_unchecked():
         client=Spent(), timeout=5, verify_only=True,
     )
     assert result.reason == "vendor_budget_exhausted"
-    assert "vendor_budget_exhausted" in seed_rounds._UNCHECKED
+    assert "vendor_budget_exhausted" in seeds.UNCHECKED_REASONS
 
 
 def test_postings_skipped_by_the_vendor_budget_leave_their_page_slot_to_capped_candidates(pack_dir):
@@ -465,3 +465,47 @@ def test_fetch_waits_out_a_later_longer_pause_and_skips_one_it_cannot(pack_dir):
     errors, waits = run_fetch(4)  # the fifth pause, 960 s, outlasts the wait: skipped at once, no partial wait
     assert sum(e.get("error") == "vendor_blocked" for e in errors) == 3
     assert sum(waits) == 0
+
+
+class _PausedWorkday:
+    """A client whose run budget paused Workday (two 429s) or blocked it for the run."""
+
+    def __init__(self, *, for_run: bool = False) -> None:
+        from ultron.infra.vendor_budget import VendorBudget
+
+        self.vendor_budget = VendorBudget(max_requests=100, cooldowns={} if for_run else {"workday": 60.0})
+        self.vendor_budget.record("workday", 429)
+        self.vendor_budget.record("workday", 429)
+
+    def request_json(self, url, *args, **kwargs):
+        from ultron.infra.net import VendorBlocked
+
+        raise VendorBlocked("workday", "acme.wd1.myworkdayjobs.com")
+
+    request_text = request_json
+
+
+@pytest.mark.parametrize(("for_run", "reason"), [(False, "vendor_paused"), (True, "host_blocked")])
+def test_seeds_verify_tells_a_vendor_pause_from_a_block(for_run, reason):
+    # A/B ab-sc1: one Workday pause reported the call's 23 other Workday proposals host_blocked (blocked for the run).
+    result = seeds.verify_proposal(
+        seeds.Proposal(company="Acme", ats="workday", board="acme.wd1.myworkdayjobs.com/External"),
+        client=_PausedWorkday(for_run=for_run), timeout=5, verify_only=True,
+    )
+    assert result.reason == reason
+    assert reason in seeds.UNCHECKED_REASONS
+
+
+def test_seeds_plan_does_not_exclude_companies_a_pause_left_unchecked(pack_dir):
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    rows = [{"company": "Checked Co", "ats": "lever", "board": "checked"},
+            {"company": "Paused Co", "ats": "workday", "board": "paused.wd1.myworkdayjobs.com/External"}]
+    results = [seeds.VerifyResult(seeds.proposal_from_row(rows[0]), "unresolved", None, 0, "no_board_found"),
+               seeds.VerifyResult(seeds.proposal_from_row(rows[1]), "unresolved", None, 0, "vendor_paused")]
+    record = seed_rounds.round_record(number=1, received=2, repeats=[], rows=rows, results=results,
+                                      fitting_before=0, fitting_after=0)
+    assert record["vendor_paused"] == 1 and record["checked"] == 1
+    assert record["unchecked_companies"] == ["Paused Co"]
+    assert not any("paused" in board for board in record["boards"])
+    _companies, _boards, names = seed_rounds.tried(runs.load_run(run_id), [record])
+    assert "Checked Co" in names and "Paused Co" not in names

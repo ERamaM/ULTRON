@@ -294,8 +294,10 @@ def test_seeds_verify_stops_probing_a_rate_limited_vendor_host(capsys, tmp_path)
     assert "apply.workable.com" not in hits and "workable" not in seeds.PROBE_VENDORS
 
 
-def test_rate_limited_explicit_board_is_reported_as_host_blocked_not_missing(capsys, tmp_path):
+@pytest.mark.parametrize(("vendor", "reason"), [("greenhouse", "host_blocked"), ("workable", "vendor_paused")])
+def test_rate_limited_explicit_board_is_reported_as_host_blocked_not_missing(capsys, tmp_path, vendor, reason):
     # "no_board_found" tells the agent to drop the company; a board we could not ask about must say so instead.
+    # Workable is only paused after its 429s (ab-sc1), so boards skipped by the pause are vendor_paused.
     profiles.install_example()
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "fast")
     http_factory.set_test_overrides(
@@ -303,7 +305,7 @@ def test_rate_limited_explicit_board_is_reported_as_host_blocked_not_missing(cap
         sleep=lambda s: None, min_interval_per_host=0.0,
     )
     src = tmp_path / "proposals.jsonl"
-    src.write_text("".join(json.dumps({"company": f"Example {i}", "ats": "workable", "board": f"example{i}"}) + "\n"
+    src.write_text("".join(json.dumps({"company": f"Example {i}", "ats": vendor, "board": f"example{i}"}) + "\n"
                            for i in range(3)), encoding="utf-8")
     try:
         assert main(["seeds", "verify", "--run", run_id, "--from", str(src)]) == 0
@@ -311,7 +313,8 @@ def test_rate_limited_explicit_board_is_reported_as_host_blocked_not_missing(cap
         http_factory.reset_test_overrides()
     capsys.readouterr()
     reasons = [row["reason"] for row in runs.read_jsonl(runs.run_dir(run_id) / "seeds_unresolved.jsonl")]
-    assert reasons == ["host_blocked"] * 3
+    # The board that met the 429s themselves is host_blocked; the others met the running pause.
+    assert reason in reasons and set(reasons) <= {"host_blocked", reason}
 
 
 def test_a_rate_limited_board_does_not_block_another_tenant_host_of_the_same_vendor():
@@ -701,3 +704,17 @@ def test_budget_exhaustion_keeps_an_unconfirmed_board_already_found():
     # Without a board found first, budget exhaustion still stores nothing.
     res = verify_proposal(Proposal("Other Data Systems"), client=make_client(handler, max_requests=1), timeout=5)
     assert res.reason == "budget_exhausted" and seeds.stored_seed(res) is None
+
+
+def test_seeds_verify_reports_the_profile_region_not_eu(monkeypatch, capsys, tmp_path):
+    run_id = _run(monkeypatch)
+    path = runs.run_dir(run_id) / "run.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["profile_snapshot"]["criteria"]["location_scope"] = {"preferred": ["Mexico City", "Mexico"]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    src = tmp_path / "proposals.jsonl"
+    src.write_text(json.dumps({"company": "Acme", "ats": "greenhouse", "board": "acme"}) + "\n", encoding="utf-8")
+    assert main(["seeds", "verify", "--run", run_id, "--from", str(src)]) == 0
+    assert json.loads(capsys.readouterr().out)["verified"] == 1
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "seeds_verified.jsonl")
+    assert [row["seed"]["country_scope"] for row in rows] == ["LATAM"]

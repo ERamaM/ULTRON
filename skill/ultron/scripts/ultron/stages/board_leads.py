@@ -44,10 +44,6 @@ DEFERRED_LEADS_PER_RUN = 2
 LEAD_SOURCE_TYPE = "catalog_lead"
 _LEAD_SOURCE_LABEL = "Board lead from an earlier run"
 _URL_FIELDS = ("source_url", "careers_url", "url")
-# Verification outcomes that never checked the lead: it is not counted as tried.
-_UNCHECKED = frozenset({
-    "budget_exhausted", "host_blocked", "host_budget_exhausted", "page_budget_exhausted", "vendor_budget_exhausted",
-})
 _WEB_SOURCE_TYPE = "web_search"
 _FEED_PREFIX = "feed:"
 # Sites the owner forbids that ``domain_rules.yaml`` does not block (yet): a lead linking one is dropped too.
@@ -270,14 +266,14 @@ def verify_leads(leads: Iterable[BoardLead], *, client: HttpClient, timeout: int
     for lead, reason in zip(leads, reasons):
         if lead.domain and reason == "no_board_found" and len(retry) < DEFERRED_LEADS_PER_RUN:
             retry.append(lead)  # not recorded yet: the low-yield vendors are still to try
-        elif reason not in _UNCHECKED:
+        elif reason not in seed_store.UNCHECKED_REASONS:
             out.outcomes[lead.key] = reason
     if spent or not retry:
         return out, spent
     reasons, spent = _check_leads(out, retry, [domain_slug_guesses(lead.domain, low_yield=True) for lead in retry],
                                   client=client, timeout=timeout)
     for lead, reason in zip(retry, reasons):
-        if reason not in _UNCHECKED:
+        if reason not in seed_store.UNCHECKED_REASONS:
             out.outcomes[lead.key] = reason
     return out, spent
 

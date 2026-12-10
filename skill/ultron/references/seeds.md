@@ -64,14 +64,16 @@ and feeds show hiring for the profile; `seeds plan` and `run new` print the targ
    the preset's `seed_rounds` rounds (`max_rounds`), after a round that added no fitting board
    (`no_progress`), or after a round in which an ATS host blocked the requests and no board was added
    (`host_blocked`). When the plan lists `blocked_vendors`, propose companies whose boards are on other
-   vendors: those vendors are not checked again in this run. Tell the user how many
+   vendors: a listed vendor is blocked for the run or paused right now. A paused vendor (Workday,
+   Workable) is checked again once its pause ends, so its `vendor_paused` companies may come back in a
+   later round even when the list is empty. Tell the user how many
    fitting boards the profile has and, when the target was not met, the remaining deficit. Verified
    boards stay with the profile, so the next run starts with a smaller deficit.
 
 Read `seeds_unresolved.jsonl` after each round. A company that failed may come back in the next round
 only with a different, real board (see the reason table below); `budget_exhausted`, `host_blocked`,
-`host_budget_exhausted`, `vendor_budget_exhausted` and `page_budget_exhausted` companies were never checked and may
-come back unchanged.
+`vendor_paused`, `host_budget_exhausted`, `vendor_budget_exhausted` and `page_budget_exhausted` companies were never
+checked, are left out of the plan's `exclude_companies` and may come back unchanged.
 
 ## Proposal format (JSONL)
 
@@ -200,6 +202,7 @@ next call.
 | `vendor_budget_exhausted` | The run's request cap for that ATS vendor (all its hosts together) left no room for verification: verification may use half of it, discover gets its own part after it, and fetch keeps at least a quarter. Keep the company: it can be verified in a later run. |
 | `page_budget_exhausted` | The company's careers page was not opened: one call opens at most 10 careers pages (2 per site), those of proposals with a `careers_url` first. Verify the company again in a new call, or give its ATS board as `ats` + `board`. |
 | `host_blocked` | The ATS host, or other hosts of the same vendor, kept answering "too many requests" (or "forbidden"), so the board was not checked; the CLI stops calling that host for the rest of the call, and that vendor for the rest of the run. Keep the company and verify it again in a later run; do not drop it. |
+| `vendor_paused` | The vendor (Workday or Workable) answered "too many requests" and is paused for a minute or more, so the board was not checked in this call. Propose it again unchanged in the next round or call. |
 | `invalid_board` | The `board` is not a valid identifier for that ATS (a slug for most vendors; for workday, icims and taleo, a host on the vendor's own domain plus an optional path). Retry with the board's `careers_url` (or the company's own careers page, which the CLI follows to its board). |
 | `unparseable_board` | The board page loaded but no listings could be read (e.g. a script-rendered Taleo career section). Drop it; its postings can still arrive through web search. |
 | `ownership_unknown` | A guessed board answered (see `candidate`) and was stored tagged `ownership:unknown`; a guess never verifies, even when its slug is the domain's main label. Optional: confirm it as described above (an `ats` + `board` proposal for a board the company's own careers page links, with that page as `source_url`, or that page as `careers_url`). Retrying with the same fields only repeats the guesses. |

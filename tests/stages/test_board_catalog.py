@@ -310,3 +310,81 @@ def test_no_ledger_means_no_offer_and_no_ledger_created():
     from ultron.infra import home
 
     assert not (home.ultron_home() / "ultron.sqlite3").exists()
+
+
+# --- boards linked only by a shared role word ---------------------------------------------------------------------
+LAB = "lab-test"
+RESEARCH = "research-test"
+SIBLING_LAB = "lab-sibling-test"
+LAB_TITLES = ["Senior Materials Scientist", "Office Manager"]
+RESEARCH_TITLES = ["Research Scientist", "Applied Scientist"]
+
+
+def test_offer_ranks_a_word_linked_row_by_its_family_evidence():
+    offer = CatalogOffer(family=frozenset({"k:fam"}), misses=frozenset({"k:miss", "k:none"}),
+                         unnamed=frozenset({"k:none"}))
+    related = (2, "related")
+
+    def rank(key: str, **kw) -> tuple:
+        return offer.rank(_row(["other"]), key, related, linked=False, fits=_fits, word_linked=True, **kw)
+
+    assert rank("k:fam") == related
+    assert rank("k:miss", kept=True) == related  # a posting kept from it is evidence too
+    assert rank("k:miss") == (WIDE_SCOPE_RANK, "related")  # leftover capacity only
+    assert rank("k:new") == (WIDE_SCOPE_RANK, "related")
+    assert rank("k:none") == (EXCLUDED_RANK, "excluded")  # no title even names a word of the family
+    assert rank("k:new", broad=False) == (EXCLUDED_RANK, "excluded")  # never counted toward the seed target
+    assert offer.rank(_row(["other"]), "k:fam", (WIDE_SCOPE_RANK, "related"), linked=False, fits=_fits,
+                      word_linked=True) == (WIDE_SCOPE_RANK, "related")
+    assert build_offer({}, {"k:a": (0, 0), "k:b": (2, 0), "k:c": (1, 1)}).unnamed == {"k:a"}
+
+
+def _word_linked_home() -> tuple[dict, list[str]]:
+    """A lab profile and a research profile sharing only the role word "scientist", the latter with four boards."""
+    profiles.install_example()
+    lab = _save_profile(LAB, "laboratory materials", ["materials scientist"], ["polymer"])
+    _save_profile(RESEARCH, "research computing", ["research scientist"], ["python"])
+    listings = {"labboard": LAB_TITLES, "resboard1": RESEARCH_TITLES, "resboard2": RESEARCH_TITLES,
+                "plainboard": ["Office Manager", "Accountant"]}
+    seeds.add_seeds([_seed(board, RESEARCH) for board in [*listings, "newboard"]], profile_slug=RESEARCH)
+    seeds.add_seeds([_seed("ownboard", LAB)], profile_slug=LAB)
+    rows = [{"seed_key": f"greenhouse:{board}", "company": board, "listed": len(titles), "titles": titles}
+            for board, titles in listings.items()]
+    with closing(ledger.connect()) as conn, conn:
+        board_catalog.record_run_listings(conn, "run-0", RESEARCH, rows)
+    return lab, list(listings)
+
+
+def test_boards_of_a_profile_related_only_by_a_role_word_need_family_evidence_to_fit(empty_packs):
+    from ultron.seeds import rounds
+    from ultron.storage import runs
+
+    lab, _boards = _word_linked_home()
+    # Campaign materials-product-dev: boards of AI profiles sharing only "scientist" counted as fitting, hid the
+    # seed deficit and took most of the board budget. Only the board listing the profile's family counts now.
+    narrow = _select_seeds(LAB, [], 50, 50, profile=lab, wide_scope=False)[0]
+    assert _groups(narrow) == {"ownboard": "agent", "labboard": "related"}
+    run = runs.load_run(runs.new_run(LAB, "balanced", {}))
+    assert rounds.fitting_seeds(run)[0] == 2
+    assert eligible_seed_count(LAB, lab) == 2
+    # Discover still explores the others with leftover capacity, after the in-family boards, except the board whose
+    # titles never name a word of the profile's family.
+    selected = _select_seeds(LAB, [], 50, 50, profile=lab)[0]
+    order = [seed.board_identifier for seed, _group in selected]
+    assert order[:2] == ["ownboard", "labboard"]
+    assert set(order[2:]) == {"resboard1", "resboard2", "newboard"}
+    assert "plainboard" not in order
+
+
+def test_boards_of_a_profile_of_the_same_declared_family_still_fit_without_evidence(empty_packs):
+    from ultron.seeds import rounds
+    from ultron.storage import runs
+
+    profiles.install_example()
+    lab = _save_profile(LAB, "laboratory materials", ["materials scientist"], ["polymer"])
+    _save_profile(SIBLING_LAB, "laboratory materials", ["polymer chemist"], ["polymer"])
+    seeds.add_seeds([_seed(f"sib{i}", SIBLING_LAB) for i in range(3)], profile_slug=SIBLING_LAB)
+    # No ledger and no listing yet: the same family label is evidence enough.
+    run = runs.load_run(runs.new_run(LAB, "balanced", {}))
+    assert rounds.fitting_seeds(run)[0] == 3
+    assert set(_groups(_select_seeds(LAB, [], 50, 50, profile=lab)[0]).values()) == {"related"}

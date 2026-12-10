@@ -295,27 +295,31 @@ def _rank(seed, profile_slug: str, sectors: set[str], geo: GeoScope = "eu", regi
 COLD_START_SEEDS = 15
 
 
-def related_profile_sectors(profile_slug: str, profile: dict | None) -> dict[str, frozenset[str]]:
-    """Saved profiles of the same role family, whose seeds this one reuses, mapped to their sectors.
+def related_profile_links(profile_slug: str, profile: dict | None) -> tuple[dict[str, frozenset[str]], frozenset[str]]:
+    """Saved profiles of the same role family, whose seeds this one reuses, mapped to their sectors, and the slugs
+    of those related only by a shared distinctive role word.
 
     Related means the same label, a shared vocabulary pack, or a shared distinctive role word
     (``related_profiles_by_role_word``). Saved profiles are read once. Companies verified for one of them hire for
     this profile's roles too, so ``discover ats`` queries their boards after the packs instead of waiting for this
-    profile's own seed rounds to rediscover them.
+    profile's own seed rounds to rediscover them. A shared word alone can join two families ("materials scientist"
+    and "data scientist"), so boards of profiles related only by a word need evidence they list this profile's
+    family (``CatalogOffer.word_linked_rank``).
     """
     if not profile:
-        return {}
+        return {}, frozenset()
     saved = load_saved_profiles()
     families = {slug: role_family(other) for slug, other in saved.items()}
-    slugs = (*related_profiles(profile_slug, role_family(profile), families),
-             *related_profiles_by_role_word(profile_slug, profile, saved))
-    return {slug: frozenset(profile_sector_values((saved[slug].get("criteria") or {}).get("sectors")))
-            for slug in slugs if slug in saved}
+    declared = set(related_profiles(profile_slug, role_family(profile), families))
+    by_word = set(related_profiles_by_role_word(profile_slug, profile, saved))
+    sectors = {slug: frozenset(profile_sector_values((saved[slug].get("criteria") or {}).get("sectors")))
+               for slug in sorted(declared | by_word) if slug in saved}
+    return sectors, frozenset(by_word - declared).intersection(sectors)
 
 
 def related_profile_slugs(profile_slug: str, profile: dict | None) -> frozenset[str]:
-    """The slugs of ``related_profile_sectors``."""
-    return frozenset(related_profile_sectors(profile_slug, profile))
+    """The slugs of the saved profiles related to this one (``related_profile_links``)."""
+    return frozenset(related_profile_links(profile_slug, profile)[0])
 
 
 def eligible_seed_count(profile_slug: str, profile: dict) -> int:
@@ -325,20 +329,27 @@ def eligible_seed_count(profile_slug: str, profile: dict) -> int:
     sectors = profile_sector_values((profile.get("criteria") or {}).get("sectors"))
     geo = geo_scope(profile)
     region_text = _profile_region_text(profile)
-    related = related_profile_slugs(profile_slug, profile)
+    related_sectors, word_only = related_profile_links(profile_slug, profile)
+    related = frozenset(related_sectors)
     offer = load_catalog_offer(profile_slug, profile)
     rows = best_ranked_rows(profile_slug, related, lambda seed: _catalog_rank(
         offer, seed, _rank(seed, profile_slug, sectors, geo, region_text, related), profile_slug, related, geo,
-        region_text), extra=offer.keys)
+        region_text, word_only=word_only), extra=offer.keys)
     return sum(1 for _seed, order, _group in rows if order < WIDE_SCOPE_RANK)
 
 
 def _catalog_rank(offer: CatalogOffer, seed, base: tuple, profile_slug: str, related, geo: GeoScope,
-                  region_text: str, *, broad: bool = True) -> tuple:
-    """``base``, or the board catalog's rank for a board of another role family whose stored region fits."""
-    linked = profile_slug in seed.profiles or bool(set(related).intersection(seed.profiles))
-    return offer.rank(seed, seed_key(seed), base, linked=linked, broad=broad, fits=lambda row: seed_scope_fits(
-        str(getattr(row, "country_scope", "") or ""), None, geo=geo, region_text=region_text))
+                  region_text: str, *, broad: bool = True, word_only=frozenset(), kept: bool = False) -> tuple:
+    """``base``, or the board catalog's rank for a board of another role family whose stored region fits.
+
+    A row whose only related owners are in ``word_only`` (related by a shared role word alone) keeps ``base`` only
+    with evidence it lists the profile's family (``CatalogOffer.word_linked_rank``; ``kept``: a posting kept from it).
+    """
+    links = set(related).intersection(seed.profiles)
+    linked = profile_slug in seed.profiles or bool(links - set(word_only))
+    return offer.rank(seed, seed_key(seed), base, linked=linked, broad=broad, word_linked=bool(links) and not linked,
+                      kept=kept, fits=lambda row: seed_scope_fits(
+                          str(getattr(row, "country_scope", "") or ""), None, geo=geo, region_text=region_text))
 
 
 def best_ranked_rows(profile_slug: str, related, rank, exclude=frozenset(), extra=frozenset()) -> list[tuple]:
@@ -407,7 +418,7 @@ def _select_seeds(
         return SeedYield(max(0, int(attempts)), max(0, int(keeps or 0)))
 
     excluded = exclude or set()
-    related_sectors = related_profile_sectors(profile_slug, profile)
+    related_sectors, word_only = related_profile_links(profile_slug, profile)
     related = frozenset(related_sectors)
     remote_only = wide_scope and states_remote_only((profile or {}).get("criteria"))
 
@@ -417,7 +428,8 @@ def _select_seeds(
         if seed_key(seed) in demand:
             return DEMAND_RANK, "demand"
         base = _rank(seed, profile_slug, sectors, geo, region_text, related, related_sectors, remote_only)
-        return _catalog_rank(offer, seed, base, profile_slug, related, geo, region_text, broad=wide_scope)
+        return _catalog_rank(offer, seed, base, profile_slug, related, geo, region_text, broad=wide_scope,
+                             word_only=word_only, kept=stat(seed).keeps > 0)
 
     best = best_ranked_rows(profile_slug, related, rank, excluded, extra=offer.keys)
     ranked = sorted(

@@ -31,7 +31,7 @@ POSTING = "https://boards.greenhouse.io/acme/jobs/4012345"
     ("https://hiring.lat/job/senior-backend-engineer-acme/1234", "aggregator"),
     ("https://www.infojobs.net/ofertas-trabajo", "rejected"),
     ("https://infojobs.net/ofertas-trabajo/valencia/ingenieria", "rejected"),
-    ("https://infojobs.net/madrid/analista-financiero/of-i1234", "aggregator"),
+    ("https://infojobs.net/madrid/analista-financiero/of-i1234", "rejected"),
     ("https://empleo.example.org/ofertas-trabajo/analista-financiero", "employer_page"),
     ("https://careers.example.org/jobs/backend", "employer_page"),
     ("ftp://example.org/x", "rejected"),

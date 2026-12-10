@@ -211,6 +211,22 @@ def _text_result(payload: dict, *, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": encode_inline(payload)}], "isError": error}
 
 
+def _call_with_budget(handler: Callable[[dict, VendorBudget | None], dict], arguments: dict,
+                      profile: str, budgets: dict[str, VendorBudget]) -> dict:
+    if (budget := budgets.get(profile)) is not None:
+        return handler(arguments, budget)
+    budget = load_vendor_budget({"preset": presets.DEFAULT_PRESET})
+    initial = budget.to_dict()
+    try:
+        payload = handler(arguments, budget)
+    except Exception:
+        if budget.to_dict() != initial:
+            budgets[profile] = budget
+        raise
+    budgets[profile] = budget
+    return payload
+
+
 def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | None = None) -> dict:
     """Run one tool; argument and domain errors come back as a tool result with ``isError``."""
     handler = HANDLERS.get(name)
@@ -227,11 +243,7 @@ def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | N
             if any(payload["saved"].values()):
                 budgets.pop(profile, None)
         else:
-            budget = budgets.get(profile)
-            if budget is None:
-                budget = load_vendor_budget({"preset": presets.DEFAULT_PRESET})
-                budgets[profile] = budget
-            payload = handler(arguments, budget)
+            payload = _call_with_budget(handler, arguments, profile, budgets)
         return _text_result(payload)
     except SearxngUnavailableError as exc:
         return _text_result({"error": "searxng_unavailable", "message": str(exc),

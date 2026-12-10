@@ -459,7 +459,8 @@ Output:
   A sentence about where the company is present ("we have a presence in ... Spain", "expanding to the UK
   and Spain") is never eligibility evidence for the job.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
-  row whose location lists the cities.
+  row whose location lists the cities. For any other profile each city stays a row, up to 3 rows of one
+  posting text (same text bar the town); the first lists the other towns, dropped as `duplicate_role`.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in
   `finalize_discards.jsonl` with a `stage` field.
 - `--xlsx` and `--html` also write `results.xlsx` / `results.html` and add `results_xlsx` / `results_html` to

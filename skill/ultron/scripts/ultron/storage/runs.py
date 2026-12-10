@@ -207,3 +207,19 @@ def read_jsonl(path: Path | str) -> list[dict]:
     if not path.is_file():
         return []
     return [json.loads(line) for line in jsonl_lines(path.read_text(encoding="utf-8")) if line.strip()]
+
+
+def read_jsonl_skipping_damaged(path: Path | str) -> list[dict]:
+    """Read a JSONL file like ``read_jsonl``, skipping lines that are not JSON (a line cut off mid-write)."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    rows: list[dict] = []
+    for line in jsonl_lines(path.read_text(encoding="utf-8", errors="replace")):
+        try:
+            row = json.loads(line) if line.strip() else None
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows

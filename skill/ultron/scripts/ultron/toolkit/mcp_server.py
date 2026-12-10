@@ -226,9 +226,11 @@ def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | N
             if any(payload["saved"].values()):
                 budgets.pop(profile, None)
         else:
-            budget = budgets.get(profile) or load_vendor_budget({"preset": presets.DEFAULT_PRESET})
+            budget = budgets.get(profile)
+            if budget is None:
+                budget = load_vendor_budget({"preset": presets.DEFAULT_PRESET})
+                budgets[profile] = budget
             payload = handler(arguments, budget)
-            budgets[profile] = budget
         return _text_result(payload)
     except SearxngUnavailableError as exc:
         return _text_result({"error": "searxng_unavailable", "message": str(exc),

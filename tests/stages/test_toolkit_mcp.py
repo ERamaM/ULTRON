@@ -130,6 +130,26 @@ def test_tool_errors_are_results_not_crashes(name, arguments, error):
     assert response["result"]["isError"] and _payload(response)["error"] == error
 
 
+def test_failed_first_tool_keeps_its_session_budget(monkeypatch):
+    snapshots = []
+
+    def search(_arguments, budget):
+        if snapshots:
+            return budget.to_dict()
+        budget.charge("greenhouse")
+        budget.record("greenhouse", 429)
+        snapshots.append(budget.to_dict())
+        raise ValueError("could not finish the search")
+
+    monkeypatch.setitem(mcp_server.HANDLERS, "search_jobs", search)
+    failed, next_call = _session(_call("search_jobs", {"profile": SLUG}, 1), _call("search_jobs", {"profile": SLUG}, 2))
+
+    assert failed["result"]["isError"] is True
+    assert next_call["result"]["isError"] is False
+    assert _payload(next_call) == snapshots[0]
+    assert snapshots[0]["requests"]["greenhouse"] == 1
+
+
 def test_unexpected_failures_keep_the_server_answering(monkeypatch):
     def boom(_arguments, _budget):
         raise RuntimeError("bug")

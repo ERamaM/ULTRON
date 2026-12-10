@@ -298,18 +298,31 @@ def _flag_stale(row: FinalRow, today: date) -> bool:
     return True
 
 
-def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False, today: date | None = None) -> list[FinalRow]:
+def rank_final_rows(
+    rows: list[FinalRow], *, use_match_score: bool = False, today: date | None = None,
+    agent_keeps: Collection[int] = frozenset(),
+) -> list[FinalRow]:
     """Deterministically rank rows, optionally activating score-v1 ordering.
 
     With score-v1 ordering, a row published more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
     UTC date) is flagged in its ``freshness`` and ranks after the fresh rows of its band, verdict and score.
+
+    ``agent_keeps`` holds the ``id()`` of the rows the agent read and kept. Each of them ranks before every row
+    the agent did not confirm (never judged, or left unsure), whatever their bands and scores, unless its band is
+    ``ineligible``: the agent read the whole posting, while an unjudged keep only matched words, and heuristic
+    scores saturate at 100 (A/B session fs1: unjudged keeps filled the top 25 and the role cap cut 10 of 65 agent
+    keeps). Without agent keeps the order is unchanged.
     """
     today = today if today is not None else datetime.now(UTC).date()
     stale = {id(row) for row in rows if use_match_score and _flag_stale(row, today)}
 
+    def agent_tier(row: FinalRow) -> int:
+        return 0 if id(row) in agent_keeps and row.match_band != "ineligible" else 1
+
     def key(row: FinalRow) -> tuple:
         if not use_match_score:
             return (
+                agent_tier(row),
                 _VERDICT_RANK.get(row.evaluation_verdict, 2),
                 _ELIGIBILITY_RANK.get(row.eligibility, 4),
                 0 if row.match_score is not None else 1,
@@ -322,6 +335,7 @@ def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False, toda
         # Within a band, a keep comes before an unsure: scores saturate at 100, so a row the agent left unsure
         # (eligibility unknown) would otherwise outrank confirmed keeps of the same band.
         return (
+            agent_tier(row),
             _BAND_RANK.get(row.match_band, 2),
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
             -(row.match_score if row.match_score is not None else 50),

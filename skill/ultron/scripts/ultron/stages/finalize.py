@@ -202,7 +202,10 @@ def finalize(run_id: str) -> dict:
             detail=f"duplicate of earlier role company={row.company} title={row.title}",
             title=row.title, company=row.company, location=row.location,
         ), row_keys[id(row)], "dedup")
-    ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date())
+    # A row the agent read and kept ranks before, and outlasts the role cap over, every row it did not confirm.
+    agent_keeps = {id(row) for row in deduped if row_keys[id(row)] in agent and row.evaluation_verdict == "keep"}
+    ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date(),
+                             agent_keeps=agent_keeps)
     capped: list[FinalRow] = []
     if max_roles and len(ranked) > max_roles:
         capped = ranked[max_roles:]

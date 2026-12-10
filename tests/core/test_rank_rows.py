@@ -87,3 +87,23 @@ def test_shadow_score_precedes_company_and_unscored_rows():
         _row(company="Zero", match_score=0),
     ]
     assert [row.company for row in rank_final_rows(rows)] == ["Zulu", "Alpha", "Zero", "Aardvark"]
+
+
+def test_an_agent_keep_ranks_before_any_row_the_agent_did_not_confirm():
+    # A/B session fs1: unjudged heuristic keeps at 100 filled the top while agent keeps of a lower band were capped.
+    heuristic = _row(company="Heuristic", match_score=100, match_band="strong", apply_url="https://x.com/1")
+    unsure = _row(company="Unsure", match_score=100, match_band="strong", evaluation_verdict="unsure",
+                  apply_url="https://x.com/2")
+    agent = _row(company="Agent", match_score=70, match_band="borderline", apply_url="https://x.com/3")
+    ineligible = _row(company="Ineligible", match_score=20, match_band="ineligible", apply_url="https://x.com/4")
+    ranked = rank_final_rows([heuristic, unsure, agent, ineligible], use_match_score=True,
+                             agent_keeps={id(agent), id(ineligible)})
+    assert [row.company for row in ranked] == ["Agent", "Heuristic", "Unsure", "Ineligible"]
+
+
+def test_without_agent_keeps_the_score_order_is_unchanged():
+    rows = [
+        _row(company="Low", match_score=70, match_band="borderline", apply_url="https://x.com/1"),
+        _row(company="High", match_score=100, match_band="strong", apply_url="https://x.com/2"),
+    ]
+    assert [row.company for row in rank_final_rows(rows, use_match_score=True)] == ["High", "Low"]

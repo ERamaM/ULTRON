@@ -429,3 +429,21 @@ def test_coverage_counts_adaptive_agent_queries_from_candidates_add(capsys, tmp_
     assert main(["finalize", "--run", run_id]) == 0
     coverage = json.loads(capsys.readouterr().out)["coverage"]
     assert coverage["web_queries_with_hits"] == 2 and coverage["web_adaptive_queries_with_hits"] == 1
+
+
+def test_an_agent_keep_outlasts_unjudged_keeps_at_the_role_cap(capsys, tmp_path):
+    # A/B session fs1: 10 agent keeps of eligibility "medium" were cut by final_cap while unjudged keeps stayed.
+    run_id = _filtered(capsys, KEEP, max_roles=1)
+    d = runs.run_dir(run_id)
+    entries = runs.read_jsonl(d / "kept.jsonl") + runs.read_jsonl(d / "ambiguous.jsonl")
+    assert len(entries) >= 2
+    judged = entries[-1]["identity_key"]
+    ev = {"keep": True, "verdict": "keep", "is_senior": True, "is_allowed_family": True, "is_full_remote": True,
+          "eligibility": "medium", "fit_signals": ["agent judged"]}
+    p = tmp_path / "ev.jsonl"
+    p.write_text(json.dumps({"identity_key": judged, "evaluation": ev}) + "\n", encoding="utf-8")
+    assert main(["evaluate", "record", "--run", run_id, "--from", str(p)]) == 0
+    assert main(["finalize", "--run", run_id]) == 0
+    capsys.readouterr()
+    rows = _results(run_id)["rows"]
+    assert len(rows) == 1 and "agent judged" in rows[0]["fit_signals"]

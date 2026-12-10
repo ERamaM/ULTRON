@@ -435,6 +435,9 @@ Output:
 
 - Merges your verdicts with the heuristics, ranks, removes duplicates, applies the preset's role cap
   (`final_cap` = good roles cut by the cap; `fast` keeps only 5), records history and exports.
+- Every row you kept ranks before every row you did not confirm (not judged, or `unsure`), whatever their
+  scores, unless its score band is `ineligible`, so the role cap cuts unjudged rows first. Judge the postings
+  that matter most: an unjudged row can only fill the slots your keeps leave.
 - `unsure` rows stay in the results, flagged as unsure. A heuristic keep whose location is limited to a
   country outside the profile's home country also becomes `unsure`, with eligibility `unknown` and the note
   "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the

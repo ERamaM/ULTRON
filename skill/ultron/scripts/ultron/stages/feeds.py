@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from ultron.core.ats.clients import AtsClientError
 from ultron.core.ats.identity import seed_identity
-from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
+from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host, plausible_company_name
 from ultron.core.ats.vendors import SUPPORTED_ATS_DOMAINS, domain_matches
 from ultron.core.discovery.prefilter import (
     is_clearly_ineligible_at_discovery,
@@ -354,6 +354,8 @@ def discover_feeds(run_id: str) -> dict:
             if not isinstance(row, dict):
                 continue
             company = clean_text(row.get("company_name"))
+            if not plausible_company_name(company):  # a sentence or a link pasted into the name field
+                company = ""
             posting = _posting_like(row)
             relevant = passes_coarse_prefilter(posting, title_vocabulary=title_vocabulary, vocabulary=pack)
             ats_hit = False

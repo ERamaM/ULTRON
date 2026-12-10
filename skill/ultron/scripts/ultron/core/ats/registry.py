@@ -236,8 +236,32 @@ def _board_slug_name(board_slug: str) -> str:
     return _BOARD_SUFFIX_RE.sub("", board_slug).replace("-", " ").replace("_", " ").strip().title()
 
 
+# A company name longer than this is a sentence pasted into the name field (a feed row's "At Acme we are looking
+# for a Data Engineer with K8s expertise - https://jobs.lever.co/acme/..."), never an employer's name.
+_MAX_COMPANY_NAME_WORDS = 8
+_MAX_COMPANY_NAME_CHARS = 80
+
+
+def plausible_company_name(name: str) -> bool:
+    """Whether ``name`` can be an employer's name: not empty, no URL, at most a few words.
+
+    Campaign ab-fin5 stored a feed row's whole sentence with a posting link as a seed's company name.
+    """
+    text = str(name or "").strip()
+    lowered = text.lower()
+    return (bool(text) and "://" not in lowered and "www." not in lowered
+            and len(text) <= _MAX_COMPANY_NAME_CHARS and len(text.split()) <= _MAX_COMPANY_NAME_WORDS)
+
+
+def board_display_name(board_identifier: str) -> str:
+    """The company name a board identifier spells ("acme-labs-2" gives "Acme Labs"), for a seed without one."""
+    return _simple_company("", board_identifier)
+
+
 def _simple_company(seed_company: str, board_identifier: str) -> str:
     company_hint = str(seed_company or "").strip()
+    if not plausible_company_name(company_hint):
+        company_hint = ""
     host = board_identifier.split("/", 1)[0].lower()
     if not company_hint and "/" in board_identifier and (
         domain_matches(host, "myworkdayjobs.com") or domain_matches(host, "myworkdaysite.com")
@@ -620,7 +644,8 @@ def extract_seed_from_url(url: str, company_hint: str) -> AtsBoardSeed | None:
     return AtsBoardSeed(
         seed_id=f"api_{spec.name}_{board_identifier}",
         # Opaque tokens (Occupop, CandidateManager) never spell the company's name: keep the hint as given.
-        company=(str(company_hint or "").strip() if spec.name in _OPAQUE_BOARD_VENDORS else "")
+        company=(str(company_hint or "").strip()
+                 if spec.name in _OPAQUE_BOARD_VENDORS and plausible_company_name(company_hint) else "")
         or _simple_company(company_hint, board_identifier),
         ats=spec.name,
         board_identifier=board_identifier,

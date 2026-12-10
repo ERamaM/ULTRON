@@ -189,3 +189,26 @@ def test_an_aggregator_lead_keeps_the_domain_and_urls_of_the_feed_row_naming_it(
     [proposal] = seen
     assert (proposal.company, proposal.title) == ("NovaCo", "AI Engineer")
     assert (proposal.domain, proposal.careers_url) == ("novaco.io", "https://novaco.io/careers")
+
+
+JUNK_NAME = "At Zentro we are looking for a Data Engineer with K8s expertise - https://jobs.lever.co/zentro/abc..."
+
+
+def test_a_sentence_in_the_feed_company_field_never_names_a_seed_or_a_proposal(monkeypatch):
+    # Campaign ab-fin5: a feed row whose company field held a whole sentence with a URL became the stored name.
+    rows = [_job(1, ML, JUNK_NAME, "https://jobs.lever.co/zentro/1"),
+            _job(2, ML, "We are hiring engineers to build our platform in Berlin and beyond", "https://busyco.example/jobs/2")]
+    run_id = _run_with(monkeypatch, REMOTIVE, {"remotive.com": {"jobs": rows}})
+    feeds_stage.discover_feeds(run_id)
+    names = {s.board_identifier: s.company for s in seeds.load_inventory(profiles.EXAMPLE_SLUG)}
+    assert names == {"zentro": "Zentro"}
+    assert runs.read_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE) == []
+
+
+def test_a_stored_seed_with_a_sentence_for_a_name_reads_back_with_its_board_name():
+    (seed,) = seeds.inventory.parse_rows([{"ats": "lever", "board_identifier": "zentro-labs", "company": JUNK_NAME}])
+    assert seed.company == "Zentro Labs"
+    (kept,) = seeds.inventory.parse_rows([{"ats": "lever", "board_identifier": "zentro", "company": "Zentro Labs GmbH"}])
+    assert kept.company == "Zentro Labs GmbH"
+    (unnamed,) = seeds.inventory.parse_rows([{"ats": "lever", "board_identifier": "zentro-labs"}])
+    assert unnamed.company == "zentro-labs"  # a row without a name still reads back as its board

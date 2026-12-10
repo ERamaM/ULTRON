@@ -164,3 +164,24 @@ def test_a_waiver_for_one_skill_is_no_invitation():
 
     body = "Proven experience building production APIs is required. We do not require any formal experience with Kubernetes."
     assert not shows_early_career_signal("Backend Engineer", body)
+
+
+# A/B session ab-sc2: French "STAGES - Supply Chain" internships and a "Supply Chain Co-op (Spring 2027)" took rescue
+# slots of a profile that excludes interns and students.
+@pytest.mark.parametrize("title", [
+    "STAGES - Supply Chain & Achats F/H | Janvier 2027",
+    "Future Opportunities Supply Chain Co-op (Spring 2027)",
+    "Supply Chain Co-op",
+])
+def test_plural_stage_and_co_op_titles_are_student_levels(title):
+    from ultron.core.rules.seniority_levels import names_excluded_student_level
+
+    assert names_excluded_student_level(title, ("intern", "student"))
+    assert not names_excluded_student_level(title, ("junior",))
+
+
+@pytest.mark.parametrize("title", ["Co-op Store Manager", "Stage Manager", "Stages Coordinator, Live Events"])
+def test_a_leading_co_op_employer_or_a_stage_occupation_is_no_student_level(title):
+    from ultron.core.rules.seniority_levels import names_excluded_student_level
+
+    assert not names_excluded_student_level(title, ("intern", "student"))

@@ -1,4 +1,5 @@
-"""A posting published long ago is flagged and ranks after the fresh rows of its band, without a discard."""
+"""A posting published long ago is flagged and drops one match band, ranking after the fresh rows of its old band,
+without a discard."""
 
 from __future__ import annotations
 
@@ -23,14 +24,22 @@ def test_posted_days_ago_reads_only_the_verified_publication_date():
     assert posted_days_ago(_row("c", "2026-02-30"), TODAY) is None
 
 
-def test_a_stale_row_is_flagged_and_ranks_after_fresh_rows_of_the_same_score():
+def test_a_stale_row_is_flagged_and_drops_below_the_fresh_rows_of_its_band():
+    # A/B session ab-fs2: postings one to seven years old (2019-12-11, 2024-09, 2025-02) ranked strong with
+    # match_score 100 and only a "may be filled" note.
     stale = _row("Revenue Accounting Manager", "2024-06-27T17:16:12-04:00", score=97)
     fresh = _row("Finance Manager", "2026-11-30", score=97)
     undated = _row("Controller", None, score=97)
     lower = _row("Accounting Manager", "2026-12-01", score=90)
     ranked = rank_final_rows([stale, lower, fresh, undated], use_match_score=True, today=TODAY)
-    assert [row.title for row in ranked] == ["Finance Manager", "Controller", "Revenue Accounting Manager",
-                                             "Accounting Manager"]
+    assert [row.title for row in ranked] == ["Finance Manager", "Controller", "Accounting Manager",
+                                             "Revenue Accounting Manager"]
+    assert stale.match_band == "good" and fresh.match_band == "strong"
+    good = _row("Analyst", "2026-11-01", score=70)
+    good.match_band = "good"
+    assert rank_final_rows([stale, good], use_match_score=True, today=TODAY)[0] is good  # after fresh good rows
+    rank_final_rows([stale], use_match_score=True, today=TODAY)
+    assert stale.match_band == "good"  # demoted once
     assert stale.freshness == "Published 2024-06-27T17:16:12-04:00 (896 days ago, may be filled)"
     assert fresh.freshness == "Published 2026-11-30"
     rank_final_rows([stale], use_match_score=True, today=TODAY)

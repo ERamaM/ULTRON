@@ -60,7 +60,7 @@ CITY_COUNTRIES: dict[str, str] = {
     "abu dhabi": "united arab emirates", "istanbul": "turkey", "ankara": "turkey", "tunis": "tunisia",
     "almaty": "kazakhstan", "yerevan": "armenia", "karachi": "pakistan", "lahore": "pakistan", "shanghai": "china",
     "beijing": "china", "shenzhen": "china", "vladivostok": "russia", "moscow": "russia",
-    "sao jose dos campos": "brazil",
+    "sao jose dos campos": "brazil", "minsk": "belarus",
     # A/B session rn1: Australian clinics of a UK employer's board reached a profile in England. Left out: Perth
     # (also in Scotland), Melbourne (also in Florida), Sydney (also in Nova Scotia), Newcastle (also in England) and
     # Victoria (also a state).

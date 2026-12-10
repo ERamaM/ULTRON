@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ultron.core.feeds.attribution import credited_source
+from ultron.core.feeds.attribution import OPEN_GOVERNMENT_LICENCE, credited_source, licence_url
 from ultron.core.job_identity import final_row_identity
 from ultron.core.ranker.final_rows import STALE_NOTE
 from ultron.core.reporting.export import UNVERIFIED_EMPLOYER_LABEL
@@ -130,7 +130,7 @@ def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
         "date": date, "remote": _clean(row.get("remote_policy")).lower() if remote_label else "",
         "remote_label": remote_label, "signals": signals, "monogram": view_model.company_monogram(company),
         "eligibility": _clean(row.get("eligibility")), "evidence": _clean(row.get("eligibility_evidence")),
-        "source": credited_source(listing), "listing_url": listing,
+        "source": credited_source(listing), "listing_url": listing, "source_licence_url": licence_url(listing),
         "unverified_employer": row.get("unverified_employer") is True,
         "freshness": _freshness_note(row, date),
         "date_evidence": [(label, _clean(row.get(key))) for key, label in (
@@ -181,8 +181,12 @@ def _source_credit(job: dict) -> str:
     url = _safe_url(job["listing_url"])
     if not job["source"] or not url:
         return ""
+    licence = ""
+    if target := _safe_url(job["source_licence_url"]):
+        licence = (f' / Licensed under the <a href="{target}" target="_blank" rel="noopener noreferrer">'
+                   f'{_t(OPEN_GOVERNMENT_LICENCE)}</a>')
     return (f'<p class="via">Source: <a href="{url}" target="_blank" rel="noopener noreferrer">'
-            f'{_t(job["source"])}</a></p>')
+            f'{_t(job["source"])}</a>{licence}</p>')
 
 
 def _triage(job: dict) -> str:

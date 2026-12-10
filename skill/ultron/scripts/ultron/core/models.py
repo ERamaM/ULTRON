@@ -95,12 +95,13 @@ class CandidateUrl(BaseModel):
     application_url: str = ""
     query_yield_bucket: str = ""
     provider_job_key: str = ""
-    # What a Greenhouse board listing said about a posting hosted on Greenhouse (``stages.board_listing``): its
-    # capped text, posting URL and dates, so ``fetch`` builds the job without a request. Empty for other rows.
+    # Facts from a full board or feed listing, so ``fetch`` builds the job without requesting its page.
     board_text: str = ""
     board_posting_url: str = ""
     board_published_at: str = ""
     board_updated_at: str = ""
+    # The deadline supplied by an official feed listing.
+    feed_valid_through: str = ""
 
 
 class AtsBoardSeed(BaseModel):

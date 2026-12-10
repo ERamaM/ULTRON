@@ -8,6 +8,7 @@ from datetime import date
 from io import BytesIO
 from pathlib import Path
 
+from ultron.core.feeds.attribution import licence_url
 from ultron.core.reporting.export import UNVERIFIED_EMPLOYER_LABEL
 from ultron.exports import sanitize, view_model
 from ultron.exports.xlsx_dashboard import build_dashboard
@@ -49,7 +50,8 @@ _OPTIONAL_COLUMNS = (
     Column("matched_requirements", "Matched", 32), Column("missing_requirements", "Missing", 32),
     Column("uncertain_requirements", "Uncertain", 32), Column("freshness", "Freshness", 24),
     Column("source_type", "Source Type", 14), Column("source_label", "Source", 22),
-    Column("listing_url", "Source Listing", 44, "url"), Column("employer_check", "Employer Check", 24),
+    Column("listing_url", "Source Listing", 44, "url"), Column("source_licence_url", "Source Licence (OGL v3.0)", 44, "url"),
+    Column("employer_check", "Employer Check", 24),
 )
 _DATE_COLUMNS = (
     Column("title", "Title", 42), Column("company", "Company", 24),
@@ -94,6 +96,7 @@ def _roles(rows: list[dict], home_country: str = "") -> list[dict]:
             "match_band": sanitize.normalize_token(row.get("match_band"), view_model.MATCH_BANDS, default=""),
             "source_type": row.get("source_type") if row.get("source_type") != "unknown" else "",
             "source_label": row.get("source_label") if row.get("source_label") not in {"Agent find", "Unknown source"} else "",
+            "source_licence_url": licence_url(row.get("listing_url")),
             "employer_check": UNVERIFIED_EMPLOYER_LABEL if row.get("unverified_employer") is True else "",
             "status": "To Review", "notes": None,
         })

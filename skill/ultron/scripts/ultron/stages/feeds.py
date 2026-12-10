@@ -22,6 +22,7 @@ from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.attribution import credited_source, listing_url, unchanged_application_url
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES as ROLE_SOURCES
+from ultron.core.feeds.teaching_vacancies import SOURCE_ID as TEACHING_VACANCIES
 from ultron.core.feeds.urls import (
     SHORTENER_DOMAINS,
     candidate_urls_from_row,
@@ -52,7 +53,7 @@ from ultron.stages import request_limits, role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_listing import listing_fields
-from ultron.stages.feed_sources import load_sources
+from ultron.stages.feed_sources import load_sources, source_matches_profile
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -177,11 +178,14 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
 
     A row with no direct ATS URL whose URL is an aggregator's page gives no candidate (MARK III only
     harvests direct ATS URLs from feeds; such pages are outside the allowlist and never kept), except a Himalayas
-    listing whose row carries the job's text: ``fetch`` builds that posting from it (``stages.feed_listing``).
+    listing whose row carries the job's text. ``fetch`` also builds Teaching Vacancies rows directly from the API
+    listing (``stages.feed_listing``).
     """
     direct = _direct_ats_url(row, urls=urls)
     url = direct or posting.apply_url.strip()
-    listed = {} if direct else listing_fields(row, posting)
+    listed = {} if direct else listing_fields(row, posting, source_id=source["id"])
+    if source["id"] == TEACHING_VACANCIES and not listed:
+        return None
     parsed = parse_feed_url(url)
     if parsed is None or (is_aggregator_host(parsed.netloc) and not listed):
         return None
@@ -333,8 +337,8 @@ def discover_feeds(run_id: str) -> dict:
 
     def batches():
         for feed in load_sources():
-            if feed.get("company_list") and not takes_tech:
-                yield feed, [], "skipped"  # a list of tech companies, for a profile in other sectors
+            if not source_matches_profile(feed, criteria) or (feed.get("company_list") and not takes_tech):
+                yield feed, [], "skipped"
                 continue
             if budget_spent:
                 errors.append(_error(feed, "request_budget_exhausted", skipped=True))
@@ -360,7 +364,7 @@ def discover_feeds(run_id: str) -> dict:
             posting = _posting_like(row)
             relevant = passes_coarse_prefilter(posting, title_vocabulary=title_vocabulary, vocabulary=pack)
             ats_hit = False
-            urls = candidate_urls_from_row(
+            urls = [posting.apply_url] if source["id"] == TEACHING_VACANCIES else candidate_urls_from_row(
                 row, on_invalid=lambda source=source: errors.append(_error(source, "invalid_feed_url")),
             )
             for url in urls:
@@ -407,7 +411,7 @@ def discover_feeds(run_id: str) -> dict:
                         excluded_location_terms=scope["excluded_terms"],
                     )
                     found.append((score, candidate))
-            if company and not ats_hit and (company_list or relevant):
+            if source.get("company_hints", True) and company and not ats_hit and (company_list or relevant):
                 low = company.lower()
                 if low not in known_companies:
                     mentions[low] = mentions.get(low, 0) + 1

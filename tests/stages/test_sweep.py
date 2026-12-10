@@ -225,3 +225,74 @@ def test_sweep_maps_a_stage_order_error(requests_log, capsys, monkeypatch):
     monkeypatch.setattr(sweep, "discover_feeds", out_of_order)
     assert main(["run", "sweep", "--run", _new_run()]) == 3
     assert json.loads(capsys.readouterr().out)["error"] == "stage_order"
+
+
+def _aggregator_hit(tmp_path: Path, company: str) -> Path:
+    hits = tmp_path / f"agg_{company}.jsonl"
+    hits.write_text(json.dumps({"url": f"https://remotive.com/remote/jobs/software-dev/{company.lower()}-ai-1",
+                                "title": "AI Engineer", "company": company, "query": "q"}) + "\n", encoding="utf-8")
+    return hits
+
+
+def _globex_board(log: list[str]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        log.append(str(request.url))
+        if "greenhouse" in request.url.host and request.url.path.startswith("/v1/boards/globex"):
+            return httpx.Response(200, content=(FIX / "ats" / "greenhouse_board.json").read_bytes())
+        return httpx.Response(404)
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+        sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+
+
+def test_aggregator_employers_are_verified_by_name_and_their_boards_queried_in_the_run(requests_log, tmp_path):
+    _globex_board(requests_log)
+    run_id = _new_run()
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Globex"))
+    out = sweep_run(run_id)
+    assert out["stages"]["feed_companies"]["aggregator_leads"] == 1
+    assert not any("/remote/jobs/" in url for url in requests_log)  # the aggregator page is never read (feeds use APIs)
+    stored = {s.seed_id: s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG)}
+    assert "greenhouse:globex" in stored and seeds.is_unconfirmed(stored["greenhouse:globex"])
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert any("globex" in json.dumps(row) for row in rows if row["source_type"] == "ats_api")  # queried in this run
+    requests_log.clear()
+    again = sweep_run(run_id)
+    assert again["ran"] == [] and requests_log == []
+
+
+def test_a_new_aggregator_employer_is_verified_alone_on_the_next_sweep(requests_log, tmp_path):
+    _globex_board(requests_log)
+    run_id = _new_run()
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Initech"))
+    sweep_run(run_id)
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Globex"))
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["stages"]["feed_companies"]["aggregator_leads"] == 1
+    assert any("globex" in url for url in requests_log) and not any("initech" in url for url in requests_log)
+    state = json.loads((runs.run_dir(run_id) / SWEEP_STATE_FILE).read_text(encoding="utf-8"))
+    assert state["aggregator_employers_tried"] == ["globex", "initech"]
+
+
+def test_an_aggregator_employer_left_unstarted_by_the_budget_is_tried_on_the_next_sweep(requests_log, tmp_path,
+                                                                                       monkeypatch):
+    _globex_board(requests_log)
+    run_id = _new_run()
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Initech"))
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Globex"))
+    real = seeds.verify_proposals
+
+    def out_of_budget_after_one(proposals, **kwargs):  # the budget ran out before the second lead started
+        return [*real(proposals[:1], **kwargs), *([None] * (len(proposals) - 1))]
+
+    monkeypatch.setattr(sweep.seeds, "verify_proposals", out_of_budget_after_one)
+    sweep_run(run_id)
+    state = json.loads((runs.run_dir(run_id) / SWEEP_STATE_FILE).read_text(encoding="utf-8"))
+    assert state["aggregator_employers_tried"] == ["initech"]
+    monkeypatch.setattr(sweep.seeds, "verify_proposals", real)
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["stages"]["feed_companies"]["aggregator_leads"] == 1
+    assert any("globex" in url for url in requests_log) and not any("initech" in url for url in requests_log)

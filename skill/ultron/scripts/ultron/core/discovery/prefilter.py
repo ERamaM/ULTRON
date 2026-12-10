@@ -20,6 +20,7 @@ from ultron.core.rules.geo_eu import (
     has_region_red_flags,
 )
 from ultron.core.rules.hard_filters import body_offers_remote_option
+from ultron.core.rules.lead_titles import recombines_lead_and_field
 from ultron.core.rules.role_matching import recombines_role_terms
 from ultron.core.rules.term_matching import find_terms, terms_with_all_words
 from ultron.core.rules.text_patterns import (
@@ -213,8 +214,11 @@ def passes_coarse_prefilter(
     context = f"{title} {posting.location} {posting.remote_hint}".strip()
     if not title_vocabulary.ai_profile:
         # Without a coarse family signal, a title joining parts of two role terms ("Backend Engineer") counts too.
-        return bool(find_terms(context, title_vocabulary.signal_terms)) or recombines_role_terms(
-            normalized_title, title_vocabulary.role_terms)
+        # The lead-title check reads the raw title: normalizing drops its separators, so "Head of Accounting - EU"
+        # would read "eu" as part of the field.
+        return (bool(find_terms(context, title_vocabulary.signal_terms))
+                or recombines_lead_and_field(title, title_vocabulary.role_terms)
+                or recombines_role_terms(normalized_title, title_vocabulary.role_terms))
     if not contains_coarse_signal(context, vocabulary):
         return False
     return contains_any_word_boundary(title, COARSE_TECH_ROLE_TERMS) or any(term in title for term in SENIOR_TITLE_TERMS)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultron.core.rules import hard_filters_data as rules_data
+from ultron.core.rules.lead_titles import recombines_lead_and_field
 from ultron.core.rules.term_matching import find_terms, normalize_text, noun_stem
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
 from ultron.core.rules.title_heads import other_family_head
@@ -218,12 +219,16 @@ def title_names_role_family(title: str, terms: Iterable[str]) -> bool:
 
 
 def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
-    """Whether ``title`` joins a qualifier of one role term to the family noun of another.
+    """Whether ``title`` joins a qualifier of one role term to the family noun of another, or the lead of one to
+    the field of another (``recombines_lead_and_field``).
 
     "Backend Engineer" for the terms "backend developer" and "software engineer": "backend" qualifies one term
     and "engineer" heads another. A title with only the noun ("Sales Engineer") or only a qualifier
     ("Backend Lead") does not count. Level words and short words are never qualifiers.
     """
+    role_terms = list(role_terms)
+    if recombines_lead_and_field(title, role_terms):
+        return True
     terms = [str(term or "").lower() for term in role_terms]
     nouns = role_family_nouns(terms)
     if not nouns or not _title_has_family_noun(title, nouns):

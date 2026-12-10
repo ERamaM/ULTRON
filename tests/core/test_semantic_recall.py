@@ -102,3 +102,10 @@ def test_a_word_common_in_the_run_still_marks_a_core_match():
     titles = [f"Finance Manager {n}" for n in range(30)] + [f"Software Engineer {n}" for n in range(70)]
     recall = SemanticRecall(_criteria("finance-fpna-remote-eu.yaml"), titles)
     assert recall.match("Strategic Finance Partner", "Work with leadership on strategy.") is not None
+
+
+def test_a_lead_over_a_profile_field_needs_no_description_terms(recall):
+    # "Head of Accounting": "head of finance" leads, "accounting manager" gives the field (A/B fin3, CoinsPaid).
+    match = recall.match("Head of Accounting")
+    assert match is not None and match.title_words == ("accounting",) and match.body_terms == ()
+    assert recall.match("Accounting Lead") is None  # only a related word: the description must name two terms

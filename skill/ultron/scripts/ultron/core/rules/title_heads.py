@@ -17,7 +17,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 from ultron.core.rules.hard_filters_data import ROLE_LEVEL_WORDS
-from ultron.core.rules.term_matching import find_terms, normalize_text
+from ultron.core.rules.term_matching import find_terms, normalize_text, noun_stem
 from ultron.core.rules.title_synonyms import expand_role_terms
 
 OTHER_FAMILY_HEADS: dict[str, tuple[str, ...]] = {
@@ -45,13 +45,22 @@ def _main_segment_words(title: str) -> list[str]:
     return words
 
 
+def _stemmed(text: str) -> str:
+    """``text`` with each word replaced by its noun stem, padded with spaces ("account executives" -> " account executiv ")."""
+    return " " + " ".join(noun_stem(word) for word in _WORD_RE.findall(normalize_text(text))) + " "
+
+
 @lru_cache(maxsize=64)
 def _profile_heads(role_terms: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """``(foreign heads, expanded role terms)``: the heads of the families none of ``role_terms`` names."""
+    """``(foreign heads, expanded role terms)``: the heads of the families none of ``role_terms`` names.
+
+    A term names a head in any of its noun forms: "software engineers" names "engineer".
+    """
     expanded = tuple(expand_role_terms(role_terms))
+    stemmed_terms = [_stemmed(term) for term in expanded]
     foreign = tuple(
         head for heads in OTHER_FAMILY_HEADS.values()
-        if not any(find_terms(term, heads) for term in expanded)
+        if not any(_stemmed(head) in term for term in stemmed_terms for head in heads)
         for head in heads
     )
     return foreign, expanded

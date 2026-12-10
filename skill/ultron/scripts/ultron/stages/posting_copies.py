@@ -2,15 +2,15 @@
 
 Some boards list one job under two titles, the second with a qualifier ("Finance Business Partner" and "Finance
 Business Partner (Revenue & Product)"), with the same text and the same location. ``same_text_copies`` finds such
-pairs before evaluation; the first posting listed is evaluated and the other is discarded as its copy. Postings of
-one job in different locations are never merged here: their location decides eligibility (finalize merges remote
-location variants itself).
+pairs before evaluation; the employer's own vendor-API posting, else the first listed, is evaluated and the other is
+discarded as its copy. Postings of one job in different locations are never merged here: their location decides
+eligibility (finalize merges remote location variants itself).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.term_matching import normalize_text
@@ -44,23 +44,30 @@ def _same_text(first: dict, second: dict) -> bool:
     return len(text) >= MIN_COPY_TEXT_CHARS and text == _text_key(str(second.get("body_text") or ""), titles)
 
 
-def same_text_copies(rows: Sequence[dict]) -> dict[int, str]:
-    """Positions of postings that repeat an earlier posting of the same employer, with that posting's identity key.
+def _employer_first(rows: Sequence[dict], members: list[int]) -> list[int]:
+    """``members`` with the employer's own vendor-API postings first, each part in listing order."""
+    return sorted(members, key=lambda index: (rows[index].get("candidate") or {}).get("source_type") != "ats_api")
+
+
+def same_text_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[int, str]:
+    """Positions of postings that repeat another posting of the same employer, with that posting's identity key.
 
     A copy names the same company and location, a related title (``_titles_related``) and the same text once the
-    lines naming either title are left out.
+    lines naming either title are left out. The employer's own vendor-API postings are the originals before any
+    other listing, then the first listed. Positions in ``skip`` (already discarded) are neither copies nor originals.
     """
     groups: dict[tuple[str, str], list[int]] = {}
     for index, row in enumerate(rows):
         job = row.get("job") or {}
         company = company_key(str(job.get("company") or ""))
-        if company:
+        if company and index not in skip:
             groups.setdefault((company, str(job.get("location") or "").strip().casefold()), []).append(index)
     copies: dict[int, str] = {}
     for members in groups.values():
-        for position, index in enumerate(members):
+        ordered = _employer_first(rows, members)
+        for position, index in enumerate(ordered):
             job = rows[index].get("job") or {}
-            original = next((other for other in members[:position] if other not in copies and _titles_related(
+            original = next((other for other in ordered[:position] if other not in copies and _titles_related(
                 str((rows[other].get("job") or {}).get("title") or ""), str(job.get("title") or ""))
                 and _same_text(rows[other].get("job") or {}, job)), None)
             if original is not None:

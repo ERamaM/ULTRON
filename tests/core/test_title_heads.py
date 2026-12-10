@@ -110,3 +110,11 @@ def test_a_dash_after_a_space_ends_the_main_segment_but_a_hyphenated_word_does_n
     assert other_family_head("NetSuite Engineer -end-to-end ownership", FINANCE_TERMS) == "engineer"
     assert other_family_head("Full-Stack Developer", FINANCE_TERMS) == "developer"
     assert other_family_head("Finance Manager -Remote", FINANCE_TERMS) == ""
+
+
+@pytest.mark.parametrize(("terms", "title"), [
+    (("software engineers",), "Platform Engineer"),
+    (("account executives",), "Enterprise Account Executive"),
+])
+def test_a_plural_profile_term_names_its_own_family(terms, title):
+    assert other_family_head(title, terms) == ""

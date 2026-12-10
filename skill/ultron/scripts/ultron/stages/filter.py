@@ -349,8 +349,9 @@ def classify_postings(
     """
     rows = list(rows)
     copies = {index: (EMPLOYER_COPY_REASON, key) for index, key in employer_copies(rows).items()}
-    for index, key in same_text_copies(rows).items():
-        copies.setdefault(index, (SAME_TEXT_COPY_REASON, key))
+    # A feed row already dropped for the employer's posting is no original: the posting it copies stays evaluated.
+    for index, key in same_text_copies(rows, skip=copies.keys()).items():
+        copies[index] = (SAME_TEXT_COPY_REASON, key)
     allowed = load_allowed_domains()
     pack = active_pack(profile)
     geo = geo_scope(profile)

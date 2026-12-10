@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from ultron.stages.feed_listing import employer_copies
 from ultron.stages.filter import EMPLOYER_COPY_REASON, SAME_TEXT_COPY_REASON, classify_postings
+from ultron.stages.posting_copies import same_text_copies
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 BODY = (
@@ -104,3 +106,31 @@ def test_the_filter_discards_a_same_text_copy_of_an_employer_posting():
     copy = [entry for entry in discarded if entry["reason"] == SAME_TEXT_COPY_REASON]
     assert [(entry["identity_key"], entry["detail"]) for entry in copy] == [("lever:acme:2", "copy of lever:acme:1")]
     assert reasons[SAME_TEXT_COPY_REASON] == 1
+
+
+def _finance_manager_pair(*, feed_first: bool) -> list[dict]:
+    long_text = "\n".join(f"Duty {i}: own budgeting, forecasting and variance analysis for the business." for i in range(8))
+    feed = _row("url://himalayas/1", "Acme", "Finance Manager", feed=True)
+    employer = _row("lever:acme:1", "Acme", "Finance Manager", feed=False)
+    for row in (feed, employer):
+        row["job"]["body_text"] = f"{BODY}\n{long_text}"
+    return [feed, employer] if feed_first else [employer, feed]
+
+
+@pytest.mark.parametrize("feed_first", [True, False])
+def test_the_employer_posting_survives_a_same_text_feed_listing_in_either_order(feed_first):
+    profile = yaml.safe_load((FIXTURES / "profiles" / "finance-fpna-remote-eu.yaml").read_text(encoding="utf-8"))
+    rows = _finance_manager_pair(feed_first=feed_first)
+    _kept, _ambiguous, discarded, reasons = classify_postings(rows, profile, 50)
+    copies = [(entry["identity_key"], entry["reason"]) for entry in discarded
+              if entry["reason"] in {EMPLOYER_COPY_REASON, SAME_TEXT_COPY_REASON}]
+    assert copies == [("url://himalayas/1", EMPLOYER_COPY_REASON)]
+    assert reasons[SAME_TEXT_COPY_REASON] == 0
+
+
+@pytest.mark.parametrize("feed_first", [True, False])
+def test_a_same_text_pair_keeps_the_employer_posting_as_the_original(feed_first):
+    rows = _finance_manager_pair(feed_first=feed_first)
+    feed_index = 0 if feed_first else 1
+    assert same_text_copies(rows) == {feed_index: "lever:acme:1"}
+    assert same_text_copies(rows, skip={feed_index}) == {}

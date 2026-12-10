@@ -27,7 +27,7 @@ from ultron.core.rules.geo_eu import (
     home_locality_terms,
     reads_spain_as_home,
 )
-from ultron.core.rules.hard_filters_signals import has_remote_work_hint
+from ultron.core.rules.hard_filters_signals import has_remote_work_hint, title_states_remote
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.text_patterns import contains_any_substring
 
@@ -826,10 +826,12 @@ def assess_geography(
     target_regions: Iterable[str],
     eligibility_hint: str | None = None,
     home_countries: Iterable[str] = (),
+    title: str = "",
 ) -> GeoAssessment:
     """European geography assessment (MARK III). Only European-scope callers use it.
 
     ``home_countries`` (``profile_home_countries``) name the home whose mention is a ``"confirmed"`` eligibility.
+    A home job is remote only when its location fields or its ``title`` (``title_states_remote``) say so.
     """
     geo_text = f"{location}\n{remote_text}\n{build_geo_body_excerpt(body_text)}"
     scope = is_european_scope(target_regions)
@@ -840,8 +842,8 @@ def assess_geography(
     )
     remote = classify_eu_remote_policy(geo_text, home_countries)
     if (remote == "remote_spain" and not reads_spain_as_home(home_countries)
-            and not has_remote_work_hint(f"{location}\n{remote_text}".lower())):
-        remote = None  # a job at home that no location field calls remote (session sl1: "Munich, Germany")
+            and not has_remote_work_hint(f"{location}\n{remote_text}".lower()) and not title_states_remote(title)):
+        remote = None  # a job at home that no location field or title calls remote (session sl1: "Munich, Germany")
     eligibility = classify_eu_eligibility(geo_text, home_countries)
     positive = (remote is not None or eligibility is not None or eligibility_hint is not None
                 or location_lists_an_eu_place(location))

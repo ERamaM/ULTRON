@@ -293,6 +293,7 @@ def prepare_geography(
         body_text=extracted.body_text,
         target_regions=target_regions(criteria),
         home_countries=profile_home_countries(criteria),
+        title=extracted.title,
     )
     geo_risk_note = ""
     if geography.conflict:

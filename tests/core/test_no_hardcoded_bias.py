@@ -115,3 +115,15 @@ def test_home_signal_outside_europe_is_no_european_policy():
     assert classify_remote_policy("Remote - Spain", "other", home_countries=("brazil",)) == "remote_eu"
     assert classify_remote_policy("Remote - Brazil", "other", remote_text="Remote - Brazil",
                                   home_countries=("brazil",)) == "remote_other"
+
+
+def test_a_remote_title_keeps_the_home_remote_code():
+    # Codex review of #268: "Account Executive (Remote)" in "Germany" with no remote field lost its remote policy.
+    from ultron.core.final_row import prepare_geography
+    from ultron.core.models import ExtractedJob
+
+    job = ExtractedJob(title="Account Executive (Remote)", company="Acme", location="Germany", remote_text="",
+                       body_text="Sell our software.", apply_url="https://jobs.example.test/3",
+                       domain="jobs.example.test")
+    geography = prepare_geography(job, _GERMANY, geo="eu")[0]
+    assert (geography.remote_policy, geography.eligibility) == ("remote_spain", "confirmed")

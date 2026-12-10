@@ -26,6 +26,7 @@ from ultron.core.rules.term_matching import normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
+from ultron.stages.posting_copies import same_text_copies
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -54,6 +55,8 @@ SEMANTIC_RESCUES_PER_EMPLOYER = 2
 MAX_SEMANTIC_CHECKS = 60
 # A job feed's copy of a posting the employer's own board lists in the same run (``stages.feed_listing``).
 EMPLOYER_COPY_REASON = "duplicate_of_employer_posting"
+# A posting the same employer lists again under a related title with the same text (``stages.posting_copies``).
+SAME_TEXT_COPY_REASON = "duplicate_posting_text"
 
 
 def allows_outside_allowlist(row: dict) -> bool:
@@ -340,11 +343,14 @@ def classify_postings(
 
     Pure: it reads and writes nothing, so ``profile explain --run`` can replay a run with a draft profile.
     Rescued discards (``rescued_discard`` or ``semantic_rescue`` set) are part of ``ambiguous``, exactly as
-    ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists is discarded first
-    (``EMPLOYER_COPY_REASON``), so the pair takes one evaluation slot.
+    ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists, and a posting the
+    employer lists again with the same text, are discarded first (``EMPLOYER_COPY_REASON``,
+    ``SAME_TEXT_COPY_REASON``), so each pair takes one evaluation slot.
     """
     rows = list(rows)
-    copies = employer_copies(rows)
+    copies = {index: (EMPLOYER_COPY_REASON, key) for index, key in employer_copies(rows).items()}
+    for index, key in same_text_copies(rows).items():
+        copies.setdefault(index, (SAME_TEXT_COPY_REASON, key))
     allowed = load_allowed_domains()
     pack = active_pack(profile)
     geo = geo_scope(profile)
@@ -381,8 +387,9 @@ def classify_postings(
         job = ExtractedJob(**row["job"])
         identity = row["identity_key"]
         if order in copies:
-            discarded.append(_employer_copy_discard(job, identity, copies[order]))
-            reasons[EMPLOYER_COPY_REASON] += 1
+            reason, original = copies[order]
+            discarded.append(_copy_discard(job, identity, reason, original))
+            reasons[reason] += 1
             continue
         titles.append(job.title)
         result = characterize_job(
@@ -460,10 +467,11 @@ def classify_postings(
     return kept, ambiguous, discarded, reasons
 
 
-def _employer_copy_discard(job: ExtractedJob, identity: str, employer_identity: str) -> dict:
-    """The discard record of a feed copy whose employer posting ``employer_identity`` is evaluated instead."""
+def _copy_discard(job: ExtractedJob, identity: str, reason: str, original: str) -> dict:
+    """The discard record of a copy whose posting ``original`` is evaluated instead."""
+    label = "employer posting" if reason == EMPLOYER_COPY_REASON else "copy of"
     record = DiscardRecord(
-        apply_url=job.apply_url, reason=EMPLOYER_COPY_REASON, detail=f"employer posting {employer_identity}",
+        apply_url=job.apply_url, reason=reason, detail=f"{label} {original}",
         title=job.title, company=job.company, location=job.location, remote_text=job.remote_text,
     ).model_dump(mode="json")
     return {**record, "stage": "pre_filter", "identity_key": identity}

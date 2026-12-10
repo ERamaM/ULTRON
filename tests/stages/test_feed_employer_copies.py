@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from ultron.stages.feed_listing import employer_copies
-from ultron.stages.filter import EMPLOYER_COPY_REASON, classify_postings
+from ultron.stages.filter import EMPLOYER_COPY_REASON, SAME_TEXT_COPY_REASON, classify_postings
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 BODY = (
@@ -91,3 +91,16 @@ def test_the_filter_discards_the_feed_copy_and_evaluates_the_employer_posting():
     evaluated = [entry["identity_key"] for entry in (*kept, *ambiguous)]
     assert "url://himalayas/1" not in evaluated
     assert all(entry["identity_key"] != "lever:acme:1" for entry in discarded if entry["reason"] == EMPLOYER_COPY_REASON)
+
+
+def test_the_filter_discards_a_same_text_copy_of_an_employer_posting():
+    profile = yaml.safe_load((FIXTURES / "profiles" / "finance-fpna-remote-eu.yaml").read_text(encoding="utf-8"))
+    first = _row("lever:acme:1", "Acme", "Finance Business Partner (Revenue & Product)", feed=False)
+    second = _row("lever:acme:2", "Acme", "Finance Business Partner", feed=False)
+    long_text = "\n".join(f"Duty {i}: own budgeting, forecasting and variance analysis for the business." for i in range(8))
+    for row in (first, second):
+        row["job"]["body_text"] = f"{row['job']['title']}\n{BODY}\n{long_text}"
+    _kept, _ambiguous, discarded, reasons = classify_postings([first, second], profile, 50)
+    copy = [entry for entry in discarded if entry["reason"] == SAME_TEXT_COPY_REASON]
+    assert [(entry["identity_key"], entry["detail"]) for entry in copy] == [("lever:acme:2", "copy of lever:acme:1")]
+    assert reasons[SAME_TEXT_COPY_REASON] == 1

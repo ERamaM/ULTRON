@@ -293,7 +293,8 @@ _REQUISITION_SUFFIX_CHARS = frozenset(string.ascii_uppercase + string.digits + "
 
 def posting_hints_from_url(url: str) -> tuple[str, str]:
     """The title and place a Workday posting URL spells: ``/job/Madrid/Senior-Accountant--Reporting_R0040054`` gives
-    ``("Senior Accountant - Reporting", "Madrid")``; ``("", "")`` for any other URL.
+    ``("Senior Accountant - Reporting", "Madrid")``. A URL with no place segment (``/job/Process-Engineer_R0027731``)
+    gives the title only, and only when its slug ends in a requisition; ``("", "")`` for any other URL.
 
     Campaign E16: with the Workday API blocked, Madrid accountant postings at Rovi, Weir and Pluxee kept their
     page title ("Careers - rovi.wd3.myworkdayjobs.com") and were discarded as another role family.
@@ -303,11 +304,17 @@ def posting_hints_from_url(url: str) -> tuple[str, str]:
     if not host.endswith((".myworkdayjobs.com", ".myworkdaysite.com")):
         return "", ""
     parts = [part for part in parsed.path.split("/") if part]
-    if _JOB_SEGMENT not in parts or len(parts) < parts.index(_JOB_SEGMENT) + 3:
+    if _JOB_SEGMENT not in parts:
         return "", ""
-    place, slug = parts[parts.index(_JOB_SEGMENT) + 1], parts[parts.index(_JOB_SEGMENT) + 2]
+    after = parts[parts.index(_JOB_SEGMENT) + 1:]
+    if not after:
+        return "", ""
+    place, slug = ("", after[0]) if len(after) == 1 else (after[0], after[1])
     name, sep, requisition = slug.rpartition("_")
-    if not sep or not requisition or not set(requisition.upper()) <= _REQUISITION_SUFFIX_CHARS:
+    has_requisition = bool(sep and requisition and set(requisition.upper()) <= _REQUISITION_SUFFIX_CHARS)
+    if not has_requisition:
+        if not place:
+            return "", ""  # a lone segment without a requisition is no posting slug
         name = slug
     return _spell(name), _spell(place)
 

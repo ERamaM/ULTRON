@@ -14,6 +14,7 @@ from ultron.core.rules.hard_filters_data import (
     STUDENT_PROGRAMME_WORDS,
 )
 from ultron.core.rules.term_matching import find_terms, normalize_text, with_hyphen_space_variants
+from ultron.core.rules.text_patterns import term_boundary_pattern
 
 # A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años", "entre 3 y 5 años",
 # "between 3 and 5 years".
@@ -116,6 +117,33 @@ OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "
                         "don't require any formal experience, certifications", "no formal experience required")
 
 
+# Recognize denials within the invitation clause, without treating "not only entry-level" or the
+# negation inside "no experience required" as a denial.
+_INVITE_DENIED_BEFORE_RE = re.compile(
+    r"\b(?:not|no|never|isn't|aren't|don't|doesn't|won't|cannot)[ \t]+"
+    r"(?:(?:longer|currently|be|a|an|the|for|open|to|accept(?:ing)?|consider(?:ing)?|welcome|hire|hiring)[ \t]+){0,5}$"
+)
+_INVITE_DENIED_AFTER_RE = re.compile(
+    r"(?:[ \t]+(?:applicants?|candidates?|engineers?))?[ \t]+"
+    r"(?:(?:is|are|will|can|may)[ \t]+)?(?:not|never)[ \t]+(?:be[ \t]+)?"
+    r"(?:considered|eligible|accepted|welcome(?:d)?|hired)\b"
+)
+
+
+def _junior_invitation(text: str, terms: Iterable[str]) -> bool | None:
+    low = normalize_text(text).replace("\u2019", "'")
+    denied = False
+    for term in terms:
+        for match in term_boundary_pattern(term).finditer(low):
+            if not (
+                _INVITE_DENIED_BEFORE_RE.search(low, max(0, match.start() - 70), match.start())
+                or _INVITE_DENIED_AFTER_RE.match(low, match.end())
+            ):
+                return True
+            denied = True
+    return False if denied else None
+
+
 # A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").
 OPTIONAL_TERMS = ("nice to have", "nice-to-have", "a plus", "bonus", "preferred", "not a requirement", "not required",
                   "valorable", "deseable", "se valorara", "un plus", "von vorteil", "wunschenswert", "un atout")
@@ -123,13 +151,14 @@ _SENTENCE_RE = re.compile(r"[^.!?;\n]{1,2000}")
 
 
 def asks_experienced_level(title: str, body: str) -> bool:
-    """Whether a posting asks for an experienced engineer in its wording and never opens itself to juniors.
+    """Whether a posting excludes early-career applicants or asks for experience without inviting juniors.
 
     Only a required qualification counts: a sentence that marks it optional ("a nice-to-have") is skipped.
     """
-    text = f"{title} {body}"
-    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
-        return False
+    text = f"{title}\n{body}"
+    invitation = _junior_invitation(text, OPEN_TO_JUNIOR_TERMS)
+    if invitation is not None:
+        return not invitation
     return any(find_terms(sentence, EXPERIENCED_BODY_PHRASES) and not find_terms(sentence, OPTIONAL_TERMS)
                for sentence in _SENTENCE_RE.findall(text))
 
@@ -153,18 +182,22 @@ def shows_early_career_signal(title: str, body: str) -> bool:
     shows none: "1 year of experience with Kubernetes" next to "5 years of professional experience" is no invitation,
     and graduate wording counts only after those checks ("graduates required" may name a degree).
     """
-    if find_terms(title, JUNIOR_LEVEL_TERMS):
+    if _junior_invitation(title, JUNIOR_LEVEL_TERMS):
         return True
-    text = f"{title} {body}"
-    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
-        return True
+    text = f"{title}\n{body}"
+    invitation = _junior_invitation(text, OPEN_TO_JUNIOR_TERMS)
+    if invitation is not None:
+        return invitation
     if asks_experienced_level(title, body):
         return False
     years = max_experience_years(text.lower())
     if years is not None:
         return years < 2
-    return bool(find_terms(text, (*GRADUATE_INVITE_TERMS, *LOW_EXPERIENCE_TERMS))
-                or _ZERO_BASED_RANGE_RE.search(text.lower()))
+    return bool(
+        _junior_invitation(text, GRADUATE_INVITE_TERMS)
+        or find_terms(text, LOW_EXPERIENCE_TERMS)
+        or _ZERO_BASED_RANGE_RE.search(text.lower())
+    )
 
 
 # Mid levels a profile may target ("mid", "intermediate"): a profile naming one is not senior-only.

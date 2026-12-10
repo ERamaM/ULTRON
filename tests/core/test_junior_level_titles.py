@@ -185,3 +185,30 @@ def test_a_leading_co_op_employer_or_a_stage_occupation_is_no_student_level(titl
     from ultron.core.rules.seniority_levels import names_excluded_student_level
 
     assert not names_excluded_student_level(title, ("intern", "student"))
+
+
+@pytest.mark.parametrize("body", [
+    "This is not an entry-level position. You need 5+ years of experience.",
+    "This is not an entry level position. Proven experience building APIs is required.",
+    "Entry-level applicants will not be considered. Proven experience building APIs is required.",
+    "We do not consider recent graduates. Proven production experience is required.",
+    "This is not an entry-level position; one year of experience with Kubernetes.",
+])
+def test_negated_early_career_phrases_do_not_override_experience(body):
+    from ultron.core.rules.seniority_levels import asks_experienced_level, shows_early_career_signal
+
+    assert asks_experienced_level("Backend Engineer", body)
+    assert not shows_early_career_signal("Backend Engineer", body)
+
+
+@pytest.mark.parametrize("body", [
+    "We are not hiring managers. Entry-level candidates are welcome.",
+    "No experience required. Work with a staff engineer.",
+    "You need 5+ years for advanced work. We also hire engineers at all levels.",
+    "This team hires not only entry-level applicants, but also more experienced candidates.",
+])
+def test_real_early_career_welcomes_are_still_positive(body):
+    from ultron.core.rules.seniority_levels import asks_experienced_level, shows_early_career_signal
+
+    assert not asks_experienced_level("Backend Engineer", body)
+    assert shows_early_career_signal("Backend Engineer", body)

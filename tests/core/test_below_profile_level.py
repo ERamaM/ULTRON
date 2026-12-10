@@ -15,6 +15,11 @@ MID = ("mid", "intermediate", "engineer", "developer")
     # Session fs2: "Software Engineer, New Grad - Frontend" ranked in the top 25 of a mid-level profile.
     ("Software Engineer, New Grad - Frontend", MID, True),
     ("Graduate Software Engineer", MID, True),
+    ("Graduate Programme Software Engineer", MID, True),
+    ("Trainee Manager", MID, True),
+    ("Graduate Programme Coordinator", MID, False),
+    ("Trainee Program Coordinator", MID, False),
+    ("Trainee Program Coordinator / Junior Analyst", MID, True),
     ("Junior Python Developer", ("senior",), True),
     ("Junior/Mid Python Developer", MID, False),  # also names a preferred level
     ("Junior/Senior Python Developer", MID, False),  # a range that spans the profile's level

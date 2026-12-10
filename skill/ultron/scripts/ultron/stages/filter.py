@@ -81,7 +81,7 @@ def allows_outside_allowlist(row: dict) -> bool:
     whose fetched page carries an ATS fingerprint (``ats_fingerprint``, set by ``fetch``) is not
     discarded as ``outside_ats_allowlist`` when its apply URL is on the company's own domain. The
     fingerprint never counts on an aggregator page (it is a substring match, and aggregator pages
-    link to ATS boards). A posting built from a Himalayas feed listing is not discarded either.
+    link to ATS boards). Approved official API listings are also admitted by their specific source and domain.
     """
     candidate = row.get("candidate") or {}
     if candidate.get("source_type") == "ats_api":

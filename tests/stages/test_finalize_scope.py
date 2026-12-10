@@ -646,3 +646,33 @@ def test_an_unjudged_keep_whose_title_states_remote_is_not_confined_to_its_city(
                           ML_BODY + " This is a fully remote position.")], profile)
     assert rows["Warsaw"]["evaluation_verdict"] == "keep"
     assert "location limited" not in rows["Warsaw"]["eligibility_evidence"]
+
+
+def test_unjudged_keeps_whose_fields_name_one_other_country_in_another_spelling_need_review(capsys):
+    # A/B session fs2: "Germany - Berlin" with the remote tag "#RemoteGermany" and a "work anywhere company" blurb,
+    # and a hybrid role "Anywhere in France", stayed confident keeps for a profile in Spain.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    blurb = " As a work anywhere company, we serve customers across North America, Europe and Asia."
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Germany - Berlin", "Remote | #RemoteGermany | remote | remote",
+         ML_BODY + blurb),
+        ("Senior ML Engineer", "Anywhere in France", "Hybrid", ML_BODY),
+        ("Staff ML Engineer", "Anywhere in France, Belgium, Spain", "Hybrid", ML_BODY),
+    ], profile)
+    for place in ("Germany - Berlin", "Anywhere in France"):
+        assert rows[place]["evaluation_verdict"] == "unsure", place
+        assert "location limited to" in rows[place]["eligibility_evidence"], place
+    assert rows["Anywhere in France, Belgium, Spain"]["evaluation_verdict"] == "keep"
+
+
+@pytest.mark.parametrize(("sentence", "expected"), [
+    # A/B session fs2: structured applicant locations naming only Germany, and a body saying the role "can be located
+    # anywhere the company has a hiring presence", stayed a confident keep for a profile in Spain.
+    (" This role can be located anywhere the company has a hiring presence.", "unsure"),
+    (" This role can be based remotely within the EU.", "keep"),
+])
+def test_an_unjudged_keep_is_held_to_its_structured_applicant_locations(capsys, sentence, expected):
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Germany", "Remote", ML_BODY + sentence)],
+                applicant_locations="Germany")
+    assert rows["Germany"]["evaluation_verdict"] == expected

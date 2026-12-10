@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,18 +54,27 @@ def list_profiles(*, user_dir: Path | None = None) -> list[dict]:
         if not folder.is_dir():
             continue
         for path in sorted(folder.glob("*.yaml")):
-            try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            except yaml.YAMLError:
-                data = {}
-            if not isinstance(data, dict):
-                data = {}
-            slug = data.get("slug") or path.stem
-            entry = {"slug": slug, "name": data.get("name", ""), "path": str(path)}
-            if data.get("source_cv"):
-                entry["source_cv"] = data["source_cv"]
-            found[slug] = entry
+            entry = _list_entry(path)
+            found[entry["slug"]] = entry
     return sorted(found.values(), key=lambda p: p["slug"])
+
+
+def _list_entry(path: Path) -> dict:
+    """Summarize one profile file for listing; an unreadable or malformed file still lists under its file name."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    slug = data.get("slug")
+    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
+        slug = path.stem
+    name = data.get("name")
+    entry = {"slug": slug, "name": name if isinstance(name, str) else "", "path": str(path)}
+    if data.get("source_cv"):
+        entry["source_cv"] = data["source_cv"]
+    return entry
 
 
 # Every term list a profile can hold. Each must be a YAML list of strings: a bare string would be read
@@ -205,7 +215,7 @@ def validate_profile(data: dict) -> list[str]:
     if not (criteria.get("target_titles") or criteria.get("role_focus_terms")):
         errors.append("criteria needs a non-empty target_titles or role_focus_terms")
     policy = criteria.get("remote_policy")
-    if isinstance(policy, dict) and "required" in policy and policy["required"] not in {"full_remote", "any"}:
+    if isinstance(policy, dict) and "required" in policy and policy["required"] not in ("full_remote", "any"):
         errors.append("criteria.remote_policy.required must be 'full_remote' or 'any'")
     if "spoken_languages" in criteria and not valid_spoken_languages(criteria["spoken_languages"]):
         errors.append("criteria.spoken_languages must be a non-empty list of lowercase two-letter language codes")
@@ -219,7 +229,17 @@ def validate_profile(data: dict) -> list[str]:
     errors.extend(_shape_errors(data))
     errors.extend(_vocabulary_pack_errors(criteria.get("vocabulary_packs")))
     errors.extend(_expected_salary_errors(data.get("expected_salary")))
+    errors.extend(_json_errors(data))
     return errors
+
+
+def _json_errors(data: dict) -> list[str]:
+    """Reject values run records cannot store as strict JSON, such as YAML dates or ``.nan``."""
+    try:
+        json.dumps(data, allow_nan=False)
+    except (TypeError, ValueError):
+        return ["profile contains values JSON cannot represent (quote dates; no .nan or .inf numbers)"]
+    return []
 
 
 def _expected_salary_errors(value: object) -> list[str]:

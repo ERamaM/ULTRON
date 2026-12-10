@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 
 from ultron.core.decision.decision import DecisionFinalizer
@@ -45,8 +46,35 @@ from ultron.stages.final_helpers import (
     seed_kept,
     web_query_hits,
 )
+from ultron.stages.posting_copies import MAX_REQUISITION_COPIES, cap_requisition_copies, requisition_key
 from ultron.stages.scout_finalize import finalize_scout
 from ultron.storage import run_publication, runs
+
+
+def _cap_requisition_copies(
+    ranked: list[FinalRow], requisition_keys: dict[int, tuple[str, str, str, str]], row_keys: dict[int, str],
+    record: Callable[[DiscardRecord, str, str], None],
+) -> list[FinalRow]:
+    """``ranked`` with at most ``MAX_REQUISITION_COPIES`` rows of one requisition listed per city; the first of each
+    group lists the towns of the copies left out, recorded as ``duplicate_role``.
+
+    An on-site job in another town is a job of its own, so each copy may be a row, but an agency listing one text in
+    28 towns filled a fifth of a shortlist (A/B session rn1). The cap runs before ``max_roles``: the freed rows go to
+    other postings.
+    """
+    kept, dropped = cap_requisition_copies(ranked, lambda row: requisition_keys.get(id(row)))
+    towns: dict[int, list[str]] = {}
+    for row, first in dropped:
+        towns.setdefault(id(first), []).append(row.location)
+        record(DiscardRecord(
+            apply_url=row.apply_url, reason="duplicate_role",
+            detail=f"requisition copy of {first.apply_url}: more than {MAX_REQUISITION_COPIES} towns",
+            title=row.title, company=row.company, location=row.location,
+        ), row_keys[id(row)], "dedup")
+    for row in kept:
+        if id(row) in towns:
+            row.location = list_locations([row.location, *towns[id(row)]])
+    return kept
 
 
 def finalize(run_id: str) -> dict:
@@ -90,6 +118,7 @@ def finalize(run_id: str) -> dict:
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
+    requisition_keys: dict[int, tuple[str, str, str, str]] = {}  # id(row) -> its requisition (``requisition_key``)
     remote_rows: set[int] = set()  # id() of rows whose posting is fully remote
     stage_discards: list[dict] = []
 
@@ -184,6 +213,7 @@ def finalize(run_id: str) -> dict:
         if language_limited:
             evaluation = evaluation.model_copy(update={"verdict": "unsure", "keep": False, "eligibility": "unknown"})
             geo_risk_note = geo_risk_note or language_note(required)
+        requisition = requisition_key(key, entry["job"])  # before its copies' cities are added below
         # A posting filter merged with its per-city copies lists their cities, as finalize's own merge would.
         if entry.get("location_copies"):
             job = job.model_copy(update={"location": list_locations([job.location, *entry["location_copies"]])})
@@ -202,6 +232,8 @@ def finalize(run_id: str) -> dict:
         if limited_to or language_limited:
             row.eligibility = "unknown"
         row_keys[id(row)] = key
+        if requisition is not None:
+            requisition_keys[id(row)] = requisition
         if remote_job:
             remote_rows.add(id(row))
         raw_rows.append(row)
@@ -222,6 +254,8 @@ def finalize(run_id: str) -> dict:
     agent_keeps = {id(row) for row in deduped if row_keys[id(row)] in agent and row.evaluation_verdict == "keep"}
     ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date(),
                              agent_keeps=agent_keeps)
+    if not is_remote_required(criteria):
+        ranked = _cap_requisition_copies(ranked, requisition_keys, row_keys, record)
     capped: list[FinalRow] = []
     if max_roles and len(ranked) > max_roles:
         capped = ranked[max_roles:]

@@ -6,7 +6,9 @@ pairs before evaluation; the employer's own vendor-API posting, else the first l
 discarded as its copy. Postings of one job in different locations are not merged by ``same_text_copies``: their
 location decides eligibility (finalize merges remote location variants itself). ``location_copies`` merges them only
 for a remote-only profile, among the postings already queued for the agent (after the place-scope gate), so one
-agent slot covers a job listed once per city; the representative records the other cities.
+agent slot covers a job listed once per city; the representative records the other cities. For any other profile
+each city stays a job of its own, but ``cap_requisition_copies`` keeps at most ``MAX_REQUISITION_COPIES`` rows of one
+requisition text in the final shortlist (A/B session rn1: one agency listed the same nursing job in 28 towns).
 
 ``same_job_id_copies`` finds a web find whose URL carries the numeric job id of the same employer's vendor-API posting
 ("canonical.com/careers/5830044/..." and ``greenhouse:canonical:5830044``): one job under two URLs, whatever their
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Hashable, Sequence
 from urllib.parse import urlsplit
 
 from ultron.core.feeds.urls import is_aggregator_host
@@ -248,6 +250,40 @@ def _location_masked_digest(job: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest() if len(text) >= MIN_COPY_TEXT_CHARS else ""
 
 
+def requisition_key(identity_key: str, job: dict) -> tuple[str, str, str, str] | None:
+    """The board, company, title and location-masked text digest one requisition's per-city postings share, or
+    ``None`` for a posting with no vendor-API board, company, title or full text."""
+    board = _board_of(identity_key)
+    company = company_key(str(job.get("company") or ""))
+    title = normalize_title_for_dedup(str(job.get("title") or ""))
+    digest = _location_masked_digest(job) if board and company and title else ""
+    return (board, company, title, digest) if digest else None
+
+
+# The rows of one requisition text a shortlist keeps for an on-site or hybrid profile (best-ranked first).
+MAX_REQUISITION_COPIES = 3
+
+
+def cap_requisition_copies[T](
+    rows: Sequence[T], key_of: Callable[[T], Hashable | None], limit: int = MAX_REQUISITION_COPIES,
+) -> tuple[list[T], list[tuple[T, T]]]:
+    """``rows`` (ranked) without the per-city copies of one requisition past the first ``limit``, and each copy left
+    out paired with its group's first row, which lists the copies' places. Rows whose key is ``None`` all stay."""
+    kept: list[T] = []
+    dropped: list[tuple[T, T]] = []
+    groups: dict[Hashable, list[T]] = {}
+    for row in rows:
+        key = key_of(row)
+        members = groups.setdefault(key, []) if key is not None else None
+        if members is not None and len(members) >= limit:
+            dropped.append((row, members[0]))
+            continue
+        if members is not None:
+            members.append(row)
+        kept.append(row)
+    return kept, dropped
+
+
 def location_copies(entries: Sequence[dict], home_rank: Callable[[dict], tuple[int, ...]]) -> dict[int, int]:
     """Positions of queued postings that repeat another one in another city, mapped to the representative's position.
 
@@ -258,13 +294,8 @@ def location_copies(entries: Sequence[dict], home_rank: Callable[[dict], tuple[i
     """
     groups: dict[tuple[str, str, str, str], list[int]] = {}
     for index, entry in enumerate(entries):
-        job = entry.get("job") or {}
-        board = _board_of(entry.get("identity_key", ""))
-        company = company_key(str(job.get("company") or ""))
-        title = normalize_title_for_dedup(str(job.get("title") or ""))
-        digest = _location_masked_digest(job) if board and company and title else ""
-        if digest:
-            groups.setdefault((board, company, title, digest), []).append(index)
+        if (key := requisition_key(entry.get("identity_key", ""), entry.get("job") or {})) is not None:
+            groups.setdefault(key, []).append(index)
     copies: dict[int, int] = {}
     for members in groups.values():
         if len(members) < 2:

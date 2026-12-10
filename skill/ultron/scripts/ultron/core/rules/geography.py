@@ -13,7 +13,14 @@ from typing import Any
 
 from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
-from ultron.core.rules.city_countries import CITY_COUNTRIES, coded_countries
+from ultron.core.rules.city_countries import (
+    CITY_COUNTRIES,
+    coded_countries,
+    region_code_countries,
+    region_code_limit,
+    region_code_readings,
+)
+from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -603,6 +610,11 @@ def other_country_restriction(
     if not homes:  # only cities ("Dublin") or regions: the home country is not known, so nothing is limited
         return None
     fields = f"{location}\n{remote_text}"
+    scope = location_scope({"criteria": criteria or {}})
+    # "Cardigan, Wales, UK" for a profile in England: every spelling of the state is a home, so this comes first.
+    places = location or remote_text  # a work-mode field ("On-site") names no place
+    if not remote_job and (part := other_constituent(places, scope["preferred"], scope["eligibility_terms"])):
+        return part
     text = _place_text(fields)
     if (names_wide_region(text) and not _regions_exclude_homes(text, homes)) or _names_home(fields, homes):
         return None
@@ -616,9 +628,14 @@ def other_country_restriction(
     if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
         # A US place ("Paris, TX") is never read as the foreign city of the same name.
         return None if "united states" in homes else "united states"
+    home_places = {normalize_text(place) for place in homes}
     if coded := coded_countries(fields):  # "Mohali, IND"; a home city also listed ("Mohali, IND; Porto") lifts it
         named = set(coded) | set(_bare_city_countries(fields))
-        return None if named & {normalize_text(place) for place in homes} else coded[0]
+        return None if named & home_places else coded[0]
+    # "Buderim, QLD", "WA-Murdoch": a state or province code limits the field unless a reading of it (or a city the
+    # field lists) is a home place; then no city may limit it either ("Brisbane; Seattle, WA" for a US profile).
+    if region_code_readings(fields):
+        return region_code_limit(fields, home_places, set(_bare_city_countries(fields)))
     return _city_country(fields, homes, remote_job=remote_job)
 
 
@@ -633,9 +650,9 @@ def listed_countries(location: str, remote_text: str = "") -> frozenset[str]:
     including the country of a list entry that is a bare major city ("Canada; Paris" names France too)."""
     fields = f"{location or ''}\n{remote_text or ''}"
     named = {_country_spellings(term)[0] for term in find_terms(_place_text(fields), COUNTRY_TERMS)}
-    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
-    named.update(CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry)))
+    named.update(_bare_city_countries(fields))
     named.update(coded_countries(fields))
+    named.update(region_code_countries(fields))
     return frozenset(named)
 
 
@@ -709,6 +726,8 @@ def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | N
 def restricted_countries_label(limited_to: str, location: str, remote_text: str = "") -> str:
     """Every country a limited posting's location fields name, sorted and comma-joined ("portugal, united kingdom"),
     not only the one ``other_country_restriction`` returned."""
+    if is_constituent_country(limited_to):  # "wales", not the state every spelling of it names
+        return limited_to
     countries = {_country_spellings(limited_to)[0], *listed_countries(location, remote_text)}
     return ", ".join(sorted(countries))
 
@@ -764,9 +783,22 @@ def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str
 
 
 def _bare_city_countries(fields: str) -> list[str]:
-    """The countries of the list entries that are a bare major city ("Milan; Dublin"), in order."""
-    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
-    return [CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry))]
+    """The countries of the list entries that are a bare major city ("Milan; Dublin") or end in one after a
+    locality ("St Leonards, Sydney"), in order. "London, Ontario" ends in a region the table cannot vouch for; an
+    entry ending in a city counts each city among its pieces ("Dublin, Milan" names both countries)."""
+    countries: list[str] = []
+    for entry in _PLACE_LIST_SPLIT.split(fields):
+        if (city := _entry_city(_entry_words(entry))) is not None:
+            countries.append(CITY_COUNTRIES[city])
+            continue
+        pieces = [_entry_city(_entry_words(piece)) for piece in entry[:300].split(",")] if "," in entry else []
+        if pieces and pieces[-1] is not None:
+            countries.extend(CITY_COUNTRIES[city] for city in pieces if city is not None)
+    return countries
+
+
+def _entry_words(entry: str) -> str:
+    return " ".join(re.findall(r"[\w-]+", normalize_text(entry[:300])))
 
 
 # An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",

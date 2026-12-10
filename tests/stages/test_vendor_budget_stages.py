@@ -422,6 +422,51 @@ def test_discover_keeps_its_share_after_verification_spent_the_first_half(pack_d
     assert sum(pages.values()) == 10 and result["candidates"] > 0
 
 
+def test_fetch_waits_out_a_later_longer_pause_and_skips_one_it_cannot(pack_dir):
+    # A/B session rn1: discover's pauses made fetch's Workday pause last 480 s (60 s doubled three times); fetch
+    # waited 150 s of it and skipped 107 Workday postings as vendor_blocked.
+    from ultron.infra.vendor_budget import VendorBudget
+
+    hosts = _workday_pack(pack_dir, 1)
+
+    def run_fetch(pauses_done: int) -> tuple[list[dict], list[float]]:
+        clock = {"now": 1_000_000.0}
+        waits: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            waits.append(seconds)
+            clock["now"] += seconds
+
+        http_factory.set_test_overrides(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, text=PAGE)),
+            resolver=lambda h, p: ["93.184.216.34"], sleep=sleep, min_interval_per_host=0.0,
+        )
+        run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+        runs.mark_stage(run_id, "discover_ats")
+        budget = VendorBudget(max_requests=100, cooldowns={"workday": 60.0}, state={"pauses": {"workday": pauses_done}},
+                              clock=lambda: clock["now"])
+        budget.record("workday", 429)
+        budget.record("workday", 429)
+        original = http_factory.load_vendor_budget
+        http_factory.load_vendor_budget = lambda run, **_: budget
+        try:
+            urls = [f"https://{hosts[0]}/External/job/Remote-EU/ML_R-{i}" for i in range(3)]
+            runs.write_jsonl(runs.run_dir(run_id) / "candidates.jsonl", [CandidateUrl(
+                query_id="ats:x", query="", source_url=url, normalized_url=url, domain=hosts[0],
+                source_type="ats_api", source_key="ats:workday:x").model_dump(mode="json") for url in urls])
+            fetch_stage.fetch(run_id)
+        finally:
+            http_factory.load_vendor_budget = original
+        return runs.read_jsonl(runs.run_dir(run_id) / "fetch_errors.jsonl"), waits
+
+    errors, waits = run_fetch(3)  # the fourth pause: 480 s
+    assert not any(e.get("error") == "vendor_blocked" for e in errors)
+    assert 480 <= sum(waits) <= fetch_stage.MAX_PAUSE_WAIT
+    errors, waits = run_fetch(4)  # the fifth pause, 960 s, outlasts the wait: skipped at once, no partial wait
+    assert sum(e.get("error") == "vendor_blocked" for e in errors) == 3
+    assert sum(waits) == 0
+
+
 class _PausedWorkday:
     """A client whose run budget paused Workday (two 429s) or blocked it for the run."""
 

@@ -65,8 +65,11 @@ HOST_BLOCK_THRESHOLD = http_factory.HOST_BLOCK_THRESHOLD
 # Global stop: once at least this many URLs failed to load at all (DNS failures, connection errors, timeouts)
 # and they are at least half of the URLs attempted, the network or proxy is assumed down and the rest is skipped.
 # Pages of a vendor that is only paused (not blocked) are retried once after the other pages; fetch waits at most this
-# many seconds for the pause to end first (campaign C16 lost a valid employer's Workable pages to a pause).
-MAX_PAUSE_WAIT = 150.0
+# many seconds in all for the pause to end first (campaign C16 lost a valid employer's Workable pages to a pause).
+# Pauses double through the run, so the one fetch meets may be a later, longer one: A/B session rn1 met Workday's
+# fourth (480 s) and lost 107 postings after a 150 s wait. The wait sends no request; a pause that outlasts what is
+# left of it is not waited at all, and its pages are skipped as ``vendor_blocked``.
+MAX_PAUSE_WAIT = 600.0
 NAV_FAILURE_STOP_THRESHOLD = 50
 NAV_FAILURE_STOP_RATIO = 0.5
 
@@ -723,13 +726,13 @@ def _pause_remaining(client, vendor: str | None) -> float | None:
 
 
 def _wait_out_pause(client, vendor: str | None, waited: dict[str, float]) -> None:
-    """Wait for ``vendor``'s pause to end, sharing ``MAX_PAUSE_WAIT`` between all its deferred pages."""
+    """Wait for ``vendor``'s pause to end, sharing ``MAX_PAUSE_WAIT`` between all its deferred pages; a pause longer
+    than what is left of that wait is not waited for (its pages would still be refused)."""
     left = _pause_remaining(client, vendor)
     allowance = MAX_PAUSE_WAIT - waited.get(vendor or "", 0.0)
-    if left and allowance > 0:
-        seconds = min(left + 0.5, allowance)
-        waited[vendor or ""] = waited.get(vendor or "", 0.0) + seconds
-        client.wait(seconds)
+    if left and left + 0.5 <= allowance:
+        waited[vendor or ""] = waited.get(vendor or "", 0.0) + left + 0.5
+        client.wait(left + 0.5)
 
 
 def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:

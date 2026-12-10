@@ -233,7 +233,8 @@ or by asking the user:
 
 With `remote_policy.required: full_remote`, a posting a board lists once per city (same company,
 title and board) becomes one row whose location lists the cities. With `any`, each city stays its own
-row, because each is a different job.
+row, because each is a different job, but at most 3 rows of one posting text listed per city reach the shortlist:
+the first lists the other towns.
 
 ## Creating a profile
 

@@ -276,11 +276,13 @@ def _tie_breaks(row: FinalRow) -> tuple[int, int]:
     return -len(row.fit_signals or ()), -newest
 
 
-# A posting published longer ago than this is probably filled: it is flagged and ranks after the fresh rows of its
-# band, verdict and score, but stays (the finance runs of 2026-12-10 kept a "Revenue Accounting Manager" published in June 2024 with
-# nothing to show its age).
+# A posting published longer ago than this is probably filled: it is flagged, drops one match band and ranks after the
+# fresh rows of its new band and verdict, but stays (the finance runs of 2026-12-10 kept a "Revenue Accounting Manager"
+# published in June 2024 with nothing to show its age; A/B session ab-fs2 ranked postings from 2019 to 2025 strong
+# with match_score 100).
 STALE_POSTING_DAYS = 120
 STALE_NOTE = "may be filled"
+_LOWER_BAND = {"strong": "good", "good": "borderline"}
 
 
 def posted_days_ago(row: FinalRow, today: date) -> int | None:
@@ -296,12 +298,13 @@ def posted_days_ago(row: FinalRow, today: date) -> int | None:
 
 
 def _flag_stale(row: FinalRow, today: date) -> bool:
-    """Whether ``row`` is stale; a stale row's ``freshness`` gets the posting's age once."""
+    """Whether ``row`` is stale; a stale row's ``freshness`` gets the posting's age, and its band drops one step, once."""
     days = posted_days_ago(row, today)
     if days is None or days <= STALE_POSTING_DAYS:
         return False
     if STALE_NOTE not in row.freshness:
         row.freshness = f"{row.freshness} ({days} days ago, {STALE_NOTE})"
+        row.match_band = _LOWER_BAND.get(row.match_band, row.match_band)
     return True
 
 
@@ -312,7 +315,8 @@ def rank_final_rows(
     """Deterministically rank rows, optionally activating score-v1 ordering.
 
     With score-v1 ordering, a row published more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
-    UTC date) is flagged in its ``freshness`` and ranks after the fresh rows of its band, verdict and score, and a
+    UTC date) is flagged in its ``freshness``, drops one match band and ranks after the fresh rows of that band and
+    verdict, and a
     posting on a job source's own site (``credited_source``) ranks after the employer-hosted rows tied with it.
 
     ``agent_keeps`` holds the ``id()`` of the rows the agent read and kept. Each of them ranks before every row
@@ -346,8 +350,8 @@ def rank_final_rows(
             agent_tier(row),
             _BAND_RANK.get(row.match_band, 2),
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
-            -(row.match_score if row.match_score is not None else 50),
             id(row) in stale,
+            -(row.match_score if row.match_score is not None else 50),
             # A posting on a job source's own site ranks after the employers' postings of its band, verdict and
             # score: an aggregator's fields are second-hand (A/B session fs1: Himalayas rows held most of the top 10).
             bool(credited_source(row.apply_url)),

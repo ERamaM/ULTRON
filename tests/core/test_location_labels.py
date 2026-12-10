@@ -81,3 +81,20 @@ def test_a_place_line_elsewhere_wins_over_a_value_that_does_not_read_as_a_place(
 ])
 def test_place_names(value, expected):
     assert reads_as_place_name(value) is expected
+
+
+# A/B session ab-rn2: public-board pages read the contact caption "For questions about the job, contact:" as the
+# location (a short line with a comma), while the field "Job locations" and its value were skipped.
+def test_a_caption_ending_in_a_colon_is_never_the_location():
+    from ultron.core.extractors.base import _extract_location_from_lines
+
+    lines = ["Staff Nurse", "Job summary", "For questions about the job, contact:", "Matron"]
+    assert _extract_location_from_lines(lines) != "For questions about the job, contact:"
+
+
+def test_a_plural_job_locations_field_gives_the_next_line():
+    from ultron.core.extractors.base import _extract_location_from_lines
+
+    lines = ["Staff Nurse", "Job locations", "Charing Cross Hospital", "For questions about the job, contact:", "Matron"]
+    assert _extract_location_from_lines(lines) == "Charing Cross Hospital"
+    assert is_location_label("Job locations")

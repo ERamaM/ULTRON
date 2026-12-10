@@ -265,5 +265,40 @@ def test_pending_compacts_feed_country_lists_before_cutting_them(capsys):
     runs.write_jsonl(d / "ambiguous.jsonl", rows)
     assert main(["evaluate", "pending", "--run", run_id, "--limit", "1"]) == 0
     item = json.loads(capsys.readouterr().out)["items"][0]
-    for field in ("location", "remote_text", "applicant_locations"):
-        assert item[field].startswith("121 places incl. Spain (e.g. Country Number 000")
+    assert item["location"].startswith("121 places incl. Spain (e.g. Country Number 000")
+    # A/B session ab-fin6: Himalayas place lists arrived twice in each item; a copy of the location is shown once.
+    assert item["remote_text"] == item["applicant_locations"] == "(same as location)"
+
+
+def test_pending_names_the_region_a_long_place_list_covers(capsys):
+    from ultron.core.rules.region_countries import EMEA_COUNTRIES
+
+    run_id = _filtered(capsys)
+    d = runs.run_dir(run_id)
+    rows = runs.read_jsonl(d / "ambiguous.jsonl")
+    places = ", ".join(country.title() for country in EMEA_COUNTRIES)
+    for row in rows:
+        row["job"].update(location=places, remote_text="Remote", applicant_locations="")
+    runs.write_jsonl(d / "ambiguous.jsonl", rows)
+    assert main(["evaluate", "pending", "--run", run_id, "--limit", "1"]) == 0
+    item = json.loads(capsys.readouterr().out)["items"][0]
+    assert item["location"].startswith(f"{len(EMEA_COUNTRIES)} places covering most of EMEA")
+    assert (item["remote_text"], item["applicant_locations"]) == ("Remote", "")
+
+
+def test_widest_covered_region_needs_most_of_a_regions_countries():
+    from ultron.core.rules.region_countries import EUROPEAN_COUNTRIES, widest_covered_region
+
+    assert widest_covered_region(EUROPEAN_COUNTRIES) == "Europe"
+    assert widest_covered_region(["Spain", "Lithuania"]) == ""
+    assert widest_covered_region([]) == ""
+
+
+def test_a_covered_region_missing_the_profiles_country_says_none_is_in_scope():
+    from ultron.core.rules.region_countries import EUROPEAN_COUNTRIES
+    from ultron.stages.evaluate import compact_place_list
+
+    places = ", ".join(country.title() for country in EUROPEAN_COUNTRIES if country not in {"germany", "deutschland"})
+    out = compact_place_list(places, ("Germany",))
+    assert "covering most of Europe, none in the profile's scope (e.g." in out
+    assert "Germany" not in out.split("(e.g.")[0]

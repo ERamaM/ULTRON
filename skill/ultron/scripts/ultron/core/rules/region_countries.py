@@ -77,3 +77,26 @@ def scope_place_terms(scope_terms: Iterable[str]) -> tuple[str, ...] | None:
             return None
         terms.extend(countries)
     return tuple(dict.fromkeys(terms))
+
+
+# Regions a long place list may cover, widest first, each with its country groups (a country with its spellings).
+_COVERABLE_REGIONS = tuple(
+    (label, tuple(dict.fromkeys(country_spellings(country) for country in countries)))
+    for label, countries in (("EMEA", EMEA_COUNTRIES), ("Europe", EUROPEAN_COUNTRIES), ("the EU", EU_COUNTRY_TERMS))
+)
+# Share of a region's country groups a list must name to cover it: a spelling the rules keep apart from its country
+# ("espana" beside "spain") must not hide that a 150-place list covers Europe.
+_COVERAGE_SHARE = 0.9
+
+
+def widest_covered_region(places: Iterable[str]) -> str:
+    """The widest region of EMEA, Europe and the EU whose countries ``places`` mostly names (``""`` for none).
+
+    "Mostly" is ``_COVERAGE_SHARE`` of its countries: a covered region may still miss one of them.
+    """
+    named = {" ".join(normalize_text(place).split()) for place in places}
+    for label, groups in _COVERABLE_REGIONS:
+        covered = sum(1 for group in groups if named.intersection(group))
+        if covered >= _COVERAGE_SHARE * len(groups):
+            return label
+    return ""

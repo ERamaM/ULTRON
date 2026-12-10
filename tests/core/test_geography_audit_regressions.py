@@ -60,3 +60,22 @@ def test_dutch_province_code_is_home_for_a_netherlands_profile(location):
 
 def test_florida_code_still_limits_a_spain_profile():
     assert other_country_restriction("Tampa, FL", "", _crit("Spain"), "", remote_job=False) == "united states"
+
+
+# --- HSA / FSA acronyms -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("location", "preferred", "body"),
+    [("Dublin", "Ireland", "Experience with HSA required."),
+     ("Cork", "Ireland", "Ensure site compliance with HSA regulations."),
+     ("Manchester", "United Kingdom", "Lead FSA food hygiene audits.")],
+)
+def test_agency_acronyms_are_no_us_payroll(location, preferred, body):
+    assert other_country_restriction(location, "", _crit(preferred), body, remote_job=False) is None
+
+
+@pytest.mark.parametrize("body", ["Benefits: medical, dental, HSA/FSA.", "We fund your HSA plan.",
+                                  "A Health Savings Account with employer match."])
+def test_hsa_benefits_still_read_as_us_payroll(body):
+    assert other_country_restriction("Remote", "Remote", _crit("Spain"), body) == "united states"

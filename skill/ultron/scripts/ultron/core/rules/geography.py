@@ -444,7 +444,12 @@ def _requires_us_state_licence(body_text: str) -> bool:
 # US payroll benefits, or a dollar salary range not marked as another dollar ("$100,000 - $110,000", "$150,000 -
 # $190,000 OTE"): campaign E13, "Remote" customer-success roles at Doppel, Spring Health and Northbeam were shown
 # to an EU profile as unsure rows.
-_US_BENEFIT = re.compile(r"\b401\s?\(?k\)?|\bHSA\b|\bFSA\b")
+# "HSA" and "FSA" alone also name agencies (Ireland's Health and Safety Authority, the UK's Food Standards Agency),
+# so they count only as a benefit: "HSA/FSA", "HSA plan", "health savings account".
+_US_BENEFIT = re.compile(
+    r"\b401\s?\(?k\)?|\b[HF]SA\s?(?:/\s?[HF]SA\b|(?:plans?|accounts?|contributions?|match)\b)"
+    r"|(?i:\bhealth\s+savings\s+accounts?\b|\bflexible\s+spending\s+accounts?\b)"
+)
 _DOLLAR_RANGE = re.compile(r"\$\s?\d{2,3},\d{3}(?:\.\d{2})?\s?(?:-|–|to)\s?\$?\s?\d{2,3},\d{3}(?:\.\d{2})?(?![\w$])")
 _OTHER_DOLLAR = re.compile(r"\s?(?:CAD|AUD|NZD|SGD|HKD|C\$|A\$)\b")
 # The same currency marks before the range: "CAD $100,000 - $120,000", "C$100,000 - $120,000".

@@ -54,6 +54,8 @@ AGGREGATOR_DOMAINS = {
     "www.djinni.co",
     "freehire.me",
     "www.freehire.me",
+    "dreamworkhq.com",  # session ab-fs2: reposts employers' postings ("View original posting")
+    "www.dreamworkhq.com",
     "join.com",
     "www.join.com",
     "globalremotely.com",

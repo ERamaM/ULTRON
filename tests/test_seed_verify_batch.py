@@ -374,3 +374,31 @@ def test_lists_title_ignores_punctuation_between_words():
     jobs = [SimpleNamespace(title="Financial Controller Lead")]
     assert lists_title(jobs, "Financial Controller - Lead") and lists_title(jobs, "financial  controller lead")
     assert not lists_title(jobs, "Financial Controller") and not lists_title(jobs, " - ")
+
+
+def test_domain_only_proposals_past_the_call_cap_guess_only_their_domain_slug(monkeypatch):
+    # A/B session ab-mat1: 25 domain-only proposals spent about 830 vendor requests on slug guesses.
+    from ultron.seeds.guesses import domain_slug_guesses
+    from ultron.seeds.verify_batch import DOMAIN_ONLY_FULL_GUESSES, capped_guesses
+
+    domain_only = [Proposal(f"Acme Number {i}", domain=f"acme{i}.example") for i in range(DOMAIN_ONLY_FULL_GUESSES + 2)]
+    named = [Proposal("Named Co", domain="named.example", careers_url="https://named.example/careers"),
+             Proposal("Titled Co", domain="titled.example", title="Process Engineer"),
+             Proposal("Board Co", domain="board.example", ats="greenhouse", board="boardco")]
+    proposals = [*named, *domain_only]
+    seen: dict[str, object] = {}
+
+    def fake_verify(p, **kwargs):
+        seen[p.company] = kwargs["guesses"]
+        return VerifyResult(p, "unresolved", None, 0, "no_board_found")
+
+    monkeypatch.setattr(verify_batch, "verify_proposal", fake_verify)
+    verify_proposals(proposals, client=make_client(lambda request: httpx.Response(404)), timeout=5)
+    assert all(seen[p.company] is None for p in [*named, *domain_only[:DOMAIN_ONLY_FULL_GUESSES]])
+    for p in domain_only[DOMAIN_ONLY_FULL_GUESSES:]:
+        assert seen[p.company] == domain_slug_guesses(p.domain)
+        assert seen[p.company] and not any(vendor in LOW_YIELD_VENDORS for vendor, _slug in seen[p.company])
+    # A caller's own guesses are kept as given, and only proposals without one count toward the cap.
+    explicit = [[("lever", "x")]] * len(domain_only)
+    assert capped_guesses(domain_only, explicit) == explicit
+    assert capped_guesses([], None) == []

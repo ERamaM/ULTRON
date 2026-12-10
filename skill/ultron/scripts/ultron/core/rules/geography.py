@@ -13,7 +13,7 @@ from typing import Any
 
 from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
-from ultron.core.rules.city_countries import CITY_COUNTRIES
+from ultron.core.rules.city_countries import CITY_COUNTRIES, coded_countries
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -616,6 +616,9 @@ def other_country_restriction(
     if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
         # A US place ("Paris, TX") is never read as the foreign city of the same name.
         return None if "united states" in homes else "united states"
+    if coded := coded_countries(fields):  # "Mohali, IND"; a home city also listed ("Mohali, IND; Porto") lifts it
+        named = set(coded) | set(_bare_city_countries(fields))
+        return None if named & {normalize_text(place) for place in homes} else coded[0]
     return _city_country(fields, homes, remote_job=remote_job)
 
 
@@ -632,6 +635,7 @@ def listed_countries(location: str, remote_text: str = "") -> frozenset[str]:
     named = {_country_spellings(term)[0] for term in find_terms(_place_text(fields), COUNTRY_TERMS)}
     entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
     named.update(CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry)))
+    named.update(coded_countries(fields))
     return frozenset(named)
 
 
@@ -753,11 +757,16 @@ def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str
     if remote_job or ("remote" in words and "hybrid" not in words):
         return None
     home = {normalize_text(place) for place in homes}
-    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
-    countries = [CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry))]
+    countries = _bare_city_countries(fields)
     if not countries or home.intersection(countries):
         return None
     return countries[0]
+
+
+def _bare_city_countries(fields: str) -> list[str]:
+    """The countries of the list entries that are a bare major city ("Milan; Dublin"), in order."""
+    entries = (" ".join(re.findall(r"[\w-]+", normalize_text(entry))) for entry in _PLACE_LIST_SPLIT.split(fields))
+    return [CITY_COUNTRIES[city] for entry in entries if (city := _entry_city(entry))]
 
 
 # An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",
@@ -773,6 +782,9 @@ def _entry_city(entry: str) -> str | None:
     bare = " ".join(words)
     if bare in CITY_COUNTRIES:
         return bare
+    # "Taipei City" names Taipei; "Mexico City" is a key of its own, read above.
+    if len(words) > 1 and words[-1] == "city" and (city := " ".join(words[:-1])) in CITY_COUNTRIES:
+        return city
     coded = _CODE_PREFIXED_CITY_RE.match(entry)
     return coded.group(1) if coded and coded.group(1) in CITY_COUNTRIES else None
 

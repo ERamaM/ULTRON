@@ -181,3 +181,22 @@ def test_larger_query_plans_use_supplementary_profile_titles():
     assert build_query_plan(profile, 4) == [*short, scientist, f"site:jobs.ashbyhq.com {scientist}"]
     profile["query_templates"]["titles"] = "Applied Scientist"
     assert build_query_plan(profile, 4) == short
+
+
+def test_run_new_reports_the_blocked_site_scopes_it_left_out(profile_slug, capsys):
+    from ultron.core.discovery.blocked_sources import blocked_source_domains
+
+    blocked = f"jobs.{blocked_source_domains()[0]}"
+    profile = profiles.load_profile(profile_slug)
+    profile.setdefault("query_templates", {})["site_scopes"] = ["jobs.lever.co", blocked]
+    profiles.save_profile(profile, force=True)
+    assert main(["run", "new", "--profile", profile_slug, "--preset", "fast"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["dropped_site_scopes"] == [blocked]
+    assert not [query for query in out["query_plan"] if blocked in query]
+    assert runs.load_run(out["run_id"])["dropped_site_scopes"] == [blocked]
+
+
+def test_run_new_without_blocked_scopes_has_no_dropped_key(profile_slug, capsys):
+    assert main(["run", "new", "--profile", profile_slug, "--preset", "fast"]) == 0
+    assert "dropped_site_scopes" not in json.loads(capsys.readouterr().out)

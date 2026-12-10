@@ -36,6 +36,7 @@ from ultron.core.rules.role_matching import (
     RoleNegatives,
     is_allowed_family,
     is_senior_title,
+    names_excluded_title,
 )
 from ultron.core.rules.seniority_levels import (
     junior_level_unsure,
@@ -124,6 +125,9 @@ class HeuristicEvaluator:
         )
         if verdict != "discard" and (self._excluded_optional_level(job) or self._excluded_student_level(job)):
             verdict, reason, category = "discard", "seniority_not_senior", "seniority"
+        # A title naming one of the profile's exclusion phrases is no family role, whatever role term it holds.
+        if verdict != "discard" and names_excluded_title(job.title or "", self._criteria()):
+            verdict, reason, category = "discard", "non_matching_role_family", "role_family"
         if verdict != "discard" and self._location_excluded(job):
             verdict, reason, category = "discard", "location_excluded", "eligibility_scope"
         evaluation = JobEvaluation(
@@ -180,6 +184,11 @@ class HeuristicEvaluator:
         if signals is not None and int(signals.role_score) >= ROLE_FAMILY_PASS_SCORE:
             allowed = True
         return senior, allowed
+
+    def _criteria(self) -> dict | None:
+        snapshot = self.cfg.search_profile_snapshot
+        criteria = snapshot.get("criteria") if isinstance(snapshot, dict) else None
+        return criteria if isinstance(criteria, dict) else None
 
     def _excluded_optional_level(self, job: ExtractedJob) -> bool:
         profile = self.cfg.evaluation_profile

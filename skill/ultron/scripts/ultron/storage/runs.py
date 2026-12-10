@@ -14,7 +14,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from ultron.core import presets
-from ultron.core.discovery.query_plan import build_query_plan
+from ultron.core.discovery.query_plan import blocked_site_scopes, build_query_plan
 from ultron.infra import home
 from ultron.profiles import store as profiles
 
@@ -84,7 +84,8 @@ def new_run(
 
     ``mode`` is ``sweep`` (the planned search over stored boards) or ``scout`` (a shortlist the agent judged and
     saved). It raises ``ValueError`` for an unknown mode. ``saved_search_id`` ties the run to the saved search
-    that started it. A sweep run stores its web-search ``query_plan`` so later steps can read it back.
+    that started it. A sweep run stores its web-search ``query_plan`` so later steps can read it back, and the
+    profile's site scopes on a blocked host that the plan left out (``dropped_site_scopes``).
     """
     if mode not in MODES:
         raise ValueError(f"unknown mode: {mode!r} (choose from {', '.join(MODES)})")
@@ -108,6 +109,7 @@ def new_run(
         "created_at": now.isoformat(),
         **({"saved_search_id": saved_search_id} if saved_search_id is not None else {}),
         **({"query_plan": build_query_plan(snapshot, settings["max_search_queries"])} if mode == "sweep" else {}),
+        **({"dropped_site_scopes": dropped} if mode == "sweep" and (dropped := blocked_site_scopes(snapshot)) else {}),
     })
     return run_id
 

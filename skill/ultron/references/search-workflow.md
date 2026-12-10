@@ -56,7 +56,7 @@ Output:
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 3 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
+- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 3 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set; a scope on a site whose terms forbid automated access is left out and listed in `dropped_site_scopes`). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its

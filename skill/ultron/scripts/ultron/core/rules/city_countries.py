@@ -1,4 +1,5 @@
-"""Major employer cities and the country each lies in, for locations that name a city but no country.
+"""Major employer cities and the country each lies in, for locations that name a city but no country, and the
+countries of the upper-case three-letter codes that end a location entry ("Mohali, IND").
 
 Only cities whose name points to one country in job postings are listed: names shared by well-known places in
 other countries (Valencia, Santiago, Athens, Vancouver, Melbourne, Cambridge) are left out. Keys and values
@@ -6,6 +7,8 @@ other countries (Valencia, Santiago, Athens, Vancouver, Melbourne, Cambridge) ar
 """
 
 from __future__ import annotations
+
+import re
 
 CITY_COUNTRIES: dict[str, str] = {
     # Italy
@@ -56,3 +59,29 @@ CITY_COUNTRIES: dict[str, str] = {
     "beijing": "china", "shenzhen": "china", "vladivostok": "russia", "moscow": "russia",
     "sao jose dos campos": "brazil",
 }
+
+# ISO 3166 alpha-3 codes some boards put after the city ("Mohali, IND", "Hsinchu, TWN"; session ab-mat1). Values are
+# spelled as ``COUNTRY_TERMS`` spells them. Only codes with no other reading in a location field are listed: "CAN",
+# "AND" and "ARE" are words, "USA" is already a country term. Home-country codes that the hardcoded-bias test bans
+# as profile vocabulary are left out: a home place is read from the city instead.
+COUNTRY_CODES: dict[str, str] = {
+    "IND": "india", "CHN": "china", "JPN": "japan", "TWN": "taiwan", "SGP": "singapore", "MYS": "malaysia",
+    "THA": "thailand", "VNM": "vietnam", "PHL": "philippines", "IDN": "indonesia", "AUS": "australia",
+    "NZL": "new zealand", "MEX": "mexico", "BRA": "brazil", "ARG": "argentina", "CHL": "chile", "COL": "colombia",
+    "ISR": "israel", "SAU": "saudi arabia", "QAT": "qatar", "TUR": "turkey", "EGY": "egypt", "ZAF": "south africa",
+    "NGA": "nigeria", "KEN": "kenya", "MAR": "morocco", "PAK": "pakistan", "GBR": "united kingdom",
+    "DEU": "germany", "FRA": "france", "ITA": "italy", "PRT": "portugal", "NLD": "netherlands",
+    "BEL": "belgium", "CHE": "switzerland", "AUT": "austria", "POL": "poland", "SWE": "sweden", "NOR": "norway",
+    "DNK": "denmark", "FIN": "finland", "IRL": "ireland", "ROU": "romania", "HUN": "hungary", "GRC": "greece",
+    "BGR": "bulgaria",
+}
+# The code after the last comma of one location entry, as written (upper case): "Mohali, IND". Bounded and linear.
+_ENTRY_CODE_RE = re.compile(r",[ \t]*([A-Z]{3})[ \t]*$")
+_ENTRY_SPLIT_RE = re.compile(r"[;|/\n]")
+
+
+def coded_countries(fields: str) -> list[str]:
+    """The countries of the ``COUNTRY_CODES`` codes ending the entries of a location field, in order."""
+    found = (_ENTRY_CODE_RE.search(entry[:300]) for entry in _ENTRY_SPLIT_RE.split(fields or ""))
+    codes = (match.group(1) for match in found if match)
+    return list(dict.fromkeys(COUNTRY_CODES[code] for code in codes if code in COUNTRY_CODES))

@@ -24,6 +24,8 @@ def _new_payload(run_id: str) -> dict:
         "preset": data["preset"],
         "profile": data["profile_slug"],
         "query_plan": data["query_plan"],
+        # Site scopes of the profile on a blocked host (terms forbid automated access): left out of the plan.
+        **({"dropped_site_scopes": data["dropped_site_scopes"]} if data.get("dropped_site_scopes") else {}),
         "profile_seeds": sum(1 for s in seeds.load_inventory(data["profile_slug"]) if data["profile_slug"] in s.profiles),
         "new_companies_target": data["settings"]["new_companies_per_run"],
         "eligible_seeds": eligible,

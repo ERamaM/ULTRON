@@ -9,6 +9,11 @@ The careers-page hop budget is the only state proposals share inside a call: a p
 every proposal tried before it has finished, so the hops go to the same proposals as in a serial pass whatever order
 the threads run in. While no request cap or breaker is reached, the results therefore match a serial pass; once one
 is, which requests got in before it depends on thread timing.
+
+Only the first ``DOMAIN_ONLY_FULL_GUESSES`` proposals of a call that name nothing but a company and its domain get
+every slug guess; later ones guess only their domain slug on the vendors outside ``LOW_YIELD_VENDORS``
+(``domain_slug_guesses``), then the careers-page hop as usual. In A/B session ab-mat1, 25 domain-only proposals of a
+materials profile (and 14 retried) spent about 830 vendor requests on slug guesses and verified no board.
 """
 
 from __future__ import annotations
@@ -18,12 +23,37 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 from ultron.infra.net import HttpClient
+from ultron.seeds.guesses import domain_slug_guesses
 from ultron.seeds.page_hops import PageHops
 from ultron.seeds.proposal import Proposal
 from ultron.seeds.verify import VerifyResult, verify_proposal
 
 # Proposals verified at the same time. Requests to one vendor still go one at a time at its spacing.
 VERIFY_WORKERS = 8
+# Domain-only proposals of one call that get every slug guess, in input order; the rest guess their domain slug only.
+DOMAIN_ONLY_FULL_GUESSES = 8
+
+
+def is_domain_only(p: Proposal) -> bool:
+    """Whether ``p`` names a company and its domain and nothing else (no board, page, posting or title)."""
+    return bool(p.domain.strip()) and not any(
+        value.strip() for value in (p.ats, p.board, p.careers_url, p.source_url, p.title))
+
+
+def capped_guesses(
+    proposals: Sequence[Proposal], guesses: Sequence[list[tuple[str, str]] | None] | None = None,
+) -> list[list[tuple[str, str]] | None]:
+    """The ``guesses`` entry of each proposal: the caller's, else, for a domain-only proposal after the first
+    ``DOMAIN_ONLY_FULL_GUESSES`` of the call, its domain-slug guesses on the main vendors (``None``: every guess)."""
+    entries: list[list[tuple[str, str]] | None] = list(guesses) if guesses is not None else [None] * len(proposals)
+    domain_only = 0
+    for index, proposal in enumerate(proposals):
+        if entries[index] is not None or not is_domain_only(proposal):
+            continue
+        domain_only += 1
+        if domain_only > DOMAIN_ONLY_FULL_GUESSES:
+            entries[index] = domain_slug_guesses(proposal.domain)
+    return entries
 
 
 class OrderedPageHops:
@@ -84,12 +114,15 @@ def verify_proposals(
     """Verify ``proposals`` concurrently, those naming a careers page first; results in input order.
 
     ``guesses``, when given, holds one entry per proposal: the ``guesses`` passed to ``verify_proposal`` for it.
+    Without one (``None``), a domain-only proposal past the call's first ``DOMAIN_ONLY_FULL_GUESSES`` guesses only its
+    domain slug (``capped_guesses``).
     ``include_content`` is passed to every ``verify_proposal``.
 
     Once a verification reports ``budget_exhausted`` (the run's global request budget ran out), proposals that have
     not started yet are not tried: their entry is ``None``. Proposals already running finish with their own result.
     """
     hops = OrderedPageHops(page_hops if page_hops is not None else PageHops(), len(proposals))
+    entries = capped_guesses(proposals, guesses)
     out_of_budget = threading.Event()
     # Turn ``n`` verifies proposal ``order[n]``: page hops and threads follow the turns, results the input.
     order = sorted(range(len(proposals)), key=lambda index: (not proposals[index].careers_url.strip(), index))
@@ -101,7 +134,7 @@ def verify_proposals(
                 return None
             result = verify_proposal(
                 proposals[index], client=client, timeout=timeout, verify_only=verify_only,
-                page_hops=hops.turn(turn), guesses=None if guesses is None else guesses[index],
+                page_hops=hops.turn(turn), guesses=entries[index],
                 include_content=include_content,
             )
         finally:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries, phrase_query
 from ultron.core.extractors.text import collapse_whitespace
@@ -36,11 +37,48 @@ def work_mode_term(profile: dict) -> str:
     return modes[0] if len(modes) == 1 else ""
 
 
+def scope_host(scope: object) -> str:
+    """The host a ``site:`` scope names, lowercased, without ``site:``, scheme, path or trailing dot."""
+    text = str(scope or "").strip().casefold().removeprefix("site:").strip()
+    text = text.split("://", 1)[-1]
+    return text.split("/", 1)[0].rstrip(".")
+
+
+def _profile_scopes(profile: dict) -> list[str]:
+    """The profile's ``query_templates.site_scopes``, without ``site:``, each once, in order."""
+    raw = (profile.get("query_templates") or {}).get("site_scopes") or []
+    if not isinstance(raw, list | tuple):
+        return []
+    return list(dict.fromkeys(
+        scope for value in raw if (scope := str(value).strip().removeprefix("site:").strip())
+    ))
+
+
+def blocked_site_scopes(profile: dict) -> list[str]:
+    """The profile's site scopes on a host ULTRON never requests (``blocked_sources``): the plan leaves them out."""
+    return [scope for scope in _profile_scopes(profile) if is_blocked_host(scope_host(scope))]
+
+
+def allowed_site_scopes(scopes: list[str]) -> list[str]:
+    """``scopes`` without those on a blocked host."""
+    return [scope for scope in scopes if not is_blocked_host(scope_host(scope))]
+
+
+def without_blocked_sites(queries: list[str]) -> list[str]:
+    """``queries`` without any query that carries a ``site:`` operator on a blocked host."""
+    return [query for query in queries
+            if not any(word.casefold().startswith("site:") and is_blocked_host(scope_host(word))
+                       for word in query.split())]
+
+
 def build_query_plan(profile: dict, max_queries: int) -> list[str]:
-    """Generate a bounded list of search query strings from a search profile."""
-    return interleave_localized_queries(
+    """Generate a bounded list of search query strings from a search profile.
+
+    A site scope on a blocked host (``blocked_site_scopes``) never reaches the plan.
+    """
+    return without_blocked_sites(interleave_localized_queries(
         profile, _base_plan(profile, max_queries), max_queries, mode=work_mode_term(profile),
-    )
+    ))
 
 
 def _plan_titles(profile: dict) -> list[str]:
@@ -68,11 +106,7 @@ def _base_plan(profile: dict, max_queries: int) -> list[str]:
     if max_queries <= 0:
         return []
     broad = _broad_queries(profile)
-    scopes = list(dict.fromkeys(
-        str(s).strip().removeprefix("site:").strip()
-        for s in ((profile.get("query_templates") or {}).get("site_scopes") or [])
-        if str(s).strip().removeprefix("site:").strip()
-    ))
+    scopes = allowed_site_scopes(_profile_scopes(profile))
     if not scopes or not broad:
         return broad[:max_queries]
     scoped: list[str] = []

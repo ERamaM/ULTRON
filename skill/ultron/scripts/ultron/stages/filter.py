@@ -28,13 +28,13 @@ from ultron.core.rules.geography import (
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
-from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
+from ultron.core.rules.role_matching import names_excluded_title, role_family_nouns, role_negatives_for
 from ultron.core.rules.seniority_levels import names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
-from ultron.stages.posting_copies import same_job_id_copies, same_text_copies
+from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies, same_text_copies
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -65,6 +65,8 @@ MAX_SEMANTIC_CHECKS = 60
 EMPLOYER_COPY_REASON = "duplicate_of_employer_posting"
 # A posting the same employer lists again under a related title with the same text (``stages.posting_copies``).
 SAME_TEXT_COPY_REASON = "duplicate_posting_text"
+# A posting whose URL ends in the job id of another posting on the same host (``stages.posting_copies``).
+SAME_JOB_URL_REASON = "duplicate_job_url"
 
 
 def allows_outside_allowlist(row: dict) -> bool:
@@ -96,6 +98,7 @@ def _rescuable(
     level the profile excludes (``names_excluded_level``), is never rescued: the evaluator stops at its first discard
     reason, so a seniority discard was never checked for either.
 
+    Nor is a title naming one of the profile's exclusion phrases (``names_excluded_title``).
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
     Nor is a work-mode discard whose page text never mentions remote work (``states_no_remote_work``).
@@ -105,7 +108,8 @@ def _rescuable(
     Administrator" for its "NetSuite" signal word.
     """
     evaluation = result["_evaluation"]
-    if outside_profile_scope(job, criteria) or names_excluded_level(job.title, criteria, level_roles):
+    if (outside_profile_scope(job, criteria) or names_excluded_level(job.title, criteria, level_roles)
+            or names_excluded_title(job.title, criteria)):
         return False
     if evaluation.discard_category == "remote_policy" and states_no_remote_work(job):
         return False
@@ -414,14 +418,17 @@ def classify_postings(
     Pure: it reads and writes nothing, so ``profile explain --run`` can replay a run with a draft profile.
     Rescued discards (``rescued_discard`` or ``semantic_rescue`` set) are part of ``ambiguous``, exactly as
     ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists, a web find whose URL
-    carries the job id of the employer's board posting, and a posting the
-    employer lists again with the same text, are discarded first (``EMPLOYER_COPY_REASON``,
-    ``SAME_TEXT_COPY_REASON``), so each pair takes one evaluation slot.
+    carries the job id of the employer's board posting, a posting whose URL ends in the job id of another posting on
+    the same host, and a posting the employer lists again with the same text, are discarded first
+    (``EMPLOYER_COPY_REASON``, ``SAME_JOB_URL_REASON``, ``SAME_TEXT_COPY_REASON``), so each pair takes one evaluation
+    slot.
     """
     rows = list(rows)
     copies = {index: (EMPLOYER_COPY_REASON, key) for index, key in employer_copies(rows).items()}
     for index, key in same_job_id_copies(rows, skip=copies.keys()).items():
         copies[index] = (EMPLOYER_COPY_REASON, key)
+    for index, key in same_job_url_copies(rows, skip=copies.keys()).items():
+        copies[index] = (SAME_JOB_URL_REASON, key)
     # A feed row already dropped for the employer's posting is no original: the posting it copies stays evaluated.
     for index, key in same_text_copies(rows, skip=copies.keys()).items():
         copies[index] = (SAME_TEXT_COPY_REASON, key)
@@ -482,7 +489,8 @@ def classify_postings(
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
             if (reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations)
                     and not other_family_head(job.title, role_terms)
-                    and not names_excluded_level(job.title, profile.get("criteria"), level_roles)):
+                    and not names_excluded_level(job.title, profile.get("criteria"), level_roles)
+                    and not names_excluded_title(job.title, profile.get("criteria"))):
                 role_discards.append(role_discard(job, row, result, discard))
             web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
                 job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,

@@ -110,7 +110,7 @@ class HeuristicEvaluator:
         """Evaluate an ``ExtractedJob`` against the configured profile criteria."""
         text = f"{job.remote_text}\n{job.body_text}"
         is_senior, allowed_family = self._role_signals(job, classification_signals)
-        full_remote = is_full_remote_only(job.remote_text, job.body_text)
+        full_remote = is_full_remote_only(job.remote_text, job.body_text, job.title)
         if classification_signals and classification_signals.remote_conflict is True:
             full_remote = False
         open_status = is_open_status_ok(

@@ -258,14 +258,19 @@ def remote_label_conflict(remote_text: str, body_text: str = "") -> bool:
     )
 
 
-def is_full_remote_only(remote_text: str, body_text: str = "") -> bool:
-    """Return True if posting signals strict full-remote eligibility without onsite conflict."""
+def is_full_remote_only(remote_text: str, body_text: str = "", title: str = "") -> bool:
+    """Return True if posting signals strict full-remote eligibility without onsite conflict.
+
+    A title that sets "Remote" apart ("Senior Backend Engineer (Remote, LATAM)", ``title_states_remote``) is a
+    remote signal too, still overridden by a hybrid or on-site work mode in the remote field or the body.
+    """
     remote_low = normalize_text(remote_text)
     body_low = normalize_text(body_text)
     full_text = f"{remote_low}\n{body_low}"
 
     # "This role can be based remotely" is a remote hint too, though it never says "remote".
-    if not signals.has_remote_work_hint(full_text) and not signals.states_remote_option(body_low):
+    if (not signals.has_remote_work_hint(full_text) and not signals.states_remote_option(body_low)
+            and not signals.title_states_remote(title)):
         return False
     # If the remote_text field explicitly says hybrid/onsite, reject unless the label is overridden.
     if contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS):
@@ -379,7 +384,7 @@ def apply_hard_filters(
     if (
         remote_required
         and (has_positive_remote_hint or has_negative_remote_hint)
-        and not is_full_remote_only(job.remote_text, job.body_text)
+        and not is_full_remote_only(job.remote_text, job.body_text, job.title)
     ):
         if recall_mode_active:
             if soft_reasons is not None:

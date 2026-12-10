@@ -14,6 +14,7 @@ from ultron.core.rules.hard_filters_data import (
     AGENCY_EXEMPTABLE_CLOSED_PHRASES,
     CLOSED_STATUS_AGENCY_SUFFIX_PATTERN,
     CLOSED_STATUS_PHRASES,
+    DISALLOWED_REMOTE_TERMS,
     REMOTE_HINT_TERMS,
 )
 from ultron.core.rules.term_matching import normalize_text
@@ -72,6 +73,20 @@ def closed_match_is_technical_or_negated(low: str, match: re.Match[str]) -> bool
         return True
     prefix = low[max(0, match.start() - 45) : match.start()]
     return re.search(r"\b(?:not|isn't|never)\s+$", prefix) is not None
+
+
+# "Remote" set apart in a title: in brackets or after a separator ("Engineer (Remote, LATAM)", "Engineer - Remote"),
+# or leading a segment ("Remote - Engineer"). "Remote Sensing Engineer" names a field, not a work mode.
+_TITLE_REMOTE_RE = re.compile(
+    r"(?:^|[(\[,|:/–—]|\s-) *(?:(?:100%|fully) +)?remote *(?:$|[)\],|:/–—]|- )"
+)
+_TITLE_LENGTH = 200
+
+
+def title_states_remote(title: str) -> bool:
+    """Whether a job title sets "Remote" apart as the work mode and names no hybrid or on-site work."""
+    low = normalize_text(title)[:_TITLE_LENGTH]
+    return _TITLE_REMOTE_RE.search(low) is not None and not any(term in low for term in DISALLOWED_REMOTE_TERMS)
 
 
 def has_remote_work_hint(text: str) -> bool:

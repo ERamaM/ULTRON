@@ -160,3 +160,19 @@ def test_dns_proof_does_not_fall_back_on_a_dns_answer(monkeypatch):
     monkeypatch.setattr(sf, "resolve_cname", lambda _host: (_ for _ in ()).throw(dns.resolver.NXDOMAIN()))
     monkeypatch.setattr(sf.socket, "gethostbyname_ex", lambda _host: pytest.fail("system resolver asked"))
     assert not sf.proves_successfactors_host("jobs.example.com")
+
+
+def test_the_system_resolver_fallback_gives_up_at_its_deadline(monkeypatch):
+    import threading
+
+    release = threading.Event()
+
+    def stuck_lookup(_host):
+        release.wait(5)
+        return ("careers.example.com.jobs2web.com", [], [])
+
+    monkeypatch.setattr(sf.socket, "gethostbyname_ex", stuck_lookup)
+    try:
+        assert sf._bounded_canonical_name("careers.example.com", timeout=0.05) is None
+    finally:
+        release.set()

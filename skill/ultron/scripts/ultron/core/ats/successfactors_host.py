@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import socket
+import threading
 
 import dns.exception
 import dns.name
@@ -13,6 +14,7 @@ SUCCESSFACTORS_VENDOR = "sap_successfactors"
 _SUCCESSFACTORS_SUFFIX = ".jobs2web.com"
 _MAX_CNAME_HOPS = 4
 _DNS_QUERY_TIMEOUT = 2.0
+_SYSTEM_LOOKUP_TIMEOUT = 3.0
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 
 
@@ -49,11 +51,28 @@ def _system_proof(host: str) -> bool:
 
     The canonical name ends the host's CNAME chain, so this is the same proof read through the platform resolver.
     """
-    try:
-        canonical = successfactors_host(socket.gethostbyname_ex(host)[0])
-    except (OSError, UnicodeError):
-        return False
+    resolved = _bounded_canonical_name(host)
+    canonical = successfactors_host(resolved) if resolved else None
     return canonical is not None and canonical != host and canonical.endswith(_SUCCESSFACTORS_SUFFIX)
+
+
+def _bounded_canonical_name(host: str, timeout: float = _SYSTEM_LOOKUP_TIMEOUT) -> str | None:
+    """The system resolver's canonical name for ``host``, or None when it fails or takes longer than ``timeout``.
+
+    The platform lookup has no timeout of its own, so it runs on a daemon thread that is abandoned at the deadline.
+    """
+    result: list[str] = []
+
+    def lookup() -> None:
+        try:
+            result.append(socket.gethostbyname_ex(host)[0])
+        except (OSError, UnicodeError):
+            pass
+
+    worker = threading.Thread(target=lookup, name="successfactors-dns", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return result[0] if result else None
 
 
 def proves_successfactors_host(host: str) -> bool:

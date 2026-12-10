@@ -744,8 +744,8 @@ def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, a
 def _listed_posting_row(candidate: CandidateUrl, identity: str, allowed_domains: list[str]) -> dict | None:
     """The posting row of a candidate its listing fully described (no request), else ``None``.
 
-    A Greenhouse board listing gives a Greenhouse posting; a Himalayas feed listing gives a posting on its
-    Himalayas page (``stages.feed_listing``), which has no ATS fingerprint.
+    Greenhouse supplies board listings. Himalayas and Teaching Vacancies supply feed listings without an ATS
+    fingerprint (``stages.feed_listing``).
     """
     if (job := feed_listing_job(candidate)) is not None:
         return _posting_row(candidate, job, identity, ats_fingerprint=False)

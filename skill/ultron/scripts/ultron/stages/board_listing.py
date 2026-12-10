@@ -26,8 +26,10 @@ from ultron.core.text_clean import clean_text
 MAX_BOARD_TEXT_CHARS = 30_000
 # Shorter listing text is not a usable posting body: such a row is fetched like any other.
 MIN_BOARD_TEXT_CHARS = 80
-# Candidate fields that only carry listing data to ``fetch``; the posting's job holds them afterwards.
-BOARD_LISTING_FIELDS = frozenset({"board_text", "board_posting_url", "board_published_at", "board_updated_at"})
+# Candidate fields that carry board or feed listing data to ``fetch``.
+BOARD_LISTING_FIELDS = frozenset({
+    "board_text", "board_posting_url", "board_published_at", "board_updated_at", "board_valid_through",
+})
 
 
 def _greenhouse_hosted(url: str) -> bool:

@@ -32,7 +32,7 @@ from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
-from ultron.stages.posting_copies import same_text_copies
+from ultron.stages.posting_copies import same_job_id_copies, same_text_copies
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -388,12 +388,15 @@ def classify_postings(
 
     Pure: it reads and writes nothing, so ``profile explain --run`` can replay a run with a draft profile.
     Rescued discards (``rescued_discard`` or ``semantic_rescue`` set) are part of ``ambiguous``, exactly as
-    ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists, and a posting the
+    ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists, a web find whose URL
+    carries the job id of the employer's board posting, and a posting the
     employer lists again with the same text, are discarded first (``EMPLOYER_COPY_REASON``,
     ``SAME_TEXT_COPY_REASON``), so each pair takes one evaluation slot.
     """
     rows = list(rows)
     copies = {index: (EMPLOYER_COPY_REASON, key) for index, key in employer_copies(rows).items()}
+    for index, key in same_job_id_copies(rows, skip=copies.keys()).items():
+        copies[index] = (EMPLOYER_COPY_REASON, key)
     # A feed row already dropped for the employer's posting is no original: the posting it copies stays evaluated.
     for index, key in same_text_copies(rows, skip=copies.keys()).items():
         copies[index] = (SAME_TEXT_COPY_REASON, key)

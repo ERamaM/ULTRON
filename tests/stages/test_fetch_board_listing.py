@@ -66,10 +66,17 @@ def test_an_edit_date_is_never_carried_as_the_publication_date():
     assert fields["board_published_at"] == "" and fields["board_updated_at"] == "2026-11-18T10:00:00Z"
 
 
+@pytest.mark.parametrize("text", ["", "Apply now."])
+def test_a_greenhouse_hosted_listing_without_a_usable_text_carries_only_its_url_and_dates(text):
+    """A board too large to list with text (ab-fin5 x3: 106 Greenhouse rows): ``fetch`` reads the per-job API."""
+    fields = board_listing_fields("greenhouse", _posting(text=text))
+    assert fields == {"board_posting_url": GH_URL, "board_published_at": "2026-11-10T10:00:00Z",
+                      "board_updated_at": "2026-11-18T10:00:00Z"}
+
+
 @pytest.mark.parametrize(("vendor", "posting"), [
     ("lever", _posting()),  # only Greenhouse rows are built without a request
-    ("greenhouse", _posting(text="")),  # a listing without text (too large a board, or a verification sample)
-    ("greenhouse", _posting(text="Apply now.")),  # too short to be a posting body
+    ("lever", _posting(text="")),
     ("greenhouse", _posting(url="https://acme.com/careers?gh_jid=42")),  # its company page may publish JSON-LD
     ("greenhouse", _posting(url="http://job-boards.greenhouse.io/acme/jobs/42")),
     ("greenhouse", _posting(url="https://greenhouse.io.evil.example/acme/jobs/42")),
@@ -125,6 +132,32 @@ def test_fetch_builds_a_listed_greenhouse_posting_without_any_request(capsys):
     assert posting["job"]["body_text"] == TEXT and posting["job"]["apply_url"] == GH_URL
     assert posting["job"]["posting_date"] == "2026-11-10T10:00:00Z"
     assert not BOARD_LISTING_FIELDS & set(posting["candidate"])  # the text is stored once, in the job
+
+
+def test_fetch_reads_a_listing_without_text_from_the_job_api_in_one_request(capsys):
+    """ab-fin5 x3: 49 Greenhouse postings skipped for budget; each one cost a redirect and a page, not one call."""
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        if request.url.host == "boards-api.greenhouse.io" and request.url.path == "/v1/boards/acme/jobs/42":
+            return httpx.Response(200, json={
+                "id": 42, "title": "Finance Manager", "company_name": "Acme", "location": {"name": "Remote - Europe"},
+                "absolute_url": GH_URL, "content": f"&lt;p&gt;{TEXT}&lt;/p&gt;",
+                "first_published": "2026-11-10T10:00:00Z", "updated_at": "2026-11-18T10:00:00Z"})
+        return httpx.Response(500)
+
+    run_id = _run(handler)
+    d = runs.run_dir(run_id)
+    runs.write_jsonl(d / "candidates.jsonl", [_listed_candidate(text="").model_dump(mode="json")])
+    runs.mark_stage(run_id, "discover_ats")
+    assert main(["fetch", "--run", run_id]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["fetched"] == 1 and requests == ["https://boards-api.greenhouse.io/v1/boards/acme/jobs/42"]
+    [posting] = runs.read_jsonl(d / "postings.jsonl")
+    assert posting["ats_fingerprint"] is True and posting["job"]["apply_available"] is True
+    assert posting["job"]["body_text"] == TEXT and posting["job"]["apply_url"] == GH_URL  # escaped HTML read
+    assert posting["job"]["posting_date"] == "2026-11-10T10:00:00Z"
 
 
 def test_fetch_reads_the_page_of_a_listing_without_text(capsys):

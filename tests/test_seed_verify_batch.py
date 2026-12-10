@@ -269,3 +269,108 @@ def test_proposals_naming_a_careers_page_get_page_hops_first(monkeypatch, worker
     assert [r.proposal.company for r in results] == [p.company for p in proposals]  # results keep input order
     assert granted["Named"] is True and results[-1].reason == "no_board_found"
     assert [name for name, ok in granted.items() if ok and name != "Named"] == ["Co 0", "Co 1"]
+
+
+# --- per-run guess shares (A/B session ab-fin5, run x3) -----------------------------------------------------------
+
+def _budget_client(handler, spent: dict[str, int], *, cap: int = 400) -> HttpClient:
+    from ultron.infra.net import VendorBudget
+    from ultron.stages.http_factory import vendor_for_host
+
+    budget = VendorBudget(max_requests=cap, state={"requests": spent})
+    return HttpClient(max_requests=5000, max_requests_per_host=5000, min_interval_per_host=0.0,
+                      transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+                      sleep=lambda s: None, vendor_of=vendor_for_host, vendor_budget=budget)
+
+
+def test_guess_shares_leave_discover_and_fetch_their_part_of_each_vendor_cap():
+    from ultron.seeds.guess_deferral import GUESS_VENDOR_SHARE, LOW_YIELD_GUESS_SHARE, guess_share, has_guess_room
+
+    assert guess_share("greenhouse") == GUESS_VENDOR_SHARE
+    assert guess_share("jobvite") == LOW_YIELD_GUESS_SHARE < GUESS_VENDOR_SHARE
+    assert guess_share("jobvite", frozenset({"jobvite"})) == GUESS_VENDOR_SHARE
+    client = _budget_client(lambda request: httpx.Response(404), {"greenhouse": 119, "lever": 120})
+    assert has_guess_room(client, "greenhouse", GUESS_VENDOR_SHARE)
+    assert not has_guess_room(client, "lever", GUESS_VENDOR_SHARE)
+    assert has_guess_room(make_client(lambda request: httpx.Response(404)), "lever", 0.0)  # no vendor cap
+
+
+def test_a_spent_guess_share_skips_that_vendors_guesses_but_not_a_named_board():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        if request.url.host == "boards-api.greenhouse.io" and request.url.path == "/v1/boards/zeta/jobs":
+            return httpx.Response(200, json=gh_jobs("zeta"))
+        return httpx.Response(404)
+
+    # Greenhouse is past its guess share; Jobvite past the low-yield share; Lever still has room.
+    spent = {"greenhouse": 130, "jobvite": 70, "lever": 10}
+    res = verify_proposal(Proposal("Zeta Analytics Labs"), client=_budget_client(handler, spent), timeout=5)
+    assert res.status == "unresolved" and res.reason == "vendor_budget_exhausted"  # not really checked
+    assert not any("greenhouse" in host or "jobvite" in host for host in seen)
+    assert any("lever" in host for host in seen)
+    # A board the proposal names is no guess: it is still verified.
+    named = verify_proposal(Proposal("Zeta", ats="greenhouse", board="zeta"), client=_budget_client(handler, spent),
+                            timeout=5)
+    assert named.status == "verified" and named.seed.seed_id == "greenhouse:zeta"
+
+
+def test_a_name_a_posting_gave_keeps_its_guesses_past_the_guess_share():
+    """Feed hints and aggregator leads come after the agent's seed rounds: the guess share must not cut them first."""
+    seen: list[str] = []
+    client = _budget_client(_rootstock_handler(seen), {"greenhouse": 130})
+    res = verify_proposal(Proposal("RootstockLabs", title="Financial Controller Lead"), client=client, timeout=5)
+    assert res.candidate is not None and res.candidate["board"] == "rootstocklabsltd"
+
+
+def test_a_name_only_proposal_whose_guesses_were_all_skipped_reports_the_vendor_budget():
+    spent = dict.fromkeys(("greenhouse", "lever", "ashby", "recruitee", "teamtailor", "pinpoint"), 200)
+    spent.update(dict.fromkeys(LOW_YIELD_VENDORS, 200))
+    seen: list[str] = []
+    client = _budget_client(lambda request: seen.append(str(request.url)) or httpx.Response(404), spent)
+    res = verify_proposal(Proposal("Zeta Analytics Labs"), client=client, timeout=5)
+    assert seen == [] and res.reason == "vendor_budget_exhausted"
+
+
+# --- legal-suffix slugs for title-hinted names (A/B session ab-fin5) ------------------------------------------------
+
+def _rootstock_handler(seen: list[str]):
+    def handler(request):
+        seen.append(str(request.url))
+        if request.url.host == "boards-api.eu.greenhouse.io" and request.url.path == "/v1/boards/rootstocklabsltd/jobs":
+            return httpx.Response(200, json={"jobs": [{
+                "id": 7, "title": "Financial Controller Lead", "location": {"name": "Remote - Europe"},
+                "absolute_url": "https://job-boards.eu.greenhouse.io/rootstocklabsltd/jobs/7"}]})
+        return httpx.Response(404)
+    return handler
+
+
+def test_a_hinted_name_finds_its_board_under_a_legal_suffix_slug_on_the_eu_host():
+    """RootstockLabs' board is Greenhouse EU ``rootstocklabsltd``; the name carries no legal form."""
+    seen: list[str] = []
+    p = Proposal("RootstockLabs", title="Financial Controller - Lead")  # the aggregator hit's punctuation
+    res = verify_proposal(p, client=make_client(_rootstock_handler(seen)), timeout=5)
+    assert res.candidate is not None and (res.candidate["ats"], res.candidate["board"]) == (
+        "greenhouse", "rootstocklabsltd")
+    assert res.seed is not None and res.seed.source_type == "feed_hint"  # it lists the hinted posting
+    suffixed = [url for url in seen if "rootstocklabsinc" in url or "rootstocklabsltd" in url]
+    assert len(suffixed) <= 14  # one joined slug per suffix on the main vendors (Greenhouse asks two hosts)
+
+
+def test_legal_suffix_slugs_need_a_title_hint_and_a_name_without_a_legal_form():
+    for p in (Proposal("RootstockLabs"), Proposal("RootstockLabs Ltd", title="Financial Controller Lead")):
+        seen: list[str] = []
+        verify_proposal(p, client=make_client(_rootstock_handler(seen)), timeout=5)
+        assert not any("rootstocklabsinc" in url for url in seen)
+        assert p.company.endswith("Ltd") or not any("rootstocklabsltd" in url for url in seen)
+
+
+def test_lists_title_ignores_punctuation_between_words():
+    from types import SimpleNamespace
+
+    from ultron.seeds.ownership import lists_title
+
+    jobs = [SimpleNamespace(title="Financial Controller Lead")]
+    assert lists_title(jobs, "Financial Controller - Lead") and lists_title(jobs, "financial  controller lead")
+    assert not lists_title(jobs, "Financial Controller") and not lists_title(jobs, " - ")

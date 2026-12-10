@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ultron.seeds.naming import domain_slug, slug_candidate_passes
+import re
+
+from ultron.seeds.naming import LEGAL_COMPANY_SUFFIXES, ascii_fold, domain_slug, slug_candidate_passes
 from ultron.seeds.ownership import is_short_name
 
 # Vendors probed by slug, in order. The bare-slug vendors added last (jobvite, bamboohr, jazzhr, factorial) cost
@@ -66,3 +68,24 @@ def domain_slug_guesses(domain: str, *, low_yield: bool = False) -> list[tuple[s
     if not slug:
         return []
     return [(vendor, slug) for vendor in PROBE_VENDORS if (vendor in LOW_YIELD_VENDORS) == low_yield]
+
+
+# Legal forms a board slug often appends to a company name that is used without them: Greenhouse EU
+# ``rootstocklabsltd`` for "RootstockLabs" (A/B session ab-fin5). Joined to the name, as Greenhouse spells slugs.
+SLUG_LEGAL_SUFFIXES = ("ltd", "inc")
+# A name this short joined with a legal form could be any company's slug ("acmeinc").
+_MIN_SUFFIXED_NAME_CHARS = 6
+
+
+def legal_suffix_guesses(company: str) -> list[tuple[str, str]]:
+    """``(vendor, slug)`` pairs of the company name joined with a legal form, on the vendors outside
+    ``LOW_YIELD_VENDORS`` and ``DOMAIN_SLUG_ONLY_VENDORS``; empty for a name under ``_MIN_SUFFIXED_NAME_CHARS`` letters or one that names a legal form.
+
+    One slug per suffix and vendor: ``verify_proposal`` sends them last, only for a proposal a fitting posting named.
+    """
+    words = re.findall(r"[a-z0-9]+", ascii_fold(company))
+    joined = "".join(words)
+    if not words or words[-1] in LEGAL_COMPANY_SUFFIXES or len(joined) < _MIN_SUFFIXED_NAME_CHARS:
+        return []
+    return [(vendor, f"{joined}{suffix}") for suffix in SLUG_LEGAL_SUFFIXES for vendor in PROBE_VENDORS
+            if vendor not in LOW_YIELD_VENDORS and vendor not in DOMAIN_SLUG_ONLY_VENDORS]

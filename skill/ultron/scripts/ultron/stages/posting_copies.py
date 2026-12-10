@@ -5,6 +5,10 @@ Business Partner (Revenue & Product)"), with the same text and the same location
 pairs before evaluation; the employer's own vendor-API posting, else the first listed, is evaluated and the other is
 discarded as its copy. Postings of one job in different locations are never merged here: their location decides
 eligibility (finalize merges remote location variants itself).
+
+``same_job_id_copies`` finds a web find whose URL carries the numeric job id of the same employer's vendor-API posting
+("canonical.com/careers/5830044/..." and ``greenhouse:canonical:5830044``): one job under two URLs, whatever their
+texts and locations say. The board posting is evaluated and the web find is discarded as its copy.
 """
 
 from __future__ import annotations
@@ -12,10 +16,11 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Collection, Sequence
+from urllib.parse import urlsplit
 
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.term_matching import normalize_text
-from ultron.seeds.naming import company_key
+from ultron.seeds.naming import company_key, domain_slug
 
 # A text this short is a teaser, not a posting body: two teasers can match by chance.
 MIN_COPY_TEXT_CHARS = 400
@@ -24,6 +29,9 @@ MIN_COPY_TEXT_CHARS = 400
 MAX_COPY_TEXT_CHARS = 20_000
 MAX_GROUP_POSTINGS = 80
 _NON_WORD_RE = re.compile(r"\W+")
+# A job id is a whole number of this many digits in a URL's path or query: shorter numbers are years or page numbers.
+# Bounded and anchored on non-alphanumerics, so the scan stays linear.
+_JOB_ID_RE = re.compile(r"(?<![0-9A-Za-z])\d{5,20}(?![0-9A-Za-z])")
 # A pay line names pay ("salary", "compensation", "gross/yearly"); only its compensation amounts, a figure tied to a
 # currency or a "k" (a range included), are left out of the comparison, so one job listed twice with two pay ranges is
 # still one job (PVcase listed "Finance Business Partner" at 38,000 - 50,000 EUR and the same text as "Finance
@@ -105,4 +113,57 @@ def same_text_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[i
                              and _titles_related(titles[earlier], titles[position])), None)
             if original is not None:
                 copies[index] = str(rows[original].get("identity_key") or "")
+    return copies
+
+
+def _url_job_ids(url: str) -> set[str]:
+    """Whole numbers of five digits or more in the path and query of ``url``."""
+    try:
+        parts = urlsplit(str(url or ""))
+    except ValueError:
+        return set()
+    return set(_JOB_ID_RE.findall(f"{parts.path}?{parts.query}"[:2_000]))
+
+
+def _board_posting_id(row: dict) -> str:
+    """The numeric job id of a vendor-API posting: the last part of its ``vendor:board:id`` identity, else ``""``."""
+    job_id = str(row.get("identity_key") or "").rsplit(":", 1)[-1]
+    return job_id if _JOB_ID_RE.fullmatch(job_id) else ""
+
+
+def _employer_names(row: dict) -> set[str]:
+    """Keys the row's employer goes by: its company key and, for a board posting, its board identifier."""
+    job = row.get("job") or {}
+    names = {company_key(str(job.get("company") or ""))}
+    source_key = str((row.get("candidate") or {}).get("source_key") or "")
+    if source_key.count(":") == 1:
+        names.add(company_key(source_key.split(":", 1)[1]))
+    return {name for name in names if name}
+
+
+def same_job_id_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[int, str]:
+    """Positions of non-board postings whose URL carries the job id of the same employer's board posting, with that
+    posting's identity key.
+
+    The employer matches when the company keys agree or the web find's host names the board's employer
+    (``canonical.com`` for ``greenhouse:canonical``). Board postings are never copies here, and positions in ``skip``
+    (already discarded) are neither copies nor originals.
+    """
+    boards: dict[str, list[int]] = {}
+    for index, row in enumerate(rows):
+        job_id = _board_posting_id(row)
+        if job_id and index not in skip and (row.get("candidate") or {}).get("source_type") == "ats_api":
+            boards.setdefault(job_id, []).append(index)
+    copies: dict[int, str] = {}
+    if not boards:
+        return copies
+    for index, row in enumerate(rows):
+        if index in skip or (row.get("candidate") or {}).get("source_type") == "ats_api":
+            continue
+        url = str((row.get("job") or {}).get("apply_url") or "")
+        names = _employer_names(row) | {company_key(domain_slug(urlsplit(url).hostname or ""))} - {""}
+        original = next((board for job_id in sorted(_url_job_ids(url)) for board in boards.get(job_id, ())
+                         if names & _employer_names(rows[board])), None)
+        if original is not None:
+            copies[index] = str(rows[original].get("identity_key") or "")
     return copies

@@ -18,6 +18,7 @@ from ultron.core.rules.city_countries import (
     coded_countries,
     region_code_countries,
     region_code_limit,
+    region_code_readings,
 )
 from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
 from ultron.core.rules.geo_eu import (
@@ -631,9 +632,10 @@ def other_country_restriction(
     if coded := coded_countries(fields):  # "Mohali, IND"; a home city also listed ("Mohali, IND; Porto") lifts it
         named = set(coded) | set(_bare_city_countries(fields))
         return None if named & home_places else coded[0]
-    # "Buderim, QLD", "WA-Murdoch": a state or province code that names no home place in any reading.
-    if limit := region_code_limit(fields, home_places, set(_bare_city_countries(fields))):
-        return limit
+    # "Buderim, QLD", "WA-Murdoch": a state or province code limits the field unless a reading of it (or a city the
+    # field lists) is a home place; then no city may limit it either ("Brisbane; Seattle, WA" for a US profile).
+    if region_code_readings(fields):
+        return region_code_limit(fields, home_places, set(_bare_city_countries(fields)))
     return _city_country(fields, homes, remote_job=remote_job)
 
 

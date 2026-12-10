@@ -75,3 +75,10 @@ def test_the_filter_drops_such_postings_before_the_agent():
                        domain="example.com")
     assert filter_stage.outside_profile_scope(job, ENGLAND) is True
     assert filter_stage.outside_profile_scope(job.model_copy(update={"location": "Guildford"}), ENGLAND) is False
+
+
+def test_a_code_naming_a_home_is_not_overridden_by_a_foreign_city():
+    # Codex review of #267: "Seattle, WA" may be home for a US profile, so Brisbane alone must not limit the list.
+    assert other_country_restriction("Brisbane; Seattle, WA", "", USA, "", remote_job=False) is None
+    assert other_country_restriction("Brisbane; Joondalup, WA", "", AUSTRALIA, "", remote_job=False) is None
+    assert other_country_restriction("Brisbane", "", USA, "", remote_job=False) == "australia"

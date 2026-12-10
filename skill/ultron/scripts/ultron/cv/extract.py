@@ -89,19 +89,14 @@ class PdfRunner(Protocol):
         """Return one normalized text per extracted PDF page."""
 
 
-_PDF_WORKER_ENV_KEYS = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG", "PYTHONPATH")
+_PDF_WORKER_ENV_KEYS = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG")
 _FAILED = "Could not extract text from PDF"
 
 
 def _pdf_worker_env() -> dict[str, str]:
     env = {key: os.environ[key] for key in _PDF_WORKER_ENV_KEYS if key in os.environ}
-    pkg_root = str(Path(ultron.__file__).resolve().parent.parent)
-    existing = env.get("PYTHONPATH", "")
-    # The worker runs in the shared temp folder: anchor relative entries to this process's cwd.
-    parts = [os.path.abspath(p) for p in existing.split(os.pathsep) if p] if existing else []
-    if pkg_root not in parts:
-        parts.append(pkg_root)
-    env["PYTHONPATH"] = os.pathsep.join(parts)
+    # Export only the package location already selected by the parent interpreter.
+    env["PYTHONPATH"] = str(Path(ultron.__file__).resolve().parent.parent)
     return env
 
 

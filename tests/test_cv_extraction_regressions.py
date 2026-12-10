@@ -6,9 +6,11 @@ import io
 import os
 import struct
 import zipfile
+from pathlib import Path
 
 import pytest
 
+import ultron
 from ultron.cv import extract as cv
 from ultron.cv.docx_reader import extract_docx_text, inspect_docx
 from ultron.cv.worker import extract_pdf_inspection
@@ -73,9 +75,7 @@ def test_unsupported_zip_version_is_a_typed_error(reader) -> None:
     assert excinfo.value.code == "no_extractable_text"
 
 
-def test_relative_pythonpath_entries_are_made_absolute(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+def test_pdf_worker_uses_only_the_installed_package_root(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([".", "src", ""]))
-    parts = cv._pdf_worker_env()["PYTHONPATH"].split(os.pathsep)
-    assert parts[:2] == [str(tmp_path), str(tmp_path / "src")]
-    assert all(os.path.isabs(part) for part in parts)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([".", "src", str(tmp_path / "extra")]))
+    assert cv._pdf_worker_env()["PYTHONPATH"] == str(Path(ultron.__file__).resolve().parent.parent)

@@ -70,7 +70,8 @@ SECURITY_CLEARANCE_NEGATIONS = ("no ", "without ", "not require")
 EST_TZ_CONTEXT_PATTERN = re.compile(
     r"\(\s*est\s*\)"
     r"|\best\b[^a-z0-9]{0,4}(?:time\s*zone|timezone|time|hours|business)"
-    r"|(?:time\s*zone|timezone|time|hours|am|pm|utc[+\-]?\d{0,2})[^a-z0-9]{0,4}\best\b",
+    r"|(?:\b(?:time[ \t]{0,2}zone|hours|utc[+\-]?\d{0,2})\b|\btime[ \t]{0,2}:"
+    r"|\b\d{1,2}(?::\d{2})?[ \t]{0,2}(?:am|pm)\b)[^a-z0-9]{0,4}\best\b",
     re.IGNORECASE,
 )
 NON_EU_LOCATION_TERMS = {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ultron.core.models import ExtractedJob
+from ultron.core.rules.geo_eu import has_region_red_flags
 from ultron.core.rules.geography import (
     assess_geography,
     body_states_open_eligibility,
@@ -147,3 +148,22 @@ def test_a_home_city_listed_with_a_foreign_country_is_not_limited(location, pref
 
 def test_a_foreign_country_alone_is_still_limited():
     assert other_country_restriction("Vienna, Austria", "", _crit("Germany"), "", remote_job=False) == "austria"
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("Notre team est en full remote.", False),
+    ("Amsterdam est notre bureau principal.", False),
+    ("Le poste (full time) est totalement a distance.", False),
+    ("Available until 5pm EST.", True),
+    ("Available until 5 pm EST.", True),
+    ("Follow time zone EST.", True),
+    ("Follow EST hours.", True),
+])
+def test_est_requires_timezone_context(body, expected):
+    assert has_region_red_flags(body) is expected
+
+
+def test_french_est_in_the_body_does_not_conflict_with_a_remote_job_in_paris():
+    assessment = assess_geography(location="Paris", remote_text="Remote", body_text="Notre team est en full remote.",
+                                  target_regions=["France", "Remote Europe"], home_countries=["france"])
+    assert assessment.conflict is False

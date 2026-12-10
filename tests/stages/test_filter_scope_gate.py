@@ -137,3 +137,54 @@ def test_european_scope_keeps_the_review_of_a_heuristic_keep():
     ambiguous, discarded = _eu_queue("Senior Backend Engineer", "Remote - Netherlands", "Remote - Netherlands")
     assert [(entry["identity_key"], entry["heuristic"]["verdict"]) for entry in ambiguous] == [("id:0", "keep")]
     assert discarded == []
+
+
+# A/B session ab-bk2: remote rows that name only cities or applicant countries on other continents (Milan; Madrid,
+# Warsaw, Gurugram, Kyiv with applicant country Ukraine) reached a LATAM profile's agent queue as heuristic keeps,
+# because a remote job's city never limits it and the applicant locations were not read.
+def _applicant_row(location: str, remote_text: str, applicants: str = "") -> dict:
+    row = _row(0, location, remote_text)
+    row["job"]["applicant_locations"] = applicants
+    return row
+
+
+@pytest.mark.parametrize(("location", "remote_text", "applicants"), [
+    ("Milan; Madrid", "Remote", ""),
+    ("Madrid", "Remote", ""),
+    ("Warsaw", "Warsaw", ""),
+    ("Gurugram", "Gurugram", ""),
+    ("Kyiv", "Remote", "Ukraine"),
+    ("Barcelona", "Remote", "Spain"),
+    ("Istanbul; Izmir; Ankara", "Remote", "Turkey"),
+])
+def test_rows_naming_only_places_on_other_continents_skip_the_agent_queue(location, remote_text, applicants):
+    _kept, ambiguous, discarded, _reasons = filter_stage.classify_postings(
+        [_applicant_row(location, remote_text, applicants)], PROFILE, 0)
+    assert ambiguous == []
+    assert [row["reason"] for row in discarded] == [filter_stage.SCOPE_DISCARD_REASON]
+
+
+@pytest.mark.parametrize(("location", "remote_text", "applicants"), [
+    ("Global", "Remote", "USA"),  # a worldwide region wins over the applicant country
+    ("LatAm", "Remote", "Panama"),
+    ("Santo Domingo", "Remote", "Dominican Republic"),  # a Latin American country the profile does not name
+    ("Lima", "Remote", "Peru"),
+    ("Egypt; Brazil; Nigeria", "Remote", "Brazil | Nigeria | Egypt"),
+    ("Romania; Brazil; Sweden", "Remote", ""),
+    ("Kyiv", "Remote", ""),  # an unknown city alone says nothing
+    ("Milan; Valencia", "Remote", ""),  # Valencia is also a Venezuelan city
+    ("Home Based - Americas; Home based - EMEA", "Remote", ""),
+    ("Bengaluru", "Remote", "Worldwide"),
+])
+def test_rows_naming_an_in_scope_or_unknown_place_still_reach_the_agent(location, remote_text, applicants):
+    _kept, ambiguous, discarded, _reasons = filter_stage.classify_postings(
+        [_applicant_row(location, remote_text, applicants)], PROFILE, 0)
+    assert [entry["identity_key"] for entry in ambiguous] == ["id:0"]
+    assert discarded == []
+
+
+def test_a_body_opening_the_role_to_the_scope_keeps_an_other_continent_city():
+    row = _applicant_row("Madrid", "Remote")
+    row["job"]["body_text"] += " This position is open to candidates based in Latin America."
+    _kept, ambiguous, _discarded, _reasons = filter_stage.classify_postings([row], PROFILE, 0)
+    assert [entry["identity_key"] for entry in ambiguous] == ["id:0"]

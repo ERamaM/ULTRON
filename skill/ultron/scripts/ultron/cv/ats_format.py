@@ -94,10 +94,18 @@ def finding(
     return item
 
 
+def _letters(name: str) -> str:
+    return "".join(ch for ch in name.lower() if "a" <= ch <= "z")
+
+
+_SAFE_FONT_KEYS = tuple(_letters(safe) for safe in ATS_SAFE_FONTS)
+
+
 def _has_safe_font(fonts: list[str]) -> bool:
+    # PDF BaseFont names are PostScript names: "ABCDEF+TimesNewRomanPS-BoldMT", "ArialMT", "LiberationSans".
     for font in fonts:
-        base = font.split(",")[0].strip().lower()
-        if any(base == safe or base.startswith((safe + "-", safe + " ")) for safe in ATS_SAFE_FONTS):
+        key = _letters(font.split(",")[0].rsplit("+", 1)[-1])
+        if any(key.startswith(safe) for safe in _SAFE_FONT_KEYS):
             return True
     return False
 

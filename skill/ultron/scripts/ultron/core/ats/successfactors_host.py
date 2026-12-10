@@ -67,7 +67,7 @@ def _bounded_canonical_name(host: str, timeout: float = _SYSTEM_LOOKUP_TIMEOUT) 
         try:
             result.append(socket.gethostbyname_ex(host)[0])
         except (OSError, UnicodeError):
-            pass
+            return  # an unresolvable host leaves ``result`` empty, which rejects the proof
 
     worker = threading.Thread(target=lookup, name="successfactors-dns", daemon=True)
     worker.start()

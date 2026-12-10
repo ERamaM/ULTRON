@@ -736,8 +736,8 @@ def _wait_out_pause(client, vendor: str | None, waited: dict[str, float]) -> Non
 
 
 def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:
-    """A ``postings.jsonl`` row; the board listing's text lives in the job only, never twice."""
-    return {"candidate": candidate.model_dump(mode="json", exclude=set(BOARD_LISTING_FIELDS)),
+    """Write the interpreted job, without duplicating transient board or feed listing fields."""
+    return {"candidate": candidate.model_dump(mode="json", exclude=BOARD_LISTING_FIELDS | {"feed_valid_through"}),
             "job": job.model_dump(mode="json"), "identity_key": identity, "ats_fingerprint": ats_fingerprint}
 
 

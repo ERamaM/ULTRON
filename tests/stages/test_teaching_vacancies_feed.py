@@ -91,6 +91,7 @@ def test_the_uk_feed_reaches_filter_and_exports_with_licence_without_scraping(mo
     assert fresh["job"]["apply_available"] and fresh["job"]["posting_date_verified"]
     assert fresh["candidate"]["listing_url"] == POSTING
     assert fresh["candidate"]["source_label"] == TEACHING_VACANCIES_CREDIT
+    assert "feed_valid_through" not in fresh["candidate"]
     assert not fresh["ats_fingerprint"] and allows_outside_allowlist(fresh)
     web = dict(fresh, candidate=dict(fresh["candidate"], source_type="web_search"))
     assert not allows_outside_allowlist(web)

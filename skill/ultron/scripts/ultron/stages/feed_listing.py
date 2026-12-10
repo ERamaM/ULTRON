@@ -54,7 +54,7 @@ def listing_fields(row: dict, posting: SimpleNamespace, *, source_id: str) -> di
             "board_text": text[:MAX_BOARD_TEXT_CHARS],
             "board_posting_url": normalize_url(link),
             "board_published_at": str(row.get("posted") or ""),
-            "board_valid_through": str(row.get("valid_through") or ""),
+            "feed_valid_through": str(row.get("valid_through") or ""),
         }
     # A Himalayas excerpt alone is not a full posting description.
     if not _on_himalayas(link) or row.get("full_description") is not True or len(text) < MIN_BOARD_TEXT_CHARS:
@@ -101,7 +101,7 @@ def feed_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     # Himalayas lists only remote jobs: its place list is where the job is open to (the location), not a work mode.
     job.remote_text = WORK_MODE if himalayas else candidate.ats_remote_hint
     if teaching:
-        job.valid_through_expired = valid_through_expired(candidate.board_valid_through)
+        job.valid_through_expired = valid_through_expired(candidate.feed_valid_through)
     job.apply_available = not job.valid_through_expired
     return job
 

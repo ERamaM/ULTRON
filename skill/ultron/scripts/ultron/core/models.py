@@ -100,7 +100,8 @@ class CandidateUrl(BaseModel):
     board_posting_url: str = ""
     board_published_at: str = ""
     board_updated_at: str = ""
-    board_valid_through: str = ""
+    # The deadline supplied by an official feed listing.
+    feed_valid_through: str = ""
 
 
 class AtsBoardSeed(BaseModel):

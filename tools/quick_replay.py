@@ -98,7 +98,7 @@ def _run(profile: dict, snapshot: dict, *, limit: int, query: str, detail: bool)
     with tempfile.TemporaryDirectory(prefix="ultron-quick-replay-") as work:
         profiles = Path(work) / "profiles"
         profiles.mkdir()
-        (profiles / f"{SLUG}.yaml").write_text(yaml.safe_dump(profile, allow_unicode=True), encoding="utf-8")
+        (profiles / f"{SLUG}.yaml").write_text(yaml.safe_dump({"slug": SLUG, **profile}, allow_unicode=True), encoding="utf-8")
         with (
             patch.dict(os.environ, {"ULTRON_HOME": work, "ULTRON_SEARXNG_AUTO_START": "0"}),
             patch.object(search, "search_seeds", lambda _run: (seeds, 0, len(seeds))),

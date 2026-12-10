@@ -108,6 +108,8 @@ def _gather(args: argparse.Namespace) -> int:
         emit({"error": "searxng_unavailable", "detail": error.detail, "user_confirmation_required": True,
               "web_search": error.web_search})
         return 2
+    except profile_store.ProfileInvalidError:
+        raise
     except ValueError as error:
         return fail("invalid_input", str(error))
     emit(result)

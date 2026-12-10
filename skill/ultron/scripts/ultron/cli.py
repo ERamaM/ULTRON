@@ -78,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except ProfileInvalidError as exc:
-        emit({"error": "profile_invalid", "detail": f"{exc}; check it with `ultron profile validate {exc.slug}`",
-              "errors": exc.errors})
+        detail = f"{exc}; check it with `ultron profile validate {exc.slug}`" if exc.slug else str(exc)
+        emit({"error": "profile_invalid", "detail": detail, "errors": exc.errors})
         return 1
     except Exception as exc:  # noqa: BLE001 - stdout must stay one JSON object even on a bug or bad input
         traceback.print_exc(file=sys.stderr)

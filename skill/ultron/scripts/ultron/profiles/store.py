@@ -52,9 +52,9 @@ def load_search_profile(slug: str) -> dict:
     try:
         profile = load_profile(slug)
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise ProfileInvalidError(slug, ["profile must be readable UTF-8 YAML"]) from exc
+        raise ProfileInvalidError(["profile must be readable UTF-8 YAML"], slug=slug) from exc
     if errors := validate_profile(profile):
-        raise ProfileInvalidError(slug, errors)
+        raise ProfileInvalidError(errors, slug=slug)
     return profile
 
 
@@ -296,9 +296,9 @@ class ProfileExistsError(FileExistsError):
     """Raised when saving over an existing user profile without ``force``."""
 
 
-class ProfileInvalidError(Exception):
+class ProfileInvalidError(ValueError):
     """Raised when a profile fails schema or value validation."""
-    def __init__(self, slug: str, errors: list[str]) -> None:
+    def __init__(self, errors: list[str], *, slug: str | None = None) -> None:
         super().__init__("; ".join(errors))
         self.slug = slug
         self.errors = errors

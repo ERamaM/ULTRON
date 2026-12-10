@@ -30,17 +30,16 @@ def _iso_date(created_at: object) -> str | None:
         return None
 
 
-def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient) -> list[AtsPosting]:
-    """Fetch open postings from a Lever board."""
+def _lever_payload(board_identifier: str, timeout: int, client: AtsHTTPClient) -> tuple[list | None, Exception | None]:
+    """``(jobs, last error)`` of one board token: ``jobs`` is ``None`` when every host failed."""
     # EU-resident boards live on api.eu.lever.co; retry there when the
     # primary host errors or returns an empty list.
-    fetch_json = client.request_json
     jobs: list | None = None
     last_exc: Exception | None = None
     for host in ("api.lever.co", "api.eu.lever.co"):
         url = f"https://{host}/v0/postings/{board_identifier}?mode=json"
         try:
-            payload = fetch_json(url, timeout=timeout)
+            payload = client.request_json(url, timeout=timeout)
         except UNCHECKED_ERRORS:
             raise
         except Exception as exc:
@@ -49,6 +48,20 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
         jobs = payload if isinstance(payload, list) else []
         if jobs:
             break
+    return jobs, last_exc
+
+
+def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient) -> list[AtsPosting]:
+    """Fetch open postings from a Lever board.
+
+    Lever matches board tokens case-sensitively ("Osmind" lists a board that "osmind" does not find). A token with
+    upper-case letters that finds nothing on either host is tried once more in lower case, the form most boards use.
+    """
+    jobs, last_exc = _lever_payload(board_identifier, timeout, client)
+    if not jobs and board_identifier != board_identifier.lower():
+        lower_jobs, lower_exc = _lever_payload(board_identifier.lower(), timeout, client)
+        if lower_jobs or jobs is None:
+            jobs, last_exc = lower_jobs, last_exc or lower_exc
     if jobs is None:
         # Transport failure on every host is an error; a board that simply had
         # no postings (jobs == []) falls through and returns an empty list.

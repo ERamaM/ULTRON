@@ -24,8 +24,9 @@ from ultron.core.extractors.parser_factory import ParserFn, parser_for_vendor
 from ultron.core.models import AtsBoardSeed, ExtractedJob, JobRawPage
 
 SeedExtractorFn = Callable[[str, str], str | None]
-# Board identifiers kept in their original case: Workday site segments, Occupop share tokens, CandidateManager ids.
-CASE_SENSITIVE_BOARD_VENDORS = frozenset({"workday", "occupop", "candidatemanager"})
+# Board identifiers kept in their original case: Workday site segments, Occupop share tokens, CandidateManager ids,
+# and Lever board tokens (its postings API matches them case-sensitively). Seed identity still folds Lever's case.
+CASE_SENSITIVE_BOARD_VENDORS = frozenset({"workday", "occupop", "candidatemanager", "lever"})
 _OPAQUE_BOARD_VENDORS = frozenset({"occupop", "candidatemanager"})
 
 GENERIC_LABELS = {
@@ -319,9 +320,11 @@ def _lever_seed(url: str, _company_hint: str) -> str | None:
     host = parsed.netloc.lower()
     if host in {"hire.lever.co", "hire.eu.lever.co"}:
         return None
-    parts = [part.strip().lower() for part in parsed.path.split("/") if part.strip()]
+    parts = [part.strip() for part in parsed.path.split("/") if part.strip()]
     if host in {"jobs.lever.co", "jobs.eu.lever.co"}:
-        return _normalize_board_identifier(parts[0] if parts else "")
+        # Lever's postings API matches the board token case-sensitively ("Osmind" answers, "osmind" is "Document
+        # not found", session ab-bk1): the URL's case is kept. Seed identity still folds case for dedupe.
+        return _normalize_board_identifier(parts[0] if parts else "", preserve_case=True)
     if domain_matches(host, "lever.co"):
         if _is_marketing_vendor_host(host, "lever.co"):
             # Bare apex / www marketing pages (lever.co/customers) are not boards.
@@ -329,7 +332,7 @@ def _lever_seed(url: str, _company_hint: str) -> str | None:
         labels = [label for label in (_host_prefix_labels(host, "lever.co") or []) if label not in GENERIC_LABELS]
         if labels:
             return _normalize_board_identifier(labels[0])
-        return _normalize_board_identifier(parts[0] if parts else "")
+        return _normalize_board_identifier(parts[0].lower() if parts else "")
     return None
 
 

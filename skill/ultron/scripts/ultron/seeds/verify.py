@@ -213,6 +213,10 @@ def verify_proposal(
     if p.careers_url and not successfactors:
         hit = extract_seed_from_url(p.careers_url, p.company)
         if hit is not None:
+            # The URL's case wins over the same board proposed in another case: some vendors (Lever) match board
+            # tokens case-sensitively, and a board is requested once per identity.
+            hit_key = seed_identity(hit.ats, hit.board_identifier)
+            pairs = [(ats, hit.board_identifier if seed_identity(ats, board) == hit_key else board) for ats, board in pairs]
             pairs.append((hit.ats, hit.board_identifier))
     # Low-yield vendors are guessed last, after the careers page, and only a few times without evidence. Explicit
     # ``guesses`` are tried as given: their caller orders and defers them itself (``stages.board_leads``).

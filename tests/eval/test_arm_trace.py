@@ -142,3 +142,44 @@ def test_trace_arm_passes_titles():
 ])
 def test_job_key(company, title, expected):
     assert at.job_key(company, title) == expected
+
+
+def _office_texts():
+    feed = "https://feed.example.test/acme/finance-lead-berlin"
+    return {
+        "candidates.jsonl": _jsonl([{"normalized_url": feed, "ats_company": "Acme", "ats_title": "Finance Lead",
+                                     "ats_location": "Berlin, Germany", "source_type": "feed"}]),
+        "fetch_capped.jsonl": _jsonl([{"url": feed, "identity_key": at._identity(feed), "error": "max_pages_limit"}]),
+        "board_report.jsonl": _jsonl([{"seed_key": "greenhouse:acme", "company": "Acme", "listed": 3}]),
+    }
+
+
+@pytest.mark.parametrize("locations, expected", [
+    (("Madrid, Spain",), "employer_queried_job_missing"),  # another office's posting is not the missed job
+    (("Madrid, Spain", "Germany, Berlin"), "fetch_capped:by_title"),  # one pooled variant is that office
+    (("",), "fetch_capped:by_title"),  # no pooled location: nothing contradicts the match
+])
+def test_title_fallback_needs_a_compatible_location(locations, expected):
+    view = at.RunView(_office_texts())
+    board_url = {at._identity("https://boards.example.test/jobs/1")}
+    assert view.outcome(board_url, "Acme", top_n=25, title="Finance Lead", locations=locations) == expected
+
+
+@pytest.mark.parametrize("first, second, expected", [
+    ("Remote", "Remote - Spain", True),  # the same remote posting written more or less precisely
+    ("Remote - Germany", "Remote - Spain", False),
+    ("Spain (Remote)", "remote, spain", True),
+    ("Berlin", "Remote", False),
+    ("", "Berlin", True),
+])
+def test_locations_compatible(first, second, expected):
+    assert at.locations_compatible(first, second) is expected
+    assert at.locations_compatible(second, first) is expected
+
+
+def test_trace_arm_passes_variant_locations():
+    jobs = {"j1": {"title": "Finance Lead", "company": "Acme",
+                   "variants": [{"apply_url": "https://boards.example.test/jobs/1", "location": "Madrid, Spain"}]}}
+    result = at.trace_arm({"top_n": 25}, "ultron", {"jobs": jobs, "rows": {}}, {"j1": {"relevant": True}},
+                          {"1": at.RunView(_office_texts())})
+    assert result["jobs"][0]["outcomes"] == {"1": "employer_queried_job_missing"}

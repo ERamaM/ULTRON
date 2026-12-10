@@ -227,10 +227,32 @@ def test_compact_place_list_summarizes_long_country_lists():
 
     places = ", ".join([f"Country {n}" for n in range(20)] + ["España", "Lithuania"])
     out = compact_place_list(places, ("Remote Espana", "Remote EU"))
-    assert out == "22 places incl. España (e.g. Country 0, Country 1, Country 2, Country 3, Country 4, ...)"
+    assert out == ("22 places incl. España, Lithuania "
+                   "(e.g. Country 0, Country 1, Country 2, Country 3, Country 4, ...)")
     assert compact_place_list("Remote - Spain, Lithuania", ("Spain",)) == "Remote - Spain, Lithuania"
     assert compact_place_list(", ".join(f"C{n}" for n in range(13)), ()).startswith("13 places (e.g. C0")
 
+
+
+def test_compact_place_list_keeps_the_countries_of_a_region_scope():
+    from ultron.stages.evaluate import compact_place_list
+
+    filler = [f"Country {n}" for n in range(20)]
+    germany = compact_place_list(", ".join([*filler, "Germany"]), ("Remote EU",))
+    costa_rica = compact_place_list(", ".join([*filler, "Costa Rica"]), ("Remote EU",))
+    assert germany.startswith("21 places incl. Germany (")
+    assert costa_rica.startswith("21 places (") and germany != costa_rica
+    # Other spellings of a home country count, and a worldwide scope keeps no country.
+    assert "incl. Deutschland" in compact_place_list(", ".join([*filler, "Deutschland"]), ("Germany",))
+    assert compact_place_list(", ".join([*filler, "Germany"]), ("Remote Worldwide",)).startswith("21 places (")
+
+
+def test_compact_place_list_keeps_the_whole_list_for_a_region_it_cannot_resolve():
+    from ultron.stages.evaluate import compact_place_list
+
+    places = ", ".join([f"Country {n}" for n in range(20)] + ["Mexico"])
+    assert compact_place_list(places, ("Remote LATAM",)) == places
+    assert compact_place_list(places, ("Spain", "Remote APAC")) == places
 
 
 def test_pending_compacts_feed_country_lists_before_cutting_them(capsys):

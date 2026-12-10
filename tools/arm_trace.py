@@ -9,8 +9,11 @@ or a proposal naming it) whose board was never queried, or an employer the run n
 
 A job is matched by the canonical identity of its pooled URLs and also by its company and title, because a run
 often holds a job under another URL (a feed page instead of the employer's board). Companies match only as whole
-names (accents, case and punctuation folded), never as substrings: "Wire" is not "Flywire". An outcome found only
-through company and title ends in ``:by_title``.
+names (accents, case and punctuation folded), never as substrings: "Wire" is not "Flywire". A company-and-title
+match also needs a compatible location, as ``arm_pool`` aliases need the same one: the same place words in any
+order, a missing location on either side, or a bare "Remote" against another remote location (the same remote
+posting written more or less precisely). Another office's posting of the same role is not the missed job. An
+outcome found only through company and title ends in ``:by_title``.
 """
 
 from __future__ import annotations
@@ -36,6 +39,8 @@ SEEN_FILES = ("candidates.jsonl", "agent_web.jsonl", "agent_proposals.jsonl", "s
               "seed_proposals_from_search.jsonl")
 BY_TITLE = ":by_title"
 _NON_WORD = re.compile(r"[\W_]+")
+# Words of a location that say only that it is remote, without a place.
+_REMOTE_ONLY_WORDS = frozenset({"remote", "fully", "anywhere", "worldwide", "global", "work", "from", "home", "100"})
 
 
 def _identity(url: str) -> str:
@@ -53,6 +58,20 @@ def job_key(company: Any, title: Any) -> str:
     """The company-and-title key of a job (``""`` when either part is missing)."""
     name, role = company_key(company), normalize_title_for_dedup(str(title or ""))
     return f"{name}|{role}" if name and role else ""
+
+
+def location_words(location: Any) -> frozenset[str]:
+    """The folded words of a location, order-free ("Remote - Spain" and "Spain (Remote)" are the same)."""
+    return frozenset(company_key(location).split())
+
+
+def locations_compatible(first: Any, second: Any) -> bool:
+    """Whether two locations can belong to one posting: the same words, one missing, or a bare remote location
+    against another remote location."""
+    a, b = location_words(first), location_words(second)
+    if not a or not b or a == b:
+        return True
+    return "remote" in a and "remote" in b and (a <= _REMOTE_ONLY_WORDS or b <= _REMOTE_ONLY_WORDS)
 
 
 def _jsonl(text: str | None) -> list[dict[str, Any]]:
@@ -86,6 +105,12 @@ def _title_of(row: dict[str, Any]) -> str:
     job, candidate = _nested(row, "job"), _nested(row, "candidate")
     return str(row.get("title") or job.get("title") or row.get("ats_title") or row.get("hit_title")
                or candidate.get("ats_title") or "")
+
+
+def _location_of(row: dict[str, Any]) -> str:
+    job, candidate = _nested(row, "job"), _nested(row, "candidate")
+    return str(row.get("location") or job.get("location") or row.get("ats_location") or candidate.get("ats_location")
+               or "")
 
 
 def _row_keys(row: dict[str, Any]) -> set[str]:
@@ -127,22 +152,24 @@ class RunView:
         self.postings = _keys(rows["postings.jsonl"])
         candidates = rows["candidates.jsonl"]
         self.candidates = _keys(candidates)
-        # Identities of each company-and-title key, from every row that names both.
-        self.by_job: dict[str, set[str]] = {}
+        # Locations and identities of each company-and-title key, from every row that names both.
+        self.by_job: dict[str, list[tuple[str, set[str]]]] = {}
         named = (*exported_rows, *candidates, *rows["postings.jsonl"], *rows["ambiguous.jsonl"],
                  *rows["discarded.jsonl"], *rows["finalize_discards.jsonl"])
         for row in named:
             if key := job_key(_company_of(row), _title_of(row)):
-                self.by_job.setdefault(key, set()).update(_row_keys(row))
+                self.by_job.setdefault(key, []).append((_location_of(row), _row_keys(row)))
         # Employers whose board ``discover ats`` actually queried: the board report, else the ATS candidates.
         boards = rows["board_report.jsonl"]
         queried = boards or [c for c in candidates if c.get("source_type") == "ats_api"]
         self.companies = {company_key(_company_of(row)) for row in queried if not row.get("skipped")} - {""}
         self.seen = {company_key(_company_of(row)) for name in SEEN_FILES for row in rows[name]} - {""}
 
-    def title_keys(self, company: str, title: str) -> set[str]:
-        """Identities this run holds for a job with ``company`` and ``title`` (any URL)."""
-        return set(self.by_job.get(job_key(company, title), ()))
+    def title_keys(self, company: str, title: str, locations: tuple[str, ...] = ("",)) -> set[str]:
+        """Identities this run holds for a job with ``company`` and ``title`` (any URL) at a location compatible
+        with one of ``locations`` (the pooled variants' locations)."""
+        return {identity for location, identities in self.by_job.get(job_key(company, title), ())
+                if any(locations_compatible(location, wanted) for wanted in locations) for identity in identities}
 
     def _stage(self, keys: set[str], top_n: int) -> str | None:
         if any(key in self.exported for key in keys):
@@ -162,11 +189,13 @@ class RunView:
                 return label
         return None
 
-    def outcome(self, keys: set[str], company: str, top_n: int, title: str = "") -> str:
-        """The furthest stage the job reached in this run, by URL identity first, then by company and title."""
+    def outcome(self, keys: set[str], company: str, top_n: int, title: str = "",
+                locations: tuple[str, ...] = ("",)) -> str:
+        """The furthest stage the job reached in this run, by URL identity first, then by company, title and a
+        compatible location (``locations`` are the pooled variants' locations)."""
         if (stage := self._stage(keys, top_n)) is not None:
             return stage
-        if title and (stage := self._stage(self.title_keys(company, title) - keys, top_n)) is not None:
+        if title and (stage := self._stage(self.title_keys(company, title, locations) - keys, top_n)) is not None:
             return stage + BY_TITLE
         name = company_key(company)
         if name in self.companies:
@@ -199,7 +228,8 @@ def trace_arm(
     for job in sorted(relevant - exported):
         info = pooled["jobs"][job]
         keys = {_identity(v["apply_url"]) for v in info["variants"]}
-        outcomes = {rep: view.outcome(keys, info["company"], top_n, info.get("title", ""))
+        locations = tuple(dict.fromkeys(str(v.get("location") or "") for v in info["variants"])) or ("",)
+        outcomes = {rep: view.outcome(keys, info["company"], top_n, info.get("title", ""), locations)
                     for rep, view in sorted(views.items())}
         totals.update(outcomes.values())
         jobs.append({"id": job, "company": info["company"], "title": info["title"], "outcomes": outcomes})

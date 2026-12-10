@@ -212,6 +212,7 @@ def test_an_explicit_residence_requirement_can_use_a_us_state_code():
     ("Applicants must reside in Canada.", False),
     ("Canada only.", False),
     ("Candidates must be based in Canada. Our head office is in the United Kingdom.", False),
+    ("Candidates must be based in Canada to collaborate with our UK team.", False),
     ("Candidates must be based in Canada or the United Kingdom.", True),
     ("Candidates must be based in Canada or the UK.", True),
     ("This role is available from Canada only.", False),

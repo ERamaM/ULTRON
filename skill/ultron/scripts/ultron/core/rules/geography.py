@@ -39,7 +39,7 @@ from ultron.core.rules.geo_eu import (
 )
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint, title_states_remote
 from ultron.core.rules.term_matching import find_terms, normalize_text
-from ultron.core.rules.text_patterns import contains_any_substring
+from ultron.core.rules.text_patterns import contains_any_substring, word_boundary_pattern
 
 __all__ = [
     "EUROPEAN_SCOPE_TOKENS",
@@ -881,7 +881,13 @@ def _explicit_scope_conflict(remote_text: str, body_text: str, homes: tuple[str,
     if not has_region_red_flags(scope_text, homes):
         return False
     home_spellings = tuple(alias for place in homes for alias in _country_spellings(place) if alias != "us")
-    return classify_eu_eligibility(scope_text, home_spellings) is None
+    # A home-country name modifying a company noun ("UK team") says nothing about eligibility.
+    eligibility_text = normalize_text(scope_text)
+    for spelling in home_spellings:
+        eligibility_text = word_boundary_pattern(spelling).sub(
+            lambda match: match.group() if _scope_word_opens(match.string, match) else " ", eligibility_text,
+        )
+    return classify_eu_eligibility(eligibility_text, home_spellings) is None
 
 
 def assess_geography(

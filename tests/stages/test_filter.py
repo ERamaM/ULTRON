@@ -97,3 +97,28 @@ def test_filter_discards_us_only_and_remote_reimbursement_for_eu_profile(capsys)
     out = json.loads(capsys.readouterr().out)
     assert out["ambiguous"] == 1 and out["discarded"] == 2
     assert runs.read_jsonl(d / "ambiguous.jsonl")[0]["identity_key"] == "greenhouse:nebius:2"
+
+
+def test_filter_discards_an_expired_web_find_off_the_allowlist_as_closed(capsys):
+    """A row trimmed from session ab-te1: its JSON-LD said it expired, yet it was discarded as outside_ats_allowlist."""
+    from ultron.core.models import ExtractedJob
+
+    profiles.install_example()
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    d = runs.run_dir(run_id)
+    url = "https://teaching-vacancies.service.gov.uk/jobs/teacher-of-science-st-thomas-more-language-college-london"
+    job = ExtractedJob(
+        apply_url=url, domain="teaching-vacancies.service.gov.uk", title="Teacher of Science",
+        company="St. Thomas More Language College", location="London | GB | Cadogan Street",
+        body_text="Teacher of Science - St. Thomas More Language College - Teaching Vacancies - GOV.UK",
+        posting_date="2026-03-02", posting_date_verified=True, is_open_hint=False, valid_through_expired=True,
+    )
+    candidate = {"source_type": "web_search", "source_key": "web_search", "source_url": url, "domain": job.domain}
+    runs.write_jsonl(d / "postings.jsonl", [{"candidate": candidate, "job": job.model_dump(mode="json"),
+                                             "identity_key": f"url://{url.removeprefix('https://')}",
+                                             "ats_fingerprint": False}])
+    runs.mark_stage(run_id, "fetch")
+    assert main(["filter", "--run", run_id]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["discarded"] == 1 and out["discard_reasons"] == {"expired_or_closed": 1}
+    assert runs.read_jsonl(d / "discarded.jsonl")[0]["reason"] == "expired_or_closed"

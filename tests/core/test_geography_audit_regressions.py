@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from ultron.core.models import ExtractedJob
-from ultron.core.rules.geography import assess_geography, other_country_restriction
+from ultron.core.rules.geography import (
+    assess_geography,
+    body_states_open_eligibility,
+    names_home_place,
+    other_country_restriction,
+)
 from ultron.core.rules.hard_filters import apply_hard_filters
 
 
@@ -79,3 +84,19 @@ def test_agency_acronyms_are_no_us_payroll(location, preferred, body):
                                   "A Health Savings Account with employer match."])
 def test_hsa_benefits_still_read_as_us_payroll(body):
     assert other_country_restriction("Remote", "Remote", _crit("Spain"), body) == "united states"
+
+
+# --- The pronoun "us" for a United States home ----------------------------------------------------------
+
+
+def test_pronoun_us_does_not_name_a_united_states_home():
+    us = _crit("United States")
+    assert other_country_restriction("Remote - Canada", "Remote", us, "Great job. Join us to build the future.") == (
+        "canada")
+    assert body_states_open_eligibility("Candidates based in Toronto can join us.", us) is False
+    assert names_home_place("Toronto", "Remote, talk to us", us) is False
+
+
+def test_upper_case_us_still_names_a_united_states_home():
+    assert names_home_place("Remote - US", "", _crit("United States")) is True
+    assert names_home_place("Remote - US", "", _crit("US")) is True

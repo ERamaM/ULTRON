@@ -499,7 +499,8 @@ def _home_terms(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
     extra = [normalize_text(term) for term in location_scope({"criteria": criteria or {}})["eligibility_terms"]]
     # Eligibility terms are read through the alias table too: "us" or "usa" makes "united states" a home.
     extra_countries = [spelling for term in extra if term in _COUNTRY_NAMES for spelling in _country_spellings(term)]
-    return (*places, *countries, *extra_countries)
+    # Not the pronoun-like "us" ("join us"): ``_place_text`` already spells out an upper-case "US".
+    return tuple(term for term in (*places, *countries, *extra_countries) if term != "us")
 
 
 def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any] | None) -> bool:

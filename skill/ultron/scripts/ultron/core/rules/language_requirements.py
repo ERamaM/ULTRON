@@ -24,11 +24,12 @@ _REQUIREMENT = re.compile(
     + r"(?:you must speak |required languages?: )" + _LIST.replace("languages>", "required>")
     + _LEVEL + r"|" + _LIST.replace("languages>", "suffix>") + _LEVEL + _SUFFIX + r")"
 )
-# A requirements line that describes the hire ("You are fluent in English and German (written and spoken)"). It is
-# not a hard requirement for a confirmed language list ("You are fluent in German" may sit under "nice to have"),
-# but it leaves open whether a profile that names no languages may apply.
+# A requirements line that describes the hire ("You are fluent in English and German (written and spoken)"), or a
+# bare requirements bullet ("Fluent in French, English", A/B session ab-fin6). It is not a hard requirement for a
+# confirmed language list ("You are fluent in German" may sit under "nice to have"), but it leaves open whether a
+# profile that names no languages may apply.
 _DESCRIBED = re.compile(
-    r"(?:you are|you're) " + _PROFICIENCY + _LIST + _LEVEL + r"(?: \(written and spoken\))?"
+    r"(?:(?:you are|you're) )?" + _PROFICIENCY + _LIST + _LEVEL + r"(?: \(written and spoken\))?"
 )
 _MAX_BODY_CHARS = 30_000  # Match the posting extractor limit, including direct ATS dossiers.
 _SEPARATORS = re.compile(r"[.;!?\n\u2022]+")
@@ -55,23 +56,37 @@ def requires_other_language(body: str, known: set[str], *, described: bool = Fal
 
     ``described`` also counts a clause describing the hire as fluent ("You are fluent in German").
     """
+    return bool(other_required_languages(body, known, described=described))
+
+
+def other_required_languages(body: str, known: set[str], *, described: bool = False) -> list[str]:
+    """The languages outside ``known`` that mandatory language clauses of ``body`` ask for, by name, in order.
+
+    ``described`` as in ``requires_other_language``; empty when no clause asks for a language outside ``known``.
+    """
     patterns = (_REQUIREMENT, _DESCRIBED) if described else (_REQUIREMENT,)
     clauses = _SEPARATORS.split(body[:_MAX_BODY_CHARS].casefold())
     if len(body) > _MAX_BODY_CHARS:
         clauses.pop()  # A truncated clause can omit a qualification such as "for one team only".
+    found: dict[str, None] = {}
     for part in clauses:
         clause = " ".join(part.strip(" \t-\u2013*").split())
         for pattern in patterns:
-            match = pattern.fullmatch(clause.removesuffix(","))
-            if match and _excludes(match, known):
-                return True
-    return False
+            if match := pattern.fullmatch(clause.removesuffix(",")):
+                found.update(dict.fromkeys(_excluded(match, known)))
+    return list(found)
 
 
-def _excludes(match: re.Match[str], known: set[str]) -> bool:
+def _excluded(match: re.Match[str], known: set[str]) -> list[str]:
     languages = match["languages"] or match["fluent"] or match["required"] or match["suffix"]
-    requested = {_LANGUAGE_CODES[name] for name in re.findall(_NAMES, languages)}
+    names = list(dict.fromkeys(re.findall(_NAMES, languages)))
+    requested = {_LANGUAGE_CODES[name] for name in names}
     if _DISJUNCTION.search(languages):
         # A mixed AND/OR list has ambiguous grouping.
-        return " and " not in languages and not requested & known
-    return bool(requested - known)
+        return names if " and " not in languages and not requested & known else []
+    return [name for name in names if _LANGUAGE_CODES[name] not in known]
+
+
+def language_note(languages: list[str]) -> str:
+    """The note of a posting that requires ``languages`` (names) from a profile that names no spoken languages."""
+    return f"requires {' and '.join(name.title() for name in languages)}; profile languages unknown"

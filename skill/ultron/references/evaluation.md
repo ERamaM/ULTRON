@@ -81,8 +81,11 @@ profile's role family; do not reward keyword stuffing, do not reject on a single
    dated more than a year ago when nothing on the page shows it is still open.
 6. **Required language.** Use `criteria.spoken_languages` and any proficiency details in the profile `prompt`. When the profile establishes which languages the candidate speaks, a posting
    that requires another one (fluent German, French C1, native Dutch) → discard, `other`, naming the
-   language in `discard_reason`. A language that is only "a plus" or "nice to have" does not count, and
-   when the prompt names no languages this check does not apply.
+   language in `discard_reason`. A language that is only "a plus" or "nice to have" does not count.
+   When the profile names no languages, a posting that requires a language other than English (or the
+   local language of a market the profile names) → `unsure`, naming the language in
+   `eligibility_evidence` ("requires fluent French; profile languages unknown"). Finalize also turns
+   such a keep into `unsure`.
 
 **Verdict.** `keep` when the role family matches and nothing above clearly fails. `discard` when one
 check clearly fails (put the first failing check in `discard_category`). `unsure` when a deciding

@@ -543,8 +543,12 @@ GERMAN = " You are fluent in English and German (written and spoken)."
     (["Spain", "Remote EU"], None, " You are fluent in English and Spanish.", "keep"),  # the market's language
     (["Spain", "Remote EU"], None, "", "keep"),
     (["Spain", "Remote EU"], ["en", "de"], GERMAN, "keep"),  # a confirmed list decides through the hard filter
-    (["Netherlands", "Remote EU"], None, " You are fluent in English and Dutch.", "keep"),  # no known market
-    (["Remote EU"], None, GERMAN, "keep"),
+    # A/B session ab-fin6: a profile naming no languages kept "Fluent in French, English" (Deblock). Every such
+    # profile is checked now, even when none of its markets has a known language.
+    (["Spain", "Remote EU"], None, "\n- Fluent in French, English", "unsure"),
+    (["Netherlands", "Remote EU"], None, " You are fluent in English and Dutch.", "unsure"),
+    (["Remote EU"], None, GERMAN, "unsure"),
+    (["Remote EU"], None, "\n- Fluent in English", "keep"),
 ])
 def test_an_agent_keep_requiring_a_language_the_profile_does_not_name_becomes_unsure(
     capsys, preferred, spoken, extra, expected,
@@ -559,4 +563,6 @@ def test_an_agent_keep_requiring_a_language_the_profile_does_not_name_becomes_un
                 profile, verdicts={"Remote - Europe": "keep"})
     assert rows["Remote - Europe"]["evaluation_verdict"] == expected
     if expected == "unsure":
-        assert "requires a language the profile does not name" in rows["Remote - Europe"]["eligibility_evidence"]
+        assert "; profile languages unknown" in rows["Remote - Europe"]["eligibility_evidence"]
+    if "French" in extra:
+        assert "requires French; profile languages unknown" in rows["Remote - Europe"]["eligibility_evidence"]

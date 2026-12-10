@@ -24,7 +24,7 @@ from ultron.core.rules.geography import (
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
-from ultron.core.rules.language_requirements import requires_other_language, valid_spoken_languages
+from ultron.core.rules.language_requirements import language_note, other_required_languages, valid_spoken_languages
 from ultron.core.rules.seniority_levels import (
     is_mid_level_posting,
     shows_early_career_signal,
@@ -80,11 +80,11 @@ def finalize(run_id: str) -> dict:
         preferred_levels) else ()
 
     # A profile that names no spoken languages leaves open whether its user speaks a language a posting requires,
-    # unless it is English or a language of the markets the profile names (``market_languages``). Only a profile
-    # naming a market whose language is known is checked: a profile in the Netherlands would see Dutch flagged.
-    markets = market_languages(run.get("profile_snapshot") or {})
-    implied_languages = (frozenset(markets) if len(markets) > 1
-                         and not valid_spoken_languages(criteria.get("spoken_languages")) else frozenset())
+    # unless it is English or a language of the markets the profile names (``market_languages``). Every such profile
+    # is checked (A/B session ab-fin6: a profile with no languages shortlisted "Fluent in French, English" as a keep);
+    # a market whose language is not known adds none, so its language is flagged too.
+    implied_languages = (frozenset() if valid_spoken_languages(criteria.get("spoken_languages"))
+                         else frozenset(market_languages(run.get("profile_snapshot") or {})))
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
@@ -165,11 +165,12 @@ def finalize(run_id: str) -> dict:
             geo_risk_note = f"location limited to {place}"
         # A keep that requires another language (campaign ab-fin3: "You are fluent in English and German" for a
         # profile in Spain that names no languages) becomes unsure: the posting stays, flagged for the user.
-        language_limited = (bool(implied_languages) and evaluation.verdict == "keep"
-                            and requires_other_language(job.body_text or "", set(implied_languages), described=True))
+        required = (other_required_languages(job.body_text or "", set(implied_languages), described=True)
+                    if implied_languages and evaluation.verdict == "keep" else [])
+        language_limited = bool(required)
         if language_limited:
             evaluation = evaluation.model_copy(update={"verdict": "unsure", "keep": False, "eligibility": "unknown"})
-            geo_risk_note = geo_risk_note or "requires a language the profile does not name"
+            geo_risk_note = geo_risk_note or language_note(required)
         row = _assemble_final_row(
             job, evaluation,
             heur_remote_policy=geography.remote_policy,

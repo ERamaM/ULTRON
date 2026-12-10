@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ultron.core.extractors import base
-from ultron.core.extractors.location_labels import is_location_label, value_after_location_label
+from ultron.core.extractors.location_labels import is_location_label, reads_as_place_name, value_after_location_label
 from ultron.core.models import JobRawPage
 
 _SEARCH_FORM = "<div><p>Search by Keyword</p><p>Search by Location</p><p>Clear</p><p>Home</p></div>"
@@ -57,3 +57,27 @@ def test_no_value_after_a_caption_or_widget():
     assert value_after_location_label(["Careers", "Locations", "Make connections."]) == ""
     assert value_after_location_label(["Additional Locations", "Worker Type"]) == ""
     assert value_after_location_label(["Location:", "https://example.com/x"]) == ""
+
+
+@pytest.mark.parametrize("lines", [
+    ["City", "Select a city", "Dublin, Ireland"],
+    ["Location", "Job Type", "Dublin, Ireland"],
+    ["Location", "All locations", "Dublin, Ireland"],
+])
+def test_a_filter_placeholder_or_field_name_never_beats_a_place(lines):
+    # Codex review (PR #269): "Select a city" passed the value check and won over the place line.
+    assert value_after_location_label(lines) == ""
+    assert base._extract_location_from_lines(lines) == "Dublin, Ireland"
+
+
+def test_a_place_line_elsewhere_wins_over_a_value_that_does_not_read_as_a_place():
+    assert base._extract_location_from_lines(["City", "full time role", "Dublin, Ireland"]) == "Dublin, Ireland"
+    assert base._extract_location_from_lines(["City:", "Kuala Lumpur", "We are a global team."]) == "Kuala Lumpur"
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("Kuala Lumpur", True), ("Massy", True), ("Rio de Janeiro", True), ("full time role", False),
+    ("Gérer les flux inter-dépôts.", False), ("", False),
+])
+def test_place_names(value, expected):
+    assert reads_as_place_name(value) is expected

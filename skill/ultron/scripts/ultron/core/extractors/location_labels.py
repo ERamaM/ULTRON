@@ -20,6 +20,19 @@ _WIDGET_WORDS = frozenset({
     "all", "any", "clear", "select", "none", "search", "loading...", "show more options", "radius", "distance",
     "add", "remove", "go",
 })
+# A form placeholder starts with a prompt word ("Select a city", "All locations", "Choose country").
+_PROMPT_WORDS = frozenset({"select", "choose", "enter", "pick", "search", "filter", "all", "any"})
+_PLACE_NOUNS = frozenset({
+    "city", "cities", "location", "locations", "country", "countries", "region", "regions", "state", "states",
+})
+# The next field's name, written without a colon ("Job Type", "Req ID"), ends in one of these.
+_FIELD_NOUNS = frozenset({
+    "type", "id", "date", "function", "category", "level", "department", "title", "number", "code", "status",
+    "schedule", "shift",
+})
+# Lower-case words a place name may hold ("Rio de Janeiro", "Ciudad de la Paz").
+_NAME_CONNECTORS = frozenset({"de", "del", "la", "le", "les", "do", "da", "dos", "das", "di", "of", "the", "am", "an"})
+_MAX_NAME_WORDS = 4
 _MAX_VALUE_CHARS = 80
 _MAX_VALUE_WORDS = 8
 
@@ -30,13 +43,26 @@ def is_location_label(text: str) -> bool:
     return bool(_FIELD_RE.fullmatch(low) or _CAPTION_RE.fullmatch(low))
 
 
+def _is_widget_or_field(low: str) -> bool:
+    """Whether a lower-cased line is a filter widget, a form placeholder or the next field's name."""
+    words = low.split()
+    return bool(not words or low in _WIDGET_WORDS or words[0] in _PROMPT_WORDS
+                or (words[-1] in _PLACE_NOUNS and len(words) > 1) or words[-1] in _FIELD_NOUNS)
+
+
 def _plausible_value(line: str) -> bool:
-    low = line.casefold()
     return (
         bool(line) and len(line) <= _MAX_VALUE_CHARS and len(line.split()) <= _MAX_VALUE_WORDS
-        and not line.endswith(":") and low not in _WIDGET_WORDS and not is_location_label(line)
+        and not line.endswith(":") and not _is_widget_or_field(line.casefold()) and not is_location_label(line)
         and any(char.isalpha() for char in line) and line.count(".") < 2 and "://" not in line
     )
+
+
+def reads_as_place_name(value: str) -> bool:
+    """Whether ``value`` is written like a place name: a few capitalized words ("Kuala Lumpur", "Massy")."""
+    words = collapse_whitespace(value).replace("-", " ").split()
+    return 0 < len(words) <= _MAX_NAME_WORDS and not value.rstrip().endswith(".") and all(
+        word[0].isupper() or word in _NAME_CONNECTORS for word in words)
 
 
 def value_after_location_label(lines: list[str]) -> str:
@@ -44,7 +70,7 @@ def value_after_location_label(lines: list[str]) -> str:
 
     Career sites (SAP SuccessFactors / jobs2web, Workday, iCIMS) render a field's name and value on separate
     lines, and their search forms carry captions such as "Search by Location". A caption followed by a filter
-    widget ("All") or by another field name ("Req ID:") gives no value.
+    widget ("All"), a placeholder ("Select a city") or another field name ("Req ID:", "Job Type") gives no value.
     """
     for label, value in pairwise(lines):
         if _FIELD_RE.fullmatch(collapse_whitespace(label).casefold()):

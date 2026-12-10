@@ -10,7 +10,11 @@ from bs4 import BeautifulSoup
 
 from ultron.core.ats.vendors import canonical_domain_for_vendor, match_vendor_by_fingerprint
 from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired
-from ultron.core.extractors.location_labels import is_location_label, value_after_location_label
+from ultron.core.extractors.location_labels import (
+    is_location_label,
+    reads_as_place_name,
+    value_after_location_label,
+)
 from ultron.core.extractors.page_title import PAGE_TITLE_SOURCES, strip_page_title_suffix, url_slug_title_line
 from ultron.core.extractors.posting_date import posting_date_from_text
 from ultron.core.extractors.text import (
@@ -298,14 +302,17 @@ def _extract_location_from_lines(lines: list[str]) -> str:
         clean = clean_text(line)
         if _is_location_like_line(clean):
             return clean
-    # A label alone on its line ("Location:", "City:") names the field whose value is the next line.
-    if value := value_after_location_label(lines):
+    # A label alone on its line ("Location:", "City:") names the field whose value is the next line. A value that
+    # neither reads as a location nor is written as a place name ("Kuala Lumpur") is taken only when no line
+    # elsewhere reads as a location.
+    value = value_after_location_label(lines)
+    if value and (_is_location_like_line(value) or reads_as_place_name(value)):
         return value
     for line in lines:
         clean = clean_text(line)
         if _is_location_like_line(clean):
             return clean
-    return ""
+    return value
 
 
 def _extract_remote_lines(lines: list[str]) -> str:

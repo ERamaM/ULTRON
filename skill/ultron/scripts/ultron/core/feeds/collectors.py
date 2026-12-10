@@ -23,6 +23,8 @@ from ultron.core.feeds.parsers import (
     rows_from_rss_payload,
     rows_from_themuse_payload,
 )
+from ultron.core.feeds.teaching_vacancies import SOURCE_ID as TEACHING_VACANCIES
+from ultron.core.feeds.teaching_vacancies import collect_teaching_vacancies
 from ultron.core.feeds.urls import extract_urls_from_text
 from ultron.infra.http_errors import RequestBudgetExceeded
 
@@ -390,6 +392,7 @@ def _c_hn(client, source, timeout):
 COLLECTORS: dict[str, Callable] = {
     "arbeitnow": _c_arbeitnow,
     "himalayas": _c_himalayas,
+    TEACHING_VACANCIES: collect_teaching_vacancies,
     "remotive": _c_remotive,
     "remoteok": _c_remoteok,
     "themuse": _c_themuse,

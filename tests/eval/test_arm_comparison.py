@@ -715,6 +715,32 @@ def test_pool_keeps_labels_of_jobs_that_leave_and_rejoin_the_pool(session, repor
     assert relevant == {"https://jobs.example.test/1": True, "https://jobs.example.test/2": False}
 
 
+
+def test_pool_preserves_labels_if_the_final_state_write_fails(session, reports_dir, monkeypatch):
+    _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
+    ac.ingest_agent(session, 1, "b1.jsonl")
+    ac.pool(session)
+    _label_all(reports_dir, session, {"https://jobs.example.test/1"})
+    ac.discard(session, "baseline", 1)
+    save = ac.save_state
+
+    def fail_after_yaml_is_replaced(state):
+        if not ac.load_labels(session):
+            raise OSError("synthetic write failure")
+        return save(state)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ac, "save_state", fail_after_yaml_is_replaced)
+        with pytest.raises(OSError, match="synthetic write failure"):
+            ac.pool(session)
+
+    assert not ac.load_labels(session)
+    _write_jsonl(reports_dir, "b1-retry.jsonl", [_row(1)])
+    ac.ingest_agent(session, 1, "b1-retry.jsonl")
+    assert ac.pool(session)["pending"] == 0
+    assert [label["relevant"] for label in ac.load_labels(session).values()] == [True]
+
+
 def test_ingest_ultron_stores_an_expanded_home(session, home, monkeypatch):
     monkeypatch.setenv("HOME", str(home.parent))
     monkeypatch.setenv("USERPROFILE", str(home.parent))

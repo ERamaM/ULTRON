@@ -3,12 +3,19 @@
 Remotive, Remote OK, Himalayas, Jobicy, Arbeitnow and Adzuna let ULTRON use their postings when outputs name them
 and link to the listing on their site. A row from them keeps that listing URL (``listing_url``), and exports show
 the source's name with it. Himalayas also asks for its ``applicationLink`` unchanged, so a saved posting it listed
-keeps that link as given instead of ULTRON's normalized form.
+keeps that link as given instead of ULTRON's normalized form. The Department for Education's Teaching
+Vacancies postings carry Open Government Licence attribution.
 """
 
 from __future__ import annotations
 
 from urllib.parse import urlsplit
+
+from ultron.core.feeds.teaching_vacancies import is_teaching_vacancy_url
+
+TEACHING_VACANCIES_CREDIT = "Department for Education (Teaching Vacancies)"
+OPEN_GOVERNMENT_LICENCE = "Open Government Licence v3.0"
+_TEACHING_VACANCIES_LICENCE_URL = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
 
 # The registrable domain of each credited source's listing site -> the name its terms ask outputs to show. Only
 # these exact domains and their subdomains earn credit: a lookalike (``adzuna.xyz``, ``adzuna.com.xyz``) never does.
@@ -41,6 +48,8 @@ def _credited_host(host: str) -> str:
 def credited_source(url: object) -> str:
     """The name to credit for a listing page at ``url`` (``Remotive``...), or ``""`` when its site asks for none."""
     text = str(url or "").strip()
+    if is_teaching_vacancy_url(text):
+        return TEACHING_VACANCIES_CREDIT
     # A backslash or credentials let a browser read another host than ``urlsplit`` does
     # ("https://evil.example\@himalayas.app/" opens evil.example): such a URL is credited to no source.
     if not text.startswith(("https://", "http://")) or "\\" in text:
@@ -53,6 +62,11 @@ def credited_source(url: object) -> str:
     if "@" in parts.netloc:
         return ""
     return _credited_host(host)
+
+
+def licence_url(listing: object) -> str:
+    """The licence to link for a Teaching Vacancies listing, or an empty string for other sources."""
+    return _TEACHING_VACANCIES_LICENCE_URL if is_teaching_vacancy_url(listing) else ""
 
 
 def listing_url(*urls: object) -> str:

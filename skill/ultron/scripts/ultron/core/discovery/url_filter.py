@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict, deque
 from collections.abc import Callable
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, quote_plus, unquote_plus, urlparse, urlunparse
 
 from ultron.core.ats import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.ats.vendors import greenhouse_job_url
@@ -27,10 +27,20 @@ def normalize_url(raw_url: str) -> str:
     # Strip only known tracking/UTM params. Every other key may identify the posting (Greenhouse
     # embed ``token``, ``ashby_jid``, custom ``req`` ids...), so dropping it would fetch the wrong
     # page and collapse distinct jobs into one URL.
-    pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=False) if not _is_tracking_key(k)]
-    query = urlencode(sorted(pairs, key=lambda item: item[0])) if pairs else ""
+    query = _normalize_query(parsed.query)
     clean = parsed._replace(scheme=scheme, netloc=netloc, path=path, params="", query=query, fragment="")
     return urlunparse(clean)
+
+
+def _normalize_query(query: str) -> str:
+    fields: list[tuple[str, str]] = []
+    for field in filter(None, query.split("&")):
+        raw_key, separator, raw_value = field.partition("=")
+        key = unquote_plus(raw_key)
+        if not _is_tracking_key(key):
+            value = quote_plus(unquote_plus(raw_value))
+            fields.append((key, f"{quote_plus(key)}{separator}{value}"))
+    return "&".join(field for _, field in sorted(fields, key=lambda item: item[0]))
 
 
 def domain_of(url: str) -> str:

@@ -89,6 +89,13 @@ def test_url_normalization_keeps_job_identifying_query_params():
     )
 
 
+def test_url_normalization_preserves_bare_and_empty_query_fields():
+    first = url_filter.normalize_url("https://jobs.example.com/view?ref=feed&12345&mode=")
+    second = url_filter.normalize_url("https://jobs.example.com/view?67890&u%74m_source=test&mode=")
+    assert first == "https://jobs.example.com/view?12345&mode="
+    assert second == "https://jobs.example.com/view?67890&mode="
+
+
 def test_url_normalization_strips_tracking_query_params():
     normalized = url_filter.normalize_url(
         "https://boards.greenhouse.io/embed/job_app?utm_source=x&UTM_Campaign=y&gh_src=abc&ref=feed&token=4567&for=acme"

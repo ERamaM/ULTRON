@@ -218,3 +218,12 @@ def test_hn_search_skips_hits_that_are_not_a_hiring_thread():
     )
     assert client.requested[1] == "https://hn/items/2"
     assert _hn_rows({"hits": ["junk"]}) == []
+
+
+def test_text_links_restore_json_url_delimiters_and_keep_balanced_parentheses():
+    embedded = r'{"job":"https:\/\/careers.example\/jobs\/engineer-(all)\u003flevel=mid\u0026id=2"}'
+    expected = "https://careers.example/jobs/engineer-(all)?level=mid&id=2"
+    assert urls.extract_urls_from_text(embedded) == [expected]
+    path_url = "https://careers.example/jobs/engineer-(all)"
+    assert urls.candidate_urls_from_row({"url": path_url}) == [path_url]
+    assert urls.candidate_urls_from_row({"description": f"Apply here ({path_url})."}) == [path_url]

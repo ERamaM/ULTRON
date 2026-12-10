@@ -101,3 +101,8 @@ def test_a_site_reposting_other_employers_postings_is_an_aggregator():
 
     assert is_aggregator_host("www.dreamworkhq.com")
     assert is_aggregator_host("dreamworkhq.com")
+
+
+@pytest.mark.parametrize("host", ["arc.net", "startup.com", "join.de", "hiring.com", "reed.com", "jobs.bosch", "web3.com"])
+def test_ordinary_labels_do_not_mark_other_hosts_as_aggregators(host):
+    assert not is_aggregator_host(host)

@@ -533,3 +533,24 @@ def test_agent_unsure_rows_with_incompatible_locations_stay_out_of_export(capsys
     assert "Hong Kong, Hong Kong SAR" not in rows
     assert len(rows) == 2
     assert rows["Berlin"]["evaluation_verdict"] == "unsure"
+
+
+GERMAN = " You are fluent in English and German (written and spoken)."
+
+
+@pytest.mark.parametrize(("spoken", "extra", "expected"), [
+    (None, GERMAN, "unsure"),  # campaign ab-fin3: a profile in Spain that names no languages
+    (None, " You are fluent in English and Spanish.", "keep"),  # the language of a market the profile names
+    (None, "", "keep"),
+    (["en", "de"], GERMAN, "keep"),  # a confirmed list decides; a described hire is no hard requirement
+])
+def test_an_agent_keep_requiring_a_language_the_profile_does_not_name_becomes_unsure(capsys, spoken, extra, expected):
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["location_scope"]["preferred"] = ["Spain", "Remote EU"]
+    if spoken:
+        profile["criteria"]["spoken_languages"] = spoken
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Remote - Europe", "Remote", ML_BODY + extra)],
+                profile, verdicts={"Remote - Europe": "keep"})
+    assert rows["Remote - Europe"]["evaluation_verdict"] == expected
+    if expected == "unsure":
+        assert "requires a language the profile does not name" in rows["Remote - Europe"]["eligibility_evidence"]

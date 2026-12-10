@@ -24,6 +24,12 @@ _REQUIREMENT = re.compile(
     + r"(?:you must speak |required languages?: )" + _LIST.replace("languages>", "required>")
     + _LEVEL + r"|" + _LIST.replace("languages>", "suffix>") + _LEVEL + _SUFFIX + r")"
 )
+# A requirements line that describes the hire ("You are fluent in English and German (written and spoken)"). It is
+# not a hard requirement for a confirmed language list ("You are fluent in German" may sit under "nice to have"),
+# but it leaves open whether a profile that names no languages may apply.
+_DESCRIBED = re.compile(
+    r"(?:you are|you're) " + _PROFICIENCY + _LIST + _LEVEL + r"(?: \(written and spoken\))?"
+)
 _MAX_BODY_CHARS = 30_000  # Match the posting extractor limit, including direct ATS dossiers.
 _SEPARATORS = re.compile(r"[.;!?\n\u2022]+")
 _DISJUNCTION = re.compile(r"\bor\b|/")
@@ -41,15 +47,24 @@ def has_required_language_conflict(body: str, spoken_languages: object) -> bool:
     """Check explicit mandatory language clauses against a confirmed profile list."""
     if not valid_spoken_languages(spoken_languages):
         return False
-    known = set(spoken_languages)
+    return requires_other_language(body, set(spoken_languages))
+
+
+def requires_other_language(body: str, known: set[str], *, described: bool = False) -> bool:
+    """Whether a mandatory language clause of ``body`` asks for a language outside ``known`` (two-letter codes).
+
+    ``described`` also counts a clause describing the hire as fluent ("You are fluent in German").
+    """
+    patterns = (_REQUIREMENT, _DESCRIBED) if described else (_REQUIREMENT,)
     clauses = _SEPARATORS.split(body[:_MAX_BODY_CHARS].casefold())
     if len(body) > _MAX_BODY_CHARS:
         clauses.pop()  # A truncated clause can omit a qualification such as "for one team only".
     for part in clauses:
         clause = " ".join(part.strip(" \t-\u2013*").split())
-        match = _REQUIREMENT.fullmatch(clause.removesuffix(","))
-        if match and _excludes(match, known):
-            return True
+        for pattern in patterns:
+            match = pattern.fullmatch(clause.removesuffix(","))
+            if match and _excludes(match, known):
+                return True
     return False
 
 

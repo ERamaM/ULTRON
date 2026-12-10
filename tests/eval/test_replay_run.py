@@ -177,3 +177,17 @@ def test_diff_rejects_foreign_reports(reports_dir, capsys):
     assert replay_run.main(["diff", "bad.json", "bad.json"]) == 2
     assert replay_run.main(["diff", "broken.json", "bad.json"]) == 2
     capsys.readouterr()
+
+
+def test_shortlist_rows_keeping_a_tracking_query_are_mapped_by_identity():
+    """A feed row keeps its application link as given (with ``?utm_source=api``); its posting URL is normalized."""
+    from eval_harness import assign_ranks
+
+    from ultron.core.job_identity import canonical_job_identity
+
+    raw = "https://feed.example.test/companies/acme/jobs/controller?utm_source=api"
+    key = canonical_job_identity(raw).identity_key
+    entries = [{"identity_key": key, "job": {"apply_url": "https://feed.example.test/companies/acme/jobs/controller"}}]
+    outcomes = assign_ranks(entries, {}, [{"apply_url": raw, "evaluation_verdict": "keep"}])
+    assert outcomes[key]["rank"] == 1
+    assert outcomes[key]["verdict"] == "keep"

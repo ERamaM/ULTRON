@@ -438,8 +438,10 @@ Output:
   "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the
   heuristic's) limited that way is dropped as `location_limited`, unless the profile's preferred locations
   name a European region without "Remote" (`Europe`, `EU`: the user takes jobs anywhere there) and the
-  country is in Europe; a keep you recorded stays. For a row you marked `unsure`, only its location fields
-  decide this: a region named in the body (often the company blurb) does not lift the limit.
+  country is in Europe. A keep you recorded is dropped the same way when its location fields (including the
+  posting's structured applicant locations) limit it to another country, unless they list many countries or a
+  body sentence about where the hire may work opens a region. For a row you kept or marked `unsure`, only its
+  location fields decide this: a region named in the body (often the company blurb) does not lift the limit.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
   row whose location lists the cities.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in

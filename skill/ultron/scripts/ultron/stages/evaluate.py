@@ -7,6 +7,7 @@ otherwise); ``evaluate`` itself has no declared prerequisite in ``runs.STAGE_REQ
 from __future__ import annotations
 
 import json
+import re
 from contextlib import closing
 from pathlib import Path
 
@@ -14,11 +15,17 @@ from pydantic import ValidationError
 
 from ultron.core.models import JobEvaluation
 from ultron.core.rules.geography import build_geo_body_excerpt
+from ultron.core.rules.region_countries import scope_place_terms
+from ultron.core.rules.term_matching import normalize_text
 from ultron.infra.file_lock import open_file_lock
 from ultron.storage import runs
 
 EXCERPT_CHARS = 1500
 GEO_EXCERPT_CHARS = 800
+# A location listing more places than this is shown as a count, the profile's places in it and a short sample: a job
+# feed lists every country it accepts (about 200 for "anywhere"), twice per item (location and remote text).
+MAX_LISTED_PLACES = 12
+SAMPLE_PLACES = 5
 
 
 class RecordError(ValueError):
@@ -89,6 +96,38 @@ def record_evaluations(run_id: str, path: Path) -> dict:
     }
 
 
+def _in_scope(place: str, terms: tuple[str, ...], pattern: re.Pattern[str] | None) -> bool:
+    folded = " ".join(normalize_text(place).split())
+    return bool(pattern and pattern.search(folded)) or any(f" {folded} " in f" {term} " for term in terms)
+
+
+def compact_place_list(text: str, scope_terms: tuple[str, ...]) -> str:
+    """``text``, or for a list of more than ``MAX_LISTED_PLACES`` comma-separated places a short summary.
+
+    The summary keeps the count, every listed place in the profile's scope (``scope_place_terms``: "Spain" for
+    "Remote Spain", every European country for "Remote EU") and the first ``SAMPLE_PLACES`` places:
+    "198 places incl. Spain (e.g. Albania, Andorra, ...)". When the scope's countries cannot be told ("Remote
+    LATAM"), the list is kept whole.
+    """
+    places = [part.strip() for part in str(text or "").split(",") if part.strip()]
+    if len(places) <= MAX_LISTED_PLACES:
+        return text
+    terms = scope_place_terms(scope_terms)
+    if terms is None:
+        return text
+    alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
+    pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)") if terms else None
+    found = [place for place in places if _in_scope(place, terms, pattern)]
+    sample = ", ".join(places[:SAMPLE_PLACES])
+    incl = f" incl. {', '.join(dict.fromkeys(found))}" if found else ""
+    return f"{len(places)} places{incl} (e.g. {sample}, ...)"
+
+
+def _scope_terms(run_id: str) -> tuple[str, ...]:
+    scope = ((runs.load_run(run_id).get("profile_snapshot") or {}).get("criteria") or {}).get("location_scope") or {}
+    return tuple(str(term) for key in ("preferred", "eligibility_terms") for term in (scope.get(key) or ()))
+
+
 def pending_batch(run_id: str, limit: int = 10) -> dict:
     """Return up to ``limit`` unevaluated ambiguous postings for ``run_id``."""
     _require_filter(run_id)
@@ -102,15 +141,16 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
     todo.sort(key=lambda r: ("semantic_rescue" in r, (r.get("heuristic") or {}).get("verdict") != "unsure",
                              "rescued_discard" not in r))
     items = []
+    homes = _scope_terms(run_id)
     for row in todo[: max(limit, 0)]:
         job, heuristic = row["job"], row["heuristic"]
         item = {
             "identity_key": row["identity_key"],
             "title": job.get("title", ""),
             "company": job.get("company", ""),
-            "location": job.get("location", ""),
-            "remote_text": job.get("remote_text", ""),
-            "applicant_locations": (job.get("applicant_locations") or "")[:1000],
+            "location": compact_place_list(job.get("location", ""), homes),
+            "remote_text": compact_place_list(job.get("remote_text", ""), homes),
+            "applicant_locations": compact_place_list(job.get("applicant_locations") or "", homes)[:1000],
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
             "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
             "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),

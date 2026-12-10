@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from ultron.core.job_identity import canonical_job_identity
 from ultron.stages import finalize as finalize_stage
 from ultron.stages.filter import filter_run
 from ultron.storage import runs
@@ -64,7 +65,8 @@ def assign_ranks(
     ``entries`` are the kept and ambiguous filter rows, ``discarded`` maps identities to their
     ``finalize_discards.jsonl`` row and ``rows`` are the shortlist rows in rank order. An identity is
     ranked exactly when finalize did not discard it; the shortlist rows (joined by ``apply_url``,
-    first unassigned identity first) only add its rank, verdict and score.
+    first unassigned identity first, else by the canonical identity of the row's URL: a feed row keeps its
+    application link as given, tracking query included) only add its rank, verdict and score.
     """
     outcomes: dict[str, dict[str, Any]] = {}
     pending: dict[str, list[str]] = {}
@@ -77,10 +79,10 @@ def assign_ranks(
             outcomes[key] = {"status": "ranked", "rank": None, "verdict": None}
             pending.setdefault(str((entry.get("job") or {}).get("apply_url") or ""), []).append(key)
     for rank, row in enumerate(rows, start=1):
-        keys = pending.get(str(row.get("apply_url") or ""))
-        if not keys:
+        key = _take_pending(pending, str(row.get("apply_url") or ""))
+        if key is None:
             continue
-        outcomes[keys.pop(0)] = {
+        outcomes[key] = {
             "status": "ranked",
             "rank": rank,
             "verdict": row.get("evaluation_verdict"),
@@ -88,6 +90,18 @@ def assign_ranks(
             "match_band": row.get("match_band"),
         }
     return outcomes
+
+
+def _take_pending(pending: dict[str, list[str]], url: str) -> str | None:
+    """Remove and return the first unranked identity posted at ``url``, else the one equal to its canonical identity."""
+    if keys := pending.get(url):
+        return keys.pop(0)
+    identity = canonical_job_identity(url).identity_key
+    for keys in pending.values():
+        if identity in keys:
+            keys.remove(identity)
+            return identity
+    return None
 
 
 def read_final_outcomes(out_dir: Path, rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

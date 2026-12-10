@@ -54,3 +54,18 @@ def test_language_requirement_ignores_a_clause_truncated_at_the_limit():
     clause = "German C1 required"
     prefix = "A" * (30_000 - len(clause) - 1) + "."
     assert not has_required_language_conflict(prefix + clause + " for the Berlin team only.", ["en"])
+
+
+@pytest.mark.parametrize(("body", "described", "conflict"), [
+    ("You are fluent in English and German (written and spoken).", True, True),
+    ("You are fluent in English and German (written and spoken).", False, False),
+    ("You're fluent in German.", True, True),
+    ("You are fluent in English and Spanish.", True, False),
+    ("You are fluent in English. German is a plus.", True, False),
+    ("German C1 required.", True, True),
+    ("You are proficient in French or Spanish.", True, False),
+])
+def test_requires_other_language_counts_described_hires_only_on_request(body, described, conflict):
+    from ultron.core.rules.language_requirements import requires_other_language
+
+    assert requires_other_language(body, {"en", "es"}, described=described) is conflict

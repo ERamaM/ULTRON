@@ -220,3 +220,50 @@ def test_record_rejects_an_empty_or_missing_file(tmp_path, capsys):
         assert out["error"] == "invalid_evaluation" and "recorded" not in out
     assert not (runs.run_dir(run_id) / "evaluations.jsonl").exists()
     assert "evaluate" not in runs.load_run(run_id)["stages_done"]
+
+
+def test_compact_place_list_summarizes_long_country_lists():
+    from ultron.stages.evaluate import compact_place_list
+
+    places = ", ".join([f"Country {n}" for n in range(20)] + ["España", "Lithuania"])
+    out = compact_place_list(places, ("Remote Espana", "Remote EU"))
+    assert out == ("22 places incl. España, Lithuania "
+                   "(e.g. Country 0, Country 1, Country 2, Country 3, Country 4, ...)")
+    assert compact_place_list("Remote - Spain, Lithuania", ("Spain",)) == "Remote - Spain, Lithuania"
+    assert compact_place_list(", ".join(f"C{n}" for n in range(13)), ()).startswith("13 places (e.g. C0")
+
+
+
+def test_compact_place_list_keeps_the_countries_of_a_region_scope():
+    from ultron.stages.evaluate import compact_place_list
+
+    filler = [f"Country {n}" for n in range(20)]
+    germany = compact_place_list(", ".join([*filler, "Germany"]), ("Remote EU",))
+    costa_rica = compact_place_list(", ".join([*filler, "Costa Rica"]), ("Remote EU",))
+    assert germany.startswith("21 places incl. Germany (")
+    assert costa_rica.startswith("21 places (") and germany != costa_rica
+    # Other spellings of a home country count, and a worldwide scope keeps no country.
+    assert "incl. Deutschland" in compact_place_list(", ".join([*filler, "Deutschland"]), ("Germany",))
+    assert compact_place_list(", ".join([*filler, "Germany"]), ("Remote Worldwide",)).startswith("21 places (")
+
+
+def test_compact_place_list_keeps_the_whole_list_for_a_region_it_cannot_resolve():
+    from ultron.stages.evaluate import compact_place_list
+
+    places = ", ".join([f"Country {n}" for n in range(20)] + ["Mexico"])
+    assert compact_place_list(places, ("Remote LATAM",)) == places
+    assert compact_place_list(places, ("Spain", "Remote APAC")) == places
+
+
+def test_pending_compacts_feed_country_lists_before_cutting_them(capsys):
+    run_id = _filtered(capsys)
+    d = runs.run_dir(run_id)
+    rows = runs.read_jsonl(d / "ambiguous.jsonl")
+    places = ", ".join([f"Country Number {n:03d}" for n in range(120)] + ["Spain"])  # Spain past 1000 chars
+    for row in rows:
+        row["job"].update(location=places, remote_text=places, applicant_locations=places)
+    runs.write_jsonl(d / "ambiguous.jsonl", rows)
+    assert main(["evaluate", "pending", "--run", run_id, "--limit", "1"]) == 0
+    item = json.loads(capsys.readouterr().out)["items"][0]
+    for field in ("location", "remote_text", "applicant_locations"):
+        assert item[field].startswith("121 places incl. Spain (e.g. Country Number 000")

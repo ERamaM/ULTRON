@@ -49,6 +49,11 @@ def infer_search_languages(profile: dict) -> tuple[str, ...]:
     explicit = templates.get("languages")
     if explicit is not None:
         return ("en", *dict.fromkeys(code for code in _strings(explicit) if code in _LOCAL))
+    return market_languages(profile)
+
+
+def market_languages(profile: dict) -> tuple[str, ...]:
+    """English, then the local languages of the supported markets the profile's location terms name."""
     scope = location_scope(profile)
     regions = (*scope["preferred"][:40], *scope["eligibility_terms"][:40])
     return ("en", *(lang for lang in _LOCAL if any(_market_names(region, lang) for region in regions)))

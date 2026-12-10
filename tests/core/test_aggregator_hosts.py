@@ -31,3 +31,23 @@ def test_listing_pages_of_these_sites_are_not_employer_pages():
     for url in ("https://dailyremote.com/remote-ai-engineer-jobs",
                 "https://www.glassdoor.co.in/Job/remote-senior-llm-engineer-jobs-SRCH_IL.0,6_IS12563_KO7,26.htm"):
         assert classify_find(url).outcome == "aggregator"
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://jobs.lever.co/jobgether/98eed333-4b81-4627-83ca-4b4ccc624656", True),  # session ab-fin3
+    ("https://jobs.lever.co/example/98eed333-4b81-4627-83ca-4b4ccc624656", False),
+    ("https://boards.greenhouse.io/glassdoor/jobs/123", False),  # an aggregator hiring for itself
+    ("https://jobgether.com/offer/abc", False),  # a host, not an ATS board (``is_aggregator_host`` covers it)
+])
+def test_is_aggregator_board(url, expected):
+    from ultron.core.feeds.urls import is_aggregator_board
+
+    assert is_aggregator_board(url) is expected
+
+
+def test_web_hits_on_aggregator_boards_and_four_day_week_copies_are_dropped():
+    from ultron.stages.candidates import hit_drop_reason
+
+    assert hit_drop_reason("https://jobs.lever.co/jobgether/98eed333-4b81-4627-83ca-4b4ccc624656") == "aggregator"
+    assert hit_drop_reason("https://4dayweek.io/job/finance-business-partner-at-example-03b00b79") == "aggregator"
+    assert hit_drop_reason("https://jobs.lever.co/example/98eed333-4b81-4627-83ca-4b4ccc624656") == ""

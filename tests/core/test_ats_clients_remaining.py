@@ -482,3 +482,11 @@ def test_workable_keeps_the_location_fields_of_every_merged_row():
     mixed = [dict(job, locations=[{"country": "India", "hidden": True}]), dict(job, country="Spain")]
     posting, = fetch("workable", "acme", FakeClient({"jobs": mixed}))
     assert posting.location == "Spain"
+
+
+def test_teamtailor_region_board_requests_its_region_host():
+    client = FakeClient({"data": [{"attributes": {"title": "Backend Engineer", "path": "/jobs/7"}}]})
+    assert _fields(fetch("teamtailor", "ioet.na", client)) == [
+        ("Backend Engineer", "https://ioet.na.teamtailor.com/jobs/7", "", None),
+    ]
+    assert client.urls == ["https://ioet.na.teamtailor.com/api/jobs"]

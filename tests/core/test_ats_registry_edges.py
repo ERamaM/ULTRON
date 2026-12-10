@@ -175,3 +175,18 @@ def test_a_sentence_hint_does_not_name_the_seed():
     seed = extract_seed_from_url("https://jobs.lever.co/acme/123", hint)
     assert seed is not None and seed.company == "Acme"
     assert registry.board_display_name("acme-labs-2") == "Acme Labs"
+
+
+# A/B session ab-bk2: "https://ioet.na.teamtailor.com/jobs/..." was read as board "ioet", whose host
+# ioet.teamtailor.com does not exist; the region label belongs to the board's host.
+@pytest.mark.parametrize(("url", "board"), [
+    ("https://ioet.na.teamtailor.com/jobs/718571-senior-backend-engineer", "ioet.na"),
+    ("https://acme.teamtailor.com/jobs/1", "acme"),
+    ("https://careers.acme.teamtailor.com/jobs/1", "acme"),
+    ("https://www.teamtailor.com/en/pricing", None),
+])
+def test_teamtailor_region_hosts_keep_their_region_label(url, board):
+    from ultron.core.ats.registry import extract_seed_from_url
+
+    hit = extract_seed_from_url(url, "")
+    assert (hit.board_identifier if hit is not None else None) == board

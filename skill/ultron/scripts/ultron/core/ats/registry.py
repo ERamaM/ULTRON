@@ -393,6 +393,19 @@ def _subdomain_seed(url: str, _company_hint: str, suffix: str) -> str | None:
     return _normalize_board_identifier(labels[0])
 
 
+# A Teamtailor tenant outside its default region is served under a short region label ("acme.na.teamtailor.com", A/B
+# session ab-bk2): the label stays part of the board so requests reach that host, still on teamtailor.com.
+_REGION_LABEL_RE = re.compile(r"[a-z]{2}")
+
+
+def _teamtailor_seed(url: str, company_hint: str) -> str | None:
+    labels = _host_prefix_labels(urlparse(url).netloc.lower(), "teamtailor.com")
+    tenant = [label for label in labels or () if label not in GENERIC_LABELS]
+    if len(tenant) == 2 and _REGION_LABEL_RE.fullmatch(tenant[1]):
+        return _normalize_board_identifier(".".join(tenant))
+    return _subdomain_seed(url, company_hint, "teamtailor.com")
+
+
 def _path_seed(
     url: str, _company_hint: str, *, host_suffix: str, marker: str | None = None, index: int = 0
 ) -> str | None:
@@ -542,7 +555,7 @@ VENDOR_SPECS: tuple[AtsVendorSpec, ...] = (
     ),
     AtsVendorSpec(
         VENDOR_DATA_BY_NAME["teamtailor"],
-        lambda url, hint: _subdomain_seed(url, hint, "teamtailor.com"),
+        _teamtailor_seed,
     ),
     AtsVendorSpec(
         VENDOR_DATA_BY_NAME["homerun"],

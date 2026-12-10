@@ -188,3 +188,20 @@ def test_inline_formatting_keeps_a_language_clause_on_one_line():
     text = html_to_text("<p>Requirements</p><ul><li><strong>German</strong> required</li>"
                         "<li>Advanced <em>Excel</em> skills<br>and SQL</li></ul>")
     assert text.splitlines() == ["Requirements", "German required", "Advanced Excel skills", "and SQL"]
+
+
+def test_a_feed_listing_job_is_remote_because_himalayas_lists_only_remote_jobs():
+    """A/B session ab-fin6: Himalayas rows whose text never says "remote" were discarded as
+    ``hybrid_or_not_explicit_remote`` and came back as rescues. The listing's places stay its location."""
+    from ultron.core.rules.hard_filters import is_full_remote_only
+
+    places = "Lithuania, Spain"
+    candidate = CandidateUrl(query_id="feed:role_himalayas", query="", source_url=APPLICATION_LINK,
+                             normalized_url=LISTING, domain="himalayas.app", source_type="feed:role_himalayas",
+                             ats_title="Senior Financial Analyst", ats_company="Veta Virtual", ats_location=places,
+                             listing_url=LISTING, board_posting_url=LISTING,
+                             board_text="Own the monthly forecast and variance analysis for the group. " * 3)
+    job = feed_listing.feed_listing_job(candidate)
+    assert job is not None and job.location == places
+    assert places not in job.remote_text
+    assert is_full_remote_only(job.remote_text, job.body_text)

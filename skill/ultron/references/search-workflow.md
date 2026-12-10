@@ -393,9 +393,12 @@ Output:
 ```json
 {"pending": 45, "returned": 10, "items": [{"identity_key": "...", "title": "...", "company": "...",
  "location": "...", "remote_text": "...", "heuristic": {"verdict": "unsure", "discard_reason": null},
- "body_excerpt": "first 1500 characters of the posting"}]}
+ "body_excerpt": "first 1500 characters of the posting", "geo_excerpt": "location and eligibility text",
+ "decision_evidence": {"requirement_quotes": ["You will supervise a team of four."]}}]}
 ```
 
+Read the run's profile snapshot, including `prompt`, using `ultron runs show <run_id>` once.
+`decision_evidence` is optional and can include source quotes and salary disclosures found past the preview.
 Judge each item with `references/evaluation.md`, write one line per item to a new
 `agent_eval_NN.jsonl` (`{"identity_key": ..., "evaluation": {...}}`), then:
 

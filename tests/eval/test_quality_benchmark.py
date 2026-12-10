@@ -420,3 +420,25 @@ def test_compare_reports_invalid_metrics_as_invalid_input(tmp_path, monkeypatch,
     (reports_dir / "candidate.json").write_text(qb.dump_report(candidate), encoding="utf-8")
     assert qb.main(["compare", "candidate.json"]) == 2
     assert json.loads(capsys.readouterr().out)["valid"] is False
+
+
+def _replace_in_case(root, old, new):
+    path = root / "cases" / "en-core-001.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "old, new, message",
+    [
+        ("relevant: false", "relevant: 0", "labels.relevant must be true, false or null"),
+        ("open_status: false", "open_status: 1", "labels.open_status must be true, false or null"),
+        ("language: en", "language: [en]", "language="),
+        ("eligibility: confirmed", "eligibility: [confirmed]", "labels.eligibility is invalid"),
+        ("profile: ml-engineering-remote-eu", "profile: {a: b}", "profile="),
+    ],
+)
+def test_non_bool_labels_and_unhashable_enums_are_corpus_errors(tmp_path, old, new, message):
+    root = _copy_corpus(tmp_path)
+    _replace_in_case(root, old, new)
+    with pytest.raises(qb.CorpusError, match=re.escape(message)):
+        qb.load_corpus(root)

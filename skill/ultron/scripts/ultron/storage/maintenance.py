@@ -294,7 +294,10 @@ def cleanup(days: int, *, execute: bool) -> dict:
     """Identify or delete old run directories older than ``days`` while keeping ledger data."""
     if days < 0:
         raise MaintenanceError("invalid_value", "days must be >= 0")
-    cutoff = datetime.now(UTC) - timedelta(days=days)
+    try:
+        cutoff = datetime.now(UTC) - timedelta(days=days)
+    except OverflowError as exc:
+        raise MaintenanceError("invalid_value", "days is too large to represent a cleanup cutoff") from exc
     _runs_root_checked()
     victims = []
     for folder in _run_folders():

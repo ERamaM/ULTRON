@@ -44,6 +44,15 @@ def test_cleanup_preview_deletes_nothing():
     assert _counts() == (1, 1, 1)
 
 
+@pytest.mark.parametrize("days", ["999999999", "1000000000"])
+def test_cleanup_reports_unrepresentable_cutoffs(days, capsys):
+    old = _mk_run(age_days=40)
+
+    assert main(["data", "cleanup", "--days", days]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "invalid_value"
+    assert runs.run_dir(old).is_dir()
+
+
 def test_cleanup_execute_keeps_ledger():
     old = _mk_run(age_days=40)
     new = _mk_run(age_days=1)

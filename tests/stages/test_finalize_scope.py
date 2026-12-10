@@ -566,3 +566,17 @@ def test_an_agent_keep_requiring_a_language_the_profile_does_not_name_becomes_un
         assert "; profile languages unknown" in rows["Remote - Europe"]["eligibility_evidence"]
     if "French" in extra:
         assert "requires French; profile languages unknown" in rows["Remote - Europe"]["eligibility_evidence"]
+
+
+def test_agent_keeps_in_a_city_named_with_city_or_a_country_code_are_dropped(capsys):
+    # Session ab-mat1: "Taipei City" and "Mohali, IND" resolved to no country, so agent keeps there were not limited.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Taipei City", "On-site", ML_BODY),
+        ("Senior Machine Learning Engineer", "Mohali, IND", "On-site", ML_BODY),
+        ("Senior Machine Learning Engineer", "Madrid, Spain", "On-site", ML_BODY),
+    ], profile, verdicts={"Taipei City": "keep", "Mohali, IND": "keep", "Madrid, Spain": "keep"})
+    assert "Taipei City" not in rows
+    assert "Mohali, IND" not in rows
+    assert rows["Madrid, Spain"]["evaluation_verdict"] == "keep"

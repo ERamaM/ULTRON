@@ -97,7 +97,8 @@ def _pdf_worker_env() -> dict[str, str]:
     env = {key: os.environ[key] for key in _PDF_WORKER_ENV_KEYS if key in os.environ}
     pkg_root = str(Path(ultron.__file__).resolve().parent.parent)
     existing = env.get("PYTHONPATH", "")
-    parts = [p for p in existing.split(os.pathsep) if p] if existing else []
+    # The worker runs in the shared temp folder: anchor relative entries to this process's cwd.
+    parts = [os.path.abspath(p) for p in existing.split(os.pathsep) if p] if existing else []
     if pkg_root not in parts:
         parts.append(pkg_root)
     env["PYTHONPATH"] = os.pathsep.join(parts)

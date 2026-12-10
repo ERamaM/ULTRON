@@ -447,6 +447,8 @@ Output:
   posting's structured applicant locations) limit it to another country, unless they list many countries or a
   body sentence about where the hire may work opens a region. For a row you kept or marked `unsure`, only its
   location fields decide this: a region named in the body (often the company blurb) does not lift the limit.
+  The same holds for a heuristic keep whose location fields name no remote work ("Warsaw") or tie remote work
+  to one country ("Remote Poland"): only a body sentence about where the hire may work lifts its limit.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
   row whose location lists the cities.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in

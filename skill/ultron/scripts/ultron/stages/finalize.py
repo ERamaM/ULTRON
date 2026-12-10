@@ -141,13 +141,21 @@ def finalize(run_id: str) -> dict:
         agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
         agent_keep = key in agent and evaluation.verdict == "keep"
         remote_job = is_full_remote_only(job.remote_text, job.body_text)
-        # A country explicitly qualifying a remote location needs role-level evidence to broaden its scope.
-        country_qualified_remote = (
-            has_remote_work_hint(job.location.lower()) and len(listed_countries(job.location)) == 1
+        # A country explicitly qualifying a remote location ("Remote, Poland" or a remote field "Remote Poland")
+        # needs role-level evidence to broaden its scope. So does a row the agent never judged whose location
+        # fields say nothing of remote work ("Warsaw", "Slovakia"): only the body made it look remote ("distributed
+        # team"), so it is checked as the job at its location and a company blurb in the body ("a leading European
+        # company", "distributed across the globe") no longer lifts the limit (A/B session fs1: unjudged keeps in
+        # Athens, Poland, Slovakia and Warsaw stayed confident keeps for a profile in Spain).
+        fields_remote = has_remote_work_hint(f"{job.location}\n{job.remote_text}".lower())
+        country_qualified_remote = any(
+            has_remote_work_hint(field.lower()) and len(listed_countries(field)) == 1
+            for field in (job.location, job.remote_text)
         )
-        needs_role_scope = agent_read or country_qualified_remote
+        needs_role_scope = agent_read or country_qualified_remote or not fields_remote
         limited_to = other_country_restriction(
-            job.location, job.remote_text, criteria, job.body_text, remote_job=remote_job, body_lifts=not needs_role_scope,
+            job.location, job.remote_text, criteria, job.body_text,
+            remote_job=remote_job and (agent_read or fields_remote), body_lifts=not needs_role_scope,
         )
         if limited_to and ((agent_keep and names_open_country_list(job.location, job.remote_text))
                            or (needs_role_scope and remote_job and body_states_open_eligibility(job.body_text, criteria))):

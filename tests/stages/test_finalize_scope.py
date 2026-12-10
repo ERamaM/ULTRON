@@ -580,3 +580,28 @@ def test_agent_keeps_in_a_city_named_with_city_or_a_country_code_are_dropped(cap
     assert "Taipei City" not in rows
     assert "Mohali, IND" not in rows
     assert rows["Madrid, Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_unjudged_keeps_whose_fields_limit_them_to_another_country_need_review(capsys):
+    # A/B session fs1: heuristic keeps in Poland, Greece, Slovakia and Warsaw stayed confident keeps because a
+    # company blurb ("distributed across the globe", "a leading European company") or "distributed team" in the
+    # body lifted the limit their location fields set.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    blurb = " We are a leading European company, proudly distributed across the globe."
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Poland", "Remote Poland", ML_BODY + blurb),
+        ("Senior Machine Learning Engineer", "Athens, Attica, Greece", "Remote Athens, Attica, Greece", ML_BODY + blurb),
+        ("Senior Machine Learning Engineer", "Slovakia", "Slovakia",
+         ML_BODY + " Work from one of our Central European offices or from home." + blurb),
+        ("Senior Machine Learning Engineer", "Warsaw", "Warsaw", ML_BODY + " You join a distributed team."),
+        ("Senior Machine Learning Engineer", "Berlin, Germany", "Fully remote", ML_BODY + blurb),
+        ("Senior Machine Learning Engineer", "Germany", "Remote Germany",
+         ML_BODY + " This role can be based remotely within the EU."),
+    ], profile)
+    for place in ("Poland", "Athens, Attica, Greece", "Slovakia", "Warsaw"):
+        assert rows[place]["evaluation_verdict"] == "unsure", place
+        assert rows[place]["eligibility"] == "unknown", place
+        assert "location limited to" in rows[place]["eligibility_evidence"], place
+    assert rows["Berlin, Germany"]["evaluation_verdict"] == "keep"  # fully remote, no country in its remote field
+    assert rows["Germany"]["evaluation_verdict"] == "keep"  # a sentence about where the hire may work opens it

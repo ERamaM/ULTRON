@@ -13,6 +13,8 @@ import yaml
 
 from ultron.cover_letter import templates, truth
 from ultron.cover_letter.draft import (
+    MARKDOWN_SALUTATION,
+    MARKDOWN_SIGNOFF,
     CoverLetterDocument,
     load_cover_letter_draft,
     parse_json_cover_letter,
@@ -49,9 +51,6 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
         "company": doc.company,
         "role": doc.role,
         "subject": doc.subject,
-        # Stored so the parser does not have to guess them back from the prose.
-        "salutation": doc.salutation,
-        "signoff": doc.signoff,
         "language": doc.language,
         "tone": doc.tone,
     }
@@ -61,7 +60,7 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
     yaml_str = yaml.safe_dump(clean_fm, sort_keys=False, allow_unicode=True).strip()
     parts: list[str] = ["---", yaml_str, "---", ""]
     if doc.salutation:
-        parts.extend([doc.salutation, ""])
+        parts.extend([MARKDOWN_SALUTATION, doc.salutation, ""])
     if doc.opening:
         parts.extend([doc.opening, ""])
     for para in doc.paragraphs:
@@ -73,7 +72,7 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
     if doc.closing:
         parts.extend([doc.closing, ""])
     if doc.signoff:
-        parts.append(doc.signoff)
+        parts.extend([MARKDOWN_SIGNOFF, doc.signoff])
         if doc.candidate_name:
             parts.append(doc.candidate_name)
     return "\n".join(parts).rstrip() + "\n"

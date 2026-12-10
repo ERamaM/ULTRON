@@ -13,6 +13,9 @@ import yaml
 from ultron.cover_letter import brief
 from ultron.cv import extract as cv
 
+MARKDOWN_SALUTATION = "<!-- ultron:salutation -->"
+MARKDOWN_SIGNOFF = "<!-- ultron:signoff -->"
+
 _BULLET_LINE_RE = re.compile(r"^[ \t]{0,4}(?:[-*\u2022\u25cf])[ \t]{1,4}(.+)$")
 _SALUTATION_PREFIXES = ("dear ", "hello ", "hi ", "estimad", "hola ", "sehr geehrte", "hallo ", "bonjour ", "cher ", "caro ", "prezado ", "gentile ")
 _SIGNOFF_PREFIXES = (
@@ -192,10 +195,15 @@ def parse_markdown_cover_letter(text: str) -> CoverLetterDocument:
     body_sections = meta.get("body_sections")
     has_body_sections = isinstance(body_sections, list)
     salutation = str(meta.get("salutation") or "").strip()
-    if salutation or not has_body_sections:
+    if prose_blocks and prose_blocks[0].partition("\n")[0] == MARKDOWN_SALUTATION:
+        salutation = prose_blocks.pop(0).partition("\n")[2].strip()
+    elif salutation or not has_body_sections:
         salutation = _pop_salutation(prose_blocks, salutation)
     signoff = str(meta.get("signoff") or "").strip()
-    if signoff or not has_body_sections:
+    if prose_blocks and prose_blocks[-1].partition("\n")[0] == MARKDOWN_SIGNOFF:
+        signoff, _, signature = prose_blocks.pop().partition("\n")[2].partition("\n")
+        candidate_name = candidate_name or signature.strip()
+    elif signoff or not has_body_sections:
         signoff, signature = _pop_signoff(prose_blocks, signoff, candidate_name)
         candidate_name = candidate_name or signature
 

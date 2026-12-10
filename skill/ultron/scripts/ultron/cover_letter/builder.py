@@ -49,10 +49,15 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
         "company": doc.company,
         "role": doc.role,
         "subject": doc.subject,
+        # Stored so the parser does not have to guess them back from the prose.
+        "salutation": doc.salutation,
+        "signoff": doc.signoff,
         "language": doc.language,
         "tone": doc.tone,
     }
     clean_fm = {k: v for k, v in fm_data.items() if v}
+    # The visible Markdown stays editable. Only the optional boundary labels are stored here.
+    clean_fm["body_sections"] = [name for name, text in (("opening", doc.opening), ("closing", doc.closing)) if text]
     yaml_str = yaml.safe_dump(clean_fm, sort_keys=False, allow_unicode=True).strip()
     parts: list[str] = ["---", yaml_str, "---", ""]
     if doc.salutation:
@@ -69,8 +74,8 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
         parts.extend([doc.closing, ""])
     if doc.signoff:
         parts.append(doc.signoff)
-    if doc.candidate_name:
-        parts.append(doc.candidate_name)
+        if doc.candidate_name:
+            parts.append(doc.candidate_name)
     return "\n".join(parts).rstrip() + "\n"
 
 

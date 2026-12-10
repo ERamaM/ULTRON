@@ -101,7 +101,8 @@ def _looks_like_salutation(block: str) -> bool:
     )
 
 
-def _extract_signoff(block: str, candidate_name: str) -> str | None:
+def _extract_signoff(block: str, candidate_name: str) -> tuple[str, str] | None:
+    """Return ``(signoff, signature_name)`` when ``block`` is a signoff, optionally followed by a name."""
     lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
     if not lines or len(lines) > 2:
         return None
@@ -114,49 +115,53 @@ def _extract_signoff(block: str, candidate_name: str) -> str | None:
         return None
     if len(lines) == 2 and candidate_name and lines[1].lower() != candidate_name.lower() and len(lines[1]) > 48:
         return None
-    return first
+    return first, lines[1] if len(lines) == 2 else ""
+
+
+def _pop_salutation(prose_blocks: list[str], stored: str) -> str:
+    """Remove and return the salutation block; a stored salutation is matched exactly."""
+    if not prose_blocks:
+        return stored
+    if stored:
+        if prose_blocks[0].strip() == stored:
+            prose_blocks.pop(0)
+        return stored
+    return prose_blocks.pop(0) if _looks_like_salutation(prose_blocks[0]) else ""
+
+
+def _pop_signoff(prose_blocks: list[str], stored: str, candidate_name: str) -> tuple[str, str]:
+    """Remove the trailing signoff block and return ``(signoff, signature_name)``."""
+    if not prose_blocks:
+        return stored, ""
+    last = prose_blocks[-1]
+    if stored:
+        lines = [ln.strip() for ln in last.splitlines() if ln.strip()]
+        if not lines or len(lines) > 2 or lines[0] != stored:
+            return stored, ""
+        prose_blocks.pop()
+        return stored, lines[1] if len(lines) == 2 else ""
+    found = _extract_signoff(last, candidate_name)
+    if found is None:
+        return "", ""
+    prose_blocks.pop()
+    return found
 
 
 def _group_markdown_body(body: str) -> tuple[list[str], list[str]]:
     prose_blocks: list[str] = []
     bullets: list[str] = []
-    current_prose: list[str] = []
 
-    def flush_prose() -> None:
-        if current_prose:
-            prose_blocks.append(" ".join(current_prose).strip())
-            current_prose.clear()
-
-    # Keep line breaks inside trailing signoff blocks separated by blank lines.
-    raw_chunks = re.split(r"(?:\r?\n){2,}", body.strip()) if body.strip() else []
-    for chunk in raw_chunks:
-        chunk_lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
-        if not chunk_lines:
-            continue
-        if all(_BULLET_LINE_RE.match(ln) for ln in chunk_lines):
-            flush_prose()
-            for ln in chunk_lines:
-                m = _BULLET_LINE_RE.match(ln)
-                if m:
-                    bullets.append(m.group(1).strip())
-            continue
-        current_bullets: list[str] = []
+    # Keep line breaks until the parser has removed the salutation and signature.
+    for chunk in re.split(r"(?:\r?\n){2,}", body.strip()):
         plain_lines: list[str] = []
-        for ln in chunk_lines:
-            m = _BULLET_LINE_RE.match(ln)
-            if m:
-                current_bullets.append(m.group(1).strip())
-            else:
-                plain_lines.append(ln)
+        for raw_line in chunk.splitlines():
+            line = raw_line.strip()
+            if match := _BULLET_LINE_RE.match(line):
+                bullets.append(match.group(1).strip())
+            elif line:
+                plain_lines.append(line)
         if plain_lines:
-            # Preserve two-line blocks (e.g. signoff + signature name) when short.
-            if len(plain_lines) == 2 and all(len(x) <= 64 for x in plain_lines):
-                prose_blocks.append("\n".join(plain_lines))
-            else:
-                prose_blocks.append(" ".join(plain_lines))
-        bullets.extend(current_bullets)
-
-    flush_prose()
+            prose_blocks.append("\n".join(plain_lines))
     return prose_blocks, bullets
 
 
@@ -184,18 +189,17 @@ def parse_markdown_cover_letter(text: str) -> CoverLetterDocument:
     candidate_name = str(meta.get("candidate_name") or "").strip()
     prose_blocks, bullets = _group_markdown_body(body)
 
+    body_sections = meta.get("body_sections")
+    has_body_sections = isinstance(body_sections, list)
     salutation = str(meta.get("salutation") or "").strip()
-    if not salutation and prose_blocks and _looks_like_salutation(prose_blocks[0]):
-        salutation = prose_blocks.pop(0)
-
+    if salutation or not has_body_sections:
+        salutation = _pop_salutation(prose_blocks, salutation)
     signoff = str(meta.get("signoff") or "").strip()
-    if not signoff and prose_blocks:
-        maybe_signoff = _extract_signoff(prose_blocks[-1], candidate_name)
-        if maybe_signoff is not None:
-            signoff = maybe_signoff
-            prose_blocks.pop()
+    if signoff or not has_body_sections:
+        signoff, signature = _pop_signoff(prose_blocks, signoff, candidate_name)
+        candidate_name = candidate_name or signature
 
-    # Flatten any preserved 2-line prose block into single flowing paragraph.
+    # Join soft-wrapped lines into a single paragraph.
     prose_blocks = [" ".join(blk.splitlines()).strip() for blk in prose_blocks if blk.strip()]
     opening = str(meta.get("opening") or "").strip()
     closing = str(meta.get("closing") or "").strip()
@@ -203,7 +207,11 @@ def parse_markdown_cover_letter(text: str) -> CoverLetterDocument:
     highlights = _str_list(meta.get("highlights")) or bullets
 
     if not opening and not paragraphs and not closing:
-        if len(prose_blocks) == 1:
+        if has_body_sections:
+            opening = prose_blocks.pop(0) if prose_blocks and "opening" in body_sections else ""
+            closing = prose_blocks.pop() if prose_blocks and "closing" in body_sections else ""
+            paragraphs = prose_blocks
+        elif len(prose_blocks) == 1:
             opening = prose_blocks[0]
         elif len(prose_blocks) == 2:
             opening, closing = prose_blocks[0], prose_blocks[1]

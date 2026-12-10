@@ -175,6 +175,25 @@ def targets_senior_level(preferred_terms: Iterable[str]) -> bool:
     return bool(senior) and not find_terms(text, (*JUNIOR_LEVEL_TERMS, *MID_LEVEL_TERMS))
 
 
+def names_level_below_profile(title: str, preferred_terms: Iterable[str]) -> bool:
+    """Whether ``title`` names an early-career level ("New Grad", "Junior", "Graduate") for a profile whose preferred
+    seniority terms name a mid or senior level and no early-career one.
+
+    A/B session fs2: "Software Engineer, New Grad - Frontend" reached the top 25 of a mid-level profile. A title that
+    also names a mid or higher level ("Junior/Mid Developer", "Junior/Senior Developer") spans the profile's level and
+    is not below it.
+    """
+    text = " | ".join(with_hyphen_space_variants(preferred_terms))
+    other_levels = (*MID_LEVEL_TERMS, *EXPERIENCED_LEVEL_TERMS, *SENIOR_REQUIRED_TERMS, *HIGH_SENIORITY_IC_TERMS)
+    if find_terms(text, JUNIOR_LEVEL_TERMS) or not find_terms(text, other_levels):
+        return False
+    title = normalize_text((title or "")[:_LEVEL_TITLE_CHARS])
+    if find_terms(title, other_levels):
+        return False
+    return any(not _names_a_programme(match.group(), title[match.end():])
+               for match in _EARLY_CAREER_TITLE_RE.finditer(title))
+
+
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
     """True when the profile's preferred seniority terms name only early-career levels.
 
@@ -213,12 +232,17 @@ def is_mid_level_posting(title: str, body: str, senior_terms: Iterable[str]) -> 
 # ("Stage - Data Analyst", "Stage: ...", "Stage en finance", "Stage d'analyste", "Stage bij ..."). English
 # occupations ("Stage Manager", "Stage Technician") are not internships.
 _LEADING_STAGE = re.compile(
-    r"\s*stage(?:\s*[-–—:|(]|\s+(?:en|de|du|des|bij|in|op)\b|\s+d['’])", re.IGNORECASE
+    r"\s*stages?(?:\s*[-–—:|(]|\s+(?:en|de|du|des|bij|in|op)\b|\s+d['’])", re.IGNORECASE
 )
+# A co-op (a student work placement) names the role after its field ("Supply Chain Co-op (Spring 2027)", A/B session
+# ab-sc2), before a separator or the end of the title. A leading "Co-op" is more often a cooperative employer ("Co-op
+# Store Manager"). Bounded and linear.
+_TRAILING_CO_OP = re.compile(r"\sco-?ops?(?=\s*(?:$|[-–—:|,(/]))", re.IGNORECASE)
+_MAX_TITLE_CHARS = 300
 _PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)\s+)?(\w+)")
-# A trainee word names a programme only through an explicit "programme" ("Trainee Program Lead"); a bare
-# "Trainee Manager" is a manager in training.
-_PROGRAMME_ONLY_WITH_NOUN = frozenset({"trainee", "trainees"})
+# Trainee and graduate levels can name the programme in "Trainee Program Lead" or "Graduate Programme Coordinator".
+# Require the programme noun so "Trainee Manager" still means a manager in training.
+_PROGRAMME_ONLY_WITH_NOUN = frozenset({"trainee", "trainees", "graduate", "new grad"})
 
 
 def _names_a_programme(term: str, rest: str) -> bool:
@@ -233,7 +257,7 @@ def _names_a_programme(term: str, rest: str) -> bool:
 
 
 def names_excluded_student_level(title: str, excluded_terms: Iterable[str], role_terms: Iterable[str] = ()) -> bool:
-    """Whether ``title`` names a student or internship level ("Praktikant:in", "Becario", "Stage - Finance") for a
+    """Whether ``title`` names a student or internship level ("Praktikant:in", "Becario", "Stage - Finance", "Supply Chain Co-op") for a
     profile whose seniority ``excluded_terms`` exclude interns or students.
 
     A profile that targets such a role (``role_terms``: "stage manager", "internship advisor") never reads its own
@@ -253,7 +277,7 @@ def names_excluded_student_level(title: str, excluded_terms: Iterable[str], role
         # Specialist" stays a student level.
         if match is None or not _names_a_programme(normalize_text(term), low[match.end():]):
             return True
-    return bool(_LEADING_STAGE.match(title))
+    return bool(_LEADING_STAGE.match(title) or _TRAILING_CO_OP.search(title[:_MAX_TITLE_CHARS]))
 
 
 # Title levels below senior ("Semi Senior" is a Spanish mid level, "Pleno" a Brazilian one). "Associate" only counts
@@ -272,6 +296,9 @@ _BELOW_SENIOR_RE = re.compile(
     + r")(?!\w)"
 )
 _LEVEL_TITLE_CHARS = 200
+_EARLY_CAREER_TITLE_RE = re.compile(
+    r"(?<!\w)(?:" + "|".join(re.escape(term) for term in JUNIOR_LEVEL_TERMS) + r")(?!\w)"
+)
 
 
 def names_below_senior_level(title: str, preferred_terms: Iterable[str]) -> bool:

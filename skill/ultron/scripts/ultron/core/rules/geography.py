@@ -15,6 +15,7 @@ from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.city_countries import (
     CITY_COUNTRIES,
+    STATE_COUNTRIES,
     coded_countries,
     region_code_countries,
     region_code_limit,
@@ -347,15 +348,23 @@ def profile_home_countries(criteria: Mapping[str, Any] | None) -> tuple[str, ...
 
 
 _ANYWHERE_IN_PLACE = re.compile(r"\banywhere\s+in\s+(?:the\s+)?\w+")
+# "Anywhere" before the place it ranges over ("Anywhere in France") opens no region in a location field: the place
+# after it decides ("Anywhere in Europe" still names a region). "Anywhere in the world" keeps it. Linear.
+_ANYWHERE_BEFORE_PLACE = re.compile(r"\banywhere(?=\s+in\s)(?!\s+in\s+the\s+world\b)")
 # A standalone upper-case "US" names the United States ("US Remote", "US-SF"); lower-case "us" is a pronoun.
 _US_CODE = re.compile(r"(?<![\w.])US(?![\w.])")
 # Northern Ireland is in the United Kingdom, so it must not read as the home country of an Ireland profile.
 _NORTHERN_IRELAND = re.compile(r"\bnorthern\s+ireland\b")
+# A board tag joins its words in camel case ("#RemoteGermany", A/B session fs2): read as words ("Remote Germany").
+_CAMEL_CASE_TAG = re.compile(r"#([A-Za-z]{1,60})")
+_CAMEL_CASE_JOIN = re.compile(r"(?<=[a-z])(?=[A-Z])")
 
 
 def _place_text(text: str) -> str:
-    """Normalized text with "US" spelled out and "Northern Ireland" read as the United Kingdom."""
-    return _NORTHERN_IRELAND.sub("united kingdom", normalize_text(_US_CODE.sub("United States", text or "")))
+    """Normalized text with "US" spelled out, camel-case tags split into words and "Northern Ireland" read as the
+    United Kingdom."""
+    untagged = _CAMEL_CASE_TAG.sub(lambda match: _CAMEL_CASE_JOIN.sub(" ", match.group(1)), text or "")
+    return _NORTHERN_IRELAND.sub("united kingdom", normalize_text(_US_CODE.sub("United States", untagged)))
 
 
 def _names_home(text: str, homes: Iterable[str]) -> bool:
@@ -607,9 +616,9 @@ def other_country_restriction(
     A posting is not limited when those fields also name a home place ("Germany, Ireland or Portugal") or a
     multi-country region ("Remote EU, Germany preferred"), or when the body does
     ("work remotely from anywhere in Ireland", "hiring across the EU"): when in doubt, nothing is limited.
-    "Anywhere in the Netherlands" still names one country, so it does not count as a region, and "global" or
-    "international" in the body do not count inside a closed list of company descriptions ("our global
-    platform", "international clients"); elsewhere they still name a region.
+    "Anywhere in the Netherlands" still names one country, in the fields or the body, so it does not count as a
+    region, and "global" or "international" in the body do not count inside a closed list of company descriptions
+    ("our global platform", "international clients"); elsewhere they still name a region.
     The body is only read for a remote job (``remote_job``): an on-site or hybrid job is done at its location,
     whatever regions the company blurb names.
     A US place that names no country ("Austin, TX", "Nebraska (Any City)") or a US state licence in the body of
@@ -627,7 +636,8 @@ def other_country_restriction(
     if not remote_job and (part := other_constituent(places, scope["preferred"], scope["eligibility_terms"])):
         return part
     text = _place_text(fields)
-    if (names_wide_region(text) and not _regions_exclude_homes(text, homes)) or _names_home(fields, homes):
+    regions = _ANYWHERE_BEFORE_PLACE.sub(" ", text)
+    if (names_wide_region(regions) and not _regions_exclude_homes(regions, homes)) or _names_home(fields, homes):
         return None
     body_text = _bounded_body(body_text)
     excerpt = _place_text(body_text) if remote_job else ""
@@ -802,14 +812,32 @@ def _bare_city_countries(fields: str) -> list[str]:
         if (city := _entry_city(_entry_words(entry))) is not None:
             countries.append(CITY_COUNTRIES[city])
             continue
-        pieces = [_entry_city(_entry_words(piece)) for piece in entry[:300].split(",")] if "," in entry else []
+        raw_pieces = entry[:300].split(",") if "," in entry else []
+        pieces = [_entry_city(_entry_words(piece)) for piece in raw_pieces]
         if pieces and pieces[-1] is not None:
             countries.extend(CITY_COUNTRIES[city] for city in pieces if city is not None)
+        elif pieces and pieces[0] is not None and _states_of(raw_pieces[1:], CITY_COUNTRIES[pieces[0]]):
+            countries.append(CITY_COUNTRIES[pieces[0]])  # "Chennai, Tamil Nadu": the city and its own state
     return countries
 
 
+def _states_of(pieces: list[str], country: str) -> bool:
+    """Whether every piece names a state of ``country`` (``STATE_COUNTRIES``): "London, Ontario" names none of the
+    United Kingdom's, so its city is left alone."""
+    return bool(pieces) and all(STATE_COUNTRIES.get(_entry_words(piece)) == country for piece in pieces)
+
+
+# A note in brackets after a place that gives a former or other name ("Chennai (ex Madras)") is not part of its name.
+# Any other bracket keeps its words: "London (Ontario)" or "London (ON)" names a region the table cannot vouch for,
+# and "Stockholm (HQ)" an office word. Matched on folded text; bounded and linear.
+_BRACKETED_NOTE = re.compile(
+    r"\([ \t]{0,3}(?:ex|formerly|former|previously|aka|also known as|antes|antiguo|antigua|ehemals|fruher"
+    r"|anciennement)\b[^()]{0,100}\)"
+)
+
+
 def _entry_words(entry: str) -> str:
-    return " ".join(re.findall(r"[\w-]+", normalize_text(entry[:300])))
+    return " ".join(re.findall(r"[\w-]+", _BRACKETED_NOTE.sub(" ", normalize_text(entry[:300]))))
 
 
 # An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",

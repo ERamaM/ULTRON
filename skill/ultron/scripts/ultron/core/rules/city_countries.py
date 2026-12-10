@@ -58,7 +58,7 @@ CITY_COUNTRIES: dict[str, str] = {
     "abu dhabi": "united arab emirates", "istanbul": "turkey", "ankara": "turkey", "tunis": "tunisia",
     "almaty": "kazakhstan", "yerevan": "armenia", "karachi": "pakistan", "lahore": "pakistan", "shanghai": "china",
     "beijing": "china", "shenzhen": "china", "vladivostok": "russia", "moscow": "russia",
-    "sao jose dos campos": "brazil",
+    "sao jose dos campos": "brazil", "minsk": "belarus",
     # A/B session rn1: Australian clinics of a UK employer's board reached a profile in England. Left out: Perth
     # (also in Scotland), Melbourne (also in Florida), Sydney (also in Nova Scotia), Newcastle (also in England) and
     # Victoria (also a state).
@@ -68,6 +68,13 @@ CITY_COUNTRIES: dict[str, str] = {
     "joondalup": "australia", "toowoomba": "australia",
     # Canadian cities whose name points to Canada (London, Hamilton, Windsor and Kingston are left out).
     "calgary": "canada", "edmonton": "canada", "ottawa": "canada", "winnipeg": "canada", "mississauga": "canada",
+}
+
+# States that follow a city of the table above in a location entry ("Chennai, Tamil Nadu"; A/B session ab-sc2), with
+# their country. A city is read through them only when both name the same country.
+STATE_COUNTRIES: dict[str, str] = {
+    "tamil nadu": "india", "karnataka": "india", "maharashtra": "india", "telangana": "india", "haryana": "india",
+    "uttar pradesh": "india", "delhi": "india", "west bengal": "india", "gujarat": "india", "kerala": "india",
 }
 
 # ISO 3166 alpha-3 codes some boards put after the city ("Mohali, IND", "Hsinchu, TWN"; session ab-mat1). Values are

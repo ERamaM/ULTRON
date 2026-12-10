@@ -160,6 +160,7 @@ class _Lane:
     deferred: set[str] = field(default_factory=set)
     workday_left: int = 0
     gave_up: bool = False
+    in_family: Callable[[str], bool] | None = None
 
     def run(self) -> dict[int, BoardFetch]:
         """List every board of the lane; a paused vendor's boards are retried once, after the lane's other boards."""
@@ -204,7 +205,7 @@ class _Lane:
             return {"include_content": True}  # fetch then builds Greenhouse-hosted postings with no request
         if seed.ats != "workday":
             return {}
-        options: dict = {"preferred_locations": self.preferred_locations}
+        options: dict = {"preferred_locations": self.preferred_locations, "in_family": self.in_family}
         allowance = self.client.vendor_allowance("workday")
         if allowance is not None:
             options["max_pages"] = max(1, allowance // max(1, self.workday_left))
@@ -252,7 +253,7 @@ class _Lane:
 def sweep_boards(
     items: Sequence[tuple[int, object]], client, *, timeout: float, preferred_locations: Sequence[str] = (),
     max_lanes: int = MAX_LANES, budget_spent: threading.Event | None = None,
-    paused_lane_grace: float | None = None,
+    paused_lane_grace: float | None = None, in_family: Callable[[str], bool] | None = None,
 ) -> dict[int, BoardFetch]:
     """List the boards of ``items`` (``(index, seed)`` pairs), one lane per vendor, up to ``max_lanes`` at a time.
 
@@ -270,7 +271,8 @@ def sweep_boards(
     grace = PAUSED_LANE_GRACE_SECONDS if paused_lane_grace is None else paused_lane_grace
     sweep = SweepState(len(lanes), grace=grace)
     work: list[Callable[[], dict[int, BoardFetch]]] = [
-        _Lane(client, timeout, preferred_locations, spent, lane, sweep).run for lane in lanes.values()
+        _Lane(client, timeout, preferred_locations, spent, lane, sweep, in_family=in_family).run
+        for lane in lanes.values()
     ]
     out: dict[int, BoardFetch] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(max_lanes, len(work))), thread_name_prefix="ats-lane") as pool:

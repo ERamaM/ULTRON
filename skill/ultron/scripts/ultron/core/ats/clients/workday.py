@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import string
 from collections import deque
+from collections.abc import Callable
 from urllib.parse import urlparse
 
 from ultron.core.ats.clients.base import (
@@ -21,6 +22,11 @@ from ultron.core.rules.term_matching import normalize_text
 from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
 
 logger = logging.getLogger(__name__)
+
+# Pages in a row without one title of the profile's role family after which a board's listing stops: catalog boards
+# of large employers (1,000+ postings in chemistry or pharma) spent most of a finance run's Workday requests, drew
+# HTTP 429 and paused the vendor for the posting fetch that followed (live finance runs of 2026-12-10).
+WORKDAY_DRY_PAGES = 5
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
@@ -129,8 +135,13 @@ def fetch_workday_jobs(
     client: AtsHTTPClient,
     max_pages: int | None = None,
     preferred_locations: tuple[str, ...] = (),
+    in_family: Callable[[str], bool] | None = None,
 ) -> list[AtsPosting]:
-    """Fetch open postings from a Workday hosted career site."""
+    """Fetch open postings from a Workday hosted career site.
+
+    With ``in_family`` (a title test for the profile's role family), each listing (the whole board, and the board
+    filtered to the preferred countries) stops after ``WORKDAY_DRY_PAGES`` pages in a row with no title it accepts.
+    """
     fetch_json = client.request_json
     fetch_text = client.request_text
     if not locator_has_host(board_identifier):
@@ -149,6 +160,7 @@ def fetch_workday_jobs(
     out: list[AtsPosting] = []
     seen: set[str] = set()
     pages: deque[tuple[dict[str, list[str]], int, int | None]] = deque([({}, 0, None)])
+    dry_pages: dict[str, int] = {}  # per listing (its facets): pages in a row without a role-family title
     initial_cxs_error: HttpError | None = None
     for page in range(page_cap):
         if not pages:
@@ -217,7 +229,8 @@ def fetch_workday_jobs(
                 country_facets = _country_facets(payload, preferred_locations)
                 if country_facets:
                     pages.append((country_facets, 0, None))
-            pages.append((facets, next_offset, total))
+            if not _listing_ran_dry(jobs, facets, dry_pages, in_family):
+                pages.append((facets, next_offset, total))
         for job in jobs:
             if not isinstance(job, dict):
                 continue
@@ -257,6 +270,20 @@ def fetch_workday_jobs(
         raise initial_cxs_error
     # No postings extracted: an empty board, not an error.
     return out
+
+
+def _listing_ran_dry(
+    jobs: list, facets: dict[str, list[str]], dry_pages: dict[str, int], in_family: Callable[[str], bool] | None,
+) -> bool:
+    """Whether the listing of ``facets`` has now gone ``WORKDAY_DRY_PAGES`` pages without a role-family title."""
+    if in_family is None:
+        return False
+    key = repr(sorted(facets.items()))
+    if any(isinstance(job, dict) and in_family(str(job.get("title") or "")) for job in jobs):
+        dry_pages[key] = 0
+        return False
+    dry_pages[key] = dry_pages.get(key, 0) + 1
+    return dry_pages[key] >= WORKDAY_DRY_PAGES
 
 
 _JOB_SEGMENT = "job"

@@ -600,14 +600,16 @@ def _merge_counts(*counts: dict[str, int]) -> dict[str, int]:
 
 
 def _sweep_selected(seeds: list, prefetched: Mapping[str, list], client, *, timeout: float,
-                    preferred_locations) -> tuple[dict[int, BoardFetch], bool]:
-    """Outcomes of the selected boards by selection index: prefetched postings, the rest listed by the sweep."""
+                    preferred_locations, in_family=None) -> tuple[dict[int, BoardFetch], bool]:
+    """Outcomes of the selected boards by selection index: prefetched postings, the rest listed by the sweep.
+
+    ``in_family`` (the profile's role-family title test) stops a Workday board's listing once it runs dry of it."""
     outcomes = {index: BoardFetch(postings=prefetched[seed.seed_id])
                 for index, (seed, _group) in enumerate(seeds) if seed.seed_id in prefetched}
     budget_spent = threading.Event()
     outcomes.update(sweep_boards(
         [(index, seed) for index, (seed, _group) in enumerate(seeds) if index not in outcomes], client,
-        timeout=timeout, preferred_locations=preferred_locations, budget_spent=budget_spent,
+        timeout=timeout, preferred_locations=preferred_locations, budget_spent=budget_spent, in_family=in_family,
     ))
     return outcomes, budget_spent.is_set()
 
@@ -700,7 +702,7 @@ def discover_ats(run_id: str) -> dict:
     claims = confirmed_board_claims(inventory_rows(None))
     recovery = BoardRecovery(run["profile_slug"], profile_seed_scope(profile))
     outcomes, budget_spent = _sweep_selected(seeds, prefetched, client, timeout=timeout,
-                                             preferred_locations=scope["preferred"])
+                                             preferred_locations=scope["preferred"], in_family=titles.matches)
     for index, (seed, group) in enumerate(seeds):
         if outcomes[index].offer_recovery:
             recovery.offer(seed, group)

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from ultron.core.rules.geo_eu import EEA_NON_EU_COUNTRY_TERMS, EU_COUNTRY_TERMS
 from ultron.core.rules.geography import (
     COUNTRY_ALIASES,
+    COUNTRY_TERMS,
     GENERIC_REGION_TOKENS,
     WIDE_REGION_PHRASES,
     WIDE_REGION_WORDS,
+    location_scope,
+    names_home_place,
     names_wide_region,
 )
 from ultron.core.rules.term_matching import find_terms, normalize_text
@@ -100,3 +104,50 @@ def widest_covered_region(places: Iterable[str]) -> str:
         if covered >= _COVERAGE_SHARE * len(groups):
             return label
     return ""
+
+
+def _scope_lies_outside_emea(preferred: Iterable[str]) -> bool:
+    """Whether every ``location_scope.preferred`` entry is a known country outside EMEA or a region that is neither
+    European nor EMEA ("Brazil", "Remote LATAM"), with at least one country among them. An unrestricted entry
+    ("Worldwide", "Remote - Global") holds EMEA too."""
+    countries = 0
+    for entry in preferred:
+        if find_terms(normalize_text(entry), OPEN_REGIONS):
+            return False
+        text = " ".join(w for w in re.findall(r"\w+", normalize_text(entry)) if w not in GENERIC_REGION_TOKENS)
+        if not text:
+            continue
+        if names_wide_region(text):
+            if {*find_terms(text, WIDE_REGION_WORDS), *find_terms(text, WIDE_REGION_PHRASES)} & _EMEA_REGIONS:
+                return False
+            continue
+        if text not in COUNTRY_TERMS and not any(text in group for group in COUNTRY_ALIASES):
+            return False
+        if text in EMEA_COUNTRIES:
+            return False
+        countries += 1
+    return countries > 0
+
+
+_EMEA_REGIONS = frozenset({*EUROPEAN_REGIONS, "emea"})
+# Region words that name no place on their own ("Remote - Global"): they neither open nor limit a field here.
+_OPEN_REGION_WORDS = frozenset({*OPEN_REGIONS, *GENERIC_REGION_TOKENS})
+
+
+def names_only_emea_regions_outside_scope(location: str, remote_text: str, criteria: Mapping[str, Any] | None) -> bool:
+    """Whether the location fields name only European or EMEA regions ("Home based - EMEA", "Remote - Europe") for a
+    profile whose preferred places all lie outside EMEA ("Brazil", "Remote LATAM") and whose eligibility terms name
+    none of those regions.
+
+    Session ab-bk1: a Latin American profile sent "Home based - EMEA" postings to the agent, which dropped them all.
+    A field that also names a country, a home place or a region outside EMEA ("Americas; EMEA") is not read this way.
+    """
+    scope = location_scope({"criteria": criteria or {}})
+    if not _scope_lies_outside_emea(scope["preferred"]):
+        return False
+    text = normalize_text(f"{location or ''}\n{remote_text or ''}")
+    if find_terms(text, COUNTRY_TERMS) or names_home_place(location, remote_text, criteria):
+        return False
+    regions = {*find_terms(text, WIDE_REGION_WORDS), *find_terms(text, WIDE_REGION_PHRASES)} - _OPEN_REGION_WORDS
+    accepted = {normalize_text(term) for term in scope["eligibility_terms"]}
+    return bool(regions) and regions <= _EMEA_REGIONS and not regions & accepted

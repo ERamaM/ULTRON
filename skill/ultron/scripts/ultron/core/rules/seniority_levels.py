@@ -254,3 +254,41 @@ def names_excluded_student_level(title: str, excluded_terms: Iterable[str], role
         if match is None or not _names_a_programme(normalize_text(term), low[match.end():]):
             return True
     return bool(_LEADING_STAGE.match(title))
+
+
+# Title levels below senior ("Semi Senior" is a Spanish mid level, "Pleno" a Brazilian one). "Associate" only counts
+# as a level before a role ("Associate Backend Engineer"), not before a management level or after "Senior"
+# ("Associate Director", "Senior Associate").
+BELOW_SENIOR_TITLE_TERMS = (
+    "semi senior", "semi-senior", "semisenior", "semi sr", "semi-sr", "mid-level", "mid level", "midlevel",
+    "intermediate", "pleno", "plena",
+)
+_ASSOCIATE_LEVEL_RE = re.compile(
+    r"(?<!senior )(?<!sr )(?<!sr\. )\bassociate\b"
+    r"(?! (?:director|principal|partner|vice|vp|manager|head|general|dean|professor|counsel|staff)\b)"
+)
+_BELOW_SENIOR_RE = re.compile(
+    r"(?<!\w)(?:" + "|".join(re.escape(term) for term in sorted(BELOW_SENIOR_TITLE_TERMS, key=len, reverse=True))
+    + r")(?!\w)"
+)
+_LEVEL_TITLE_CHARS = 200
+
+
+def names_below_senior_level(title: str, preferred_terms: Iterable[str]) -> bool:
+    """Whether ``title`` names a level below senior for a profile whose preferred terms target only senior levels
+    (``targets_senior_level``). Session ab-bk1 sent "Semi Senior", "Intermediate", "Associate", "Mid-level" and
+    "Pleno" backend roles of a senior profile to the agent, which dropped every one.
+
+    A title that also names a preferred level once those words are left out ("Pleno/Senior", "Senior Compiler
+    Engineer, Intermediate Representation") is not below senior, nor is a level the preferred terms name themselves.
+    """
+    preferred_terms = tuple(preferred_terms)
+    if not targets_senior_level(preferred_terms):
+        return False
+    low = " ".join(normalize_text(title)[:_LEVEL_TITLE_CHARS].split())
+    named = [*find_terms(low, BELOW_SENIOR_TITLE_TERMS), *(["associate"] if _ASSOCIATE_LEVEL_RE.search(low) else [])]
+    # A level the profile itself prefers ("pleno, senior") is never below what it asks for (Codex review of #265).
+    if not named or find_terms(" | ".join(preferred_terms), named):
+        return False
+    rest = _ASSOCIATE_LEVEL_RE.sub(" ", _BELOW_SENIOR_RE.sub(" ", low))
+    return not find_terms(rest, preferred_terms)

@@ -10,6 +10,7 @@ from ultron.core.discovery.localized_queries import market_languages
 from ultron.core.final_row import _assemble_final_row, fallback_fit_signals, prepare_geography
 from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluation, RunSummary
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
+from ultron.core.ranker.final_rows import list_locations
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
 from ultron.core.rules.geography import (
@@ -140,7 +141,7 @@ def finalize(run_id: str) -> dict:
         # or "remote-first company operating across Europe, so you can work from wherever you feel most comfortable".
         agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
         agent_keep = key in agent and evaluation.verdict == "keep"
-        remote_job = is_full_remote_only(job.remote_text, job.body_text)
+        remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
         # A country explicitly qualifying a remote location needs role-level evidence to broaden its scope.
         country_qualified_remote = (
             has_remote_work_hint(job.location.lower()) and len(listed_countries(job.location)) == 1
@@ -171,6 +172,9 @@ def finalize(run_id: str) -> dict:
         if language_limited:
             evaluation = evaluation.model_copy(update={"verdict": "unsure", "keep": False, "eligibility": "unknown"})
             geo_risk_note = geo_risk_note or language_note(required)
+        # A posting filter merged with its per-city copies lists their cities, as finalize's own merge would.
+        if entry.get("location_copies"):
+            job = job.model_copy(update={"location": list_locations([job.location, *entry["location_copies"]])})
         row = _assemble_final_row(
             job, evaluation,
             heur_remote_policy=geography.remote_policy,

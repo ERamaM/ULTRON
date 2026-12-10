@@ -309,6 +309,17 @@ ONSITE_NEGATION_TERMS = {
     "remote or onsite",
     "remote or on-site",
     "work from home or office",
+    # A conditional work mode is no requirement: "En caso de requerir modalidad híbrida o presencial, serás informado".
+    "en caso de requerir",
+    "en caso de que se requiera",
+    "caso seja necessario",
+    # Spanish and Portuguese negations and remote alternatives of a work-mode label, on accent-folded text.
+    "sin trabajo presencial",
+    "sem trabalho presencial",
+    "no es presencial",
+    "nao e presencial",
+    " o remot",
+    " ou remot",
 }
 REMOTE_CONFLICT_NEGATION_TERMS = {
     "no relocation",
@@ -339,6 +350,10 @@ ONSITE_BODY_CONFLICT_PATTERNS = (
     r"\b(?:work(?:ing)?\s+from\s+home|wfh)\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
     r"\b(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\s+(?:from\s+home|remotely|in\s+(?:the\s+)?office)\b",
     r"\bin\s+(?:the\s+)?office\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
+    # Spanish and Portuguese work-mode labels, read on accent-folded text (session ab-bk1: "Modalidad: Híbrida").
+    r"\bmodalidade?(?: de (?:trabajo|trabalho))?\s*(?::\s*)?(?:hibrid[ao]|presencial)\b",
+    r"\b(?:modelo|regime|regimen|esquema|formato|trabajo|trabalho)(?: de (?:trabajo|trabalho))? (?:hibrido|presencial)\b",
+    r"\b100% presencial\b",
 )
 HYBRID_WORK_CONTEXT_TERMS = {
     "work arrangement",
@@ -399,6 +414,8 @@ ROLE_BRIDGE_TITLE_TERMS = {
     "data scientist",
     "infrastructure engineer",
 }
+# Generic words a title may insert inside a role term ("Backend Software Engineer" for "backend engineer").
+ROLE_TERM_FILLER_WORDS = frozenset({"software"})
 # Titles that name no field ("Member of Technical Staff, Agentic Environments" at AI labs, campaign C21): only
 # the body tells the role, so one scoring in the gray zone with a profile signal goes to review.
 FIELDLESS_TITLE_TERMS = ("member of technical staff", "technical staff", "research staff")

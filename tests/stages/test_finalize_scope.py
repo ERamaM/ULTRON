@@ -636,3 +636,13 @@ def test_an_agent_keep_whose_presence_sentence_also_opens_the_eu_stays(capsys):
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Germany", "Remote Germany", body)],
                 verdicts={"Germany": "keep"})
     assert rows["Germany"]["evaluation_verdict"] == "keep"
+
+
+def test_an_unjudged_keep_whose_title_states_remote_is_not_confined_to_its_city(capsys):
+    # Codex review of #266: "(Remote, EU)" in the title with only "Warsaw" in the location fields was limited to Poland.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    rows = _run(capsys, [("Senior Machine Learning Engineer (Remote, EU)", "Warsaw", "Warsaw",
+                          ML_BODY + " This is a fully remote position.")], profile)
+    assert rows["Warsaw"]["evaluation_verdict"] == "keep"
+    assert "location limited" not in rows["Warsaw"]["eligibility_evidence"]

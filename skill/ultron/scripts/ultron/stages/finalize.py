@@ -25,7 +25,7 @@ from ultron.core.rules.geography import (
     restricted_countries_label,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
-from ultron.core.rules.hard_filters_signals import has_remote_work_hint
+from ultron.core.rules.hard_filters_signals import has_remote_work_hint, title_states_remote
 from ultron.core.rules.language_requirements import language_note, other_required_languages, valid_spoken_languages
 from ultron.core.rules.seniority_levels import (
     is_mid_level_posting,
@@ -148,8 +148,10 @@ def finalize(run_id: str) -> dict:
         # fields say nothing of remote work ("Warsaw", "Slovakia"): only the body made it look remote ("distributed
         # team"), so it is checked as the job at its location and a company blurb in the body ("a leading European
         # company", "distributed across the globe") no longer lifts the limit (A/B session fs1: unjudged keeps in
-        # Athens, Poland, Slovakia and Warsaw stayed confident keeps for a profile in Spain).
-        fields_remote = has_remote_work_hint(f"{job.location}\n{job.remote_text}".lower())
+        # Athens, Poland, Slovakia and Warsaw stayed confident keeps for a profile in Spain). A title that sets remote
+        # work apart ("Engineer (Remote, EU)") counts as such a field (Codex review of #266).
+        fields_remote = (has_remote_work_hint(f"{job.location}\n{job.remote_text}".lower())
+                         or title_states_remote(job.title or ""))
         country_qualified_remote = any(
             has_remote_work_hint(field.lower()) and len(listed_countries(field)) == 1
             for field in (job.location, job.remote_text)

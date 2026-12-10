@@ -49,7 +49,13 @@ from ultron.infra.net import (
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
-from ultron.stages.board_listing import BOARD_LISTING_FIELDS, board_listing_job, listed_job
+from ultron.stages.board_listing import (
+    BOARD_LISTING_FIELDS,
+    MIN_BOARD_TEXT_CHARS,
+    board_listing_job,
+    listed_job,
+    reads_job_api,
+)
 from ultron.stages.feed_listing import feed_listing_job
 from ultron.stages.fetch_order import fetch_order
 from ultron.stages.http_factory import client_for_run
@@ -116,6 +122,18 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
         published=str(payload.get("first_published") or ""), updated_at=str(payload.get("updated_at") or ""),
     )
     return job, job.apply_url
+
+
+def _job_api_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -> PostingFetch | None:
+    """A Greenhouse-hosted board posting read from the per-job API, or ``None`` to read its page instead."""
+    fallback = _greenhouse_api_fallback(candidate, client)
+    if fallback is None or len((fallback[0].body_text or "").strip()) < MIN_BOARD_TEXT_CHARS:
+        return None
+    job = fallback[0]
+    job.apply_url = resolve_apply_url(candidate, job.apply_url, None, allowed_domains)
+    job.domain = domain_of(job.apply_url)
+    job.apply_available = True  # listed on the board right now, like a listing with text
+    return PostingFetch(job=job, ats_fingerprint=True, final_url=job.apply_url)
 
 
 def _misses_board_title(candidate: CandidateUrl, low_body: str) -> bool:
@@ -580,6 +598,8 @@ def fetch_posting(
         if vendor.lower() != SUCCESSFACTORS_VENDOR:
             board = host if known_sap_host else ""
         return _fetch_successfactors(candidate, board, client, successfactors_pages or SuccessFactorsPages())
+    if reads_job_api(candidate) and (listed := _job_api_posting(candidate, client, allowed_domains)) is not None:
+        return listed
     try:
         if _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
             # Try the job API after the first 429, before an HTML retry can trip the vendor breaker.

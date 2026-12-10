@@ -7,7 +7,8 @@ instead of re-reading the posting page and the per-job API.
 Only Greenhouse-hosted postings (``absolute_url`` on ``greenhouse.io``) qualify: their page adds nothing the listing
 lacks (no JSON-LD, so no ``validThrough`` deadline or ``applicantLocationRequirements``), and the listing itself is
 the evidence that the posting is open. A board whose postings live on the company's own site (``?gh_jid=`` URLs) is
-still fetched page by page, because that site may publish JSON-LD geography and deadlines.
+still fetched page by page, because that site may publish JSON-LD geography and deadlines. A Greenhouse-hosted
+posting whose listing had no text (a board too large to list with it) is read from the per-job API in one request.
 """
 
 from __future__ import annotations
@@ -42,15 +43,28 @@ def board_listing_fields(vendor: str, posting: AtsPosting) -> dict[str, str]:
     raw = posting.raw_payload or {}
     posting_url = str(raw.get("absolute_url") or "").strip()
     text = (posting.description or "").strip()
-    if vendor != "greenhouse" or len(text) < MIN_BOARD_TEXT_CHARS or not _greenhouse_hosted(posting_url):
+    if vendor != "greenhouse" or not _greenhouse_hosted(posting_url):
         return {}
-    return {
-        "board_text": text[:MAX_BOARD_TEXT_CHARS],
+    fields = {
         "board_posting_url": posting_url,
         # The listing's posted_at falls back to an edit date: only first_published is a publication date.
         "board_published_at": str(raw.get("first_published") or "").strip(),
         "board_updated_at": str(raw.get("updated_at") or "").strip(),
     }
+    # A listing without a usable text (a board too large to list with it) still marks the posting as hosted on
+    # Greenhouse: ``fetch`` then reads it from the per-job API (``reads_job_api``).
+    return {"board_text": text[:MAX_BOARD_TEXT_CHARS], **fields} if len(text) >= MIN_BOARD_TEXT_CHARS else fields
+
+
+def reads_job_api(candidate: CandidateUrl) -> bool:
+    """Whether ``fetch`` reads a Greenhouse board candidate from the per-job API instead of its page.
+
+    The board listed the posting as hosted on Greenhouse but gave no usable text: one API call returns what the
+    listing with text would have carried, where the posting link costs a redirect and a page.
+    """
+    return (candidate.source_type == "ats_api" and candidate.source_key.lower().startswith("greenhouse:")
+            and len((candidate.board_text or "").strip()) < MIN_BOARD_TEXT_CHARS
+            and _greenhouse_hosted(candidate.board_posting_url))
 
 
 def listed_job(

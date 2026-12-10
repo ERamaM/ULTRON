@@ -21,7 +21,13 @@ from ultron.seeds.custom_domain import (
     page_posting_urls,
     serves_page_posting,
 )
-from ultron.seeds.guess_deferral import deferred_guesses, evidenced_vendors, split_guesses
+from ultron.seeds.guess_deferral import (
+    deferred_guesses,
+    evidenced_vendors,
+    guess_share,
+    has_guess_room,
+    split_guesses,
+)
 from ultron.seeds.guesses import guessed_boards
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
@@ -219,6 +225,7 @@ def verify_proposal(
     skipped_vendors = set(excluded_vendors)
     seen: set[tuple[str, str]] = set()
     answered: dict[tuple[str, str], list] = {}  # boards that answered, with their postings
+    evidence: frozenset[str] = frozenset()  # low-yield vendors the proposal or its careers page points to
 
     def probe(candidates: list[tuple[str, str]], mode: str, source_url: str = "", accept=None) -> VerifyResult | None:
         """Try ``candidates``; ``mode``: explicit | guess | company_page | aggregator_page.
@@ -236,6 +243,9 @@ def verify_proposal(
                         continue
                     jobs = answered[key]  # a guessed board the page now links: judge it again, no new request
                 elif ats in skipped_vendors:
+                    continue
+                elif mode == "guess" and not has_guess_room(client, ats, guess_share(ats, evidence)):
+                    vendor_budget = True  # the run's guess share of this vendor is spent: not checked
                     continue
                 else:
                     seen.add(key)
@@ -354,7 +364,8 @@ def verify_proposal(
                 return found
             if budget_spent:
                 return budget_exhausted()
-    if not stopped and (found := probe(deferred_guesses(low_yield, evidenced_vendors(p, links)), "guess")):
+    evidence = evidenced_vendors(p, links)
+    if not stopped and (found := probe(deferred_guesses(low_yield, evidence), "guess")):
         return found
     if budget_spent:
         return budget_exhausted()

@@ -4,6 +4,10 @@ In measured deep runs, verification sent 555-640 of its 1,000-1,190 requests to 
 vendors and found no board with them. ``verify_proposal`` therefore tries their guesses only after the other vendors'
 guesses and the careers-page hop, at most ``LOW_YIELD_GUESS_CAP`` of them per proposal. A vendor that the proposal's
 own domain or URLs, or a link on its careers page, point to keeps every guess.
+
+Slug guesses also stop once the run has spent ``GUESS_VENDOR_SHARE`` of a vendor's request cap
+(``LOW_YIELD_GUESS_SHARE`` for a low-yield vendor nothing points to), so guessing can never take the requests that
+discover and fetch need for the boards already known.
 """
 
 from __future__ import annotations
@@ -17,6 +21,14 @@ from ultron.seeds.proposal import Proposal
 
 # Low-yield guesses a proposal may still send without evidence: the first slug on each low-yield vendor.
 LOW_YIELD_GUESS_CAP = len(LOW_YIELD_VENDORS)
+# Share of a vendor's per-run request cap that the run may have spent when a slug guess is sent; past it, guesses on
+# that vendor are skipped and only boards a proposal names or links are still verified. Verification may spend half
+# the cap and discover a quarter more, so fetch keeps at least a quarter; in A/B session ab-fin5 (run x3) slug
+# guesses took Greenhouse's whole verification half and 49 Greenhouse postings went unfetched. A low-yield vendor
+# that nothing points to gets a smaller share: in that run domain-slug proposals sent 212 BambooHR, 202 Jobvite and
+# 122 Homerun requests for 4 boards.
+GUESS_VENDOR_SHARE = 0.3
+LOW_YIELD_GUESS_SHARE = 0.15
 
 
 def split_guesses(pairs: Iterable[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -54,3 +66,17 @@ def deferred_guesses(low_yield: Sequence[tuple[str, str]], evidence: frozenset[s
         if pair[0] not in evidence and len(others) < LOW_YIELD_GUESS_CAP and all(o[0] != pair[0] for o in others):
             others.append(pair)
     return [*backed, *others]
+
+
+def guess_share(vendor: str, evidence: frozenset[str] = frozenset()) -> float:
+    """The share of ``vendor``'s run cap up to which its slug guesses are sent (``evidence``: vendors pointed to)."""
+    return LOW_YIELD_GUESS_SHARE if vendor in LOW_YIELD_VENDORS and vendor not in evidence else GUESS_VENDOR_SHARE
+
+
+def has_guess_room(client: object, vendor: str, share: float) -> bool:
+    """Whether the run has spent less than ``share`` of ``vendor``'s request cap (always, without a vendor cap)."""
+    budget = getattr(client, "vendor_budget", None)
+    cap = getattr(budget, "max_requests", None)
+    if budget is None or not cap:
+        return True
+    return budget.requests.get(vendor, 0) < int(cap * share)

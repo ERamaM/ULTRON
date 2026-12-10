@@ -163,6 +163,18 @@ def _hiring_thread_id(search_data: object) -> str:
     return ""
 
 
+_HN_WORK_MODES = frozenset({"remote", "fully remote", "remote-first", "hybrid", "on-site", "onsite", "in-office"})
+
+
+def _hn_role_title(parts: list[str]) -> str:
+    """Read the role beside the company, skipping a standalone work mode before it."""
+    if len(parts) < 2:
+        return ""
+    if len(parts) > 2 and " ".join(parts[1].casefold().split()) in _HN_WORK_MODES:
+        return parts[2]
+    return parts[1]
+
+
 def collect_hn_who_is_hiring(
     timeout: int, *, max_comments: int, request_json, search_url: str, items_url: str
 ) -> tuple[list[dict], list[dict]]:
@@ -203,8 +215,7 @@ def collect_hn_who_is_hiring(
         if company_name or url:
             rows.append(
                 {
-                    # HN convention: "Company | Role | Location | ...".
-                    "title": parts[1] if len(parts) > 1 else "",
+                    "title": _hn_role_title(parts),
                     "company_name": company_name,
                     "url": url,
                     "source": "hn_who_is_hiring",

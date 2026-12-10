@@ -203,10 +203,16 @@ def _hn_rows(search: object, text: str = "Acme | Senior Data Engineer | Remote (
     return rows
 
 
-def test_hn_rows_take_the_role_field_as_title():
-    rows = _hn_rows({"hits": [{"objectID": "9", "title": "Ask HN: Who is hiring? (December 2026)"}]})
-    assert rows[0]["title"] == "Senior Data Engineer"
-    assert rows[0]["headline"] == "Acme | Senior Data Engineer | Remote (EU) | Full-time"
+@pytest.mark.parametrize(("headline", "title"), [
+    ("Acme | Senior Data Engineer | Remote (EU) | Full-time", "Senior Data Engineer"),
+    ("Acme | REMOTE | ML Engineer", "ML Engineer"),
+    ("Acme | Remote Sensing Engineer | Paris", "Remote Sensing Engineer"),
+    ("Acme", ""),
+])
+def test_hn_rows_take_the_role_field_as_title(headline, title):
+    rows = _hn_rows({"hits": [{"objectID": "9", "title": "Ask HN: Who is hiring? (December 2026)"}]}, text=headline)
+    assert rows[0]["title"] == title
+    assert rows[0]["headline"] == headline
 
 
 def test_hn_search_skips_hits_that_are_not_a_hiring_thread():

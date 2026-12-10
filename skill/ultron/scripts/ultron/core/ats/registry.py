@@ -270,6 +270,9 @@ def _simple_company(seed_company: str, board_identifier: str) -> str:
         return _workday_site_name(board_identifier)  # a Workday host path spells no name before its site
     if not company_hint:
         return _board_slug_name(board_identifier)
+    if "." in host:
+        # A host-style board (Workday, Taleo, iCIMS) spells a hostname, never a better name than the hint.
+        return company_hint
     company_slug = _slugify_company(company_hint)
     board_slug = _slugify_company(board_identifier.split("/", 1)[0])
     if (

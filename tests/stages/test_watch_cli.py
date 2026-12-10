@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 
+import httpx
 import pytest
 from toolkit_helpers import cli, offline
 
 from ultron.cli import main
+from ultron.core.models import AtsBoardSeed
 from ultron.exports.web_watch import read_closed_watch
 from ultron.infra import home
 from ultron.profiles import store as profiles
+from ultron.stages import http_factory, watch_boards
 from ultron.stages import watch as watch_stage
+from ultron.storage import ledger, watchlist
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +44,73 @@ def test_watch_queries_a_board_outside_the_inventory(capsys):
     out = cli(capsys, "watch", "--profile", profiles.EXAMPLE_SLUG)
     assert out["boards"] == 1 and out["new_postings"] >= 1
     assert cli(capsys, "watch", "--profile", profiles.EXAMPLE_SLUG)["new_postings"] == 0  # recorded once
+
+
+@pytest.mark.parametrize("board", ["https://jobs.lever.co/MixedCase", "lever:MixedCase"])
+def test_watch_uses_the_original_lever_token_for_boards_outside_inventory(capsys, board):
+    slug = profiles.EXAMPLE_SLUG
+    requests = []
+
+    def respond(request):
+        if request.url.path.startswith("/v0/postings/"):
+            requests.append(request.url.path)
+        if request.url.path == "/v0/postings/MixedCase":
+            return httpx.Response(200, json=[{
+                "text": "Senior ML Engineer",
+                "hostedUrl": "https://jobs.lever.co/MixedCase/590250cd-e8a4-4aeb-a999-2e6cff591ef2",
+                "categories": {"location": "Spain"},
+                "workplaceType": "remote",
+            }])
+        return httpx.Response(404)
+
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(respond), resolver=lambda _host, _port: ["93.184.216.34"],
+        sleep=lambda _delay: None, min_interval_per_host=0.0,
+    )
+    added = cli(capsys, "watchlist", "add", "--profile", slug, "--board", board)
+    assert added["add"] == "lever:mixedcase"
+    cli(capsys, "watchlist", "add", "--profile", slug, "--board", "lever:mixedcase")
+    assert cli(capsys, "watch", "--profile", slug)["boards"] == 1
+    assert requests == ["/v0/postings/MixedCase"]
+    cli(capsys, "watchlist", "remove", "--profile", slug, "--board", board)
+    assert cli(capsys, "watchlist", "list", "--profile", slug)["watched"] == []
+
+
+def test_explicit_lever_locator_keeps_inventory_metadata(capsys, monkeypatch):
+    slug = profiles.EXAMPLE_SLUG
+    inventory = AtsBoardSeed(
+        seed_id="existing", ats="lever", board_identifier="mixedcase", company="Existing", priority=17,
+    )
+    monkeypatch.setattr(watch_boards, "load_inventory", lambda _: [inventory])
+    cli(capsys, "watchlist", "add", "--profile", slug, "--board", "lever:MixedCase")
+    [seed] = watch_boards.watch_seeds({"profile_slug": slug})
+    assert seed == inventory.model_copy(update={"board_identifier": "MixedCase"})
+
+
+def test_v10_watch_rows_and_automatically_watched_boards_recover_lever_case_from_history():
+    slug = profiles.EXAMPLE_SLUG
+    with closing(ledger.connect()) as conn, conn:
+        watchlist.add(conn, slug, "lever:formerboard", "Former board")
+        watchlist.remove(conn, slug, "lever:blocked")
+        conn.execute("ALTER TABLE watchlist DROP COLUMN board_identifier")
+        conn.execute("PRAGMA user_version = 10")
+        conn.executemany(
+            "INSERT INTO jobs (identity_key, canonical_url, source_key, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)",
+            [
+                ("k1", "https://jobs.lever.co/FormerBoard/1", "lever:formerboard", "2026-01-01", "2026-01-01"),
+                ("k2", "https://jobs.lever.co/OtherBoard/2", "lever:formerboard", "2026-01-02", "2026-01-02"),
+                ("k3", "https://jobs.eu.lever.co/HistoryOnly/3", "lever:historyonly", "2026-01-01", "2026-01-01"),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO seed_yield_runs (profile_slug, seed_key, run_id, kept) VALUES (?, ?, 'r1', 1)",
+            [(slug, "lever:historyonly"), (slug, "lever:blocked")],
+        )
+    seeds = watch_boards.watch_seeds({"profile_slug": slug})
+    assert [seed.board_identifier for seed in seeds] == ["FormerBoard", "HistoryOnly"]
+    with closing(ledger.connect()) as conn:
+        assert watchlist.blocked(conn, slug) == {"lever:blocked"}
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == ledger.SCHEMA_VERSION
 
 
 def test_saved_search_watch_applies_overrides(capsys):

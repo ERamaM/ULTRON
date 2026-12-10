@@ -198,10 +198,11 @@ def test_ledger_v10_creates_the_catalog_tables_on_an_existing_v9_ledger(tmp_path
         conn.execute("DROP TABLE board_listings")
         conn.execute("DROP TABLE board_family_counts")
         conn.execute("DROP TABLE board_leads")
+        conn.execute("ALTER TABLE watchlist DROP COLUMN board_identifier")
         conn.execute("PRAGMA user_version = 9")
         conn.commit()
     with closing(ledger.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == ledger.SCHEMA_VERSION == 10
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == ledger.SCHEMA_VERSION
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
         assert {"board_listings", "board_family_counts", "board_leads"} <= tables
     with closing(sqlite3.connect(path)) as conn:

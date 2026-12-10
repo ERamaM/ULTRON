@@ -35,14 +35,20 @@ def _require_filter(run_id: str) -> None:
 
 
 def record_evaluations(run_id: str, path: Path) -> dict:
-    """Store agent evaluation verdicts for ambiguous postings in a run."""
+    """Store agent evaluation verdicts for ambiguous postings in a run.
+
+    A missing file, or one with no evaluation line, raises ``RecordError``: nothing is recorded silently.
+    """
     _require_filter(run_id)
     out_dir = runs.run_dir(run_id)
     ambiguous = {r["identity_key"] for r in runs.read_jsonl(out_dir / "ambiguous.jsonl")}
     valid = ambiguous | {r["identity_key"] for r in runs.read_jsonl(out_dir / "kept.jsonl")}
 
+    source = Path(path)
+    if not source.is_file():
+        raise RecordError({"line": 0, "reason": f"evaluation file not found: {source.name}"})
     parsed: list[tuple[str, dict]] = []
-    for number, line in enumerate(runs.jsonl_lines(Path(path).read_text(encoding="utf-8")), start=1):
+    for number, line in enumerate(runs.jsonl_lines(source.read_text(encoding="utf-8")), start=1):
         if not line.strip():
             continue
         try:
@@ -64,6 +70,9 @@ def record_evaluations(run_id: str, path: Path) -> dict:
             raise RecordError({"line": number, "identity_key": key, "reason": reason}) from None
         evaluation.evaluation_source = "agent"
         parsed.append((key, evaluation.model_dump(mode="json")))
+    if not parsed:
+        # An empty file is almost always a write that failed: recording nothing must not look like success.
+        raise RecordError({"line": 0, "reason": "the evaluation file holds no evaluations"})
 
     with closing(open_file_lock(out_dir / ".evaluations.lock", exclusive=True)):
         merged = {r["identity_key"]: r for r in runs.read_jsonl(out_dir / "evaluations.jsonl")}

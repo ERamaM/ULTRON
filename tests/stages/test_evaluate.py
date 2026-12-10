@@ -208,3 +208,15 @@ def test_concurrent_disjoint_evaluations_preserve_every_acknowledged_verdict(tmp
         assert first.result(timeout=5)["recorded"] == second.result(timeout=5)["recorded"] == 1
     final = real_read(runs.run_dir(run_id) / "evaluations.jsonl")
     assert {row["identity_key"] for row in final} == set(keys)
+
+
+def test_record_rejects_an_empty_or_missing_file(tmp_path, capsys):
+    run_id = _filtered(capsys)
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("\n\n", encoding="utf-8")
+    for source in (str(empty), str(tmp_path / "missing.jsonl")):
+        assert main(["evaluate", "record", "--run", run_id, "--from", source]) == 2
+        out = json.loads(capsys.readouterr().out)
+        assert out["error"] == "invalid_evaluation" and "recorded" not in out
+    assert not (runs.run_dir(run_id) / "evaluations.jsonl").exists()
+    assert "evaluate" not in runs.load_run(run_id)["stages_done"]

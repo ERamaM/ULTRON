@@ -13,6 +13,8 @@ import yaml
 
 from ultron.cover_letter import templates, truth
 from ultron.cover_letter.draft import (
+    MARKDOWN_SALUTATION,
+    MARKDOWN_SIGNOFF,
     CoverLetterDocument,
     load_cover_letter_draft,
     parse_json_cover_letter,
@@ -53,10 +55,12 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
         "tone": doc.tone,
     }
     clean_fm = {k: v for k, v in fm_data.items() if v}
+    # The visible Markdown stays editable. Only the optional boundary labels are stored here.
+    clean_fm["body_sections"] = [name for name, text in (("opening", doc.opening), ("closing", doc.closing)) if text]
     yaml_str = yaml.safe_dump(clean_fm, sort_keys=False, allow_unicode=True).strip()
     parts: list[str] = ["---", yaml_str, "---", ""]
     if doc.salutation:
-        parts.extend([doc.salutation, ""])
+        parts.extend([MARKDOWN_SALUTATION, doc.salutation, ""])
     if doc.opening:
         parts.extend([doc.opening, ""])
     for para in doc.paragraphs:
@@ -68,9 +72,9 @@ def render_cover_letter_markdown(doc: CoverLetterDocument) -> str:
     if doc.closing:
         parts.extend([doc.closing, ""])
     if doc.signoff:
-        parts.append(doc.signoff)
-    if doc.candidate_name:
-        parts.append(doc.candidate_name)
+        parts.extend([MARKDOWN_SIGNOFF, doc.signoff])
+        if doc.candidate_name:
+            parts.append(doc.candidate_name)
     return "\n".join(parts).rstrip() + "\n"
 
 

@@ -363,8 +363,9 @@ def _resolve_interval(start: YearMonth, end: YearMonth, *, is_present: bool, as_
     elif end.year_only:
         end_month = 12 if end.year > start.year else 6
         end = YearMonth(end.year, end_month, year_only=True)
-    if end.year_only and end.year == as_of.year and end.month > as_of.month:
-        end = YearMonth(end.year, as_of.month, year_only=True)
+    if end.index > YearMonth(as_of.year, as_of.month).index:
+        # Months after as_of have not been worked yet, whatever the precision of the stated end.
+        end = YearMonth(as_of.year, as_of.month, year_only=end.year_only)
     if end.index < start.index:
         return None
     return start, end
@@ -543,8 +544,8 @@ def _entry_bounds(entry: ExperienceEntry, as_of: date) -> tuple[tuple[int, int],
     cap = YearMonth(as_of.year, as_of.month).index
     earliest_start = _uncertain_endpoint(first, latest=False)
     latest_start = min(cap, _uncertain_endpoint(first, latest=True))
-    earliest_end = _uncertain_endpoint(last, latest=False)
-    latest_end = min(cap, _uncertain_endpoint(last, latest=True)) if last.year_only else last.index
+    earliest_end = min(cap, _uncertain_endpoint(last, latest=False))
+    latest_end = min(cap, _uncertain_endpoint(last, latest=True))
     return (latest_start, earliest_end), (earliest_start, latest_end)
 
 

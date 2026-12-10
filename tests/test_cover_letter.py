@@ -597,6 +597,27 @@ def test_custom_template_split_runs_headers_multiline_and_roundtrip(tmp_path: Pa
     assert "Application dated 2026-11-21" in out_ftr
 
 
+@pytest.mark.parametrize("placeholder", ["{{body}}", "{{paragraphs}}", "{{highlights}}"])
+def test_inline_multiline_placeholder_reports_an_invalid_template(tmp_path, capsys, placeholder):
+    template = tmp_path / "inline.docx"
+    template.write_bytes(_make_custom_docx(
+        f'<w:document xmlns:w="{W_NS}"><w:body>'
+        f'<w:p><w:r><w:t>Highlights: {placeholder}</w:t></w:r></w:p></w:body></w:document>'
+    ))
+    draft = tmp_path / "draft.json"
+    draft.write_text('{"opening": "I built dependable services."}', encoding="utf-8")
+    output = tmp_path / "result.docx"
+
+    code = cli.main(["cover-letter", "build-docx", "--from", str(draft), "--out", str(output),
+                     "--template-file", str(template)])
+
+    assert code == 2
+    assert json.loads(capsys.readouterr().out) == {
+        "error": "invalid_input", "detail": f"{placeholder} must be alone in its paragraph",
+    }
+    assert not output.exists()
+
+
 def test_custom_template_security_rejections(tmp_path: Path):
     doc = builder.CoverLetterDocument(candidate_name="Ada", opening="Opening.")
 

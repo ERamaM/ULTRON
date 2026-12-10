@@ -67,7 +67,9 @@ def _load_cv_with_inspection(
         inspected = _inspect_docx(content, report=report, page_count=count)
     else:
         pages, meta = cv.inspect_pdf(content, use_cache=not fs.is_link(path))
-        clean = cv._clean_text("\n".join(pages), cv.MAX_CV_CHARS)
+        joined = "\n".join(pages)
+        # A scanned PDF has no text layer: keep auditing so the format check reports scanned_or_sparse_pdf.
+        clean = cv._clean_text(joined, cv.MAX_CV_CHARS) if joined.strip() else ""
         inspected = (clean, int(meta.get("page_count", len(pages))), "pdf", meta)
     visual = preview.publish_source_preview(
         path, content, inspected[3], pages=inspected[1], docx_count=count,

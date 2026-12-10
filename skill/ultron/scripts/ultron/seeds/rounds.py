@@ -47,10 +47,6 @@ MIN_YIELD = 0.25
 MIN_MEASURED = 5
 # At most this many tried company names are printed by ``seeds plan`` (repeats are refused at verify anyway).
 MAX_EXCLUDE_SHOWN = 300
-# Verification outcomes that never checked the board: they do not count in the yield or as tried.
-_UNCHECKED = frozenset({
-    "budget_exhausted", "host_blocked", "host_budget_exhausted", "page_budget_exhausted", "vendor_budget_exhausted",
-})
 
 PROPOSAL_SCHEMA: dict = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -209,7 +205,9 @@ def tried(run: dict, rounds: list[dict]) -> tuple[set[str], set[str], list[str]]
     A company is excluded wholesale only when one of its seeds counts toward the target (``_counts``). A board
     is excluded when the profile already holds it as a confirmed seed (its own or a fitting pack seed), or an
     earlier round checked it; a guessed board of unknown ownership stays open, so an explicit proposal can
-    promote it. A company that failed in an earlier round may come back with a different board."""
+    promote it. A company that failed in an earlier round may come back with a different board; one an earlier round
+    left unchecked (``UNCHECKED_REASONS``: a budget, a block or a vendor pause) is not shown, since it may come back
+    unchanged."""
     profile = run.get("profile_snapshot") or {}
     sectors = profile_sector_values((profile.get("criteria") or {}).get("sectors"))
     geo, region_text = geo_scope(profile), _profile_region_text(profile)
@@ -231,8 +229,9 @@ def tried(run: dict, rounds: list[dict]) -> tuple[set[str], set[str], list[str]]
             names.append(seed.company)
     for record in rounds:
         boards.update(record.get("boards", []))
+        unchecked = {seeds.company_key(name) for name in record.get("unchecked_companies", [])}
         for name in record.get("companies", []):
-            if (key := seeds.company_key(name)) and key not in shown:
+            if (key := seeds.company_key(name)) and key not in shown and key not in unchecked:
                 shown.add(key)
                 names.append(name)
     return companies, boards, names
@@ -297,13 +296,16 @@ def round_record(*, number: int, received: int, repeats: list[str], rows: list[d
                  fitting_before: int, fitting_after: int) -> dict:
     """The ``seed_rounds.jsonl`` row of one verified round."""
     reasons = [r.reason for r in results if r.status != "verified"]
-    unchecked = sum(1 for reason in reasons if reason in _UNCHECKED)
+    unchecked = sum(1 for reason in reasons if reason in seeds.UNCHECKED_REASONS)
     boards = []
+    unchecked_companies = []
     # ``results`` follows ``rows`` (a round file has no invalid line). A proposal the budget or a blocked host
     # left unchecked is not marked as tried, so a later round may propose it again.
     for row, result in zip(rows, results, strict=False):
-        if result.reason not in _UNCHECKED:
+        if result.reason not in seeds.UNCHECKED_REASONS:
             boards += board_keys(row)
+        elif result.status != "verified":
+            unchecked_companies.append(str(row.get("company") or ""))
     # A verified board, or one that belongs to another company, is settled; a guessed board of unknown ownership
     # stays open so an explicit proposal can still promote it.
     boards += [
@@ -319,8 +321,10 @@ def round_record(*, number: int, received: int, repeats: list[str], rows: list[d
         "verified": sum(1 for r in results if r.status == "verified"),
         "budget_exhausted": reasons.count("budget_exhausted"),
         "host_blocked": reasons.count("host_blocked"),
+        "vendor_paused": reasons.count("vendor_paused"),
         "fitting_before": fitting_before,
         "fitting_after": fitting_after,
         "companies": [str(row.get("company") or "") for row in rows],
+        "unchecked_companies": unchecked_companies,
         "boards": sorted(set(boards)),
     }

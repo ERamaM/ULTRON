@@ -146,10 +146,15 @@ def _verify(args: argparse.Namespace) -> int:
     if is_feed_proposals:
         for result in verified:
             result.seed = seeds.as_feed_company(result)
+    # The run artifact reports the region the board is stored with, never the model's EU default.
+    scope = profile_seed_scope(run.get("profile_snapshot"))
+    for result in verified:
+        if result.seed:
+            result.seed = result.seed.model_copy(update={"country_scope": scope})
     try:
         new_added = seeds.add_seeds(
             [*(r.seed for r in verified if r.seed), *unconfirmed], profile_slug=run["profile_slug"],
-            country_scope=profile_seed_scope(run.get("profile_snapshot")),
+            country_scope=scope,
         )
     except seeds.SeedFileError as exc:
         return fail("seed_file_corrupt", str(exc))

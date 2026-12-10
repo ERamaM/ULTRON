@@ -14,7 +14,7 @@ from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.feeds.urls import fetch_page_links
 from ultron.core.models import AtsBoardSeed
-from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
 from ultron.infra.net import HttpClient, URLRejected
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.custom_domain import (
@@ -58,6 +58,25 @@ from ultron.seeds.page_hops import (
     page_hop_target,
 )
 from ultron.seeds.proposal import Proposal
+
+# Verification outcomes that never checked the board: the company may be proposed again unchanged. ``vendor_paused``:
+# the vendor's rate-limit pause (Workday, Workable) was running, so the board got no request in this call.
+UNCHECKED_REASONS = frozenset({
+    "budget_exhausted", "host_blocked", "host_budget_exhausted", "page_budget_exhausted", "vendor_budget_exhausted",
+    "vendor_paused",
+})
+
+
+def blocked_reason(client: object, exc: HostBlocked) -> str:
+    """``vendor_paused`` when the block is a vendor's running rate-limit pause, else ``host_blocked``.
+
+    Workday and Workable are only paused after two 429s: in A/B session ab-sc1 one pause on one Workday tenant put
+    the call's 23 other Workday proposals ``host_blocked``, which reads as blocked for the run.
+    """
+    budget = getattr(client, "vendor_budget", None)
+    if isinstance(exc, VendorBlocked) and budget is not None and budget.pause_remaining(exc.vendor) is not None:
+        return "vendor_paused"
+    return "host_blocked"
 
 
 @dataclass
@@ -230,6 +249,7 @@ def verify_proposal(
     stop_on = _guess_stops(p, explicit=has_explicit)
 
     unsupported = invalid = unparseable = host_budget = vendor_budget = budget_spent = rate_limited = False
+    paused = False  # a board skipped only because its vendor's rate-limit pause was running
     stopped = False  # a guess answered in a way that ends guessing
     # (rank, verdict, candidate, seed) of the best board not proven owned; its seed is still stored, tagged.
     doubtful: tuple[tuple[bool, bool, int], Ownership, dict, AtsBoardSeed | None] | None = None
@@ -243,7 +263,7 @@ def verify_proposal(
 
         ``accept(jobs)``, when given, must hold for a board to be verified (its other boards are not stored)."""
         nonlocal unsupported, invalid, unparseable, host_budget, vendor_budget, budget_spent, rate_limited, doubtful
-        nonlocal stopped
+        nonlocal stopped, paused
         for ats, board in candidates:
             if excluded_seed_ids and make_seed_id(ats, board) in excluded_seed_ids:
                 continue
@@ -291,7 +311,9 @@ def verify_proposal(
             except HttpError as exc:
                 # 403/429 (or a host the client stopped calling): this board was never really checked. Other
                 # boards still get their request; the client's host-scoped breaker decides what is blocked.
-                if isinstance(exc, HostBlocked) or exc.status_code in (403, 429):
+                if isinstance(exc, HostBlocked) and blocked_reason(client, exc) == "vendor_paused":
+                    paused = True
+                elif isinstance(exc, HostBlocked) or exc.status_code in (403, 429):
                     rate_limited = True
                 continue
             except URLRejected as exc:
@@ -360,8 +382,8 @@ def verify_proposal(
                     return budget_exhausted()
                 page_unchecked = f"{scope}_budget_exhausted"
                 links = []
-            except HostBlocked:  # the page (or the ATS board it redirects to) is blocked: not checked
-                page_unchecked = "host_blocked"
+            except HostBlocked as exc:  # the page (or the ATS board it redirects to) is blocked: not checked
+                page_unchecked = blocked_reason(client, exc)
                 links = []
             boards = linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
             found = None
@@ -401,6 +423,8 @@ def verify_proposal(
         return unresolved("unparseable_board")
     if has_explicit and rate_limited:
         return unresolved("host_blocked")
+    if has_explicit and paused:
+        return unresolved("vendor_paused")
     if has_explicit and vendor_budget:
         return unresolved("vendor_budget_exhausted")
     if has_explicit and host_budget:

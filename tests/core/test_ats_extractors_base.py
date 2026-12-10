@@ -736,3 +736,29 @@ def test_parse_generic_preserves_countries_after_twentieth_applicant_location():
     html = f'<script type="application/ld+json">{json.dumps(structured)}</script>'
     extracted = base.parse_generic(_page(html))
     assert extracted.applicant_locations.split(" | ") == countries
+
+
+def _jsonld_location(job_location: object) -> str:
+    from bs4 import BeautifulSoup
+
+    payload = json.dumps({"@type": "JobPosting", "title": "Engineer", "jobLocation": job_location})
+    soup = BeautifulSoup(f'<script type="application/ld+json">{payload}</script>', "html.parser")
+    return jsonld.extract_structured_fields(soup)["location"]
+
+
+def test_jsonld_address_as_text_or_list_gives_the_location():
+    assert _jsonld_location({"@type": "Place", "address": "Berlin, Germany"}) == "Berlin, Germany"
+    listed = {"@type": "Place", "address": [{"addressLocality": "Berlin", "addressCountry": "DE"}]}
+    assert _jsonld_location(listed) == "Berlin | DE"
+
+
+def test_jsonld_offices_each_keep_their_country():
+    offices = [
+        {"address": {"addressLocality": "Madrid", "addressRegion": "Madrid", "addressCountry": "ES"}},
+        {"address": {"addressLocality": "Lisbon", "addressRegion": "Lisboa", "addressCountry": "PT"}},
+        {"address": {"addressLocality": "Berlin", "addressCountry": "DE"}},
+    ]
+    assert _jsonld_location(offices) == "Madrid | ES | Lisbon | Lisboa | PT | Berlin | DE"
+    single = {"address": {"addressLocality": "Madrid", "addressRegion": "Comunidad", "addressCountry": "ES",
+                          "streetAddress": "Calle 1"}}
+    assert _jsonld_location(single) == "Madrid | Comunidad | ES"

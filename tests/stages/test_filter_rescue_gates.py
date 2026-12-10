@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 from stage_helpers import PROFILE
 
 from ultron.core.models import ExtractedJob
@@ -104,3 +105,72 @@ def test_student_level_helper_respects_the_profiles_own_role():
     assert not names_excluded_student_level("Stage Manager", ("intern",))
     assert not names_excluded_student_level("Internship Advisor", ("intern",), ("internship advisor",))
     assert not names_excluded_student_level("Praktikant", ("junior",))
+
+
+def test_a_remote_limited_to_a_region_outside_the_scope_is_never_rescued():
+    # Session ab-fin7 x2: "Home Based - Americas", "Americas" and "Global - Remote North America" rows took
+    # rescue slots of a Spain + Remote EU profile.
+    jobs = [_job(0),
+            _job(1, location="Home Based - Americas", remote_text="Home Based - Americas"),
+            _job(2, location="Americas", remote_text="Americas"),
+            _job(3, location="Global - Remote North America", remote_text="Global - Remote North America"),
+            _job(4, location="Remote - LATAM", remote_text="Remote - LATAM"),
+            _job(5, location="APAC", remote_text="Remote")]
+    assert _rescued(jobs, _profile()) == ["id:0"]
+
+
+def test_a_region_inside_or_open_to_the_scope_stays_rescuable():
+    jobs = [_job(0, location="EMEA", remote_text="Remote"),
+            _job(1, location="Worldwide", remote_text="Remote"),
+            _job(2, location="Americas or Europe", remote_text="Remote"),
+            _job(3, location="Americas", remote_text="Remote",
+                 body_text="Build LLM pipelines. This role can be based anywhere in Europe. Applications open.")]
+    assert sorted(_rescued(jobs, _profile())) == ["id:0", "id:1", "id:2", "id:3"]
+
+
+def test_a_region_the_profile_accepts_stays_rescuable():
+    accepts = _profile()
+    accepts["criteria"]["location_scope"]["eligibility_terms"].append("americas")
+    wide = _profile()
+    wide["criteria"]["location_scope"]["preferred"] = ["Spain", "Worldwide"]
+    latam = _profile()
+    latam["criteria"]["location_scope"] = {"preferred": ["Remote LATAM", "Brazil"], "eligibility_terms": ["latam"]}
+    region = [_job(0, location="Americas", remote_text="Americas")]
+    assert _rescued(region, accepts) == ["id:0"]
+    assert _rescued(region, wide) == ["id:0"]
+    assert _rescued([_job(0, location="Remote - LATAM", remote_text="Remote - LATAM")], latam) == ["id:0"]
+
+
+def test_a_region_only_european_profile_skips_a_region_outside_europe():
+    profile = _profile()
+    profile["criteria"]["location_scope"] = {"preferred": ["Remote EU", "Remote EMEA"], "eligibility_terms": []}
+    jobs = [_job(0), _job(1, location="APAC", remote_text="Remote"), _job(2, location="Americas", remote_text="Remote")]
+    assert _rescued(jobs, profile) == ["id:0"]
+
+
+def _onsite_job(n: int, **overrides) -> dict:
+    fields = {"title": "Senior Machine Learning Engineer", "location": "Northfield", "remote_text": "",
+              "body_text": "Build LLM retrieval and evaluation pipelines in production. Join our team. Applications open."}
+    return _job(n, **{**fields, **overrides})
+
+
+def test_a_posting_that_never_states_remote_work_is_never_rescued_for_a_remote_only_profile():
+    # Session ab-fin7 x2: Workday and Personio office roles that name no work mode took rescue slots.
+    jobs = [_job(0), _onsite_job(1), _onsite_job(2, location="Madrid")]
+    assert _rescued(jobs, _profile()) == ["id:0"]
+
+
+def test_a_remote_policy_discard_whose_page_text_is_missing_stays_rescuable():
+    # Nothing was read, so nothing says the work is done on site: the agent may still open the page.
+    assert _rescued([_onsite_job(0, body_text="")], _profile()) == ["id:0"]
+
+
+def test_a_remote_policy_discard_that_names_no_place_stays_rescuable():
+    assert _rescued([_onsite_job(0, location="")], _profile()) == ["id:0"]
+
+
+@pytest.mark.parametrize("words", ["Homeoffice möglich.", "Télétravail complet.", "Mobiles Arbeiten an allen Tagen.",
+                                   "Home based role."])
+def test_a_posting_that_names_working_from_home_in_another_language_stays_rescuable(words):
+    job = _onsite_job(0, body_text=f"Build LLM retrieval pipelines in production. {words} Applications open.")
+    assert _rescued([job], _profile()) == ["id:0"]

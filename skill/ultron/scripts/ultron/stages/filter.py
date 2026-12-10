@@ -20,12 +20,14 @@ from ultron.core.rules.geography import (
     listed_countries,
     location_scope,
     names_home_place,
+    names_only_regions_outside_scope,
     names_open_country_list,
     open_region_includes,
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
-from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS
+from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
+from ultron.core.rules.hard_filters_signals import has_remote_work_hint
 from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
 from ultron.core.rules.seniority_levels import names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
@@ -96,6 +98,7 @@ def _rescuable(
 
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
+    Nor is a work-mode discard whose page text never mentions remote work (``states_no_remote_work``).
     A role-family discard is rescued only when its title carries the profile's role family (``RoleTitleSignal``):
     the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent. Nor is
     one whose title another family's role heads (``core.rules.title_heads``): a finance run sent "NetSuite
@@ -103,6 +106,8 @@ def _rescuable(
     """
     evaluation = result["_evaluation"]
     if outside_profile_scope(job, criteria) or names_excluded_level(job.title, criteria, level_roles):
+        return False
+    if evaluation.discard_category == "remote_policy" and states_no_remote_work(job):
         return False
     if evaluation.discard_category == "role_family" and (
         (role_signal is not None and not role_signal.matches(job.title)) or other_family_head(job.title, role_terms)
@@ -135,14 +140,32 @@ def limited_to_other_country(job: ExtractedJob, criteria: dict | None) -> bool:
                                      remote_job=remote_job) is not None
 
 
+def states_no_remote_work(job: ExtractedJob) -> bool:
+    """Whether the posting names a place, its text was read and none of its fields mentions remote work.
+
+    A work-mode discard of a remote-only profile that names a place and no remote word anywhere is an office role:
+    session ab-fin7 sent four of them (Workday and Personio postings naming only a city) to the agent, which dropped
+    them all. Without a place or a page text nothing says where the work is done, so the agent may still look; a
+    word for working from home in another language ("Homeoffice", "télétravail") also leaves the row rescuable.
+    """
+    if not job.location.strip() or not job.body_text.strip():
+        return False
+    text = normalize_text(f"{job.location}\n{job.remote_text}\n{job.body_text}")
+    return not (has_remote_work_hint(text) or find_terms(text, WORK_FROM_HOME_TERMS))
+
+
 def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
-    """Whether finalize would drop the posting even if the agent kept it: limited to a country outside the profile's
-    homes and open regions, read from its location fields as for an agent keep (``stages.finalize``).
+    """Whether the posting is outside the profile's place scope for an agent keep: limited to a country outside the
+    profile's homes and open regions, read from its location fields as finalize reads them (``stages.finalize``), or
+    open only across regions that hold no preferred place (``names_only_regions_outside_scope``).
 
     A rescue that can never reach the shortlist only spends an agent slot: E16 and the 2026-12-10 finance runs sent
-    on-site roles in Selangor and other countries to the agent as seniority rescues.
+    on-site roles in Selangor and other countries to the agent as seniority rescues, and session ab-fin7 sent
+    "Home Based - Americas" and "Global - Remote North America" roles of a European profile.
     """
     remote_job = is_full_remote_only(job.remote_text, job.body_text)
+    if names_only_regions_outside_scope(job.location, job.remote_text, criteria):
+        return not (remote_job and body_states_open_eligibility(job.body_text, criteria))
     limited = other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                         remote_job=remote_job, body_lifts=False)
     if not limited or names_open_country_list(job.location, job.remote_text):
@@ -326,7 +349,8 @@ def semantic_rescues(
 ) -> list[dict]:
     """Ambiguous-queue entries for the role-family discards whose title reads as the profile's family, best first.
 
-    Only rows that pass the hard gates and are not limited to another country are scored. Each role takes one slot
+    Only rows that pass the hard gates, are not limited to another country and are inside the profile's place scope
+    (``outside_profile_scope``, as for the other rescues) are scored. Each role takes one slot
     (none when an earlier rescue already holds its ``rescue_group``), an employer at most
     ``SEMANTIC_RESCUES_PER_EMPLOYER`` and the run at most ``MAX_SEMANTIC_RESCUES``; a candidate is taken only when,
     with its title as a role term, it would pass every other check (``_passes_with_title_as_role``).
@@ -334,7 +358,8 @@ def semantic_rescues(
     scored: list[tuple[float, int, _RoleDiscard, RecallMatch]] = []
     for position, candidate in enumerate(candidates):
         match = recall.match(candidate.job.title, candidate.job.body_text)
-        if match is not None and location_order(candidate.job, criteria) != 2:
+        if (match is not None and location_order(candidate.job, criteria) != 2
+                and not outside_profile_scope(candidate.job, criteria)):
             scored.append((-match.score, position, candidate, match))
     scored.sort(key=lambda item: (item[0], item[1]))
     groups = set(taken_groups)

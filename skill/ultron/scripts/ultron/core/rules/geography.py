@@ -548,6 +548,30 @@ def _regions_exclude_homes(text: str, homes: Iterable[str]) -> bool:
         _home_in_europe(home) for home in homes)
 
 
+def _european_scope_entry(entry: str) -> bool:
+    """A ``location_scope.preferred`` entry naming a European region, country or city ("Remote EU", "Ireland")."""
+    return is_european_scope((entry,)) or _home_in_europe(normalize_text(entry))
+
+
+def names_only_regions_outside_scope(location: str, remote_text: str, criteria: Mapping[str, Any] | None) -> bool:
+    """Whether the location fields name only wide regions outside Europe ("Home Based - Americas", "APAC") for a
+    profile whose every preferred place is European and whose eligibility terms name none of those regions.
+
+    "Global" and its kin do not open such a field ("Global - Remote North America"): the narrower region says where
+    the hire works. A field that also names a country, a home place or a European region is not read this way.
+    """
+    scope = location_scope({"criteria": criteria or {}})
+    if not scope["preferred"] or not all(_european_scope_entry(entry) for entry in scope["preferred"]):
+        return False
+    text = _place_text(f"{location or ''}\n{remote_text or ''}")
+    if find_terms(text, COUNTRY_TERMS) or names_home_place(location, remote_text, criteria):
+        return False
+    regions = [*find_terms(text, WIDE_REGION_WORDS - _LOOSE_REGION_WORDS - GENERIC_REGION_TOKENS),
+               *find_terms(text, WIDE_REGION_PHRASES)]
+    accepted = {normalize_text(term) for term in scope["eligibility_terms"]}
+    return bool(regions) and all(region in _REGIONS_OUTSIDE_EUROPE and region not in accepted for region in regions)
+
+
 def _home_in_europe(home: str) -> bool:
     """A home country or locality known to be European; a city resolves through the major-city table."""
     if home in SPAIN_LOCALITY_TERMS or find_terms(home, _EUROPEAN_COUNTRY_TERMS):

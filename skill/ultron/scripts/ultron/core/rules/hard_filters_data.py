@@ -262,6 +262,13 @@ REMOTE_HINT_TERMS = {
     "en remoto",
     "trabajo a distancia",
 }
+# Words for working from home in the languages ULTRON searches in, beyond ``REMOTE_HINT_TERMS``. They do not make a
+# posting remote; a page naming one is only not read as saying nothing about remote work (``stages.filter``). They
+# are matched against accent-folded text ("télétravail" reads as "teletravail").
+WORK_FROM_HOME_TERMS = (
+    "homeoffice", "home office", "home-office", "home based", "home-based", "mobiles arbeiten", "mobile arbeit",
+    "teletravail", "smart working", "lavoro agile", "trabalho remoto", "thuiswerken",
+)
 ONSITE_TERMS = {"on-site", "onsite", "in-office", "office presence", "in office"}
 # ONSITE_TERMS match as whole terms; an office-suite product right after an "office" term on the same line
 # ("in Office 365") is not a work mode. "on-site\nSuite 200" (an address) still counts.

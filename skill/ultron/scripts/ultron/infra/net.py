@@ -8,9 +8,9 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from concurrent.futures import Future, wait
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -207,6 +207,10 @@ class VendorBudget:
     longer pause instead of a block that also costs the later stages (campaign C16: Workable was blocked for the
     rest of the run after its third pause, and fetch lost the posting pages of a valid employer). Pause deadlines use
     the wall clock (``clock``), so they hold across stage processes.
+
+    Inside ``guessing()`` (this thread's slug guesses) a 403 or 429 strikes nothing and stops the run's guesses on
+    that vendor (``guess_stopped``) instead: in A/B session ab-fin6 two 429s to guessed Factorial slugs blocked
+    Factorial before the sweep, and its known boards were never listed.
     """
 
     def __init__(
@@ -237,6 +241,9 @@ class VendorBudget:
             str(k): float(v) for k, v in paused.items() if isinstance(v, (int, float)) and not isinstance(v, bool)
         } if isinstance(paused, Mapping) else {}
         self.pauses: dict[str, int] = _int_map(state.get("pauses"))
+        stopped = state.get("guess_stopped")
+        self.guess_stopped: set[str] = {v for v in stopped if isinstance(v, str)} if isinstance(stopped, list) else set()
+        self._guess = threading.local()  # ``active`` while this thread sends slug guesses
         # Clients in parallel threads may share one budget: its counters change under this lock.
         self._lock = threading.RLock()
 
@@ -249,6 +256,7 @@ class VendorBudget:
             "blocked": sorted(self.blocked),
             **({"paused_until": dict(sorted(self.paused_until.items())), "pauses": dict(sorted(self.pauses.items()))}
                if self.pauses else {}),
+            **({"guess_stopped": sorted(self.guess_stopped)} if self.guess_stopped else {}),
             **({"host_requests": dict(sorted(self.host_requests.items())),
                 "host_blocks": dict(sorted(self.host_blocks.items()))} if self.max_requests_per_host is not None else {}),
         }
@@ -281,10 +289,20 @@ class VendorBudget:
         """Return total rate-limit and consecutive forbidden strikes for ``vendor``."""
         return self.rate_limited.get(vendor, 0) + self.forbidden_streak.get(vendor, 0)
 
+    @contextmanager
+    def guessing(self) -> Iterator[None]:
+        """Treat this thread's requests as slug guesses: answers that would strike the vendor stop its guesses."""
+        self._guess.active = True
+        try:
+            yield
+        finally:
+            self._guess.active = False
+
     def is_blocked(self, vendor: str) -> bool:
-        """Return True if ``vendor`` is blocked, or paused and its pause has not ended yet."""
+        """Return True if ``vendor`` is blocked, or paused and its pause has not ended yet (or, while guessing, its
+        guesses were stopped)."""
         with self._lock:
-            if vendor in self.blocked:
+            if vendor in self.blocked or (vendor in self.guess_stopped and getattr(self._guess, "active", False)):
                 return True
             until = self.paused_until.get(vendor)
             if until is None:
@@ -332,6 +350,10 @@ class VendorBudget:
             self._record(vendor, status)
 
     def _record(self, vendor: str, status: int) -> None:
+        if status in (403, 429) and getattr(self._guess, "active", False):
+            self.guess_stopped.add(vendor)
+            self._changed()
+            return
         changed = False
         if status == 429:
             self.rate_limited[vendor] = self.rate_limited.get(vendor, 0) + 1

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -24,7 +25,9 @@ from ultron.seeds.custom_domain import (
 from ultron.seeds.guess_deferral import (
     deferred_guesses,
     evidenced_vendors,
+    guess_scope,
     guess_share,
+    guesses_stopped,
     has_guess_room,
     is_long_shot,
     split_guesses,
@@ -247,18 +250,21 @@ def verify_proposal(
                     jobs = answered[key]  # a guessed board the page now links: judge it again, no new request
                 elif ats in skipped_vendors:
                     continue
-                elif mode == "guess" and not p.title and not has_guess_room(client, ats, guess_share(ats, evidence)):
+                elif mode == "guess" and (guesses_stopped(client, ats) or not p.title and not has_guess_room(
+                        client, ats, guess_share(ats, evidence))):
                     # The run's guess share of this vendor is spent: not checked. A name a posting gave (feed hints
                     # and aggregator leads, a capped few per run) still gets its guesses within the verify share.
                     # A long shot skipped by its smaller share leaves the company checked: in a live balanced run,
                     # once one low-yield vendor's share was spent, seven companies whose other vendors had all
-                    # answered 404 were reported vendor_budget_exhausted.
+                    # answered 404 were reported vendor_budget_exhausted. Guesses a rate limit stopped are skipped
+                    # the same way.
                     vendor_budget = vendor_budget or not is_long_shot(ats, evidence)
                     continue
                 else:
                     seen.add(key)
-                    jobs = fetch_vendor_jobs(ats, board, client=client, timeout=timeout, verify_only=verify_only,
-                                             include_content=include_content)
+                    with guess_scope(client) if mode == "guess" else nullcontext():
+                        jobs = fetch_vendor_jobs(ats, board, client=client, timeout=timeout, verify_only=verify_only,
+                                                 include_content=include_content)
                     answered[key] = jobs
             except RequestBudgetExceeded as exc:
                 scope = getattr(exc, "scope", "global")

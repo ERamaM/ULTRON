@@ -69,3 +69,26 @@ def test_job_board_copies_seen_in_web_finds_are_dropped_and_never_rescued(url):
     row = {"candidate": {"source_type": "web_search"}, "job": {"apply_url": url, "domain": host},
            "ats_fingerprint": True}
     assert not allows_outside_allowlist(row)
+
+
+@pytest.mark.parametrize("url", [
+    # A/B session rn1: public and multi-employer job boards that web finds returned; one answered 403 and then
+    # ``host_blocked`` for 18 URLs at fetch.
+    "https://findajob.dwp.gov.uk/details/18111938",
+    "https://www.jobs.service.gov.uk/jobs/6a84a1f0f29bb41dedd4659c",
+    "https://www.carehome.co.uk/jobs/job.cfm/id/96009134353",
+])
+def test_public_and_multi_employer_job_boards_are_aggregator_listings(url):
+    from ultron.stages.candidates import hit_drop_reason
+
+    assert hit_drop_reason(url) == "aggregator"
+
+
+def test_other_government_hosts_are_not_aggregators():
+    from ultron.core.feeds.urls import is_aggregator_host, is_aggregator_name
+
+    assert not is_aggregator_host("www.gov.uk")
+    assert not is_aggregator_host("dwp.gov.uk")
+    assert not is_aggregator_host("apply-for-teacher-training.service.gov.uk")
+    assert is_aggregator_name("Find a job")  # the board's own name on a hit names no employer
+    assert not is_aggregator_name("Department for Work and Pensions")

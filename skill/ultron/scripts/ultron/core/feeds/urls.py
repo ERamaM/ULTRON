@@ -125,6 +125,13 @@ AGGREGATOR_DOMAINS = {
     "nomado24.com",
     "nomado24.de",
     "www.nomado24.de",
+    # Public and multi-employer job boards whose pages list other employers' postings (A/B session rn1: web finds
+    # fetched and dropped, one answering 403 and then host_blocked). Exact hosts only, never their parent domains.
+    "findajob.dwp.gov.uk",
+    "jobs.service.gov.uk",
+    "www.jobs.service.gov.uk",
+    "carehome.co.uk",
+    "www.carehome.co.uk",
 }
 SHORTENER_DOMAINS = {
     "amz.run",

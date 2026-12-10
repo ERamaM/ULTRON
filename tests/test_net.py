@@ -11,8 +11,8 @@ from ultron.infra.net import (
     RequestBudgetExceeded,
     URLRejected,
     VendorBlocked,
-    VendorBudget,
 )
+from ultron.infra.vendor_budget import VendorBudget
 
 
 def public_resolver(hostname: str, port: int) -> list[str]:

@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 
-from ultron.infra.net import HostGate, HttpClient, HttpError, RequestBudgetExceeded, VendorBlocked, VendorBudget
+from ultron.infra.net import HostGate, HttpClient, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.storage import runs

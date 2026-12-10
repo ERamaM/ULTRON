@@ -274,7 +274,7 @@ def test_proposals_naming_a_careers_page_get_page_hops_first(monkeypatch, worker
 # --- per-run guess shares (A/B session ab-fin5, run x3) -----------------------------------------------------------
 
 def _budget_client(handler, spent: dict[str, int], *, cap: int = 400) -> HttpClient:
-    from ultron.infra.net import VendorBudget
+    from ultron.infra.vendor_budget import VendorBudget
     from ultron.stages.http_factory import vendor_for_host
 
     budget = VendorBudget(max_requests=cap, state={"requests": spent})

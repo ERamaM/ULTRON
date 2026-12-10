@@ -11,7 +11,8 @@ import httpx
 import pytest
 from toolkit_helpers import EMPLOYER, POSTING, handler, offline
 
-from ultron.infra.net import HostGate, VendorBudget
+from ultron.infra.net import HostGate
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory, role_feeds, scout_resolve
 from ultron.toolkit import dossier, inspect, shortlist

@@ -31,7 +31,8 @@ from ultron.core.feeds.attribution import keeps_application_link, listing_url, u
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
-from ultron.infra.net import HostGate, VendorBudget
+from ultron.infra.net import HostGate
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import profile_seeds, seed_key, seed_request_host

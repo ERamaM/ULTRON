@@ -22,7 +22,7 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
-from ultron.infra.net import VendorBudget
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds import Proposal, load_inventory
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, make_seed_id
 from ultron.stages import scout_verified

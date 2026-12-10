@@ -7,7 +7,8 @@ import threading
 import httpx
 
 from ultron.core.ats.registry import infer_vendor_from_host
-from ultron.infra.net import HttpClient, VendorBudget
+from ultron.infra.net import HttpClient
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds import Proposal, verify_proposal
 
 
@@ -19,10 +20,14 @@ def _client(handler, budget: VendorBudget) -> HttpClient:
     )
 
 
+def _is_factorial(host: str) -> bool:
+    return host == "factorialhr.com" or host.endswith(".factorialhr.com")
+
+
 def _factorial_429(calls: list[str]):
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.host)
-        return httpx.Response(429) if request.url.host.endswith("factorialhr.com") else httpx.Response(404)
+        return httpx.Response(429) if _is_factorial(request.url.host) else httpx.Response(404)
     return handler
 
 
@@ -32,7 +37,7 @@ def test_guess_rate_limit_stops_guesses_but_keeps_vendor_open_for_known_boards()
     with _client(_factorial_429(calls), budget) as client:
         verify_proposal(Proposal(company="Northwind Widgets", domain="northwindwidgets.com"), client=client, timeout=5)
         verify_proposal(Proposal(company="Contoso Gadgets", domain="contosogadgets.com"), client=client, timeout=5)
-        guessed = [host for host in calls if host.endswith("factorialhr.com")]
+        guessed = [host for host in calls if _is_factorial(host)]
         # One guess met the 429: no retry, and the second company's guesses skip the vendor.
         assert len(guessed) == 1
         assert "factorial" not in budget.blocked and not budget.is_blocked("factorial")
@@ -40,7 +45,7 @@ def test_guess_rate_limit_stops_guesses_but_keeps_vendor_open_for_known_boards()
         calls.clear()
         verify_proposal(Proposal(company="Join", ats="factorial", board="join-factorial"), client=client, timeout=5)
     # A board the run already knows is still requested.
-    assert "join-factorial.factorialhr.com" in calls
+    assert calls.count("join-factorial.factorialhr.com") >= 1
 
 
 def test_guess_stop_survives_reload_and_does_not_leak_to_other_threads():

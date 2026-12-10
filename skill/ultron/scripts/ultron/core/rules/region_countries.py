@@ -1,4 +1,5 @@
-"""The countries of a profile's location scope, for keeping in-scope places when a long place list is summarized."""
+"""The countries of a profile's location scope, for keeping in-scope places when a long place list is summarized, and
+the continents a posting's places lie on, for telling a posting that names only places on other continents."""
 
 from __future__ import annotations
 
@@ -6,13 +7,15 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ultron.core.rules.geo_eu import EEA_NON_EU_COUNTRY_TERMS, EU_COUNTRY_TERMS
+from ultron.core.rules.city_countries import CITY_COUNTRIES
+from ultron.core.rules.geo_eu import EEA_NON_EU_COUNTRY_TERMS, EU_COUNTRY_TERMS, locality_country
 from ultron.core.rules.geography import (
     COUNTRY_ALIASES,
     COUNTRY_TERMS,
     GENERIC_REGION_TOKENS,
     WIDE_REGION_PHRASES,
     WIDE_REGION_WORDS,
+    listed_countries,
     location_scope,
     names_home_place,
     names_wide_region,
@@ -151,3 +154,146 @@ def names_only_emea_regions_outside_scope(location: str, remote_text: str, crite
     regions = {*find_terms(text, WIDE_REGION_WORDS), *find_terms(text, WIDE_REGION_PHRASES)} - _OPEN_REGION_WORDS
     accepted = {normalize_text(term) for term in scope["eligibility_terms"]}
     return bool(regions) and regions <= _EMEA_REGIONS and not regions & accepted
+
+
+# Continents a place may lie on, each with its countries (one spelling, as ``listed_countries`` gives them). Mexico is
+# on both American ones. A country on none of them is unknown here and never read as outside a scope.
+_LATIN_AMERICA = (
+    "mexico", "guatemala", "belize", "honduras", "el salvador", "nicaragua", "costa rica", "panama", "cuba",
+    "dominican republic", "puerto rico", "colombia", "venezuela", "ecuador", "peru", "bolivia", "brazil", "paraguay",
+    "uruguay", "argentina", "chile",
+)
+_NORTH_AMERICA = ("united states", "canada", "mexico")
+_ASIA_PACIFIC = (
+    "india", "china", "japan", "south korea", "taiwan", "hong kong", "singapore", "malaysia", "indonesia", "thailand",
+    "vietnam", "philippines", "australia", "new zealand", "pakistan", "bangladesh", "sri lanka",
+)
+_CONTINENTS: dict[str, frozenset[str]] = {
+    "emea": frozenset(country_spellings(country)[0] for country in EMEA_COUNTRIES),
+    "latin_america": frozenset(_LATIN_AMERICA),
+    "north_america": frozenset(_NORTH_AMERICA),
+    "asia_pacific": frozenset(_ASIA_PACIFIC),
+}
+# The continents each wide region covers. A region missing here (and not open) has unknown continents.
+_REGION_CONTINENTS: dict[str, frozenset[str]] = {
+    **{region: frozenset({"emea"}) for region in (*EUROPEAN_REGIONS, "emea")},
+    **{region: frozenset({"latin_america"}) for region in (
+        "latam", "latin america", "america latina", "latinoamerica", "south america")},
+    "north america": frozenset({"north_america"}),
+    "americas": frozenset({"latin_america", "north_america"}),
+    "apac": frozenset({"asia_pacific"}), "asia pacific": frozenset({"asia_pacific"}),
+}
+# Words of a location entry that name no place ("Remote job", "Home based", "On-site").
+_NO_PLACE_WORDS = frozenset({
+    *GENERIC_REGION_TOKENS, "job", "home", "based", "hybrid", "on", "site", "onsite", "office", "remoto", "remota",
+    "full", "time", "only", "from", "in", "or", "and", "the",
+})
+_PLACE_ENTRY_SPLIT = re.compile(r"[;|/\n]")
+_MAX_ENTRY_CHARS = 300
+
+
+def _country_continents(country: str) -> frozenset[str]:
+    return frozenset(name for name, countries in _CONTINENTS.items() if country in countries)
+
+
+def _entry_regions(text: str) -> set[str]:
+    return {*find_terms(text, WIDE_REGION_WORDS), *find_terms(text, WIDE_REGION_PHRASES)}
+
+
+def _scope_continents(preferred: Iterable[str]) -> frozenset[str] | None:
+    """The continents of a profile's preferred places, or ``None`` when one is open or unknown ("Worldwide", "MENA").
+
+    A city the tables do not know ("Monterrey") adds nothing; without any known continent the scope is unknown.
+    """
+    continents: set[str] = set()
+    for entry in preferred:
+        text = " ".join(w for w in re.findall(r"\w+", normalize_text(entry)) if w not in GENERIC_REGION_TOKENS)
+        if find_terms(normalize_text(entry), OPEN_REGIONS):
+            return None
+        if not text:
+            continue
+        if names_wide_region(text):
+            for region in _entry_regions(text):
+                if region not in _REGION_CONTINENTS:
+                    return None
+                continents |= _REGION_CONTINENTS[region]
+            continue
+        country = country_spellings(text)[0] if text in COUNTRY_TERMS or any(
+            text in group for group in COUNTRY_ALIASES) else CITY_COUNTRIES.get(text)
+        if country is not None:
+            found = _country_continents(country)
+            if not found:
+                return None
+            continents |= found
+    return frozenset(continents) or None
+
+
+def _entry_continents(entry: str) -> frozenset[str] | None:
+    """The continents one location entry names, ``frozenset()`` when it names no place, ``None`` when unknown.
+
+    A wide region gives its continents (an open one, every continent: ``None`` is never returned for it, the caller
+    reads it first); otherwise every country it names (through its cities and codes too) must lie on a known one.
+    """
+    text = normalize_text(entry[:_MAX_ENTRY_CHARS])
+    words = [word for word in re.findall(r"\w+", text) if word not in _NO_PLACE_WORDS]
+    if not words:
+        return frozenset()
+    regions = _entry_regions(text) - GENERIC_REGION_TOKENS
+    countries = set(listed_countries(entry[:_MAX_ENTRY_CHARS]))
+    if not countries and (country := locality_country(" ".join(words))):
+        countries.add(country)
+    if not regions and not countries:
+        return None
+    continents: set[str] = set()
+    for region in regions:
+        if region not in _REGION_CONTINENTS:
+            return None
+        continents |= _REGION_CONTINENTS[region]
+    for country in countries:
+        found = _country_continents(country)
+        if not found:
+            return None
+        continents |= found
+    return frozenset(continents)
+
+
+def _fields_continents(fields: str) -> tuple[set[str], bool]:
+    """``(continents named, whether an entry named a place the tables do not know)`` of one location field."""
+    named: set[str] = set()
+    unknown = False
+    for entry in _PLACE_ENTRY_SPLIT.split(fields):
+        found = _entry_continents(entry)
+        if found is None:
+            unknown = True
+        else:
+            named |= found
+    return named, unknown
+
+
+def names_only_places_outside_scope(
+    location: str, remote_text: str, applicant_locations: str, criteria: Mapping[str, Any] | None,
+) -> bool:
+    """Whether every place a posting names lies on a continent that holds none of the profile's preferred places.
+
+    Session ab-bk2: remote rows in "Milan; Madrid", "Warsaw" or "Gurugram", or in "Kyiv" with the applicant country
+    "Ukraine", reached a Latin American profile's agent queue, because a remote job's city never limits it. The
+    location and work-mode fields are read with the applicant locations: an open region, an eligibility term or home
+    place of the profile, or any place on one of the profile's continents keeps the posting. A place the tables do not
+    know ("Kyiv") keeps it too, unless the applicant locations name only places on other continents.
+    """
+    scope = location_scope({"criteria": criteria or {}})
+    continents = _scope_continents(scope["preferred"])
+    fields = f"{location or ''}\n{remote_text or ''}"
+    every = f"{fields}\n{applicant_locations or ''}"
+    low = normalize_text(every)
+    if (continents is None or find_terms(low, OPEN_REGIONS)
+            or find_terms(low, tuple(normalize_text(term) for term in scope["eligibility_terms"] if term.strip()))
+            or names_home_place(every, "", criteria)):
+        return False
+    named, unknown = _fields_continents(fields)
+    applicants, unknown_applicants = _fields_continents(applicant_locations or "")
+    if named & continents or applicants & continents:
+        return False
+    if unknown_applicants or (unknown and not applicants):
+        return False
+    return bool(named or applicants)

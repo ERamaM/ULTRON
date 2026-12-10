@@ -30,7 +30,7 @@ from ultron.core.rules.geography import (
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
-from ultron.core.rules.region_countries import names_only_emea_regions_outside_scope
+from ultron.core.rules.region_countries import names_only_emea_regions_outside_scope, names_only_places_outside_scope
 from ultron.core.rules.role_matching import names_excluded_title, role_family_nouns, role_negatives_for
 from ultron.core.rules.seniority_levels import names_below_senior_level, names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
@@ -171,11 +171,16 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
     A rescue that can never reach the shortlist only spends an agent slot: E16 and the 2026-12-10 finance runs sent
     on-site roles in Selangor and other countries to the agent as seniority rescues, and session ab-fin7 sent
     "Home Based - Americas" and "Global - Remote North America" roles of a European profile, and session ab-bk1
-    "Home based - EMEA" roles of a Latin American one (``names_only_emea_regions_outside_scope``).
+    "Home based - EMEA" roles of a Latin American one (``names_only_emea_regions_outside_scope``). Session ab-bk2 sent
+    remote roles in Madrid, Warsaw, Gurugram or Kyiv (applicant country Ukraine) of that profile: a posting whose
+    places, applicant locations included, all lie on other continents is outside too (``names_only_places_outside_scope``),
+    unless its fields list many countries, which finalize reads as open (``names_open_country_list``).
     """
     remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
     if (names_only_regions_outside_scope(job.location, job.remote_text, criteria)
-            or names_only_emea_regions_outside_scope(job.location, job.remote_text, criteria)):
+            or names_only_emea_regions_outside_scope(job.location, job.remote_text, criteria)
+            or (names_only_places_outside_scope(job.location, job.remote_text, job.applicant_locations, criteria)
+                and not names_open_country_list(job.location, job.remote_text))):
         return not (remote_job and body_states_open_eligibility(job.body_text, criteria))
     limited = other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                         remote_job=remote_job, body_lifts=False)

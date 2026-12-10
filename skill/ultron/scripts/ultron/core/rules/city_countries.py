@@ -70,6 +70,13 @@ CITY_COUNTRIES: dict[str, str] = {
     "calgary": "canada", "edmonton": "canada", "ottawa": "canada", "winnipeg": "canada", "mississauga": "canada",
 }
 
+# States that follow a city of the table above in a location entry ("Chennai, Tamil Nadu"; A/B session ab-sc2), with
+# their country. A city is read through them only when both name the same country.
+STATE_COUNTRIES: dict[str, str] = {
+    "tamil nadu": "india", "karnataka": "india", "maharashtra": "india", "telangana": "india", "haryana": "india",
+    "uttar pradesh": "india", "delhi": "india", "west bengal": "india", "gujarat": "india", "kerala": "india",
+}
+
 # ISO 3166 alpha-3 codes some boards put after the city ("Mohali, IND", "Hsinchu, TWN"; session ab-mat1). Values are
 # spelled as ``COUNTRY_TERMS`` spells them. Only codes with no other reading in a location field are listed: "CAN",
 # "AND" and "ARE" are words, "USA" is already a country term. Home-country codes that the hardcoded-bias test bans

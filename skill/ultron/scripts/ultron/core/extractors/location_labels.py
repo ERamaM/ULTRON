@@ -7,8 +7,11 @@ from itertools import pairwise
 
 from ultron.core.extractors.text import collapse_whitespace
 
-# A field name alone on its line: "Location:", "Primary Location", "City:". Its value is on the next line.
-_FIELD_RE = re.compile(r"(?:(?:primary|job|work|office)\s)?(?:location|city|ubicaci[oó]n|ciudad)\s?:?")
+# A field name alone on its line: "Location:", "Primary Location", "City:", "Job locations" (A/B session ab-rn2). Its
+# value is on the next line. A bare plural ("Locations") is a menu entry (``_CAPTION_RE``).
+_FIELD_RE = re.compile(
+    r"(?:(?:primary|job|work|office)\s)?(?:location|city|ubicaci[oó]n|ciudad)\s?:?|(?:job|work)\slocations\s?:?"
+)
 # A search-box caption ("Search by Location") or a menu entry ("Locations", "Additional Locations"). What follows
 # it is a form widget, the site menu or a list, never the posting's own place.
 _CAPTION_RE = re.compile(

@@ -264,7 +264,9 @@ def _is_location_like_line(line: str) -> bool:
     clean = clean_text(line)
     if not clean:
         return False
-    if len(clean) > 80 or is_location_label(clean):
+    # A line ending in a colon is a caption for what follows ("For questions about the job, contact:", A/B session
+    # ab-rn2), never a place.
+    if len(clean) > 80 or is_location_label(clean) or clean.endswith(":"):
         return False
     low = clean.lower()
     if any(token in low for token in LOCATION_VERB_HINTS):

@@ -144,7 +144,7 @@ def _passes_hard_gates(result: dict, job: ExtractedJob, excluded_locations: tupl
 
 def limited_to_other_country(job: ExtractedJob, criteria: dict | None) -> bool:
     """Whether the posting is limited to a country that is none of the profile's homes (``other_country_restriction``)."""
-    remote_job = is_full_remote_only(job.remote_text, job.body_text)
+    remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
     return other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                      remote_job=remote_job) is not None
 
@@ -173,7 +173,7 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
     "Home Based - Americas" and "Global - Remote North America" roles of a European profile, and session ab-bk1
     "Home based - EMEA" roles of a Latin American one (``names_only_emea_regions_outside_scope``).
     """
-    remote_job = is_full_remote_only(job.remote_text, job.body_text)
+    remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
     if (names_only_regions_outside_scope(job.location, job.remote_text, criteria)
             or names_only_emea_regions_outside_scope(job.location, job.remote_text, criteria)):
         return not (remote_job and body_states_open_eligibility(job.body_text, criteria))

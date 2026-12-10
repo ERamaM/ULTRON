@@ -82,3 +82,17 @@ def test_an_unrestricted_preferred_region_keeps_emea_in_scope():
     for open_region in ("Worldwide", "Remote - Global", "Anywhere"):
         criteria = {"location_scope": {"preferred": ["Brazil", open_region]}}
         assert not names_only_emea_regions_outside_scope("Remote - EMEA", "Remote", criteria)
+
+
+def test_a_remote_title_lets_the_body_hiring_scope_lift_a_location_limit():
+    # Codex review of #265: the title's remote evidence reaches the scope gate as it reaches the evaluator.
+    from ultron.core.models import ExtractedJob
+
+    job = ExtractedJob(
+        apply_url="https://boards.greenhouse.io/acme/jobs/1", domain="boards.greenhouse.io",
+        title="Senior Backend Engineer (Remote, LATAM)", company="Acme", location="Canada", remote_text="Canada",
+        body_text="Build PostgreSQL-backed APIs. This role can be based in Latin America.",
+    )
+    assert not filter_stage.outside_profile_scope(job, PROFILE["criteria"])
+    assert filter_stage.outside_profile_scope(job.model_copy(update={"title": "Senior Backend Engineer"}),
+                                              PROFILE["criteria"])

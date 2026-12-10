@@ -90,7 +90,7 @@ def build_classification_signals(
         role_signals=role_signals[:6],
         role_ambiguous=role_ambiguous,
         remote_scope_hint=classify_remote_policy(
-            low_geo_text, geo, remote_text=job.remote_text, body_text=job.body_text
+            low_geo_text, geo, remote_text=job.remote_text, body_text=job.body_text, title=job.title
         ),
         remote_conflict=remote_conflict,
         eligibility_hint=(

@@ -315,7 +315,7 @@ def is_open_status_ok(text: str, apply_available: bool, is_open_hint: bool, *, e
 
 
 def classify_remote_policy(
-    text: str, geo: GeoScope = "eu", *, remote_text: str = "", body_text: str = ""
+    text: str, geo: GeoScope = "eu", *, remote_text: str = "", body_text: str = "", title: str = ""
 ) -> RemotePolicy | None:
     """Classify explicit remote geography without inventing missing evidence.
 
@@ -329,7 +329,7 @@ def classify_remote_policy(
     policy = classify_eu_remote_policy(text)
     if geo == "eu" or policy is not None:
         return policy
-    return "remote_other" if is_full_remote_only(remote_text, body_text) else None
+    return "remote_other" if is_full_remote_only(remote_text, body_text, title) else None
 
 
 def classify_eligibility(

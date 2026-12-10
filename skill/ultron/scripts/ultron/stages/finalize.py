@@ -141,7 +141,7 @@ def finalize(run_id: str) -> dict:
         # or "remote-first company operating across Europe, so you can work from wherever you feel most comfortable".
         agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
         agent_keep = key in agent and evaluation.verdict == "keep"
-        remote_job = is_full_remote_only(job.remote_text, job.body_text)
+        remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
         # A country explicitly qualifying a remote location needs role-level evidence to broaden its scope.
         country_qualified_remote = (
             has_remote_work_hint(job.location.lower()) and len(listed_countries(job.location)) == 1

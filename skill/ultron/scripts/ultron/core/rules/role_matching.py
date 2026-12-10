@@ -19,7 +19,11 @@ from ultron.core.rules.term_matching import (
     noun_stem,
     with_hyphen_space_variants,
 )
-from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
+from ultron.core.rules.text_patterns import (
+    contains_any_substring,
+    contains_any_term_boundary,
+    contains_any_word_boundary,
+)
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.rules.title_synonyms import (
     expand_role_terms,
@@ -85,6 +89,11 @@ def role_negatives_for(profile: Mapping[str, Any] | None) -> RoleNegatives:
     )
 
 
+def _names_signal_term(text: str, term: str) -> bool:
+    """Match a whole profile signal, including its regular plural forms."""
+    return contains_any_term_boundary(text, (term, f"{term}s", f"{term}es"))
+
+
 def role_ambiguity_detected(
     role_score: int,
     role_text: str,
@@ -97,12 +106,12 @@ def role_ambiguity_detected(
     Without profile terms, the active vocabulary pack's ``ambiguity_terms`` apply.
     """
 
-    terms = [str(term).casefold() for term in (role_ambiguity_terms or ()) if str(term).strip()]
+    terms = [str(term).strip().casefold() for term in (role_ambiguity_terms or ()) if str(term).strip()]
     if not terms:
         terms = list(vocabulary.ambiguity_terms)
     low_text = str(role_text or "").casefold()
     return rules_data.ROLE_FAMILY_CLEAR_REJECT_SCORE < role_score < rules_data.ROLE_FAMILY_PASS_SCORE and any(
-        term in low_text for term in terms
+        _names_signal_term(low_text, term) for term in terms
     )
 
 
@@ -334,10 +343,13 @@ def is_senior_title(
     title_low = title.lower()
     if level_terms is not None:
         level_terms = with_hyphen_space_variants(level_terms)
+        # An abbreviation reads with or without its period: "sr." also names "Sr Data Engineer".
+        level_terms = (*level_terms, *(term.rstrip(".") for term in level_terms if term.endswith(".")))
         above_manager = _above_manager_levels(level_terms)
         level_terms = (*level_terms, *above_manager)
+        named_levels = {normalize_text(term) for term in level_terms}
     else:
-        above_manager = ()
+        named_levels = set()
 
     def names_level(text: str) -> bool:
         if level_terms is not None:
@@ -352,7 +364,8 @@ def is_senior_title(
 
     focus = tuple(allowed_terms or ())
     effective_wb_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_WB, focus)
-    effective_wb_disallowed = {term for term in effective_wb_disallowed if term not in above_manager}
+    # A level the profile asks for ("manager", or the levels above it) is never a disallowed title word.
+    effective_wb_disallowed = {term for term in effective_wb_disallowed if term not in named_levels}
     effective_substr_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus)
 
     if effective_wb_disallowed and contains_any_word_boundary(title_low, effective_wb_disallowed):
@@ -461,12 +474,12 @@ def score_role_family(
             len(word) >= 4 and word in focus_tokens for word in re.findall(r"\w+", t)
         )
     has_role_noun = bool(score >= 0 and custom_role_terms and not vocabulary.role_terms and title_names_family)
-    title_strong_hit = any(term in t for term in effective_strong_signals)
+    title_strong_hit = any(_names_signal_term(t, term) for term in effective_strong_signals)
     # Body and terms share the title's compound spellings (expanded role terms already use them).
     normalized_body = unify_compound_spellings(normalize_title_separators(b))
     raw_body_hits = [
         term for term in effective_strong_signals
-        if unify_compound_spellings(normalize_title_separators(term)) in normalized_body
+        if _names_signal_term(normalized_body, unify_compound_spellings(normalize_title_separators(term)))
     ]
     allow_custom_body = has_role_noun and (title_strong_hit or len(raw_body_hits) >= 2)
     body_strong_hits = (
@@ -484,7 +497,7 @@ def score_role_family(
         custom_role_terms and not vocabulary.role_terms and not custom_exact_title_match and not has_role_noun
     )
     bridge_title = [term for term in rules_data.ROLE_BRIDGE_TITLE_TERMS if term in t and not packless_off_family]
-    if bridge_title and (body_strong_hits or any(term in t for term in effective_strong_signals)):
+    if bridge_title and (body_strong_hits or title_strong_hit):
         score += 2
         signals.append("bridge_title+ai")
 

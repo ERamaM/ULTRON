@@ -7,7 +7,7 @@ from ultron.core.ranker.match_score import SCORE_VERSION
 from ultron.core.ranker.match_score import compute_match_score as _compute_match_score
 
 
-def compute_match_score(evaluation, criteria):
+def compute_match_score(evaluation, criteria, *, eligibility=None):
     """Use explicit synthetic source text for the score's provenance checks."""
     source = ExtractedJob(
         apply_url="https://example.test/job",
@@ -20,7 +20,7 @@ def compute_match_score(evaluation, criteria):
             if evaluation.get(flag) is False
         ),
     )
-    return _compute_match_score(evaluation, criteria, source=source)
+    return _compute_match_score(evaluation, criteria, source=source, eligibility=eligibility)
 
 
 STRICT = {
@@ -93,6 +93,15 @@ def test_score_is_monotonic_for_an_isolated_unknown_to_match_improvement():
     unknown = compute_match_score(_evaluation(eligibility=None, eligibility_evidence=""), STRICT)
     matched = compute_match_score(_evaluation(), STRICT)
     assert 0 <= unknown.value < matched.value <= 100
+
+
+def test_resolved_row_eligibility_controls_the_match_dimension():
+    unknown = compute_match_score(_evaluation(eligibility="high"), STRICT, eligibility="unknown")
+    confirmed = compute_match_score(_evaluation(eligibility=None), STRICT, eligibility="confirmed")
+
+    assert unknown.dimensions["eligibility"].state == "unknown"
+    assert confirmed.dimensions["eligibility"].state == "matched"
+    assert confirmed.value > unknown.value
 
 
 def test_unsure_never_turns_false_evidenced_dimensions_into_incompatibility():

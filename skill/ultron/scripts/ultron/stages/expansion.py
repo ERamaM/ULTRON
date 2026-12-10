@@ -284,7 +284,7 @@ def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None,
     return kept, len(rows) - len(kept)
 
 
-def record_aggregator_employers(out_dir: Path, employers: Mapping[str, str]) -> int:
+def record_aggregator_employers(out_dir: Path, hit_titles: Mapping[str, str]) -> int:
     """Add the ``{employer name: hit title}`` of aggregator hits to ``AGGREGATOR_EMPLOYERS_FILE``; how many are new.
 
     Names are kept once (case ignored), in first-seen order, with the first title seen.
@@ -292,7 +292,7 @@ def record_aggregator_employers(out_dir: Path, employers: Mapping[str, str]) -> 
     path = out_dir / AGGREGATOR_EMPLOYERS_FILE
     rows = runs.read_jsonl(path)
     seen = {str(row.get("company") or "").casefold() for row in rows}
-    new = [{"company": name, "title": title} for name, title in employers.items()
+    new = [{"company": name, "title": title} for name, title in hit_titles.items()
            if name and name.casefold() not in seen]
     if new:
         runs.append_jsonl(path, new)

@@ -827,8 +827,13 @@ def _states_of(pieces: list[str], country: str) -> bool:
     return bool(pieces) and all(STATE_COUNTRIES.get(_entry_words(piece)) == country for piece in pieces)
 
 
-# A note in brackets after a place ("Chennai (ex Madras)") is not part of its name. Bounded and linear.
-_BRACKETED_NOTE = re.compile(r"\([^()]{0,100}\)")
+# A note in brackets after a place that gives a former or other name ("Chennai (ex Madras)") is not part of its name.
+# Any other bracket keeps its words: "London (Ontario)" or "London (ON)" names a region the table cannot vouch for,
+# and "Stockholm (HQ)" an office word. Matched on folded text; bounded and linear.
+_BRACKETED_NOTE = re.compile(
+    r"\([ \t]{0,3}(?:ex|formerly|former|previously|aka|also known as|antes|antiguo|antigua|ehemals|fruher"
+    r"|anciennement)\b[^()]{0,100}\)"
+)
 
 
 def _entry_words(entry: str) -> str:

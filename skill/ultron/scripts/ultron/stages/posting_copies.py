@@ -258,13 +258,15 @@ def _location_masked_digest(job: dict) -> str:
     """A digest of the bounded body without the words of the posting's own location, or ``""`` for a teaser.
 
     Per-city copies of one job often name their city in the text ("Remote, Latin America - Salto, Uruguay"), and so
-    does a title ending in its place, whose words are left out too, as are numbers: each country's copy may state
-    its own pay range ("30,000-120,000 USD").
+    does a title ending in its place, whose words are left out too, as are the compensation amounts of pay lines
+    (``_mask_pay_amounts``): each country's copy may state its own pay range ("Salary range for this role is:
+    30,000-120,000 USD/Year", session ab-fs2). Any other figure ("3+ years") still tells two jobs apart.
     """
     place_text = f"{str(job.get('location') or '')[:500]} {_title_and_place(str(job.get('title') or ''))[1]}"
     places = {word for word in _NON_WORD_RE.split(normalize_text(place_text)) if len(word) > 2}
-    words = [word for word in _NON_WORD_RE.split(normalize_text(str(job.get("body_text") or "")[:MAX_COPY_TEXT_CHARS]))
-             if word and word not in places and not any(char.isdigit() for char in word)]
+    body = str(job.get("body_text") or "")[:MAX_COPY_TEXT_CHARS]
+    masked = "\n".join(_mask_pay_amounts(line) for line in body.splitlines())
+    words = [word for word in _NON_WORD_RE.split(normalize_text(masked)) if word and word not in places]
     text = " ".join(words)
     return hashlib.sha256(text.encode("utf-8")).hexdigest() if len(text) >= MIN_COPY_TEXT_CHARS else ""
 

@@ -55,16 +55,18 @@ def test_a_us_place_named_after_a_foreign_city_is_domestic_for_a_us_profile(loca
     assert other_country_restriction(location, "On-site", HOME, "", remote_job=False) == "united states"
 
 
-@pytest.mark.parametrize("location", ["London, Ontario", "London, ON"])
+@pytest.mark.parametrize("location", ["London, Ontario", "London, ON", "London (Ontario)", "London (ON)"])
 def test_a_city_with_a_region_the_table_cannot_vouch_for_is_left_alone(location):
-    # Codex review: "London, Ontario" is domestic for a profile in Canada; only a bare city name is mapped.
+    # Codex review: "London, Ontario" is domestic for a profile in Canada; only a bare city name is mapped. A region in
+    # brackets is a qualifier too, not a note to drop (Codex review, round 3).
     canada = {"location_scope": {"preferred": ["Canada"]}}
     assert other_country_restriction(location, "On-site", canada, "", remote_job=False) is None
 
 
 # A/B session ab-sc2: "Chennai, Tamil Nadu" and "Chennai (ex Madras)" reached a Mexico profile's rescue slots,
 # because a city followed by its state or a note was never read as that city.
-@pytest.mark.parametrize("location", ["Chennai, Tamil Nadu", "Chennai (ex Madras)", "Pune, Maharashtra, India"])
+@pytest.mark.parametrize("location", ["Chennai, Tamil Nadu", "Chennai (ex Madras)", "Chennai (formerly Madras)",
+                                      "Pune, Maharashtra, India"])
 def test_a_city_with_its_own_state_or_a_note_names_its_country(location):
     mexico = {"location_scope": {"preferred": ["Mexico"]}}
     assert other_country_restriction(location, "On-site", mexico, "", remote_job=False) == "india"

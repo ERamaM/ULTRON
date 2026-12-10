@@ -195,8 +195,9 @@ def test_workshop_address_does_not_limit_a_remote_role_to_the_us():
     assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (True, None)
 
 
-def test_structured_us_address_still_conflicts_with_a_remote_europe_scope():
-    job = _job("Lewes, DE 19958", "Remote")
+@pytest.mark.parametrize("location", ["Lewes, DE 19958", "Rochester, NY - Remote", "Tampa, FL (Remote)"])
+def test_structured_us_address_still_conflicts_with_a_remote_europe_scope(location):
+    job = _job(location, "Remote")
 
     assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (False, "non_eu_remote")
 
@@ -211,6 +212,8 @@ def test_an_explicit_residence_requirement_can_use_a_us_state_code():
     ("This is a remote role. Candidates must be based in Canada.", False),
     ("Applicants must reside in Canada.", False),
     ("Canada only.", False),
+    ("Remote US only.", False),
+    ("Fully remote: U.S. only.", False),
     ("Candidates must be based in Canada. Our head office is in the United Kingdom.", False),
     ("Candidates must be based in Canada to collaborate with our UK team.", False),
     ("Candidates must be based in Canada or the United Kingdom.", True),

@@ -196,7 +196,12 @@ _US_CODE_OTHER_REGIONS: dict[str, frozenset[str]] = {
         "NH": ("netherlands",), "FL": ("netherlands",),
     }.items()
 }
-_US_STATE_CODE_AT_END = re.compile(r",\s*([A-Z]{2})(\s+\d{5}(?:-\d{4})?)?\s*(?=$|[;|/\n])", re.MULTILINE)
+_WORK_MODE_SUFFIX = r"(?i:(?:fully[ \t]+)?remote|hybrid|on[ \t-]?site)"
+_US_STATE_CODE_AT_END = re.compile(
+    r",[ \t]*([A-Z]{2})([ \t]+\d{5}(?:-\d{4})?)?"
+    rf"(?=(?:[ \t]*[-\u2013\u2014][ \t]*{_WORK_MODE_SUFFIX}|[ \t]*\({_WORK_MODE_SUFFIX}\))?[ \t]*(?:$|[;|/\n]))",
+    re.MULTILINE,
+)
 
 
 def us_state_code_matches(

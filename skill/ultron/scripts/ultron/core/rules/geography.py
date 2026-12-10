@@ -863,13 +863,19 @@ class GeoAssessment:
     conflict: bool
 
 
+_CONCISE_REMOTE_SCOPE_PREFIX_RE = re.compile(r"^(?:(?:fully )?remote(?: work)?)[\s:\-\u2013\u2014]+")
+
+
 def _body_eligibility_requirements(text: str) -> str:
+    # Keep a dotted abbreviation and its restriction in the same sentence.
+    text = re.sub(r"\bU\.S\.(?=[ \t]+only\b)", "US", text, flags=re.IGNORECASE)
     sentences = _SENTENCE_BOUNDARY.sub("\n", text).splitlines()
     quotes, _omitted = eligibility_quotes(sentences, max_chars=1200)
-    # A standalone "Canada only" line can express the scope without a subject or verb.
+    # A standalone "Canada only" or "Remote US only" line can specify a hiring restriction.
     concise = []
     for sentence in sentences:
         place, only, suffix = normalize_text(sentence).strip().rstrip(".!").rpartition(" only")
+        place = _CONCISE_REMOTE_SCOPE_PREFIX_RE.sub("", place)
         if only and not suffix and place in _COUNTRY_NAMES:
             concise.append(sentence.strip())
     return "\n".join(dict.fromkeys((*quotes, *concise)))

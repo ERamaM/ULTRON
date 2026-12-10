@@ -175,6 +175,22 @@ def targets_senior_level(preferred_terms: Iterable[str]) -> bool:
     return bool(senior) and not find_terms(text, (*JUNIOR_LEVEL_TERMS, *MID_LEVEL_TERMS))
 
 
+def names_level_below_profile(title: str, preferred_terms: Iterable[str]) -> bool:
+    """Whether ``title`` names an early-career level ("New Grad", "Junior", "Graduate") for a profile whose preferred
+    seniority terms name a mid or senior level and no early-career one.
+
+    A/B session fs2: "Software Engineer, New Grad - Frontend" reached the top 25 of a mid-level profile. A title that
+    also names a mid or higher level ("Junior/Mid Developer", "Junior/Senior Developer") spans the profile's level and
+    is not below it.
+    """
+    text = " | ".join(with_hyphen_space_variants(preferred_terms))
+    other_levels = (*MID_LEVEL_TERMS, *EXPERIENCED_LEVEL_TERMS, *SENIOR_REQUIRED_TERMS, *HIGH_SENIORITY_IC_TERMS)
+    if find_terms(text, JUNIOR_LEVEL_TERMS) or not find_terms(text, other_levels):
+        return False
+    title = (title or "")[:_LEVEL_TITLE_CHARS]
+    return bool(find_terms(title, JUNIOR_LEVEL_TERMS)) and not find_terms(title, other_levels)
+
+
 def targets_junior_level(preferred_terms: Iterable[str]) -> bool:
     """True when the profile's preferred seniority terms name only early-career levels.
 

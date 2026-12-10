@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.models import COMPANY_NOT_FOUND, LOCATION_NOT_SHOWN, TITLE_NOT_FOUND, FinalRow
+from ultron.core.ranker.match_score import LOWER_BAND
 from ultron.core.rules.geo_eu import EU_COUNTRY_TERMS, SPAIN_LOCALITY_TERMS, US_CITY_TERMS
 
 _TITLE_NOISE_RE = re.compile(r"\(([^)]*)\)|\[([^\]]*)\]")
@@ -282,7 +283,6 @@ def _tie_breaks(row: FinalRow) -> tuple[int, int]:
 # with match_score 100).
 STALE_POSTING_DAYS = 120
 STALE_NOTE = "may be filled"
-_LOWER_BAND = {"strong": "good", "good": "borderline"}
 
 
 def posted_days_ago(row: FinalRow, today: date) -> int | None:
@@ -304,7 +304,7 @@ def _flag_stale(row: FinalRow, today: date) -> bool:
         return False
     if STALE_NOTE not in row.freshness:
         row.freshness = f"{row.freshness} ({days} days ago, {STALE_NOTE})"
-        row.match_band = _LOWER_BAND.get(row.match_band, row.match_band)
+        row.match_band = LOWER_BAND.get(row.match_band, row.match_band)
     return True
 
 

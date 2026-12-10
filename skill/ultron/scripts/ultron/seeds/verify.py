@@ -244,6 +244,7 @@ def verify_proposal(
     if not has_explicit and not successfactors:
         main_guesses, low_yield = split_guesses(guessed_boards(p.company, p.domain)) if guesses is None else (
             list(guesses), [])
+    named_boards = bool(pairs)  # boards the proposal names (``ats`` + ``board``, or an ATS ``careers_url``)
     pairs.extend(main_guesses)
     own_label = "" if has_explicit else domain_slug(p.domain)
     stop_on = _guess_stops(p, explicit=has_explicit)
@@ -435,6 +436,8 @@ def verify_proposal(
         # Guessed boards the run's vendor or host budget kept from being requested, and no careers page checked
         # instead: the company was never really checked.
         return unresolved("vendor_budget_exhausted" if vendor_budget else "host_budget_exhausted")
-    if page_skipped:  # the careers page was never opened: the call's page budget ran out, not the company
-        return unresolved("page_budget_exhausted")
+    if page_skipped:  # the careers page was never opened: the call's page budget ran out
+        # A named board was requested and missed (every other outcome of it was reported above): say so, not only
+        # that the page fallback went unchecked (A/B sessions ab-bk2 and ab-sc2).
+        return unresolved("board_not_found" if has_explicit and named_boards else "page_budget_exhausted")
     return unresolved("no_board_found")

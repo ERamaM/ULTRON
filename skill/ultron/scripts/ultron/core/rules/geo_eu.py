@@ -384,6 +384,17 @@ EXTRACTOR_COMPENSATION_OVERRIDE_TERMS = ("eu", "europe", "emea", "spain", "espan
 # --- rules (was rules/hard_filters.py) -------------------------------------------------------
 
 
+# Localities above that share their name with a Latin American city ("Valencia", Venezuela): never read as Spain's.
+_SHARED_LOCALITY_NAMES = frozenset({"valencia"})
+
+
+def locality_country(place: str) -> str | None:
+    """Spain's name when ``place`` (normalized) is one of its localities with no namesake abroad, else ``None``."""
+    if place in SPAIN_LOCALITY_TERMS and place not in _SHARED_LOCALITY_NAMES:
+        return SPAIN_TERMS[0]
+    return None
+
+
 def home_locality_terms(home_places: Iterable[str]) -> tuple[str, ...]:
     """Places that belong to a profile's home country: Spain's localities for a Spain-based profile."""
     if any(place in SPAIN_TERMS for place in home_places):

@@ -14,6 +14,7 @@ from ultron.core.ats.registry import infer_vendor_from_host
 from ultron.infra.net import HttpClient
 from ultron.seeds import (
     PAGE_HOP_TOTAL,
+    UNCHECKED_REASONS,
     PageHops,
     Proposal,
     VerifyResult,
@@ -402,3 +403,56 @@ def test_domain_only_proposals_past_the_call_cap_guess_only_their_domain_slug(mo
     explicit = [[("lever", "x")]] * len(domain_only)
     assert capped_guesses(domain_only, explicit) == explicit
     assert capped_guesses([], None) == []
+
+
+# A/B sessions ab-bk2 and ab-sc2: a proposal naming an ATS board that does not exist fell back to its careers page and,
+# once the call's page budget was spent, came back as ``page_budget_exhausted``, hiding that the named board failed.
+class _SpentPageHops:
+    def take(self, host):
+        return False
+
+
+def test_a_missing_named_board_with_no_careers_page_checked_is_board_not_found():
+    client = make_client(lambda request: httpx.Response(404))
+    named = Proposal("Whirlpool", domain="whirlpoolcorp.com", ats="greenhouse", board="nosuchboard")
+    assert verify_proposal(named, client=client, timeout=5, page_hops=_SpentPageHops()).reason == "board_not_found"
+    page_only = Proposal("Acme", careers_url="https://acme.example/careers")
+    assert verify_proposal(page_only, client=client, timeout=5,
+                           page_hops=_SpentPageHops()).reason == "page_budget_exhausted"
+
+
+def test_proposals_without_a_named_board_get_page_hops_before_named_boards(monkeypatch):
+    granted: dict[str, bool] = {}
+
+    def fake(p, *, page_hops, **_kwargs):
+        granted[p.company] = page_hops.take(p.company)
+        return VerifyResult(p, "unresolved", None, 0, "no_board_found")
+
+    monkeypatch.setattr(verify_batch, "verify_proposal", fake)
+    proposals = [Proposal("Named", domain="named.com", ats="greenhouse", board="named"),
+                 Proposal("Domain", domain="domain.com"), Proposal("Page", careers_url="https://page.example/jobs")]
+    results = verify_proposals(proposals, client=None, timeout=5, page_hops=PageHops(total=2), workers=1)
+    assert [r.proposal.company for r in results] == ["Named", "Domain", "Page"]  # results stay in input order
+    assert granted == {"Page": True, "Domain": True, "Named": False}
+
+
+# Codex review, round 3: a 503 or a transport failure never showed the board is missing, so the outcome stays one
+# ``seeds/rounds.py`` retries (``UNCHECKED_REASONS``); only a 404/410 or the vendor's not-found answer is definitive.
+def _connect_error(request):
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize("handler", [lambda request: httpx.Response(503), _connect_error])
+def test_a_named_board_that_failed_transiently_stays_retryable(handler):
+    named = Proposal("Whirlpool", domain="whirlpoolcorp.com", ats="greenhouse", board="maybeboard")
+    reason = verify_proposal(named, client=make_client(handler), timeout=5, page_hops=_SpentPageHops()).reason
+    assert reason in UNCHECKED_REASONS
+
+
+def test_a_vendor_not_found_answer_is_board_not_found():
+    # An unknown Jobvite tenant redirects to the vendor's support site: no career page markup.
+    support = httpx.Response(200, html="<html><title>Job Seeker FAQs and Support</title><body>Help</body></html>")
+    named = Proposal("Acme", domain="acme.com", ats="jobvite", board="made-up")
+    result = verify_proposal(named, client=make_client(lambda request: support), timeout=5, page_hops=_SpentPageHops())
+    assert result.reason == "board_not_found"
+

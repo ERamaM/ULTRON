@@ -79,3 +79,50 @@ def test_cap_keeps_rows_without_a_key_and_the_first_of_each_group():
     kept, dropped = cap_requisition_copies(rows, lambda row: row[0] if row[0] in "ab" else None, 2)
     assert kept == ["a1", "b1", "a2", "x", "y", "b2"]
     assert dropped == [("a3", "a1"), ("a4", "a1")]
+
+
+# A/B session ab-fs2: one employer listed "Software Engineer, AI Data - <city>, <country>" in 35 cities, each with
+# the location "Remote" and the city in its text, and took 31 rows of a 250-row shortlist: the city in the title kept
+# the copies apart.
+def test_copies_that_name_their_city_in_the_title_share_one_requisition():
+    from ultron.stages.posting_copies import requisition_key
+
+    def job(city: str, country: str) -> dict:
+        return {"title": f"Software Engineer, AI Data - {city}, {country}", "company": "Acme", "location": "Remote",
+                "body_text": f"Software Engineer, AI Data - {city}, {country}\n" + BODY.format(city=city)}
+
+    keys = {requisition_key(f"greenhouse:acme:{n}", job(city, country))
+            for n, (city, country) in enumerate([("Aarhus", "Denmark"), ("Berlin", "Germany"), ("Braga", "Portugal")])}
+    assert len(keys) == 1 and None not in keys
+    other = requisition_key("greenhouse:acme:9", {**job("Berlin", "Germany"),
+                                                  "title": "Software Engineer, AI Data - Platform"})
+    assert other not in keys
+
+
+# Session ab-fs2: each country's copy stated its own pay range ("Salary range for this role is: 30,000-120,000
+# USD/Year"), and the copies are still one requisition.
+def test_copies_with_their_own_country_pay_range_share_one_requisition():
+    from ultron.stages.posting_copies import requisition_key
+
+    def job(city: str, country: str, pay: str) -> dict:
+        return {"title": f"Software Engineer, AI Data - {city}, {country}", "company": "Acme", "location": "Remote",
+                "body_text": f"{BODY.format(city=city)}\n5+ years of professional software engineering experience.\n"
+                             f"Salary range for this role is: {pay}/Year + Bonus + Stock depending on experience."}
+
+    copies = [("Aarhus", "Denmark", "30,000-120,000 USD"), ("Antwerp", "Belgium", "30,000-100,000 USD"),
+              ("Athens", "Greece", "30,000-55,000 USD"), ("Berlin", "Germany", "€40k - €90k")]
+    keys = {requisition_key(f"greenhouse:acme:{n}", job(*copy)) for n, copy in enumerate(copies)}
+    assert len(keys) == 1 and None not in keys
+
+
+# Codex review, round 3: an experience requirement is no pay figure. Two "Software Engineer" postings asking for
+# "3+ years" and "8+ years" are two jobs, not per-city copies of one.
+def test_postings_asking_for_other_experience_are_other_requisitions():
+    from ultron.stages.posting_copies import requisition_key
+
+    def job(years: str) -> dict:
+        return {"title": "Software Engineer", "company": "Acme", "location": "Remote",
+                "body_text": f"{BODY.format(city='Madrid')}\n{years} years of professional experience in Python."}
+
+    assert requisition_key("greenhouse:acme:1", job("3+")) != requisition_key("greenhouse:acme:2", job("8+"))
+    assert requisition_key("greenhouse:acme:1", job("3+")) is not None

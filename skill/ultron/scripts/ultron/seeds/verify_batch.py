@@ -3,8 +3,11 @@
 ``verify_proposals`` runs ``verify_proposal`` for up to ``VERIFY_WORKERS`` proposals at a time on the run's shared
 ``HttpClient``, which keeps per-host and per-vendor spacing, pauses, breakers and request caps exact across threads.
 Results are returned in input order. Proposals that name a careers page (``careers_url``) are tried first, then the
-others, each group in input order: a named page is the strongest lead, and domain-only proposals ahead of it once
-spent the call's page budget (campaign ab-fin5: Spacelift, team.blue and MGID left at ``page_budget_exhausted``).
+others; within each group proposals that name no ATS board come before those that do, then input order. A named page
+is the strongest lead, and domain-only proposals ahead of it once spent the call's page budget (campaign ab-fin5:
+Spacelift, team.blue and MGID left at ``page_budget_exhausted``). A named board needs its careers page only when the
+board misses, so a wrong board no longer spends the page budget before proposals that have only their page (A/B
+session ab-sc2: five named Workday boards that missed competed for the page budget).
 The careers-page hop budget is the only state proposals share inside a call: a proposal asks for a page hop only once
 every proposal tried before it has finished, so the hops go to the same proposals as in a serial pass whatever order
 the threads run in. While no request cap or breaker is reached, the results therefore match a serial pass; once one
@@ -38,6 +41,11 @@ def is_domain_only(p: Proposal) -> bool:
     """Whether ``p`` names a company and its domain and nothing else (no board, page, posting or title)."""
     return bool(p.domain.strip()) and not any(
         value.strip() for value in (p.ats, p.board, p.careers_url, p.source_url, p.title))
+
+
+def names_board(p: Proposal) -> bool:
+    """Whether ``p`` names an ATS board (``ats`` + ``board``): its careers page is only a fallback for that board."""
+    return bool(p.ats.strip() and p.board.strip())
 
 
 def capped_guesses(
@@ -111,7 +119,8 @@ def verify_proposals(
     page_hops: PageHops | None = None, workers: int = VERIFY_WORKERS,
     guesses: Sequence[list[tuple[str, str]] | None] | None = None, include_content: bool = False,
 ) -> list[VerifyResult | None]:
-    """Verify ``proposals`` concurrently, those naming a careers page first; results in input order.
+    """Verify ``proposals`` concurrently, those naming a careers page first and, within each group, those naming no ATS
+    board before those that do; results in input order.
 
     ``guesses``, when given, holds one entry per proposal: the ``guesses`` passed to ``verify_proposal`` for it.
     Without one (``None``), a domain-only proposal past the call's first ``DOMAIN_ONLY_FULL_GUESSES`` guesses only its
@@ -125,7 +134,8 @@ def verify_proposals(
     entries = capped_guesses(proposals, guesses)
     out_of_budget = threading.Event()
     # Turn ``n`` verifies proposal ``order[n]``: page hops and threads follow the turns, results the input.
-    order = sorted(range(len(proposals)), key=lambda index: (not proposals[index].careers_url.strip(), index))
+    order = sorted(range(len(proposals)), key=lambda index: (not proposals[index].careers_url.strip(),
+                                                              names_board(proposals[index]), index))
 
     def run(turn: int) -> VerifyResult | None:
         index = order[turn]

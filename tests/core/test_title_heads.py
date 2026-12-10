@@ -104,3 +104,9 @@ def test_a_head_without_a_profile_word_in_the_title_keeps_its_body_evidence():
     terms, signals = ["channel manager", "alliances manager"], ["channel", "alliances", "partner ecosystem"]
     body = "Grow our channel partner ecosystem and alliances."
     assert is_allowed_family("Partner Manager", body, terms, signals)
+
+
+def test_a_dash_after_a_space_ends_the_main_segment_but_a_hyphenated_word_does_not():
+    assert other_family_head("NetSuite Engineer -end-to-end ownership", FINANCE_TERMS) == "engineer"
+    assert other_family_head("Full-Stack Developer", FINANCE_TERMS) == "developer"
+    assert other_family_head("Finance Manager -Remote", FINANCE_TERMS) == ""

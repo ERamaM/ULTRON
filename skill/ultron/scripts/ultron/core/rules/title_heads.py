@@ -28,8 +28,9 @@ OTHER_FAMILY_HEADS: dict[str, tuple[str, ...]] = {
     ),
     "engineering": ("engineer", "developer", "programmer", "administrator", "engineering manager"),
 }
-# The main segment of a title ends at its first separator: "Engineering Manager, Commercial Systems".
-_SEGMENT_SPLIT_RE = re.compile(r"\s[-–—|]\s|[,(\[:;]")
+# The main segment of a title ends at its first separator: "Engineering Manager, Commercial Systems", or a dash after
+# a space even with no space after it ("NetSuite Engineer -end-to-end ownership"); "Full-Stack" stays one word.
+_SEGMENT_SPLIT_RE = re.compile(r"\s[-–—|]|[,(\[:;]")
 _WORD_RE = re.compile(r"\w+")
 # A title read for its head is cut at this length: page fields are not capped at extraction.
 _TITLE_CHARS = 200

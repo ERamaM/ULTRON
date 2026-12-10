@@ -200,3 +200,34 @@ def test_run_new_reports_the_blocked_site_scopes_it_left_out(profile_slug, capsy
 def test_run_new_without_blocked_scopes_has_no_dropped_key(profile_slug, capsys):
     assert main(["run", "new", "--profile", profile_slug, "--preset", "fast"]) == 0
     assert "dropped_site_scopes" not in json.loads(capsys.readouterr().out)
+
+
+def _write_user_profile(slug: str, text: str) -> None:
+    folder = profiles.user_path(slug).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    profiles.user_path(slug).write_text(text, encoding="utf-8")
+
+
+def test_run_new_rejects_an_invalid_profile_without_leaving_a_run_folder(profile_slug, capsys):
+    example = profiles.user_path(profile_slug).read_text(encoding="utf-8")
+    _write_user_profile("strt", example.replace(f"slug: {profile_slug}", "slug: strt") + "\nextra_note: .nan\n")
+    _write_user_profile("listy", "- a\n- b\n")
+    data = profiles.load_profile("strt")
+    data["criteria"]["target_titles"] = "ML Engineer"
+    _write_user_profile("strt2", json.dumps({**data, "slug": "strt2", "extra_note": None}))
+    for slug in ("strt", "listy", "strt2"):
+        assert main(["run", "new", "--profile", slug]) == 1
+        out = json.loads(capsys.readouterr().out)
+        assert out["error"] == "profile_invalid" and out["errors"]
+        assert f"ultron profile validate {slug}" in out["detail"]
+    assert not runs._runs_root().exists() or not any(runs._runs_root().iterdir())
+
+
+def test_new_run_creates_no_folder_when_the_record_cannot_be_built(profile_slug, monkeypatch):
+    def boom(*_args):
+        raise RuntimeError("plan failed")
+
+    monkeypatch.setattr(runs, "build_query_plan", boom)
+    with pytest.raises(RuntimeError):
+        runs.new_run(profile_slug, "fast")
+    assert not runs._runs_root().exists() or not any(runs._runs_root().iterdir())

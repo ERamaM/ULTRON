@@ -7,6 +7,7 @@ import argparse
 from ultron import seeds
 from ultron.commands.output import emit, fail, fail_stage_order
 from ultron.core import presets
+from ultron.profiles import store as profiles
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import COLD_START_SEEDS, eligible_seed_count
 from ultron.stages.sweep import SweepRunning, sweep_run
@@ -43,6 +44,10 @@ def _run_new(args: argparse.Namespace) -> int:
         run_id = runs.new_run(args.profile, args.preset)
     except FileNotFoundError as exc:
         return fail("profile_not_found", str(exc))
+    except profiles.ProfileInvalidError as exc:
+        emit({"error": "profile_invalid", "detail": f"{exc}; check it with `ultron profile validate {args.profile}`",
+              "errors": exc.errors})
+        return 1
     runs.mark_stage(run_id, "new")
     emit(_new_payload(run_id))
     return 0

@@ -28,6 +28,7 @@ from ultron.core.rules.geography import (
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
+from ultron.core.rules.region_countries import names_only_emea_regions_outside_scope
 from ultron.core.rules.role_matching import names_excluded_title, role_family_nouns, role_negatives_for
 from ultron.core.rules.seniority_levels import names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
@@ -65,6 +66,8 @@ MAX_SEMANTIC_CHECKS = 60
 EMPLOYER_COPY_REASON = "duplicate_of_employer_posting"
 # A posting the same employer lists again under a related title with the same text (``stages.posting_copies``).
 SAME_TEXT_COPY_REASON = "duplicate_posting_text"
+# A row the agent would review that finalize drops as outside the profile's place scope, whatever the agent says.
+SCOPE_DISCARD_REASON = "location_ineligible"
 # A posting whose URL ends in the job id of another posting on the same host (``stages.posting_copies``).
 SAME_JOB_URL_REASON = "duplicate_job_url"
 
@@ -165,10 +168,12 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
 
     A rescue that can never reach the shortlist only spends an agent slot: E16 and the 2026-12-10 finance runs sent
     on-site roles in Selangor and other countries to the agent as seniority rescues, and session ab-fin7 sent
-    "Home Based - Americas" and "Global - Remote North America" roles of a European profile.
+    "Home Based - Americas" and "Global - Remote North America" roles of a European profile, and session ab-bk1
+    "Home based - EMEA" roles of a Latin American one (``names_only_emea_regions_outside_scope``).
     """
     remote_job = is_full_remote_only(job.remote_text, job.body_text)
-    if names_only_regions_outside_scope(job.location, job.remote_text, criteria):
+    if (names_only_regions_outside_scope(job.location, job.remote_text, criteria)
+            or names_only_emea_regions_outside_scope(job.location, job.remote_text, criteria)):
         return not (remote_job and body_states_open_eligibility(job.body_text, criteria))
     limited = other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                         remote_job=remote_job, body_lifts=False)
@@ -531,6 +536,13 @@ def classify_postings(
         # Outside Europe the rules cannot judge eligibility: an unclear one goes to the agent.
         unclear_geo = geo == "other" and evaluation.eligibility is None
         if evaluation.verdict == "unsure" or score >= threshold or unclear_geo:
+            # Outside Europe, a row finalize drops after any agent verdict (``outside_profile_scope``) takes no agent
+            # slot: session ab-bk1 queued ~230 "Remote - USA", "Remote Canada" and "Home based - EMEA" rows of a LATAM
+            # profile. European scopes keep their review: without an agent, finalize shows such a keep as unsure.
+            if geo == "other" and outside_profile_scope(job, profile.get("criteria")):
+                discarded.append(_scope_discard(job, identity))
+                reasons[SCOPE_DISCARD_REASON] += 1
+                continue
             ambiguous.append(entry)
         else:
             kept.append(entry)
@@ -551,6 +563,15 @@ def classify_postings(
     discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
+
+
+def _scope_discard(job: ExtractedJob, identity: str) -> dict:
+    """The discard row of a posting outside the profile's place scope (``outside_profile_scope``)."""
+    record = DiscardRecord(
+        apply_url=job.apply_url, reason=SCOPE_DISCARD_REASON, detail="outside the profile's location scope",
+        title=job.title, company=job.company, location=job.location, remote_text=job.remote_text,
+    ).model_dump(mode="json")
+    return {**record, "stage": "hard_filter", "identity_key": identity}
 
 
 def _copy_discard(job: ExtractedJob, identity: str, reason: str, original: str) -> dict:

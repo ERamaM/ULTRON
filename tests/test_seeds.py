@@ -701,3 +701,17 @@ def test_budget_exhaustion_keeps_an_unconfirmed_board_already_found():
     # Without a board found first, budget exhaustion still stores nothing.
     res = verify_proposal(Proposal("Other Data Systems"), client=make_client(handler, max_requests=1), timeout=5)
     assert res.reason == "budget_exhausted" and seeds.stored_seed(res) is None
+
+
+def test_seeds_verify_reports_the_profile_region_not_eu(monkeypatch, capsys, tmp_path):
+    run_id = _run(monkeypatch)
+    path = runs.run_dir(run_id) / "run.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["profile_snapshot"]["criteria"]["location_scope"] = {"preferred": ["Mexico City", "Mexico"]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    src = tmp_path / "proposals.jsonl"
+    src.write_text(json.dumps({"company": "Acme", "ats": "greenhouse", "board": "acme"}) + "\n", encoding="utf-8")
+    assert main(["seeds", "verify", "--run", run_id, "--from", str(src)]) == 0
+    assert json.loads(capsys.readouterr().out)["verified"] == 1
+    rows = runs.read_jsonl(runs.run_dir(run_id) / "seeds_verified.jsonl")
+    assert [row["seed"]["country_scope"] for row in rows] == ["LATAM"]

@@ -24,16 +24,24 @@ MIN_COPY_TEXT_CHARS = 400
 MAX_COPY_TEXT_CHARS = 20_000
 MAX_GROUP_POSTINGS = 80
 _NON_WORD_RE = re.compile(r"\W+")
+# A pay line: a currency symbol or code, or a pay word. Its figures are left out of the comparison, so one job listed
+# twice with two pay ranges is still one job (PVcase listed "Finance Business Partner" at 38,000 - 50,000 EUR and the
+# same text as "Finance Business Partner (Revenue & Product)" at 38,000 - 60,000 EUR).
+_PAY_LINE_RE = re.compile(
+    r"[€$£]|\b(?:eur|euros?|usd|gbp|chf|pln|sek|nok|dkk|salary|salario|gehalt|compensation)\b", re.IGNORECASE
+)
+_DIGITS_RE = re.compile(r"\d+")
 
 
 def _text_key(body: str, titles: Sequence[str]) -> str:
-    """The body's words, without the lines that only name one of ``titles`` (alone or after the company)."""
+    """The body's words, without the lines that only name one of ``titles`` (alone or after the company) and without
+    the figures of pay lines."""
     names = {_NON_WORD_RE.sub(" ", normalize_text(title)).strip() for title in titles}
     kept = []
     for line in str(body or "").splitlines():
         words = _NON_WORD_RE.sub(" ", normalize_text(line)).strip()
         if words and not any(words == name or words.endswith(f" {name}") for name in names if name):
-            kept.append(words)
+            kept.append(_DIGITS_RE.sub("#", words) if _PAY_LINE_RE.search(line) else words)
     return " ".join(kept)
 
 
@@ -58,7 +66,7 @@ def same_text_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[i
     """Positions of postings that repeat another posting of the same employer, with that posting's identity key.
 
     A copy names the same company and location, a related title (``_titles_related``) and the same text once the
-    lines naming either title are left out. The employer's own vendor-API postings are the originals before any
+    lines naming either title, and the figures of pay lines, are left out. The employer's own vendor-API postings are the originals before any
     other listing, then the first listed. Positions in ``skip`` (already discarded) are neither copies nor originals.
     """
     groups: dict[tuple[str, str], list[int]] = {}

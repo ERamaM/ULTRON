@@ -49,6 +49,12 @@ def test_guardrail_needs_low_confidence_agent_evidence_with_remote_and_no_office
 @pytest.mark.parametrize("evidence", [
     "Not remote: 3 days per week in Madrid office; hybrid cloud team.",
     "No remote option. Hybrid cloud platform team.",
+    "Not fully remote. Hybrid cloud platform team.",
+    "No fully remote option. Hybrid cloud platform team.",
+    "Employees cannot work remotely; hybrid AI stack.",
+    "Remote work is not available. Develop our hybrid search stack.",
+    "Remote-eligible? No. Build the hybrid cloud platform.",
+    "Remote access to build servers is not available. Hybrid cloud platform team.",
     "Remote-eligible? No. You work 3 days per week in the office on our hybrid AI stack.",
 ])
 def test_guardrail_never_keeps_negated_remote_or_office_days(evidence):
@@ -56,3 +62,9 @@ def test_guardrail_never_keeps_negated_remote_or_office_days(evidence):
     evaluation.confidence = None
     result = _finalizer().finalize(evaluation, from_llm=True)
     assert (result.verdict, result.keep, result.is_full_remote) == ("discard", False, False)
+
+
+def test_guardrail_retains_valid_remote_technical_work_with_a_short_week():
+    evidence = "Fully remote, 3 days per week supporting hybrid cloud."
+    result = _finalizer().finalize(_evaluation(evidence), from_llm=True)
+    assert (result.verdict, result.keep, result.is_full_remote) == ("keep", True, True)

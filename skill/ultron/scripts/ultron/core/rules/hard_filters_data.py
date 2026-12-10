@@ -351,7 +351,10 @@ ONSITE_BODY_CONFLICT_PATTERNS = (
     r"\b\d+\s+days?\s+in\s+office\b",
     r"\boffice\s+\d+\s+days?\b",
     # Part-time home working (one to four days) is a hybrid job: "the freedom to work from home two days a week".
-    r"\b(?:work(?:ing)?\s+from\s+home|wfh)\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
+    (
+        r"\b(?:work(?:ing)?\s+from\s+home|wfh|work(?:ing)?\s+remotely)\s+(?:[1-4]|one|two|three|four)"
+        r"\s+days?\s+(?:a|per)\s+week\b"
+    ),
     r"\b(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\s+(?:from\s+home|remotely|in\s+(?:the\s+)?office)\b",
     r"\bin\s+(?:the\s+)?office\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
     # Spanish and Portuguese work-mode labels, read on accent-folded text (session ab-bk1: "Modalidad: Híbrida").
@@ -384,7 +387,8 @@ HYBRID_NEGATION_TERMS = {
     "remote or hybrid",
     "hybrid or remote",
 }
-HYBRID_TECH_CONTEXT_TERMS = {"hybrid cloud", "hybrid search", "hybrid model", "hybrid approach"}
+HYBRID_TECH_CONTEXT_TERMS = ("hybrid cloud", "hybrid search", "hybrid ai",
+                             "hybrid model architecture", "hybrid model training")
 # Narrower context for "closed"/"expired": generic words like "hiring" made
 # "recently closed funding round, we're hiring" kill live jobs.
 CLOSED_STATUS_POSITION_CONTEXT_TERMS = {

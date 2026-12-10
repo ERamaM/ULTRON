@@ -45,6 +45,8 @@ def _names_hybrid_work_context(window: str) -> bool:
 def _has_contextual_hybrid_conflict(body_text: str) -> bool:
     low = body_text.lower()
     for match in word_boundary_pattern("hybrid").finditer(low):
+        if any(term_boundary_pattern(term).match(low, match.start()) for term in rules_data.HYBRID_TECH_CONTEXT_TERMS):
+            continue
         start = max(0, match.start() - 70)
         end = min(len(low), match.end() + 70)
         window = low[start:end]
@@ -105,10 +107,11 @@ _NEGATED_DUTY_AFTER_RE = re.compile(
     r"\s+(?:(?:is|are)\s+(?:not|never)|isn't|aren't)\s+(?:required|mandatory|expected|needed|necessary)\b"
     r"|\s+(?:is|are)\s+(?:entirely\s+|fully\s+)?optional\b"
 )
-# A part-time schedule ("a fully remote, part-time role: 3 days per week") names working days, not office days,
-# unless the same clause also names the office or on-site work.
-_PART_TIME_RE = re.compile(r"\bpart[\s-]time\b")
-_ATTENDANCE_PLACE_RE = re.compile(r"\b(?:office|on-?site|in[\s-]person|commute|campus|hub)\b")
+# "3 days per week" describes a schedule, unless the same clause also names an attendance obligation.
+_ATTENDANCE_PLACE_RE = re.compile(
+    r"\b(?:office(?:[ \t]+(?:attendance|days?|presence))?|on-?site|in[ \t-]person|commute|campus|hub)\b"
+)
+_HOME_OFFICE_PREFIX_RE = re.compile(r"\bhome[ \t-]+$")
 _DAYS_PER_WEEK_RE = re.compile(r"\b(?:\d+\s+)?days?\s*(?:/|per)\s*week\b")
 
 
@@ -118,8 +121,8 @@ def _negated_duty(text: str, match: re.Match[str]) -> bool:
             or _NEGATED_DUTY_AFTER_RE.match(text, match.end()) is not None)
 
 
-def _is_part_time_schedule(text: str, match: re.Match[str]) -> bool:
-    """True for a "N days per week" match in a part-time clause that names no office or on-site work."""
+def _is_schedule_without_attendance(text: str, match: re.Match[str]) -> bool:
+    """True for a "N days per week" schedule without office or on-site work in the same clause."""
     if not _DAYS_PER_WEEK_RE.fullmatch(text, match.start(), match.end()):
         return False
     window_start, window_end = max(0, match.start() - 160), min(len(text), match.end() + 160)
@@ -127,8 +130,17 @@ def _is_part_time_schedule(text: str, match: re.Match[str]) -> bool:
     clause_start = breaks_before[-1] if breaks_before else window_start
     after = _ARRANGEMENT_CLAUSE_BREAK_RE.search(text, match.end(), window_end)
     clause_end = after.start() if after else window_end
-    return (_PART_TIME_RE.search(text, clause_start, clause_end) is not None
-            and _ATTENDANCE_PLACE_RE.search(text, clause_start, clause_end) is None)
+    for place in _ATTENDANCE_PLACE_RE.finditer(text, clause_start, clause_end):
+        if not (
+            _negated_duty(text, place)
+            or _is_onsite_benefit(text, place)
+            or (place.group() == "office" and (
+                _ONSITE_TERM_PRODUCT_SUFFIX_RE.match(text, place.end())
+                or _HOME_OFFICE_PREFIX_RE.search(text, max(clause_start, place.start() - 10), place.start())
+            ))
+        ):
+            return False
+    return True
 
 
 def _has_contextual_onsite_conflict(body_text: str) -> bool:
@@ -141,7 +153,7 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
             context = low[context_start:context_end]
             if any(negation in context for negation in negation_terms) or lists_every_arrangement(low, match):
                 continue
-            if _negated_duty(low, match) or _is_part_time_schedule(low, match):
+            if _negated_duty(low, match) or _is_schedule_without_attendance(low, match):
                 continue
             return True
 
@@ -153,7 +165,7 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
             context = low[context_start:context_end]
             if any(negation in context for negation in negation_terms) or _negated_by_coordination(low, match.start()):
                 continue
-            if _negated_duty(low, match) or _is_part_time_schedule(low, match):
+            if _negated_duty(low, match) or _is_schedule_without_attendance(low, match):
                 continue
             return True
 
@@ -317,23 +329,21 @@ def body_offers_remote_option(body_text: str) -> bool:
     office even when the text lets the hire work remotely.
     """
     low = normalize_text(body_text)
-    return signals.states_remote_option(low) and not _has_contextual_onsite_conflict(low) and not (
-        _has_contextual_hybrid_conflict(low))
+    return (
+        signals.states_remote_option(low)
+        and not signals.explicitly_denies_full_remote(low)
+        and not _has_contextual_onsite_conflict(low)
+        and not _has_contextual_hybrid_conflict(low)
+    )
 
 
 # A remote field that offers remote work as one alternative ("Remote or Hybrid", "Hybrid or Remote", "Remote, Hybrid,
 # or On-site"), as the body negation terms "remote or on-site" and "hybrid or remote" already read it.
 _LABEL_REMOTE_ALTERNATIVE_RE = re.compile(r"\bremote\b[^.;]{0,30}\bor\b|\bor\s+(?:fully\s+)?remote\b")
-_LABEL_REMOTE_NEGATED_RE = re.compile(r"\b(?:not|no|non)[\s-]+remote\b")
-
-
-def _label_offers_remote_alternative(remote_low: str) -> bool:
-    return (_LABEL_REMOTE_ALTERNATIVE_RE.search(remote_low) is not None
-            and _LABEL_REMOTE_NEGATED_RE.search(remote_low) is None)
 
 
 def remote_label_conflict(remote_text: str, body_text: str = "") -> bool:
-    """True when the remote field names a hybrid or on-site work mode that nothing overrides.
+    """True when the remote field explicitly denies remote work or names a conflicting work mode.
 
     A strong remote term in the same field ("Hybrid or fully remote") or remote offered as an alternative ("Remote or
     Hybrid") overrides it, and so does a body that says
@@ -341,10 +351,12 @@ def remote_label_conflict(remote_text: str, body_text: str = "") -> bool:
     Shared by the hard filters, the pre-filter and the classification signals so they agree.
     """
     remote_low = normalize_text(remote_text)
+    if signals.explicitly_denies_full_remote(remote_low):
+        return True
     return (
         contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS)
         and not contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS)
-        and not _label_offers_remote_alternative(remote_low)
+        and _LABEL_REMOTE_ALTERNATIVE_RE.search(remote_low) is None
         and not body_offers_remote_option(body_text)
     )
 
@@ -366,6 +378,7 @@ def has_work_mode_evidence(remote_text: str, body_text: str) -> bool:
     full_text = f"{remote_low}\n{body_low}"
     return (
         signals.has_remote_work_hint(full_text, adverb=True)
+        or signals.explicitly_denies_full_remote(full_text)
         or signals.states_remote_option(body_low)
         or contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS)
         or contains_any_substring(full_text, _ROMANCE_WORK_MODE_TERMS)
@@ -383,6 +396,9 @@ def is_full_remote_only(remote_text: str, body_text: str = "", title: str = "") 
     remote_low = normalize_text(remote_text)
     body_low = normalize_text(body_text)
     full_text = f"{remote_low}\n{body_low}"
+
+    if signals.explicitly_denies_full_remote(full_text):
+        return False
 
     # "This role can be based remotely" is a remote hint too, though it never says "remote".
     if (not signals.has_remote_work_hint(full_text, adverb=True) and not signals.states_remote_option(body_low)
@@ -592,12 +608,12 @@ def pre_filter_candidate(
         )
         return False, "non_matching_role_family"
 
-    # Only reject remote policy when the remote_text field explicitly says hybrid/onsite.
-    # Don't scan body_text — ATS listings often have boilerplate that triggers false positives.
-    # Strong positive overrides (e.g. "remote-first", "fully remote") and a body that offers remote work cancel out
-    # conflict terms.
+    # A hybrid/on-site label or explicit role denial is actionable. Other body conflicts can be boilerplate;
+    # the full evaluator handles them. A genuine remote option can override a hybrid/on-site label.
     explicit_remote_conflict = remote_label_conflict(job.remote_text, job.body_text)
-    if remote_required and (explicit_remote_conflict or remote_conflict is True):
+    if remote_required and (
+        explicit_remote_conflict or remote_conflict is True or signals.explicitly_denies_full_remote(job.body_text)
+    ):
         if recall_mode_active:
             if soft_reasons is not None:
                 soft_reasons.append("hybrid_or_not_explicit_remote")

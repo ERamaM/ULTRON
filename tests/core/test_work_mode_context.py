@@ -112,3 +112,54 @@ def test_remote_offered_as_an_alternative_in_the_label_is_no_conflict(label):
 @pytest.mark.parametrize("label", ["Hybrid", "On-site", "Hybrid (remote 2 days)", "Not remote, on-site"])
 def test_labels_without_a_remote_alternative_still_conflict(label):
     assert h.remote_label_conflict(label, "Join us.")
+
+
+@pytest.mark.parametrize("body", [
+    "This role is not remote.",
+    "There is no remote option.",
+    "This role is not fully remote.",
+    "Successful candidates cannot work remotely.",
+    "Employees may not work remotely.",
+    "Remote work is unavailable.",
+    "Remote-eligible? No. Build a hybrid cloud platform.",
+])
+@pytest.mark.parametrize("label", ["", "Remote", "Fully Remote"])
+def test_explicit_denial_cannot_be_read_as_unknown_or_remote(label, body):
+    assert not h.is_full_remote_only(label, body)
+    assert _hard_filter(label, body) == (False, "hybrid_or_not_explicit_remote")
+    assert h.pre_filter_candidate(_job(label, body), ["boards.greenhouse.io"], ["analyst"], geo="other") == (
+        False, "hybrid_or_not_explicit_remote",
+    )
+
+
+@pytest.mark.parametrize("body", [
+    "Fully remote, 3 days per week.",
+    "Work remotely from anywhere in Spain. Schedule: three days per week.",
+    "Fully remote. You will work 3 days/week.",
+    "This role is fully remote, 3 days per week developing our hybrid cloud platform.",
+    "Fully remote. No remote access is provided to customer databases.",
+    "Not remote-first as a company, but this position is fully remote.",
+    "No remote work experience required. This position is fully remote.",
+    "No fully remote work requirement; you can work remotely or choose an office.",
+])
+def test_plain_schedules_and_technical_negation_do_not_conflict(body):
+    assert h.is_full_remote_only("", body)
+    assert _hard_filter("", body) == (True, None)
+
+
+@pytest.mark.parametrize("body", [
+    "Remote. You will work 3 days per week at the office.",
+    "Remote. You will work three days per week from the London office.",
+    "Remote. You will work 3 days per week in-person.",
+    "You will work remotely 3 days per week.",
+    "You can work from home 3 days per week.",
+])
+def test_partial_remote_and_office_schedules_still_conflict(body):
+    assert not h.is_full_remote_only("Remote", body)
+    assert _hard_filter("Remote", body) == (False, "hybrid_or_not_explicit_remote")
+
+
+@pytest.mark.parametrize("label", ["Not remote", "Remote: No", "No fully remote option"])
+def test_explicit_remote_label_denial_is_a_conflict(label):
+    assert h.remote_label_conflict(label)
+    assert _hard_filter(label, "Join our hybrid cloud team.") == (False, "hybrid_or_not_explicit_remote")

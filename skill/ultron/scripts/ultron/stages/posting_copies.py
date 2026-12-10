@@ -269,7 +269,7 @@ def location_copies(entries: Sequence[dict], home_rank: Callable[[dict], tuple[i
     for members in groups.values():
         if len(members) < 2:
             continue
-        best = min(members[:MAX_GROUP_POSTINGS], key=lambda index: (
+        best = min(members, key=lambda index: (
             _VERDICT_RANK.get(str((entries[index].get("heuristic") or {}).get("verdict")), 2),
             home_rank(entries[index]["job"]),
             -len(_LOCATION_SPLIT_RE.split(str(entries[index]["job"].get("location") or "")[:2_000])),

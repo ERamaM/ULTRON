@@ -83,3 +83,17 @@ def test_the_shortlist_row_lists_every_city(capsys):
     payload = json.loads((runs.run_dir(run_id) / "results.json").read_text(encoding="utf-8"))
     [row] = payload["rows"]
     assert all(city in row["location"] for city in CITIES)
+
+
+def test_the_representative_is_chosen_across_a_large_group():
+    # Codex review of #265: with more than 80 copies, the best one past the 80th must still represent the group.
+    from ultron.stages.posting_copies import MAX_GROUP_POSTINGS
+
+    count = MAX_GROUP_POSTINGS + 5
+    entries = [_row(n, f"City {n}, Brazil", body=_body("Brazil")) for n in range(count)]
+    for entry in entries:
+        entry["heuristic"] = {"verdict": "unsure"}
+    entries[-1]["heuristic"] = {"verdict": "keep"}
+    copies = location_copies(entries, lambda job: (0,))
+    assert set(copies.values()) == {count - 1}
+    assert len(copies) == count - 1

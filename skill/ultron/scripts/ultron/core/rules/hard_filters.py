@@ -315,7 +315,8 @@ def is_open_status_ok(text: str, apply_available: bool, is_open_hint: bool, *, e
 
 
 def classify_remote_policy(
-    text: str, geo: GeoScope = "eu", *, remote_text: str = "", body_text: str = "", title: str = ""
+    text: str, geo: GeoScope = "eu", *, remote_text: str = "", body_text: str = "", title: str = "",
+    home_countries: Iterable[str] = (),
 ) -> RemotePolicy | None:
     """Classify explicit remote geography without inventing missing evidence.
 
@@ -324,16 +325,18 @@ def classify_remote_policy(
     ``"remote_other"`` when it is full remote, decided on the split ``remote_text`` /
     ``body_text`` fields exactly like the evaluator (``is_full_remote_only``), so body
     phrases such as "hybrid cloud" only count through the contextual body checks.
-    ``None`` means the text gave no reliable policy signal.
+    ``None`` means the text gave no reliable policy signal. ``home_countries``: see ``geo_eu.home_signal_terms``.
     """
-    policy = classify_eu_remote_policy(text)
+    policy = classify_eu_remote_policy(text, home_countries)
+    if geo != "eu" and policy == "remote_spain" and home_countries:
+        policy = None  # the home country of a profile outside Europe is no European policy
     if geo == "eu" or policy is not None:
         return policy
     return "remote_other" if is_full_remote_only(remote_text, body_text, title) else None
 
 
 def classify_eligibility(
-    text: str, geo: GeoScope = "eu", eligibility_terms: Iterable[str] = ()
+    text: str, geo: GeoScope = "eu", eligibility_terms: Iterable[str] = (), home_countries: Iterable[str] = ()
 ) -> Eligibility | None:
     """Classify eligibility from textual evidence for the profile's geographic scope.
 
@@ -342,7 +345,7 @@ def classify_eligibility(
     (the agent decides). The result is a confidence label, not an acceptance decision.
     """
     if geo == "eu":
-        return classify_eu_eligibility(text)
+        return classify_eu_eligibility(text, home_countries)
     return "high" if find_terms(text, tuple(eligibility_terms)) else None
 
 

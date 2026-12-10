@@ -26,7 +26,7 @@ from ultron.core.ranker.match_score import compute_match_score
 from ultron.core.ranker.profile_terms import collect_profile_term_hits
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.eligibility_evidence import drop_company_presence, is_company_presence
-from ultron.core.rules.geo_eu import SPAIN_LOCALITY_TERMS
+from ultron.core.rules.geo_eu import home_locality_signal_terms
 from ultron.core.rules.geography import (
     GeoAssessment,
     assess_geography,
@@ -36,6 +36,7 @@ from ultron.core.rules.geography import (
     location_scope,
     open_region_includes,
     other_country_restriction,
+    profile_home_countries,
     scoped_eligibility_terms,
     scoped_posting_eligibility,
 )
@@ -161,7 +162,8 @@ def _assemble_final_row(
         and geo == "eu"
         and not remote_required
         and not geo_red_flags
-        and find_terms(f"{extracted.location}\n{extracted.remote_text}", SPAIN_LOCALITY_TERMS)
+        and find_terms(f"{extracted.location}\n{extracted.remote_text}",
+                       home_locality_signal_terms(profile_home_countries(profile_criteria)))
     ):
         eligibility = "confirmed"
     if eligibility is None and evaluation.eligibility is not None and not geo_red_flags:  # noqa: SIM102 - literal port
@@ -290,6 +292,8 @@ def prepare_geography(
         remote_text=extracted.remote_text,
         body_text=extracted.body_text,
         target_regions=target_regions(criteria),
+        home_countries=profile_home_countries(criteria),
+        title=extracted.title,
     )
     geo_risk_note = ""
     if geography.conflict:
@@ -309,7 +313,8 @@ def _scoped_geography(
         european_scope=False,
         red_flags=False,
         remote_policy=classify_remote_policy(
-            geo_text, geo, remote_text=extracted.remote_text, body_text=extracted.body_text, title=extracted.title
+            geo_text, geo, remote_text=extracted.remote_text, body_text=extracted.body_text, title=extracted.title,
+            home_countries=profile_home_countries(criteria),
         ),
         eligibility=scoped_posting_eligibility(
             extracted.location, extracted.remote_text, extracted.body_text, scoped_eligibility_terms({"criteria": criteria})

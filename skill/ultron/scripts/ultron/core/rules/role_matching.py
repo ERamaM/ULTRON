@@ -17,6 +17,7 @@ from ultron.core.rules.term_matching import (
     names_phrase_with_fillers,
     normalize_text,
     noun_stem,
+    with_hyphen_space_variants,
 )
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
 from ultron.core.rules.title_heads import other_family_head
@@ -332,7 +333,7 @@ def is_senior_title(
     """
     title_low = title.lower()
     if level_terms is not None:
-        level_terms = tuple(level_terms)
+        level_terms = with_hyphen_space_variants(level_terms)
         above_manager = _above_manager_levels(level_terms)
         level_terms = (*level_terms, *above_manager)
     else:

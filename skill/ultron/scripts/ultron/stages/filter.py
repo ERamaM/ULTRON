@@ -546,10 +546,13 @@ def classify_postings(
         # Outside Europe the rules cannot judge eligibility: an unclear one goes to the agent.
         unclear_geo = geo == "other" and evaluation.eligibility is None
         if evaluation.verdict == "unsure" or score >= threshold or unclear_geo:
-            # Outside Europe, a row finalize drops after any agent verdict (``outside_profile_scope``) takes no agent
-            # slot: session ab-bk1 queued ~230 "Remote - USA", "Remote Canada" and "Home based - EMEA" rows of a LATAM
-            # profile. European scopes keep their review: without an agent, finalize shows such a keep as unsure.
-            if geo == "other" and outside_profile_scope(job, profile.get("criteria")):
+            # A row finalize drops after any agent verdict (``outside_profile_scope``) takes no agent slot: session
+            # ab-bk1 queued ~230 "Remote - USA", "Remote Canada" and "Home based - EMEA" rows of a LATAM profile.
+            # European scopes skip only rows the heuristics left unsure (session sl1: 66 such rows in Paris,
+            # Amsterdam, Dublin or Stockholm of a profile in Germany); a European heuristic keep keeps its review, as
+            # without an agent finalize shows it as unsure.
+            if (geo == "other" or (geo == "eu" and evaluation.verdict == "unsure")) and outside_profile_scope(
+                    job, profile.get("criteria")):
                 discarded.append(_scope_discard(job, identity))
                 reasons[SCOPE_DISCARD_REASON] += 1
                 continue

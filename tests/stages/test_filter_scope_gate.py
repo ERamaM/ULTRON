@@ -96,3 +96,44 @@ def test_a_remote_title_lets_the_body_hiring_scope_lift_a_location_limit():
     assert not filter_stage.outside_profile_scope(job, PROFILE["criteria"])
     assert filter_stage.outside_profile_scope(job.model_copy(update={"title": "Senior Backend Engineer"}),
                                               PROFILE["criteria"])
+
+
+
+# A/B session sl1: a profile living in Germany queued rows in Paris, Amsterdam, Dublin or Stockholm that the heuristics
+# left unsure; finalize drops such a row with or without an agent verdict, so it takes no agent slot either.
+EU_PROFILE = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "benchmark" / "profiles" / "backend-engineer-spain-eu.yaml")
+    .read_text(encoding="utf-8")
+)
+LEVEL_UNCLEAR_BODY = ("Fully remote role. Build PostgreSQL-backed APIs and distributed systems. 5+ years of experience. "
+                      "You will mentor others. Applications open.")
+
+
+def _eu_queue(title: str, location: str, remote_text: str) -> tuple[list[dict], list[dict]]:
+    row = _row(0, location, remote_text)
+    row["job"].update(title=title, body_text=LEVEL_UNCLEAR_BODY)
+    _kept, ambiguous, discarded, _reasons = filter_stage.classify_postings([row], EU_PROFILE, 0)
+    return ambiguous, discarded
+
+
+@pytest.mark.parametrize(("location", "remote_text"), [
+    ("Remote - Netherlands", "Remote - Netherlands"),
+    ("Paris, France", "Remote"),
+])
+def test_european_scope_discards_unsure_rows_limited_to_another_country(location, remote_text):
+    ambiguous, discarded = _eu_queue("Backend Engineer", location, remote_text)
+    assert ambiguous == []
+    assert [row["reason"] for row in discarded] == [filter_stage.SCOPE_DISCARD_REASON]
+
+
+def test_european_scope_still_queues_unsure_rows_at_home():
+    ambiguous, discarded = _eu_queue("Backend Engineer", "Remote - Spain", "Remote - Spain")
+    assert [(entry["identity_key"], entry["heuristic"]["verdict"]) for entry in ambiguous] == [("id:0", "unsure")]
+    assert discarded == []
+
+
+def test_european_scope_keeps_the_review_of_a_heuristic_keep():
+    # Without an agent, finalize shows such a keep as unsure (owner request of 2026-11-20).
+    ambiguous, discarded = _eu_queue("Senior Backend Engineer", "Remote - Netherlands", "Remote - Netherlands")
+    assert [(entry["identity_key"], entry["heuristic"]["verdict"]) for entry in ambiguous] == [("id:0", "keep")]
+    assert discarded == []

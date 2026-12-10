@@ -46,7 +46,7 @@ def test_filled_corporate_posting_overrides_stale_apply_hint():
 
 def test_geo_normalization_and_signal_helpers_cover_language_variants():
     assert normalize_text("HÍBRIDA") == "hibrida"
-    assert geo_eu._has_positive_spain_signal("Remote from Spain")
+    assert geo_eu._has_positive_home_signal("Remote from Spain")
     assert geo_eu._has_us_only_signal("US only")
     assert geo_eu._has_security_clearance_requirement("DoD security clearance")
     assert geo_eu._has_est_timezone_signal("EST hours")
@@ -124,8 +124,8 @@ def test_apply_hard_filters_and_prefilter_cover_soft_recall_paths():
 
 
 def test_context_guards_distinguish_negations_idioms_and_false_timezone_matches():
-    assert geo_eu._has_positive_spain_signal("cannot hire in Spain") is False
-    assert geo_eu._has_positive_spain_signal("Remote from España") is True
+    assert geo_eu._has_positive_home_signal("cannot hire in Spain") is False
+    assert geo_eu._has_positive_home_signal("Remote from España") is True
     assert geo_eu._has_us_only_signal("join us only for a meeting") is False
     assert geo_eu._has_us_only_signal("USA-only applicants") is True
     assert geo_eu._has_security_clearance_requirement("No security clearance required") is False

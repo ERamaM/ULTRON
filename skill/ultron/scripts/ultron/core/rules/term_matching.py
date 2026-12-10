@@ -38,6 +38,14 @@ def find_terms(text: str, terms: Iterable[str]) -> list[str]:
     return found
 
 
+def with_hyphen_space_variants(terms: Iterable[str]) -> tuple[str, ...]:
+    """``terms`` followed by their hyphen and space spellings: "mid-market" adds "mid market", "key account" adds
+    "key-account". Titles spell a profile's terms either way (A/B session sl1: "Mid Market Account Executive" for
+    "mid-market")."""
+    variants = [variant for term in terms for variant in (term, term.replace("-", " "), term.replace(" ", "-"))]
+    return tuple(dict.fromkeys(variant for variant in variants if variant.strip()))
+
+
 _TITLE_WORD = re.compile(r"[\w+#]+")
 
 

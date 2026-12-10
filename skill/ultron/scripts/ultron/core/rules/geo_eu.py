@@ -400,14 +400,37 @@ def _fold_accents(text: str) -> str:
     return "".join(ch for ch in normalized if not unicodedata.combining(ch))
 
 
-def _has_positive_spain_signal(text: str) -> bool:
-    """True when Spain is mentioned as a positive hiring signal.
+def home_signal_terms(home_countries: Iterable[str] = ()) -> tuple[str, ...]:
+    """The country names whose positive mention marks a job open to the profile's home country.
+
+    They are the profile's home country spellings (``home_countries``). A profile in Spain, or one with no home
+    country (only regions such as "Remote EU"), keeps Spain's, the home these rules were written for.
+    """
+    names = tuple(dict.fromkeys(_fold_accents(name).lower().strip() for name in home_countries if name.strip()))
+    if not names or any(name in SPAIN_TERMS for name in names):
+        return SPAIN_TERMS
+    return names
+
+
+def reads_spain_as_home(home_countries: Iterable[str] = ()) -> bool:
+    """Whether ``home_signal_terms`` reads Spain as the home: a profile in Spain or with no home country."""
+    return home_signal_terms(home_countries) == SPAIN_TERMS
+
+
+def home_locality_signal_terms(home_countries: Iterable[str] = ()) -> tuple[str, ...]:
+    """The localities that confirm an on-site job is at home: Spain's when ``home_signal_terms`` reads Spain, else none."""
+    return SPAIN_LOCALITY_TERMS if reads_spain_as_home(home_countries) else ()
+
+
+def _has_positive_home_signal(text: str, terms: tuple[str, ...] = SPAIN_TERMS) -> bool:
+    """True when the home country (Spain unless ``terms`` names another, see ``home_signal_terms``) is mentioned as a
+    positive hiring signal.
 
     Accent-folds the text so "España" matches, and ignores mentions preceded
     by negation ("cannot hire in Spain", "excluding Spain", ...).
     """
     folded = _fold_accents(text).lower()
-    for term in SPAIN_TERMS:
+    for term in terms:
         for match in word_boundary_pattern(term).finditer(folded):
             prefix = folded[max(0, match.start() - 30) : match.start()]
             if any(neg in prefix for neg in SPAIN_NEGATION_TERMS):
@@ -567,7 +590,7 @@ def _has_us_state_in_location_context(text: str) -> bool:
 
 
 def _has_eu_eligibility_signal(text: str) -> bool:
-    if _has_positive_spain_signal(text):
+    if _has_positive_home_signal(text):
         return True
     if contains_any_substring(text, EU_DIRECT_REMOTE_TERMS):
         return True
@@ -639,13 +662,14 @@ def has_region_red_flags(text: str) -> bool:
     return bool((has_tz_us or has_loc_us) and not has_eu_signal)
 
 
-def classify_eu_remote_policy(text: str) -> RemotePolicy | None:
+def classify_eu_remote_policy(text: str, home_countries: Iterable[str] = ()) -> RemotePolicy | None:
     """Classify explicit European remote geography without inventing missing evidence.
 
+    ``"remote_spain"`` is the code of a job open to the profile's home country (``home_signal_terms``).
     ``None`` means that the text did not provide a reliable policy signal.
     """
     low = normalize_text(text)
-    if _has_positive_spain_signal(low):
+    if _has_positive_home_signal(low, home_signal_terms(home_countries)):
         return "remote_spain"
     if any(token in low for token in REMOTE_EUROPE_PHRASES):
         return "remote_europe"
@@ -668,14 +692,14 @@ def classify_eu_remote_policy(text: str) -> RemotePolicy | None:
     return None
 
 
-def classify_eu_eligibility(text: str) -> Eligibility | None:
-    """Classify EU/Spain eligibility from normalized textual evidence.
+def classify_eu_eligibility(text: str, home_countries: Iterable[str] = ()) -> Eligibility | None:
+    """Classify EU eligibility from normalized textual evidence: ``"confirmed"`` names the home country.
 
     The result is a confidence label used by the evaluator, not an automatic
     acceptance decision.
     """
     low = normalize_text(text)
-    if _has_positive_spain_signal(low):
+    if _has_positive_home_signal(low, home_signal_terms(home_countries)):
         return "confirmed"
     if contains_any_substring(low, EU_DIRECT_REMOTE_TERMS):
         return "high"

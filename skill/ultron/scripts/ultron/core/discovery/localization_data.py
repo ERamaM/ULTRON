@@ -41,11 +41,17 @@ SEARCH_TERMS = {
     "it": ("remoto", "(lavoro OR offerte OR posizioni)", "Europa"),
 }
 
+# The hosts postings live on, not the vendors' own sites: Personio boards are "<board>.jobs.personio.de" or ".com",
+# and a Factorial careers site redirects to its home-country domain ("<board>.factorial.es"), or to "factorial.com"
+# without one (session ab-fin7: "site:personio.de" and "site:factorialhr.com" searched the vendors' marketing sites).
+FACTORIAL_HOST = "factorial.com"
 LOCAL_ATS = (
-    "factorialhr.com", "personio.de", "personio.com", "teamtailor.com", "recruitee.com",
+    FACTORIAL_HOST, "jobs.personio.de", "jobs.personio.com", "teamtailor.com", "recruitee.com",
     "myworkdayjobs.com", "boards.greenhouse.io",
     "jobs.ashbyhq.com", "jobs.lever.co",
 )
+# The Factorial careers domain of a query language's market, where one is known from live postings.
+FACTORIAL_MARKET_HOSTS = {"es": "factorial.es"}
 
 # Cells are in es, de, fr, pt, it order. Domains include their natural attachment where needed.
 HEADS = {

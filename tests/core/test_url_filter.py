@@ -163,3 +163,20 @@ def test_filter_candidates_matches_linkedin_by_host_not_substring():
     kept, discards = filter_candidates(hits, {"allowed_ats_domains": [], "blocked_final_domains": []})
     assert [d["reason"] for d in discards] == ["linkedin_forbidden"] * 3
     assert [c.normalized_url for c in kept] == ["https://linkedin.com.example.net/careers/3"]
+
+
+def test_is_aggregator_name_reads_aggregator_and_intermediary_board_names():
+    from ultron.core.feeds.urls import is_aggregator_name
+
+    assert is_aggregator_name("Jobgether")
+    assert is_aggregator_name("JOBGETHER")
+    assert is_aggregator_name("We Work Remotely")
+    assert is_aggregator_name("jobgether.com")
+    assert is_aggregator_name("EU-Startups")
+    # A generic aggregator name is never read as one, nor is an employer whose name only contains one.
+    assert not is_aggregator_name("Remote")
+    assert not is_aggregator_name("Arc")
+    assert not is_aggregator_name("Join")
+    assert not is_aggregator_name("Acme Jobgether Partners")
+    assert not is_aggregator_name("")
+    assert not is_aggregator_name("Acme Ledger")

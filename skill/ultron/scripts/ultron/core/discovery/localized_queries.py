@@ -7,6 +7,8 @@ from itertools import islice, product, zip_longest
 from ultron.core.discovery.localization_data import (
     DOMAIN_ALIASES,
     DOMAINS,
+    FACTORIAL_HOST,
+    FACTORIAL_MARKET_HOSTS,
     HEADS,
     LANGUAGES,
     LOCAL_ATS,
@@ -159,7 +161,7 @@ def _localized_pairs(titles: Sequence[str], regions: Sequence[str]) -> Iterator[
 
 # ATS hosts whose customers are mostly European employers: a site: search there rarely finds a posting open to a
 # profile outside Europe (a LATAM sweep spent a sixth of its queries on them).
-EUROPEAN_ATS_HOSTS = frozenset({"factorialhr.com", "personio.de", "personio.com"})
+EUROPEAN_ATS_HOSTS = frozenset({FACTORIAL_HOST, *FACTORIAL_MARKET_HOSTS.values(), "jobs.personio.de", "jobs.personio.com"})
 
 
 def search_ats_hosts(profile: dict) -> tuple[str, ...]:
@@ -167,6 +169,12 @@ def search_ats_hosts(profile: dict) -> tuple[str, ...]:
     if geo_scope(profile) == "eu":
         return LOCAL_ATS
     return tuple(host for host in LOCAL_ATS if host not in EUROPEAN_ATS_HOSTS)
+
+
+def market_ats_hosts(hosts: Sequence[str], lang: str) -> tuple[str, ...]:
+    """``hosts`` with Factorial's careers domain for the ``lang`` market where one is known ("factorial.es")."""
+    market = FACTORIAL_MARKET_HOSTS.get(lang)
+    return tuple(market if market and host == FACTORIAL_HOST else host for host in hosts)
 
 
 def phrase_query(title: str, region: str, mode: str, intent: str) -> str:
@@ -195,7 +203,7 @@ def _expand(
     pools = []
     for lang, values in titles.items():
         local, mode, intent = localized_region_and_mode(lang, regions, remote)
-        pools.append(_queries(_localized_pairs(values, local), mode, intent, hosts))
+        pools.append(_queries(_localized_pairs(values, local), mode, intent, market_ats_hosts(hosts, lang)))
     for group in zip_longest(*pools):
         yield from (query for query in group if query)
 

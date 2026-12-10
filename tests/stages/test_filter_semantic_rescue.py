@@ -79,6 +79,9 @@ def test_examples_reach_the_agent_with_the_preset_threshold():
     {"remote_text": "Hybrid, 3 days in the office"},
     {"body_text": "Own the month-end close under IFRS and GAAP. This position has been filled."},
     {"location": "Remote - United States", "remote_text": "Remote, US only"},
+    # Session ab-fin7: a role open only across the Americas took a slot of a European profile.
+    {"location": "Americas", "remote_text": "Remote - Americas",
+     "body_text": "Own the month-end close under IFRS and GAAP. Senior role, 6+ years. Applications open."},
 ])
 def test_postings_failing_another_check_are_never_rescued(overrides):
     _kept, ambiguous, discarded, _reasons = _classify([_row(0, "Senior Accountant", RELEVANT["Senior Accountant"],

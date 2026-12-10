@@ -21,24 +21,17 @@ logger = logging.getLogger(__name__)
 _CAREER_PAGE_MARKERS = ("jv-page", "jv-job-list")
 
 
-def _extract_text_between(text: str, marker: str) -> str:
-    start = text.find(marker)
-    if start == -1:
-        return ""
-    start += len(marker)
-    end = text.find('"', start)
-    if end == -1:
-        return ""
-    return text[start:end].strip()
-
-
 def _parse_jobvite_html(html: str, host: str) -> list[AtsPosting]:
+    """Legacy career pages: each job is an anchor carrying ``data-title`` (and ``data-location``) and its ``href``.
+
+    Title, link and place come from the same tag, so a page with no jobs never pairs a footer link with a title.
+    """
+    soup = BeautifulSoup(html, "html.parser")
     jobs: list[AtsPosting] = []
-    chunks = html.split("jv-job-list")
-    for chunk in chunks[1:]:
-        title = _extract_text_between(chunk, 'data-title="') or _extract_text_between(chunk, 'title="')
-        href = _extract_text_between(chunk, 'href="')
-        location = _extract_text_between(chunk, 'data-location="')
+    for anchor in soup.select("a[data-title][href]"):
+        title = str(anchor.get("data-title") or "").strip()
+        href = str(anchor.get("href") or "").strip()
+        location = str(anchor.get("data-location") or "").strip()
         if title and href:
             apply_url = href if href.startswith(("http://", "https://")) else locator_url(host, href)
             jobs.append(AtsPosting(title=title, apply_url=apply_url, location=location))

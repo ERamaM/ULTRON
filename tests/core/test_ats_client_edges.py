@@ -106,7 +106,7 @@ def test_jobvite_location():
 
 
 def test_jobvite_eu_host_retry_and_exhaustion():
-    html2 = 'jv-job-list data-title="Engineer" href="/jobs/1" data-location="EU"'
+    html2 = '<div class="jv-job-list"><a data-title="Engineer" href="/jobs/1" data-location="EU"></a></div>'
 
     def t(u):
         if urlsplit(u).hostname == "jobs.jobvite.com":
@@ -119,7 +119,6 @@ def test_jobvite_eu_host_retry_and_exhaustion():
     assert jobs[0].apply_url == "https://jobs.eu.jobvite.com/jobs/1"
     with pytest.raises(RuntimeError, match="down"):
         jobvite.fetch_jobvite_jobs("acme", client=FC(text_fn=boom("down")))
-    assert jobvite._extract_text_between('data-title="unterminated', 'data-title="') == ""
     empty_board = '<div class="jv-page-body"><p class="jv-no-jobs">No open jobs</p></div>'
     assert jobvite.fetch_jobvite_jobs("empty", client=FC(text_fn=lambda u: empty_board)) == []
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from types import SimpleNamespace
 
@@ -422,6 +423,7 @@ def test_the_sweep_digest_reads_the_catalog_offer_without_counting(empty_packs, 
         raise AssertionError("the digest counted catalog boards")
 
     monkeypatch.setattr(catalog, "count_missing_families", fail)
-    assert sweep._inventory_input(run_id) == sweep._inventory_input(run_id)
+    offer = json.loads(sweep._inventory_input(run_id).splitlines()[0])
+    assert offer == [[], [], [], []]
     with closing(ledger.connect()) as conn:
         assert board_catalog.read_family_counts(conn, FINANCE, family_fingerprint(finance)) == {}

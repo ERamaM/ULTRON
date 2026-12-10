@@ -148,9 +148,9 @@ Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked":
 - `blocked`: URLs on sites whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...); never added.
 - `aggregator_listings`: copies of postings on job boards and aggregators (Remotive, Built In, Dynamite Jobs,
   Jobgether, venture-capital portfolio boards...). They are never fetched: the filter would discard them
-  anyway. `aggregator_companies` lists up to 20 of their employers; to reach one, find its own careers page or
-  ATS board and propose it to `seeds verify` (`references/seeds.md`). Prefer the employer's own posting URL
-  when you collect hits.
+  anyway. Put the employer's name in `company` for these hits: the sweep tries each employer's own board by
+  name (up to 20 per run) and queries the boards it finds in the same run. `aggregator_companies` lists up to 20
+  of these employers. Prefer the employer's own posting URL when you collect hits.
 - `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
   `seed_proposals_from_search.jsonl` in the proposal format; the sweep's `discover ats` (step 4b) verifies
   them automatically, saves them to the inventory for future runs, and queries their boards in this
@@ -167,8 +167,8 @@ ultron run sweep --run <run_id>
 ```
 
 Run it once your proposals are verified (step 2) and your web hits are added (step 3). In one process it runs
-`discover feeds` (4a), verifies the company names the feeds found (like `seeds verify` on
-`seed_proposals_from_feeds.jsonl` with the run's `new_companies_per_run`), `discover ats` (4b, which first verifies
+`discover feeds` (4a), verifies the employers of your aggregator hits and then the company names the feeds found
+(like `seeds verify` on `seed_proposals_from_feeds.jsonl` with the run's `new_companies_per_run`), `discover ats` (4b, which first verifies
 the boards of your search hits), `fetch` (4c) and `filter` (4d). It stops where your judgement is needed.
 
 Output: `{"run_id": "...", "ran": ["discover_feeds", "feed_companies", "discover", "fetch", "filter"],

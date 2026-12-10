@@ -135,7 +135,7 @@ def test_unattended_skips_feed_names_no_role_family_posting_named(monkeypatch):
         {"company": "Salesco", "title": "Sales Director"},
         {"company": "Listco"},
     ])
-    assert verify_feed_companies(run_id) == {"tried": 0, "verified": 0, "skipped_no_demand": 2}
+    assert verify_feed_companies(run_id) == {"tried": 0, "verified": 0, "skipped_no_demand": 2, "aggregator_leads": 0}
     assert requests == []
 
 
@@ -166,3 +166,26 @@ def test_unattended_verifies_role_family_feed_names_first(monkeypatch):
     out = verify_feed_companies(run_id)
     assert (out["tried"], out["skipped_no_demand"]) == (1, 0)
     assert hosts and "salesco.example" not in hosts  # the role-family name took the one slot
+
+
+def test_a_feed_name_that_is_also_an_aggregator_employer_is_verified_once(monkeypatch):
+    run_id = _run_with(monkeypatch, [], {"boards-api.greenhouse.io": {"jobs": [
+        {"id": 1, "title": ML, "absolute_url": "https://boards.greenhouse.io/novaco/jobs/1",
+         "location": {"name": "Remote"}}]}})
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE, [{"company": "Novaco", "title": ML}])
+    out = verify_feed_companies(run_id, aggregator_rows=[{"company": "NovaCo", "title": ML}])
+    assert out["tried"] == 1 and out["aggregator_leads"] == 1
+    [seed] = [s for s in seeds.load_inventory(profiles.EXAMPLE_SLUG) if s.company.casefold() == "novaco"]
+    assert seed.company == "NovaCo"
+
+
+def test_an_aggregator_lead_keeps_the_domain_and_urls_of_the_feed_row_naming_it(monkeypatch):
+    run_id = _run_with(monkeypatch, [], {})
+    runs.write_jsonl(runs.run_dir(run_id) / seeds.FEED_PROPOSALS_FILE, [
+        {"company": "Novaco", "domain": "novaco.io", "careers_url": "https://novaco.io/careers", "title": ML}])
+    seen: list = []
+    monkeypatch.setattr(seeds, "verify_proposals", lambda proposals, **kw: seen.extend(proposals) or [None] * len(proposals))
+    verify_feed_companies(run_id, aggregator_rows=[{"company": "NovaCo", "title": "AI Engineer"}])
+    [proposal] = seen
+    assert (proposal.company, proposal.title) == ("NovaCo", "AI Engineer")
+    assert (proposal.domain, proposal.careers_url) == ("novaco.io", "https://novaco.io/careers")

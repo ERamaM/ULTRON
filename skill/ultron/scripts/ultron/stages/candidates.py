@@ -15,13 +15,14 @@ from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra.urlpolicy import URLRejected, admit_url
 from ultron.seeds import Proposal, load_inventory
+from ultron.stages.expansion import record_aggregator_employers
 from ultron.storage import runs
 
 # ``search_pass`` of an agent web hit: its query is one of the run's stored ``query_plan`` strings, or any other
 # query the agent added (adaptive follow-ups such as employer-scoped searches, cold-start ``site:`` searches).
 WEB_PLANNED_PASS = "web_planned"
 WEB_ADAPTIVE_PASS = "web_adaptive"
-# Employer names of dropped aggregator listings shown in the output, so the agent can propose their own boards.
+# Employer names of dropped aggregator listings shown in the output; the sweep tries their own boards.
 AGGREGATOR_COMPANIES_SHOWN = 20
 
 
@@ -76,7 +77,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
     added: list[CandidateUrl] = []
     duplicates = listings = 0
     dropped = dict.fromkeys(("blocked", "rejected", "aggregator"), 0)
-    aggregator_companies: set[str] = set()
+    aggregator_companies: dict[str, str] = {}  # employer name -> the hit's title
     new_proposals: list[dict] = []
     for row in rows:
         url = str(row.get("url") or "").strip() if isinstance(row, dict) else ""
@@ -84,7 +85,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
         if drop:
             dropped[drop] += 1
             if drop == "aggregator" and (name := clean_text(row.get("company"))):
-                aggregator_companies.add(name)
+                aggregator_companies.setdefault(name, clean_text(row.get("title")))
             continue
         title = clean_text(row.get("title"))
         company = clean_text(row.get("company"))
@@ -131,6 +132,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
     runs.append_jsonl(out_dir / "candidates.jsonl", added)
     if new_proposals:
         runs.append_jsonl(out_dir / "seed_proposals_from_search.jsonl", new_proposals)
+    record_aggregator_employers(out_dir, aggregator_companies)  # the sweep tries their own boards
     runs.mark_stage(run_id, "candidates")
     return {"added": len(added), "duplicates": duplicates, "rejected": dropped["rejected"], "listings": listings,
             "blocked": dropped["blocked"], "seed_proposals": len(new_proposals), "aggregator_listings": dropped["aggregator"],

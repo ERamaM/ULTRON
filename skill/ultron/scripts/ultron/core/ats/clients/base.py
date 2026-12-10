@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
 
 # Errors raised before any request (a spent budget, a blocked host or vendor): clients re-raise them untouched, never
 # as a board failure and never followed by a fallback request, so callers can report the board as unchecked.
@@ -54,6 +54,18 @@ class AtsHTTPClient(Protocol):
 
     def request_text(self, url: str, timeout: float | None = None) -> str:
         """GET ``url`` and return the response body as text."""
+
+
+def regional_failure(failures: list[Exception]) -> Exception:
+    """The failure to raise when every regional host of a board failed, tried in order (primary host first).
+
+    A 404 only says the board is not on that host: another host's error status (a 503 outage) wins over it, so a
+    live board with a transient outage is never reported as removed. Otherwise the primary host's failure is kept.
+    """
+    return next(
+        (exc for exc in failures if isinstance(exc, HttpError) and exc.status_code != 404),
+        failures[0],
+    )
 
 
 def refuse_browser_fallback() -> NoReturn:

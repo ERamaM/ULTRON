@@ -6,7 +6,14 @@ import logging
 
 from bs4 import BeautifulSoup
 
-from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsClientError, AtsHTTPClient, AtsPosting, locator_url
+from ultron.core.ats.clients.base import (
+    UNCHECKED_ERRORS,
+    AtsClientError,
+    AtsHTTPClient,
+    AtsPosting,
+    locator_url,
+    regional_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,22 +74,23 @@ def fetch_jobvite_jobs(
     # primary host errors or yields no postings.
     fetch_text = client.request_text
     fetched = career_page = False
-    last_exc: Exception | None = None
+    failures: list[Exception] = []
     for host in ("jobs.jobvite.com", "jobs.eu.jobvite.com"):
         try:
             html = fetch_text(locator_url(host, board_identifier), timeout=timeout)
         except UNCHECKED_ERRORS:
             raise
         except Exception as exc:
-            last_exc = exc
+            failures.append(exc)
             continue
         fetched = True
         career_page = career_page or any(marker in (html or "") for marker in _CAREER_PAGE_MARKERS)
         jobs = _parse_jobvite_table(html, host) or _parse_jobvite_html(html, host)
         if jobs:
             return jobs
-    if not fetched and last_exc is not None:
-        raise last_exc
+    if failures and (not fetched or not career_page):
+        # A host's failure wins over the other host's 404 or vendor support page: the board may be live.
+        raise regional_failure(failures)
     if not career_page:
         # An unknown tenant redirects to the vendor's support site: never report it as a board with no jobs.
         raise AtsClientError("board_not_found")

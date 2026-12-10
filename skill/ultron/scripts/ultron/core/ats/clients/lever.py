@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
-from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
+from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting, regional_failure
 
 _BARE_REMOTE = frozenset({"remote", "fully remote", "remote - anywhere", "remote position"})
 
@@ -30,12 +30,12 @@ def _iso_date(created_at: object) -> str | None:
         return None
 
 
-def _lever_payload(board_identifier: str, timeout: int, client: AtsHTTPClient) -> tuple[list | None, Exception | None]:
-    """``(jobs, last error)`` of one board token: ``jobs`` is ``None`` when every host failed."""
+def _lever_payload(board_identifier: str, timeout: int, client: AtsHTTPClient) -> tuple[list | None, list[Exception]]:
+    """``(jobs, failures)`` of one board token: ``jobs`` is ``None`` when every host failed."""
     # EU-resident boards live on api.eu.lever.co; retry there when the
     # primary host errors or returns an empty list.
     jobs: list | None = None
-    last_exc: Exception | None = None
+    failures: list[Exception] = []
     for host in ("api.lever.co", "api.eu.lever.co"):
         url = f"https://{host}/v0/postings/{board_identifier}?mode=json"
         try:
@@ -43,12 +43,12 @@ def _lever_payload(board_identifier: str, timeout: int, client: AtsHTTPClient) -
         except UNCHECKED_ERRORS:
             raise
         except Exception as exc:
-            last_exc = exc
+            failures.append(exc)
             continue
         jobs = payload if isinstance(payload, list) else []
         if jobs:
             break
-    return jobs, last_exc
+    return jobs, failures
 
 
 def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient) -> list[AtsPosting]:
@@ -57,16 +57,16 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
     Lever matches board tokens case-sensitively ("Osmind" lists a board that "osmind" does not find). A token with
     upper-case letters that finds nothing on either host is tried once more in lower case, the form most boards use.
     """
-    jobs, last_exc = _lever_payload(board_identifier, timeout, client)
+    jobs, failures = _lever_payload(board_identifier, timeout, client)
     if not jobs and board_identifier != board_identifier.lower():
-        lower_jobs, lower_exc = _lever_payload(board_identifier.lower(), timeout, client)
+        lower_jobs, lower_failures = _lever_payload(board_identifier.lower(), timeout, client)
         if lower_jobs or jobs is None:
-            jobs, last_exc = lower_jobs, last_exc or lower_exc
+            jobs, failures = lower_jobs, failures + lower_failures
     if jobs is None:
         # Transport failure on every host is an error; a board that simply had
         # no postings (jobs == []) falls through and returns an empty list.
-        if last_exc is not None:
-            raise last_exc
+        if failures:
+            raise regional_failure(failures)
         return []
 
     output: list[AtsPosting] = []

@@ -263,3 +263,29 @@ def test_explicit_ashby_url_preserves_an_encoded_blank_in_the_board_name():
     assert result.status == "verified"
     assert result.seed.board_identifier == "example%20careers"
     assert calls == ["https://api.ashbyhq.com/posting-api/job-board/example%20careers"]
+
+
+def test_a_missed_named_board_falls_back_to_the_domain_careers_page():
+    seen: list[str] = []
+    client = make_client(site({"https://acme.example/careers": page("https://boards.greenhouse.io/acmeco")},
+                              boards=("acmeco",), seen=seen))
+    res = verify_proposal(Proposal("Acme", domain="acme.example", ats="greenhouse", board="acme"),
+                          client=client, timeout=5)
+    assert res.status == "verified" and (res.seed.ats, res.seed.board_identifier) == ("greenhouse", "acmeco")
+    assert res.seed.verification["method"] == "company_page"
+    assert seen.index("https://acme.example/careers") > 0  # only after the named board missed
+
+
+def test_a_named_board_that_answers_opens_no_careers_page_and_the_fallback_respects_the_hop_budget():
+    seen: list[str] = []
+    client = make_client(site({"https://acme.example/careers": page("https://boards.greenhouse.io/acmeco")},
+                              boards=("acme", "acmeco"), seen=seen))
+    res = verify_proposal(Proposal("Acme", domain="acme.example", ats="greenhouse", board="acme"),
+                          client=client, timeout=5)
+    assert res.status == "verified" and res.seed.board_identifier == "acme"
+    assert "https://acme.example/careers" not in seen
+    seen.clear()
+    spent = PageHops(total=0)
+    res = verify_proposal(Proposal("Acme", domain="acme.example", ats="greenhouse", board="missing"),
+                          client=client, timeout=5, page_hops=spent)
+    assert res.status == "unresolved" and "https://acme.example/careers" not in seen

@@ -142,9 +142,9 @@ Presets control request budgets across ULTRON and govern crawl depth, company di
 | Preset | Max Pages | Max Seeds | Web Queries | Ambiguity Threshold | New Companies Target | Best For |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `fast` | 70 | 120 | 20 | 55 | 10 | Quick checks on an established profile (`min_roles: 3`, `max_roles: 5`) |
-| `balanced` | 400 | 180 | 40 | 50 | 25 | Default everyday balance between breadth, runtime, and agent tokens |
-| `deep` | 4000 | 400 | 120 | 45 | 60 | Thorough market sweeps; rescues more borderline candidates (`Ambiguity Threshold` = 45) |
-| `seed_boost` | 4000 | 400 | 220 | 45 | 120 | New, niche, or underrepresented profiles needing extra company discovery (`seed_target: 130`) |
+| `balanced` | 1000 | 600 | 40 | 50 | 25 | Default everyday balance between breadth, runtime, and agent tokens |
+| `deep` | 4000 | 1000 | 120 | 45 | 60 | Thorough market sweeps; rescues more borderline candidates (`Ambiguity Threshold` = 45) |
+| `seed_boost` | 4000 | 1000 | 220 | 45 | 120 | New, niche, or underrepresented profiles needing extra company discovery (`seed_target: 130`) |
 
 - **Ambiguity Threshold:** Minimum heuristic score (0–100) for rescuing borderline non-hard-exclusion discards into the agent review queue; lower values keep more edge cases for agent evaluation.
 - **New Companies Target:** Maximum newly discovered employers verified and added to your inventory per run. You can also override individual preset keys on saved searches with `ultron saved-search create ... --override KEY=VALUE` — see [Searches & Presets](docs/guide/search-and-presets.md).

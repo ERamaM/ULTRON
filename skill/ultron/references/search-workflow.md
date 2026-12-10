@@ -31,9 +31,14 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 | preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` | 250 | 400 | 600 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
+| `balanced` | 250 | 1000 | 600 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
 | `deep` (default) | 250 | 4000 | 1000 | 120 | 60 | 100 (3) |
 | `seed_boost` | 250 | 4000 | 1000 | 220 | 120 | 130 (4) |
+
+"Pages fetched" (`max_pages`) counts the candidates `fetch` reads, failed reads included, and a posting built
+from its board or feed listing without a request takes a slot too: `fetched` plus `failed` in fetch's output
+reaches it before any candidate is `capped` (a posting skipped because its vendor's budget ran out does
+not count).
 
 A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
 for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring

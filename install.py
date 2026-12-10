@@ -28,8 +28,6 @@ install's scope, path, platforms, version and mode for ``ultron update``), unmar
 moved to ``$ULTRON_HOME/backups/legacy-skill-<platform>-<timestamp>``, and links are unlinked, never followed.
 """
 
-from __future__ import annotations
-
 import argparse
 import datetime
 import json
@@ -59,6 +57,18 @@ PYTHON_HINT = (
     "`brew install python@3.12`, your Linux package manager, or `uv python install 3.12`) and re-run "
     "install.py with it."
 )
+
+
+def _report_old_python() -> int:
+    version = ".".join(map(str, sys.version_info[:3]))
+    detail = f"ULTRON needs Python >= 3.12 (running {version}). {PYTHON_HINT}"
+    print(json.dumps({"error": "python_too_old", "detail": detail}))
+    return 1
+
+
+# Keep the direct entry point parseable on Python 3.6 and exit before it evaluates newer annotations.
+if __name__ == "__main__" and sys.version_info < (3, 12):
+    sys.exit(_report_old_python())
 
 
 class InstallError(RuntimeError):
@@ -1105,10 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     if sys.version_info < (3, 12):  # noqa: UP036 - install.py may be launched by an older interpreter
-        version = ".".join(map(str, sys.version_info[:3]))
-        detail = f"ULTRON needs Python >= 3.12 (running {version}). {PYTHON_HINT}"
-        print(json.dumps({"error": "python_too_old", "detail": detail}))
-        return 1
+        return _report_old_python()
     try:
         args = _build_parser().parse_args(argv)
         if args.purge_data and not args.uninstall:

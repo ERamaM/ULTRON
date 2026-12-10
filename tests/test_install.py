@@ -72,11 +72,19 @@ def test_old_python_is_rejected_with_json(installer, capsys, monkeypatch):
     assert out["error"] == "python_too_old"
 
 
-def test_installer_parses_on_old_pythons_so_the_version_guard_runs():
-    # ``from __future__ import annotations`` needs 3.7, so that is the oldest grammar the guard can reach.
+def test_installer_parses_on_python_36_and_stops_before_newer_annotations(monkeypatch, capsys):
     import ast
+    import runpy
 
-    ast.parse((REPO / "install.py").read_text(encoding="utf-8"), feature_version=(3, 7))
+    installer_path = REPO / "install.py"
+    ast.parse(installer_path.read_text(encoding="utf-8"), feature_version=(3, 6))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "version_info", (3, 6, 9))
+        with pytest.raises(SystemExit) as exc_info:
+            runpy.run_path(str(installer_path), run_name="__main__")
+    assert exc_info.value.code == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "python_too_old"
 
 
 def _fake_popen(record):

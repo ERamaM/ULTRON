@@ -23,3 +23,10 @@ def test_a_city_named_with_city_resolves_and_city_names_of_their_own_stay():
     assert "india" in listed_countries("Mohali, IND")
     assert listed_countries("Mexico City") == {"mexico"}
     assert listed_countries("Springfield City") == frozenset()
+
+
+def test_a_home_city_listed_beside_a_coded_country_lifts_the_limit():
+    from ultron.core.rules.geography import other_country_restriction
+
+    assert other_country_restriction("Mohali, IND; Porto", "", CRITERIA, remote_job=False) is None
+    assert other_country_restriction("Mohali, IND", "", CRITERIA, remote_job=False) == "india"

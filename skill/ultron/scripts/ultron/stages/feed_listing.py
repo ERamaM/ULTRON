@@ -8,7 +8,8 @@ and ``fetch`` builds the job from it with no request. Listed by the API right no
 Only such feed candidates skip the ATS allowlist: a web find on the same Himalayas page is still discarded, and
 every row keeps Himalayas' credit and its application link unchanged, as its terms ask. When the employer's own
 board in the same run lists the job, the feed copy is dropped before evaluation (``employer_copies``): the
-employer's posting, with its own location, takes the evaluation slot.
+employer's posting, with its own location, takes the evaluation slot. Himalayas lists only remote jobs, so such a
+posting's work mode is remote (``himalayas.WORK_MODE``) and its place list is only its location.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.attribution import credited_source
+from ultron.core.feeds.himalayas import WORK_MODE
 from ultron.core.models import CandidateUrl, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.seeds.naming import core_company_words
@@ -73,6 +75,8 @@ def feed_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     )
     job.domain = domain_of(job.apply_url)
     job.apply_available = True
+    # Himalayas lists only remote jobs: its place list is where the job is open to (the location), not a work mode.
+    job.remote_text = WORK_MODE
     return job
 
 

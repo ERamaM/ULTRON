@@ -291,7 +291,7 @@ def test_every_client_with_a_fallback_propagates_a_blocked_vendor(vendor):
 
 def test_fetch_retries_the_pages_of_a_paused_vendor_after_the_pause(pack_dir):
     # Campaign C16: a Workable pause made fetch skip a valid employer's posting pages for good.
-    from ultron.infra import net
+    from ultron.infra.vendor_budget import VendorBudget
 
     hosts = _workday_pack(pack_dir, 1)
     clock = {"now": 1_000_000.0}
@@ -310,7 +310,7 @@ def test_fetch_retries_the_pages_of_a_paused_vendor_after_the_pause(pack_dir):
     )
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
     runs.mark_stage(run_id, "discover_ats")
-    budget = net.VendorBudget(max_requests=100, cooldowns={"workday": 60.0}, clock=lambda: clock["now"])
+    budget = VendorBudget(max_requests=100, cooldowns={"workday": 60.0}, clock=lambda: clock["now"])
     budget.record("workday", 429)
     budget.record("workday", 429)  # paused for 60 s
     original = http_factory.load_vendor_budget
@@ -330,7 +330,7 @@ def test_fetch_retries_the_pages_of_a_paused_vendor_after_the_pause(pack_dir):
 
 def test_deferred_pages_share_one_pause_wait_and_skip_it_once_capped(pack_dir):
     # Codex review of #189: each deferred page waited up to the cap on its own, and capped pages waited too.
-    from ultron.infra import net
+    from ultron.infra.vendor_budget import VendorBudget
 
     hosts = _workday_pack(pack_dir, 1)
     clock = {"now": 1_000_000.0}
@@ -346,7 +346,7 @@ def test_deferred_pages_share_one_pause_wait_and_skip_it_once_capped(pack_dir):
     )
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {"max_pages": 3})
     runs.mark_stage(run_id, "discover_ats")
-    budget = net.VendorBudget(max_requests=100, cooldowns={"workday": 1800.0}, max_pause=1800.0,
+    budget = VendorBudget(max_requests=100, cooldowns={"workday": 1800.0}, max_pause=1800.0,
                               clock=lambda: clock["now"])
     budget.record("workday", 429)
     budget.record("workday", 429)  # paused for 30 minutes
@@ -365,7 +365,7 @@ def test_deferred_pages_share_one_pause_wait_and_skip_it_once_capped(pack_dir):
 
 def test_a_deferred_page_does_not_wait_once_the_page_cap_is_reached(pack_dir):
     # Codex review of #189: a paused vendor's page waited for its pause although no page slot was left.
-    from ultron.infra import net
+    from ultron.infra.vendor_budget import VendorBudget
 
     hosts = _workday_pack(pack_dir, 1)
     clock = {"now": 1_000_000.0}
@@ -381,7 +381,7 @@ def test_a_deferred_page_does_not_wait_once_the_page_cap_is_reached(pack_dir):
     )
     run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced", {"max_pages": 1})
     runs.mark_stage(run_id, "discover_ats")
-    budget = net.VendorBudget(max_requests=100, cooldowns={"workday": 60.0}, clock=lambda: clock["now"])
+    budget = VendorBudget(max_requests=100, cooldowns={"workday": 60.0}, clock=lambda: clock["now"])
     budget.record("workday", 429)
     budget.record("workday", 429)
     original = http_factory.load_vendor_budget

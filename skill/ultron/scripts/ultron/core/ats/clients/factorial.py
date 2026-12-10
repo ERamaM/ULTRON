@@ -16,7 +16,7 @@ from ultron.core.ats.clients.base import (
     parse_card_listings,
 )
 from ultron.core.ats.vendors import VENDOR_DATA_BY_NAME, domain_matches
-from ultron.infra.net import HttpError
+from ultron.infra.http_errors import HttpError
 
 logger = logging.getLogger(__name__)
 

@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from ultron import seeds
-from ultron.infra.net import HttpError
+from ultron.infra.http_errors import HttpError
 from ultron.profiles import store as profiles
 from ultron.seeds import Proposal, verify_proposal
 from ultron.stages import http_factory

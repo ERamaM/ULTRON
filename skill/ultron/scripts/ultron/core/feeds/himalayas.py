@@ -10,6 +10,9 @@ from datetime import UTC, datetime
 from ultron.core.extractors.text import html_to_text
 from ultron.core.feeds.attribution import listing_url
 
+# Himalayas is a remote job board: every job it lists is remote, open to the places it names (its search filters by
+# the country "a remote job is open to"). This is the work mode of a posting built from its listing.
+WORK_MODE = "Remote"
 # Where a Himalayas job carries its application link, in order of preference; ``guid`` (its Himalayas page) last.
 URL_FIELDS = ("applicationLink", "url", "applyUrl", "applicationUrl", "guid")
 

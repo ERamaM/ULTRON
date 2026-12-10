@@ -14,6 +14,7 @@ aggregator leads, a capped few per run) are exempt: they come after the agent's 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from urllib.parse import urlparse
 
 from ultron.core.ats.registry import infer_vendor_from_host
@@ -86,3 +87,15 @@ def has_guess_room(client: object, vendor: str, share: float) -> bool:
     if budget is None or not cap:
         return True
     return budget.requests.get(vendor, 0) < int(cap * share)
+
+
+def guess_scope(client: object) -> AbstractContextManager[None]:
+    """A scope for one slug guess: a 403 or 429 it meets stops the run's guesses on its vendor instead of striking the
+    vendor's breaker, so guessing can never block a vendor for the boards the run already knows."""
+    budget = getattr(client, "vendor_budget", None)
+    return budget.guessing() if budget is not None else nullcontext()
+
+
+def guesses_stopped(client: object, vendor: str) -> bool:
+    """Whether a 403 or 429 met while guessing stopped the run's slug guesses on ``vendor``."""
+    return vendor in getattr(getattr(client, "vendor_budget", None), "guess_stopped", ())

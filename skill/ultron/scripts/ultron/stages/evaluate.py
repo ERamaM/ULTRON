@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from ultron.core.models import JobEvaluation
 from ultron.core.rules.geography import build_geo_body_excerpt
-from ultron.core.rules.region_countries import scope_place_terms
+from ultron.core.rules.region_countries import scope_place_terms, widest_covered_region
 from ultron.core.rules.term_matching import normalize_text
 from ultron.infra.file_lock import open_file_lock
 from ultron.storage import runs
@@ -26,6 +26,8 @@ GEO_EXCERPT_CHARS = 800
 # feed lists every country it accepts (about 200 for "anywhere"), twice per item (location and remote text).
 MAX_LISTED_PLACES = 12
 SAMPLE_PLACES = 5
+# What an evaluation item shows for a place field that only repeats the location (Himalayas lists, ab-fin6).
+SAME_AS_LOCATION = "(same as location)"
 
 
 class RecordError(ValueError):
@@ -106,8 +108,9 @@ def compact_place_list(text: str, scope_terms: tuple[str, ...]) -> str:
 
     The summary keeps the count, every listed place in the profile's scope (``scope_place_terms``: "Spain" for
     "Remote Spain", every European country for "Remote EU") and the first ``SAMPLE_PLACES`` places:
-    "198 places incl. Spain (e.g. Albania, Andorra, ...)". When the scope's countries cannot be told ("Remote
-    LATAM"), the list is kept whole.
+    "198 places incl. Spain (e.g. Albania, Andorra, ...)", naming the widest region the list mostly covers ("151
+    places covering most of EMEA incl. Spain ..."); such a list that names none of the scope's places says so. When
+    the scope's countries cannot be told ("Remote LATAM"), the list is kept whole.
     """
     places = [part.strip() for part in str(text or "").split(",") if part.strip()]
     if len(places) <= MAX_LISTED_PLACES:
@@ -120,7 +123,19 @@ def compact_place_list(text: str, scope_terms: tuple[str, ...]) -> str:
     found = [place for place in places if _in_scope(place, terms, pattern)]
     sample = ", ".join(places[:SAMPLE_PLACES])
     incl = f" incl. {', '.join(dict.fromkeys(found))}" if found else ""
-    return f"{len(places)} places{incl} (e.g. {sample}, ...)"
+    region = widest_covered_region(places)
+    covering = f" covering most of {region}" if region else ""
+    if region and terms and not found:
+        incl = ", none in the profile's scope"
+    return f"{len(places)} places{covering}{incl} (e.g. {sample}, ...)"
+
+
+def _place_field(job: dict, field: str, homes: tuple[str, ...]) -> str:
+    """A place field of ``job`` for an evaluation item, shown once: a copy of the location says so."""
+    text = job.get(field) or ""
+    if field != "location" and text and text.strip() == str(job.get("location") or "").strip():
+        return SAME_AS_LOCATION
+    return compact_place_list(text, homes)
 
 
 def _scope_terms(run_id: str) -> tuple[str, ...]:
@@ -148,9 +163,9 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
             "identity_key": row["identity_key"],
             "title": job.get("title", ""),
             "company": job.get("company", ""),
-            "location": compact_place_list(job.get("location", ""), homes),
-            "remote_text": compact_place_list(job.get("remote_text", ""), homes),
-            "applicant_locations": compact_place_list(job.get("applicant_locations") or "", homes)[:1000],
+            "location": _place_field(job, "location", homes),
+            "remote_text": _place_field(job, "remote_text", homes),
+            "applicant_locations": _place_field(job, "applicant_locations", homes)[:1000],
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
             "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
             "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),

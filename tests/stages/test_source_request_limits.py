@@ -12,7 +12,8 @@ import pytest
 
 from ultron.core.feeds.role_search import SOURCES
 from ultron.infra import home
-from ultron.infra.net import HttpClient, RequestBudgetExceeded
+from ultron.infra.http_errors import RequestBudgetExceeded
+from ultron.infra.net import HttpClient
 from ultron.stages import feeds, http_factory, request_limits, role_feeds
 
 REMOTIVE = next(source for source in SOURCES if source.name == "remotive")

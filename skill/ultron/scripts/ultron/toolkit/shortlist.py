@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core import presets
-from ultron.infra.net import VendorBudget
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.salary.display import format_salary_disclosure
 from ultron.stages.discover import SEED_ATTEMPTS_FILE
 from ultron.stages.final_helpers import row_board_key

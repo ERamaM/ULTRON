@@ -13,7 +13,7 @@ from ultron.core.ats.clients.base import AtsHTTPClient
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.ats.vendors import domain_matches
 from ultron.core.job_identity import canonical_job_identity
-from ultron.infra.net import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 
 URL_RE = r"https?://[^\s\"'<>]+"
 AGGREGATOR_DOMAINS = {
@@ -115,6 +115,16 @@ AGGREGATOR_DOMAINS = {
     # A four-day-week job board whose pages copy employers' postings (session ab-fin3: PVcase).
     "4dayweek.io",
     "www.4dayweek.io",
+    # Job boards whose pages list or copy employers' postings (session ab-fin6: web finds rescued or kept).
+    "virtualvocations.com",
+    "www.virtualvocations.com",
+    "eu-startups.com",
+    "www.eu-startups.com",
+    "jobera.com",
+    "www.jobera.com",
+    "nomado24.com",
+    "nomado24.de",
+    "www.nomado24.de",
 }
 SHORTENER_DOMAINS = {
     "amz.run",

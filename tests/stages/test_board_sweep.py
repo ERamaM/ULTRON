@@ -13,7 +13,7 @@ import yaml
 from ultron import seeds
 from ultron.core.ats.clients import AtsClientError, AtsPosting
 from ultron.core.models import AtsBoardSeed
-from ultron.infra.net import VendorBlocked
+from ultron.infra.http_errors import VendorBlocked
 from ultron.profiles import store as profiles
 from ultron.seeds import rounds
 from ultron.stages import board_sweep, http_factory

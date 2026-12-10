@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_write_text
-from ultron.infra.net import RequestBudgetExceeded
+from ultron.infra.http_errors import RequestBudgetExceeded
 
 CACHE_DIR = ("toolkit", "cache")
 # API requests each source's terms allow: host -> (requests, window, pass), in seconds. A pass opens with the first

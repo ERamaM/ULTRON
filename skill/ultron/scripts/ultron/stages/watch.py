@@ -30,7 +30,8 @@ from ultron.core.rules.geography import geo_scope, location_scope, profile_home_
 from ultron.core.vocabulary import active_pack
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, top_hosts
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
+from ultron.infra.net import URLRejected, top_hosts
 from ultron.profiles import store as profile_store
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board
 from ultron.stages.candidates import candidate_identity

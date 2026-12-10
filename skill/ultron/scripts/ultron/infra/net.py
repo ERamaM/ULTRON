@@ -15,7 +15,7 @@ from datetime import UTC
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from types import TracebackType
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urljoin, urlsplit
 
 import httpcore
@@ -23,8 +23,12 @@ import httpx
 
 from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import Resolver, URLRejected, admit_url, resolve_public_addresses
+
+if TYPE_CHECKING:
+    from ultron.infra.vendor_budget import VendorBudget
 
 USER_AGENT = f"ULTRON/{__version__}"
 MAX_REDIRECTS = 5
@@ -151,227 +155,6 @@ def run_bounded[T](
         raise timeout_error()
     remaining()
     return result.result()
-
-
-class RequestBudgetExceeded(RuntimeError):
-    """Raised when the global or per-host request budget is spent.
-
-    ``scope`` is ``"global"``, ``"host"`` (then ``host`` names the host) or ``"vendor"`` (then ``vendor`` names
-    the ATS vendor whose run budget is spent and ``host`` the tenant host that was about to be called).
-    """
-
-    def __init__(self, message: str = "", *, scope: str = "global", host: str = "", vendor: str = "") -> None:
-        super().__init__(message)
-        self.scope = scope
-        self.host = host
-        self.vendor = vendor
-
-
-class HttpError(RuntimeError):
-    """Raised when an HTTP request fails transport, TLS, status, or size checks."""
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class HostBlocked(HttpError):
-    """The host answered 403/429 ``block_threshold`` times in a row; no further request is sent to it."""
-
-    def __init__(self, host: str, message: str = "") -> None:
-        super().__init__(message or f"host_blocked: {host}")
-        self.host = host
-
-
-class VendorBlocked(HostBlocked):
-    """Hosts of this ATS vendor answered 403/429 too often in this run; no host of the vendor is called again.
-
-    ``host`` is the host that was about to be called; ``vendor`` names the blocked vendor."""
-
-    def __init__(self, vendor: str, host: str) -> None:
-        super().__init__(host, f"vendor_blocked: {vendor}")
-        self.vendor = vendor
-
-
-class VendorBudget:
-    """Requests and blocked answers per ATS vendor for one run, shared by every client (and stage) of that run.
-
-    A multi-tenant vendor serves each customer from its own host (``acme.wd5.myworkdayjobs.com``), so per-host caps
-    and breakers never bound the vendor as a whole. Here every host of a vendor counts toward one cap
-    (``max_requests``) and one breaker. Each HTTP 429, including a retry, strikes for the rest of the run.
-    Each 403 is a strike until the vendor next answers 2xx (a single private tenant must not block the vendor). ``block_threshold`` strikes block the vendor. ``on_change`` is
-    called after every change (persistence).
-
-    A vendor listed in ``cooldowns`` (vendor -> seconds) is blocked only for that long: its rate limit lifts by
-    itself, so the next request after the pause clears its strikes. Each further pause in the run lasts twice as long
-    as the one before, up to ``max_pause`` seconds, so a vendor that keeps rate-limiting gets two requests per ever
-    longer pause instead of a block that also costs the later stages (campaign C16: Workable was blocked for the
-    rest of the run after its third pause, and fetch lost the posting pages of a valid employer). Pause deadlines use
-    the wall clock (``clock``), so they hold across stage processes.
-    """
-
-    def __init__(
-        self, *, max_requests: int | None, block_threshold: int = 2, state: Mapping[str, Any] | None = None,
-        on_change: Callable[[VendorBudget], None] | None = None, max_requests_per_host: int | None = None,
-        cooldowns: Mapping[str, float] | None = None, max_pause: float = 1800.0, clock: Callable[[], float] = time.time,
-    ) -> None:
-        self.max_requests = max_requests
-        self.block_threshold = block_threshold
-        self.on_change = on_change
-        state = state if isinstance(state, Mapping) else {}
-        self.requests: dict[str, int] = _int_map(state.get("requests"))
-        self.max_requests_per_host = max_requests_per_host
-        self.host_requests = _int_map(state.get("host_requests"))
-        host_blocks = state.get("host_blocks")
-        self.host_blocks: dict[str, dict] = {
-            host: entry for host, entry in host_blocks.items() if isinstance(entry, dict)
-        } if isinstance(host_blocks, Mapping) else {}
-        self.rate_limited: dict[str, int] = _int_map(state.get("rate_limited"))
-        self.forbidden_streak: dict[str, int] = _int_map(state.get("forbidden_streak"))
-        blocked = state.get("blocked")
-        self.blocked: set[str] = {v for v in blocked if isinstance(v, str)} if isinstance(blocked, list) else set()
-        self.cooldowns = dict(cooldowns or {})
-        self.max_pause = max_pause
-        self._clock = clock
-        paused = state.get("paused_until")
-        self.paused_until: dict[str, float] = {
-            str(k): float(v) for k, v in paused.items() if isinstance(v, (int, float)) and not isinstance(v, bool)
-        } if isinstance(paused, Mapping) else {}
-        self.pauses: dict[str, int] = _int_map(state.get("pauses"))
-        # Clients in parallel threads may share one budget: its counters change under this lock.
-        self._lock = threading.RLock()
-
-    def to_dict(self) -> dict[str, Any]:
-        """Export request, rate-limit, and block counters as a sorted dictionary."""
-        return {
-            "requests": dict(sorted(self.requests.items())),
-            "rate_limited": dict(sorted(self.rate_limited.items())),
-            "forbidden_streak": dict(sorted(self.forbidden_streak.items())),
-            "blocked": sorted(self.blocked),
-            **({"paused_until": dict(sorted(self.paused_until.items())), "pauses": dict(sorted(self.pauses.items()))}
-               if self.pauses else {}),
-            **({"host_requests": dict(sorted(self.host_requests.items())),
-                "host_blocks": dict(sorted(self.host_blocks.items()))} if self.max_requests_per_host is not None else {}),
-        }
-
-    def check_host(self, host: str) -> None:
-        """Refuse outbound traffic to an exhausted or blocked host in this interactive search."""
-        with self._lock:
-            if host in self.host_blocks:
-                raise HostBlocked(host)
-            if self.max_requests_per_host is not None and self.host_requests.get(host, 0) >= self.max_requests_per_host:
-                raise RequestBudgetExceeded("interactive search host budget exhausted", scope="host", host=host)
-
-    def charge_host(self, host: str) -> None:
-        """Reserve a host request before dispatching it."""
-        with self._lock:
-            self.check_host(host)
-            self.host_requests[host] = self.host_requests.get(host, 0) + 1
-            self._changed()
-
-    def block_host(self, host: str, method: str, url: str, status: int, retry_after: float | None) -> None:
-        """Quarantine a host on its first 403 or 429 and retain only bounded diagnostic fields."""
-        with self._lock:
-            self.host_blocks.setdefault(host, {
-                "status": status, "method": method, "endpoint": _endpoint_kind(url),
-                "host_attempt": self.host_requests.get(host, 0), "retry_after_seconds": retry_after,
-            })
-            self._changed()
-
-    def strikes(self, vendor: str) -> int:
-        """Return total rate-limit and consecutive forbidden strikes for ``vendor``."""
-        return self.rate_limited.get(vendor, 0) + self.forbidden_streak.get(vendor, 0)
-
-    def is_blocked(self, vendor: str) -> bool:
-        """Return True if ``vendor`` is blocked, or paused and its pause has not ended yet."""
-        with self._lock:
-            if vendor in self.blocked:
-                return True
-            until = self.paused_until.get(vendor)
-            if until is None:
-                return False
-            if self._clock() < until:
-                return True
-            # The pause is over: the vendor gets a fresh breaker.
-            del self.paused_until[vendor]
-            self.rate_limited[vendor] = 0
-            self.forbidden_streak[vendor] = 0
-            self._changed()
-            return False
-
-    def pause_remaining(self, vendor: str) -> float | None:
-        """Seconds left of ``vendor``'s current pause, or ``None`` when it is not paused or blocked for the run."""
-        with self._lock:
-            until = self.paused_until.get(vendor)
-            if vendor in self.blocked or until is None:
-                return None
-            return max(0.0, until - self._clock())
-
-    def blocked_vendors(self) -> list[str]:
-        """Vendors blocked for the rest of the run or paused right now."""
-        with self._lock:
-            return sorted({*self.blocked, *(v for v in list(self.paused_until) if self.is_blocked(v))})
-
-    def remaining(self, vendor: str) -> int | None:
-        """Return remaining request budget for ``vendor``, or None if unlimited."""
-        if self.max_requests is None:
-            return None
-        return max(0, self.max_requests - self.requests.get(vendor, 0))
-
-    def charge(self, vendor: str, *, host: str | None = None) -> None:
-        """Reserve a vendor request and its optional interactive host request together."""
-        with self._lock:
-            if host is not None:
-                self.check_host(host)
-                self.host_requests[host] = self.host_requests.get(host, 0) + 1
-            self.requests[vendor] = self.requests.get(vendor, 0) + 1
-            self._changed()
-
-    def record(self, vendor: str, status: int) -> None:
-        """Record one HTTP response before another request to this vendor can be sent."""
-        with self._lock:
-            self._record(vendor, status)
-
-    def _record(self, vendor: str, status: int) -> None:
-        changed = False
-        if status == 429:
-            self.rate_limited[vendor] = self.rate_limited.get(vendor, 0) + 1
-            changed = True
-        if status == 403:
-            self.forbidden_streak[vendor] = self.forbidden_streak.get(vendor, 0) + 1
-            changed = True
-        elif 200 <= status < 300 and self.forbidden_streak.get(vendor):
-            # A successful response clears the 403 streak.
-            self.forbidden_streak[vendor] = 0
-            changed = True
-        if not changed:
-            return
-        if self.strikes(vendor) >= self.block_threshold and vendor not in self.paused_until:
-            if vendor in self.cooldowns:
-                done = self.pauses.get(vendor, 0)
-                self.pauses[vendor] = done + 1
-                length = min(self.max_pause, float(self.cooldowns[vendor]) * 2 ** min(done, 16))
-                self.paused_until[vendor] = self._clock() + length
-            else:
-                self.blocked.add(vendor)
-        self._changed()
-
-    def _changed(self) -> None:
-        if self.on_change is not None:
-            self.on_change(self)
-
-
-def _endpoint_kind(url: str) -> str:
-    path = urlsplit(url).path
-    for prefix in ("/wday/cxs/", "/posting-api/", "/api/", "/v1/", "/jobs/api/"):
-        if path.startswith(prefix):
-            return prefix + "{path}"
-    return "/{path}"
-
-
-def _int_map(value: object) -> dict[str, int]:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(k): v for k, v in value.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0}
 
 
 def _is_transient(exc: HttpError, method: str) -> bool:
@@ -965,4 +748,4 @@ class HttpClient:
             raise HttpError("response was not valid JSON", status_code=status) from exc
 
 
-__all__ = ["HostGate", "HttpClient", "HttpError", "RequestBudgetExceeded", "URLRejected", "VendorBlocked", "VendorBudget"]
+__all__ = ["HostGate", "HttpClient", "HttpError", "RequestBudgetExceeded", "URLRejected", "VendorBlocked"]

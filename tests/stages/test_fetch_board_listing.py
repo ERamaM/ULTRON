@@ -10,7 +10,7 @@ from ultron.cli import main
 from ultron.core.ats.clients.base import AtsPosting
 from ultron.core.ats.clients.greenhouse import fetch_greenhouse_jobs
 from ultron.core.models import AtsBoardSeed, CandidateUrl
-from ultron.infra.net import HttpError, RequestBudgetExceeded
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.stages.board_listing import (

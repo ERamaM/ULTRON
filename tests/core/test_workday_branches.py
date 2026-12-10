@@ -7,7 +7,8 @@ import pytest
 
 from ultron.core.ats.clients import workday
 from ultron.core.ats.clients.base import AtsClientError
-from ultron.infra.net import HttpClient, RequestBudgetExceeded
+from ultron.infra.http_errors import RequestBudgetExceeded
+from ultron.infra.net import HttpClient
 
 
 def _job(index: int) -> dict[str, str]:

@@ -15,7 +15,8 @@ from ultron.core import presets
 from ultron.core.ats.registry import PROXY_ATS_HOSTS
 from ultron.core.ats.vendors import match_vendor_by_domain
 from ultron.core.discovery.blocked_sources import blocked_source_domains
-from ultron.infra.net import HttpClient, VendorBudget
+from ultron.infra.net import HttpClient
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages.request_limits import charge_api_request
 from ultron.storage import runs

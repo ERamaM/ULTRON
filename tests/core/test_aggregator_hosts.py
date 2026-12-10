@@ -51,3 +51,21 @@ def test_web_hits_on_aggregator_boards_and_four_day_week_copies_are_dropped():
     assert hit_drop_reason("https://jobs.lever.co/jobgether/98eed333-4b81-4627-83ca-4b4ccc624656") == "aggregator"
     assert hit_drop_reason("https://4dayweek.io/job/finance-business-partner-at-example-03b00b79") == "aggregator"
     assert hit_drop_reason("https://jobs.lever.co/example/98eed333-4b81-4627-83ca-4b4ccc624656") == ""
+
+
+@pytest.mark.parametrize("url", [
+    # A/B session ab-fin6: listing pages rescued from ``outside_ats_allowlist`` and copies kept by the heuristic.
+    "https://www.virtualvocations.com/job/fpa-manager-3228744-i.html",
+    "https://www.eu-startups.com/job/senior-financial-analyst-remote",
+    "https://jobera.com/job/example-finance-business-partner-manager-remote-0c74b7f7",
+    "https://www.nomado24.de/en/remote-jobs/job/finance-business-partner-remote-5d06b560f9",
+])
+def test_job_board_copies_seen_in_web_finds_are_dropped_and_never_rescued(url):
+    from ultron.stages.candidates import hit_drop_reason
+    from ultron.stages.filter import allows_outside_allowlist
+
+    host = url.split("/")[2]
+    assert hit_drop_reason(url) == "aggregator"
+    row = {"candidate": {"source_type": "web_search"}, "job": {"apply_url": url, "domain": host},
+           "ats_fingerprint": True}
+    assert not allows_outside_allowlist(row)

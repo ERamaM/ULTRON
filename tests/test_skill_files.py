@@ -242,3 +242,11 @@ def test_career_asset_prompts_use_the_combined_audit_and_strict_build():
     assert "--match-source-layout --strict --preview" in cv
     assert "requirement_matches" in letter and "posting_context.work_mode_and_location" in letter
     assert "--page-size <a4|letter> --strict --preview" in letter
+
+
+def test_workflow_describes_the_semantic_rescue_of_a_pending_item_as_a_string():
+    # A/B session ab-fin6: ``evaluate pending`` items carry ``semantic_rescue`` as the rescue's ``why`` string, while
+    # the reference described only the object of the ``ambiguous.jsonl`` row (the string is pinned by
+    # tests/stages/test_filter_semantic_rescue.py).
+    text = " ".join((REFERENCES / "search-workflow.md").read_text(encoding="utf-8").split())
+    assert "carries only the `why`, as the string `semantic_rescue`" in text

@@ -9,7 +9,7 @@ import pytest
 from ultron.core.ats.clients import FETCHERS, AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.base import extract_between, locator_has_host, locator_url, parse_card_listings
 from ultron.core.ats.vendors import AtsVendorName
-from ultron.infra.net import RequestBudgetExceeded
+from ultron.infra.http_errors import RequestBudgetExceeded
 
 
 class FakeClient:

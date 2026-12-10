@@ -11,7 +11,8 @@ import yaml
 from ultron import seeds
 from ultron.cli import main
 from ultron.core.models import AtsBoardSeed
-from ultron.infra.net import HttpClient, VendorBudget
+from ultron.infra.net import HttpClient
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles import store as profiles
 from ultron.seeds import Proposal, add_seeds, load_inventory, slug_candidates, verify_proposal
 from ultron.stages import http_factory

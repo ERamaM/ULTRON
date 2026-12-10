@@ -37,15 +37,8 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
 from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.core.text_clean import clean_text
-from ultron.infra.net import (
-    HostBlocked,
-    HttpClient,
-    HttpError,
-    RequestBudgetExceeded,
-    URLRejected,
-    VendorBlocked,
-    top_hosts,
-)
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.net import HttpClient, URLRejected, top_hosts
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory

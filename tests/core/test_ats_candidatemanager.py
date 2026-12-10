@@ -19,7 +19,8 @@ from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import JobRawPage
-from ultron.infra.net import HttpClient, HttpError, URLRejected
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import HttpClient, URLRejected
 from ultron.seeds import PROBE_VENDORS, Proposal, verify_proposal
 from ultron.seeds.rounds import validate_proposal
 from ultron.stages import http_factory

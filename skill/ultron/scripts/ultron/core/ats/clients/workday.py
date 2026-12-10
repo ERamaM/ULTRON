@@ -19,7 +19,8 @@ from ultron.core.ats.clients.base import (
 )
 from ultron.core.json_walk import iter_json_dicts, load_json_or_none
 from ultron.core.rules.term_matching import normalize_text
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
+from ultron.infra.net import URLRejected
 
 logger = logging.getLogger(__name__)
 

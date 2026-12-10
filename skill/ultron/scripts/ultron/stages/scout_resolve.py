@@ -17,7 +17,7 @@ from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.urls import PageLinksUnavailable, fetch_page_links, has_employer_job_path, is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
-from ultron.infra.net import HostBlocked, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded, VendorBlocked
 from ultron.infra.urlpolicy import URLRejected, admit_url
 from ultron.seeds.naming import registrable_domain
 

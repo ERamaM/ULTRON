@@ -17,7 +17,7 @@ from typing import IO, Any
 from ultron import __version__
 from ultron.core import presets
 from ultron.core.web_search.cascade import WEB_PROVIDERS
-from ultron.infra.net import VendorBudget
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.stages.http_factory import load_vendor_budget
 from ultron.stages.scout_verified import ELIGIBILITIES, REMOTE_POLICIES
 from ultron.toolkit.gather import DEFAULT_QUERIES, MAX_LIMIT, MAX_QUERIES, SearxngUnavailableError, gather_candidates

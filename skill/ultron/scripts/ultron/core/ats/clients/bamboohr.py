@@ -13,7 +13,7 @@ from ultron.core.ats.clients.base import (
     locator_url,
     parse_card_listings,
 )
-from ultron.infra.net import HttpError
+from ultron.infra.http_errors import HttpError
 
 logger = logging.getLogger(__name__)
 

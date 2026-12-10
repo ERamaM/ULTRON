@@ -13,7 +13,7 @@ from ultron.core import presets
 from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_write_text, is_link
-from ultron.infra.net import VendorBudget
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles.store import SLUG_RE
 from ultron.stages.http_factory import VENDOR_BLOCK_THRESHOLD
 

@@ -64,8 +64,39 @@ def test_language_requirement_ignores_a_clause_truncated_at_the_limit():
     ("You are fluent in English. German is a plus.", True, False),
     ("German C1 required.", True, True),
     ("You are proficient in French or Spanish.", True, False),
+    ("- Fluent in French, English", True, True),  # a bare requirements bullet (A/B session ab-fin6: Deblock)
+    ("- Fluent in French, English", False, False),
+    ("Fluent in English and Spanish.", True, False),
+    ("Fluent in German is a plus.", True, False),
 ])
 def test_requires_other_language_counts_described_hires_only_on_request(body, described, conflict):
     from ultron.core.rules.language_requirements import requires_other_language
 
     assert requires_other_language(body, {"en", "es"}, described=described) is conflict
+
+
+def test_other_required_languages_names_each_missing_language_once():
+    from ultron.core.rules.language_requirements import language_note, other_required_languages
+
+    body = "Fluent in French, English. You are fluent in German and French."
+    assert other_required_languages(body, {"en"}, described=True) == ["french", "german"]
+    assert other_required_languages(body, {"en", "fr", "de"}, described=True) == []
+    assert language_note(["french"]) == "requires French; profile languages unknown"
+
+
+@pytest.mark.parametrize(("body", "conflict"), [
+    ("Nice to have:\n- Fluent in French", False),
+    ("Preferred:\nProficiency in German.", False),
+    ("**Bonus:**\n- You are fluent in German.", False),
+    ("## Nice to have\n- Fluent in French", False),
+    # A required section, or a new heading after the optional one, still counts the bullet.
+    ("Requirements:\n- Fluent in French", True),
+    ("Requirements:\nProficiency in German.", True),
+    ("Nice to have:\n- Kubernetes\nRequirements:\n- Fluent in French", True),
+    # An explicit mandatory clause counts in any section.
+    ("Preferred:\n- German C1 required.", True),
+])
+def test_described_bullet_under_an_optional_heading_is_not_required(body, conflict):
+    from ultron.core.rules.language_requirements import requires_other_language
+
+    assert requires_other_language(body, {"en"}, described=True) is conflict

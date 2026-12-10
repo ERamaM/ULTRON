@@ -16,7 +16,8 @@ from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.extractors.posting_date import iso_vacancy_date
 from ultron.core.models import AtsBoardSeed, ExtractedJob
 from ultron.core.rules.hard_filters import is_open_status_ok
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.net import URLRejected
 from ultron.seeds import load_inventory
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, make_seed_id
 from ultron.seeds.naming import company_key, slug_candidates

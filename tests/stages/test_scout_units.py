@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from ultron.core.models import FinalRow, JobEvaluation
 from ultron.core.ranker.final_rows import rank_scout_rows
-from ultron.infra.net import RequestBudgetExceeded
+from ultron.infra.http_errors import RequestBudgetExceeded
 from ultron.profiles import store as profiles
 from ultron.stages import scout_resolve, watch_boards
 from ultron.storage import ledger, runs, scout_memory, watchlist

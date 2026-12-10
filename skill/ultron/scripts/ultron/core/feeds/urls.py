@@ -13,7 +13,7 @@ from ultron.core.ats.clients.base import AtsHTTPClient
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.ats.vendors import domain_matches
 from ultron.core.job_identity import canonical_job_identity
-from ultron.infra.net import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 
 URL_RE = r"https?://[^\s\"'<>]+"
 AGGREGATOR_DOMAINS = {

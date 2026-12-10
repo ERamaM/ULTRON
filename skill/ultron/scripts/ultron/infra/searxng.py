@@ -16,8 +16,9 @@ import httpx
 from ultron.infra.docker_runtime import docker_executable, install_hint, start_daemon, start_hint
 from ultron.infra.fs import atomic_create_bytes, atomic_write_bytes, is_link
 from ultron.infra.home import data_dir, ultron_home
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
 from ultron.infra.loopback import explicit_loopback_origin, read_loopback
-from ultron.infra.net import HttpClient, HttpError, RequestBudgetExceeded
+from ultron.infra.net import HttpClient
 from ultron.infra.searxng_ports import (
     DEFAULT_PORT,
     LifecycleError,

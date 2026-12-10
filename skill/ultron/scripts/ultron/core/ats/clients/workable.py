@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ultron.core.ats.clients.base import AtsHTTPClient, AtsPosting, location_text
-from ultron.infra.net import HttpError
+from ultron.infra.http_errors import HttpError
 
 
 def _location_values(locations: list, *, hidden: bool) -> list[str]:

@@ -11,7 +11,8 @@ from ultron.cli import main
 from ultron.diagnostics import doctor
 from ultron.infra import searxng, searxng_ports
 from ultron.infra.fs import atomic_create_bytes
-from ultron.infra.net import HttpClient, HttpError
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import HttpClient
 from ultron.infra.urlpolicy import URLRejected
 
 

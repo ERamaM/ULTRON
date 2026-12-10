@@ -18,7 +18,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected, VendorBlocked
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.net import URLRejected
 
 # Vendor lanes listed at the same time. Lanes beyond it start as soon as one ends (in selection order).
 MAX_LANES = 8

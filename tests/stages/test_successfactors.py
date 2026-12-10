@@ -15,7 +15,8 @@ from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.models import AtsBoardSeed
 from ultron.cv.ats_target import resolve_target
 from ultron.diagnostics.diagnose import _replay
-from ultron.infra.net import HttpClient, HttpError, URLRejected
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import HttpClient, URLRejected
 from ultron.profiles import store as profiles
 from ultron.seeds import add_seeds
 from ultron.seeds.proposal import Proposal

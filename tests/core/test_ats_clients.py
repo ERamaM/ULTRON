@@ -10,7 +10,8 @@ from ultron.core.ats.clients import FETCHERS, AtsClientError, fetch_vendor_jobs
 from ultron.core.ats.clients.ashby import fetch_ashby_jobs
 from ultron.core.ats.clients.greenhouse import fetch_greenhouse_jobs
 from ultron.core.ats.clients.lever import fetch_lever_jobs
-from ultron.infra.net import HttpClient, HttpError
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import HttpClient
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 

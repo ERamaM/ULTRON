@@ -14,7 +14,8 @@ from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.feeds.urls import fetch_page_links
 from ultron.core.models import AtsBoardSeed
-from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
+from ultron.infra.net import HttpClient, URLRejected
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.custom_domain import (
     custom_domain_boards,

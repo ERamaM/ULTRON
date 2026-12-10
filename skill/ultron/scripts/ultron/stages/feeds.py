@@ -36,7 +36,8 @@ from ultron.core.rules.geography import geo_scope, location_scope, profile_home_
 from ultron.core.sectors import Sector, profile_sector_values
 from ultron.core.text_clean import clean_text
 from ultron.core.vocabulary import active_pack
-from ultron.infra.net import HttpError, RequestBudgetExceeded, URLRejected, top_hosts
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
+from ultron.infra.net import URLRejected, top_hosts
 from ultron.seeds import (
     COUNTRY_SLDS,
     FEED_PROPOSALS_FILE,

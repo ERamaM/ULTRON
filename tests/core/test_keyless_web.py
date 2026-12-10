@@ -10,7 +10,7 @@ from ultron.core.web_search.dedup import deduplicate_hits
 from ultron.core.web_search.models import ProviderUnavailable, SearchHit
 from ultron.core.web_search.query_builder import build_queries, relaxed_queries
 from ultron.infra import searxng as searxng_api
-from ultron.infra.net import HttpError
+from ultron.infra.http_errors import HttpError
 
 
 def hit(url):

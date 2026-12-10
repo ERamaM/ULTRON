@@ -4,14 +4,8 @@ import httpx
 import pytest
 
 from ultron.infra import net, urlpolicy
-from ultron.infra.net import (
-    HostGate,
-    HttpClient,
-    HttpError,
-    RequestBudgetExceeded,
-    URLRejected,
-    VendorBlocked,
-)
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.net import HostGate, HttpClient, URLRejected
 from ultron.infra.vendor_budget import VendorBudget
 
 

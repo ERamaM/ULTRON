@@ -16,7 +16,8 @@ from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, JobRawPage
 from ultron.core.rules.geography import location_scope
-from ultron.infra.net import HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
+from ultron.infra.net import URLRejected
 from ultron.profiles import store as profiles
 from ultron.stages.fetch import (
     get_posting_page,

@@ -4,7 +4,8 @@ import time
 import httpx
 import pytest
 
-from ultron.infra.net import HostGate, HttpClient, RequestBudgetExceeded, run_bounded
+from ultron.infra.http_errors import RequestBudgetExceeded
+from ultron.infra.net import HostGate, HttpClient, run_bounded
 
 
 def _client(handler, **options):

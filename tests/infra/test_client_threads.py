@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 
-from ultron.infra.net import HttpClient, RequestBudgetExceeded
+from ultron.infra.http_errors import RequestBudgetExceeded
+from ultron.infra.net import HttpClient
 from ultron.infra.vendor_budget import VendorBudget
 
 

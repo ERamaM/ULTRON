@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlsplit
 
-from ultron.infra.net import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 
 
 class VendorBudget:

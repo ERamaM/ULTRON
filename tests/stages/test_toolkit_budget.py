@@ -10,7 +10,7 @@ from toolkit_helpers import EMPLOYER, offline
 
 from ultron.cli import main
 from ultron.core.web_search.models import SearchHit, WebSearchResult
-from ultron.infra.net import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 from ultron.profiles.store import EXAMPLE_SLUG
 from ultron.stages import http_factory
 from ultron.toolkit import gather

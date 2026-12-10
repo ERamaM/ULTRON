@@ -21,7 +21,8 @@ from ultron.core.rules.term_matching import contains_term, normalize_text
 from ultron.cv import extract as cv
 from ultron.cv.ats_requirements import classify_requirements
 from ultron.infra import home
-from ultron.infra.net import HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
+from ultron.infra.net import URLRejected
 from ultron.stages.fetch import get_posting_page, occupop_posting_job
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import ledger, runs

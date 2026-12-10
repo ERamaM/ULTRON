@@ -17,7 +17,8 @@ from ultron.cli import main
 from ultron.core.ats.clients import factorial
 from ultron.core.ats.clients.base import AtsPosting
 from ultron.core.models import AtsBoardSeed
-from ultron.infra.net import HttpClient, HttpError
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import HttpClient
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory

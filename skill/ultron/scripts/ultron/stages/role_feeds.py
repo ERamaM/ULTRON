@@ -21,7 +21,8 @@ from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
-from ultron.infra.net import HostBlocked, HttpError, RequestBudgetExceeded, URLRejected
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
+from ultron.infra.net import URLRejected
 from ultron.stages.feed_sources import load_sources
 from ultron.stages.request_limits import CACHE_DIR, QUOTA_STATE_ERROR, RATE_LIMITED, QuotaStateError, RateLimited
 

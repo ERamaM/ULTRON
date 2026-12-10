@@ -8,7 +8,7 @@ from urllib.parse import urlencode, urlsplit
 from ultron.core.web_search.dedup import deduplicate_hits
 from ultron.core.web_search.models import SearchHit, make_hit
 from ultron.core.web_search.query_builder import relaxed_queries
-from ultron.infra.net import HttpError, RequestBudgetExceeded
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
 from ultron.infra.searxng import LifecycleError, default_url, read_json
 
 _RETRY_DELAY = 0.2

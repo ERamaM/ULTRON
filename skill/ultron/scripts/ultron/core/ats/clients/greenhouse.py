@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlparse
 
 from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting
 from ultron.core.ats.vendors import greenhouse_job_url
-from ultron.infra.net import HttpError, URLRejected
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import URLRejected
 
 logger = logging.getLogger(__name__)
 

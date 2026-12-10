@@ -15,7 +15,8 @@ from protego import Protego
 from ultron.core.ats.board_policy import VendorScopedClient
 from ultron.core.ats.clients.base import AtsClientError, AtsPosting
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
-from ultron.infra.net import USER_AGENT, HostBlocked, HttpClient, HttpError
+from ultron.infra.http_errors import HostBlocked, HttpError
+from ultron.infra.net import USER_AGENT, HttpClient
 from ultron.infra.urlpolicy import URLRejected
 
 _ROBOTS_BYTES = 512_000

@@ -33,7 +33,8 @@ from ultron.core.models import AtsBoardSeed
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
-from ultron.infra.net import HostGate, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
+from ultron.infra.net import HostGate
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles import store as profile_store
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, unconfirmed_board_ids

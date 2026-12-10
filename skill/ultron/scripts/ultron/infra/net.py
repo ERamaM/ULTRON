@@ -23,6 +23,7 @@ import httpx
 
 from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import Resolver, URLRejected, admit_url, resolve_public_addresses
 
@@ -154,45 +155,6 @@ def run_bounded[T](
         raise timeout_error()
     remaining()
     return result.result()
-
-
-class RequestBudgetExceeded(RuntimeError):
-    """Raised when the global or per-host request budget is spent.
-
-    ``scope`` is ``"global"``, ``"host"`` (then ``host`` names the host) or ``"vendor"`` (then ``vendor`` names
-    the ATS vendor whose run budget is spent and ``host`` the tenant host that was about to be called).
-    """
-
-    def __init__(self, message: str = "", *, scope: str = "global", host: str = "", vendor: str = "") -> None:
-        super().__init__(message)
-        self.scope = scope
-        self.host = host
-        self.vendor = vendor
-
-
-class HttpError(RuntimeError):
-    """Raised when an HTTP request fails transport, TLS, status, or size checks."""
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class HostBlocked(HttpError):
-    """The host answered 403/429 ``block_threshold`` times in a row; no further request is sent to it."""
-
-    def __init__(self, host: str, message: str = "") -> None:
-        super().__init__(message or f"host_blocked: {host}")
-        self.host = host
-
-
-class VendorBlocked(HostBlocked):
-    """Hosts of this ATS vendor answered 403/429 too often in this run; no host of the vendor is called again.
-
-    ``host`` is the host that was about to be called; ``vendor`` names the blocked vendor."""
-
-    def __init__(self, vendor: str, host: str) -> None:
-        super().__init__(host, f"vendor_blocked: {vendor}")
-        self.vendor = vendor
 
 
 def _is_transient(exc: HttpError, method: str) -> bool:

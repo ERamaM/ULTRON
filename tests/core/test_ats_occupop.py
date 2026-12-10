@@ -19,7 +19,8 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.models import CandidateUrl
-from ultron.infra.net import HttpClient, HttpError, URLRejected
+from ultron.infra.http_errors import HttpError
+from ultron.infra.net import HttpClient, URLRejected
 from ultron.seeds import PROBE_VENDORS, Proposal, verify_proposal
 from ultron.seeds.rounds import validate_proposal
 from ultron.stages import fetch as fetch_stage

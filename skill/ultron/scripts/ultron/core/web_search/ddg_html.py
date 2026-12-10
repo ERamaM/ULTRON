@@ -6,7 +6,8 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from ultron.core.web_search.models import SearchHit, make_hit
-from ultron.infra.net import HttpClient, HttpError, RequestBudgetExceeded
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
+from ultron.infra.net import HttpClient
 from ultron.infra.urlpolicy import URLRejected
 
 DOMAINS = ("html.duckduckgo.com", "lite.duckduckgo.com")

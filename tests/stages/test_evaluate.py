@@ -230,3 +230,18 @@ def test_compact_place_list_summarizes_long_country_lists():
     assert out == "22 places incl. España (e.g. Country 0, Country 1, Country 2, Country 3, Country 4, ...)"
     assert compact_place_list("Remote - Spain, Lithuania", ("Spain",)) == "Remote - Spain, Lithuania"
     assert compact_place_list(", ".join(f"C{n}" for n in range(13)), ()).startswith("13 places (e.g. C0")
+
+
+
+def test_pending_compacts_feed_country_lists_before_cutting_them(capsys):
+    run_id = _filtered(capsys)
+    d = runs.run_dir(run_id)
+    rows = runs.read_jsonl(d / "ambiguous.jsonl")
+    places = ", ".join([f"Country Number {n:03d}" for n in range(120)] + ["Spain"])  # Spain past 1000 chars
+    for row in rows:
+        row["job"].update(location=places, remote_text=places, applicant_locations=places)
+    runs.write_jsonl(d / "ambiguous.jsonl", rows)
+    assert main(["evaluate", "pending", "--run", run_id, "--limit", "1"]) == 0
+    item = json.loads(capsys.readouterr().out)["items"][0]
+    for field in ("location", "remote_text", "applicant_locations"):
+        assert item[field].startswith("121 places incl. Spain (e.g. Country Number 000")

@@ -142,7 +142,7 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
             "company": job.get("company", ""),
             "location": compact_place_list(job.get("location", ""), homes),
             "remote_text": compact_place_list(job.get("remote_text", ""), homes),
-            "applicant_locations": compact_place_list((job.get("applicant_locations") or "")[:1000], homes),
+            "applicant_locations": compact_place_list(job.get("applicant_locations") or "", homes)[:1000],
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
             "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
             "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),

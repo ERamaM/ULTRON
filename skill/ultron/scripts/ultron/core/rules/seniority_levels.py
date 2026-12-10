@@ -13,7 +13,7 @@ from ultron.core.rules.hard_filters_data import (
     STUDENT_PROGRAMME_ROLE_NOUNS,
     STUDENT_PROGRAMME_WORDS,
 )
-from ultron.core.rules.term_matching import find_terms, normalize_text
+from ultron.core.rules.term_matching import find_terms, normalize_text, with_hyphen_space_variants
 
 # A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años", "entre 3 y 5 años",
 # "between 3 and 5 years".
@@ -282,7 +282,7 @@ def names_below_senior_level(title: str, preferred_terms: Iterable[str]) -> bool
     A title that also names a preferred level once those words are left out ("Pleno/Senior", "Senior Compiler
     Engineer, Intermediate Representation") is not below senior, nor is a level the preferred terms name themselves.
     """
-    preferred_terms = tuple(preferred_terms)
+    preferred_terms = with_hyphen_space_variants(preferred_terms)
     if not targets_senior_level(preferred_terms):
         return False
     low = " ".join(normalize_text(title)[:_LEVEL_TITLE_CHARS].split())

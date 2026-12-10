@@ -348,15 +348,23 @@ def profile_home_countries(criteria: Mapping[str, Any] | None) -> tuple[str, ...
 
 
 _ANYWHERE_IN_PLACE = re.compile(r"\banywhere\s+in\s+(?:the\s+)?\w+")
+# "Anywhere" before the place it ranges over ("Anywhere in France") opens no region in a location field: the place
+# after it decides ("Anywhere in Europe" still names a region). "Anywhere in the world" keeps it. Linear.
+_ANYWHERE_BEFORE_PLACE = re.compile(r"\banywhere(?=\s+in\s)(?!\s+in\s+the\s+world\b)")
 # A standalone upper-case "US" names the United States ("US Remote", "US-SF"); lower-case "us" is a pronoun.
 _US_CODE = re.compile(r"(?<![\w.])US(?![\w.])")
 # Northern Ireland is in the United Kingdom, so it must not read as the home country of an Ireland profile.
 _NORTHERN_IRELAND = re.compile(r"\bnorthern\s+ireland\b")
+# A board tag joins its words in camel case ("#RemoteGermany", A/B session fs2): read as words ("Remote Germany").
+_CAMEL_CASE_TAG = re.compile(r"#([A-Za-z]{1,60})")
+_CAMEL_CASE_JOIN = re.compile(r"(?<=[a-z])(?=[A-Z])")
 
 
 def _place_text(text: str) -> str:
-    """Normalized text with "US" spelled out and "Northern Ireland" read as the United Kingdom."""
-    return _NORTHERN_IRELAND.sub("united kingdom", normalize_text(_US_CODE.sub("United States", text or "")))
+    """Normalized text with "US" spelled out, camel-case tags split into words and "Northern Ireland" read as the
+    United Kingdom."""
+    untagged = _CAMEL_CASE_TAG.sub(lambda match: _CAMEL_CASE_JOIN.sub(" ", match.group(1)), text or "")
+    return _NORTHERN_IRELAND.sub("united kingdom", normalize_text(_US_CODE.sub("United States", untagged)))
 
 
 def _names_home(text: str, homes: Iterable[str]) -> bool:
@@ -608,9 +616,9 @@ def other_country_restriction(
     A posting is not limited when those fields also name a home place ("Germany, Ireland or Portugal") or a
     multi-country region ("Remote EU, Germany preferred"), or when the body does
     ("work remotely from anywhere in Ireland", "hiring across the EU"): when in doubt, nothing is limited.
-    "Anywhere in the Netherlands" still names one country, so it does not count as a region, and "global" or
-    "international" in the body do not count inside a closed list of company descriptions ("our global
-    platform", "international clients"); elsewhere they still name a region.
+    "Anywhere in the Netherlands" still names one country, in the fields or the body, so it does not count as a
+    region, and "global" or "international" in the body do not count inside a closed list of company descriptions
+    ("our global platform", "international clients"); elsewhere they still name a region.
     The body is only read for a remote job (``remote_job``): an on-site or hybrid job is done at its location,
     whatever regions the company blurb names.
     A US place that names no country ("Austin, TX", "Nebraska (Any City)") or a US state licence in the body of
@@ -628,7 +636,8 @@ def other_country_restriction(
     if not remote_job and (part := other_constituent(places, scope["preferred"], scope["eligibility_terms"])):
         return part
     text = _place_text(fields)
-    if (names_wide_region(text) and not _regions_exclude_homes(text, homes)) or _names_home(fields, homes):
+    regions = _ANYWHERE_BEFORE_PLACE.sub(" ", text)
+    if (names_wide_region(regions) and not _regions_exclude_homes(regions, homes)) or _names_home(fields, homes):
         return None
     body_text = _bounded_body(body_text)
     excerpt = _place_text(body_text) if remote_job else ""

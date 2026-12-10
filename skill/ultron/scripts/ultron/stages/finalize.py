@@ -178,14 +178,17 @@ def finalize(run_id: str) -> dict:
         # team"), so it is checked as the job at its location and a company blurb in the body ("a leading European
         # company", "distributed across the globe") no longer lifts the limit (A/B session fs1: unjudged keeps in
         # Athens, Poland, Slovakia and Warsaw stayed confident keeps for a profile in Spain). A title that sets remote
-        # work apart ("Engineer (Remote, EU)") counts as such a field (Codex review of #266).
+        # work apart ("Engineer (Remote, EU)") counts as such a field (Codex review of #266). Structured applicant
+        # locations that name a country are role-level too (A/B session fs2: applicant country "Germany" with "can be
+        # located anywhere the company has a hiring presence" in the body stayed a confident keep).
         fields_remote = (has_remote_work_hint(f"{job.location}\n{job.remote_text}".lower())
                          or title_states_remote(job.title or ""))
         country_qualified_remote = any(
             has_remote_work_hint(field.lower()) and len(listed_countries(field)) == 1
             for field in (job.location, job.remote_text)
         )
-        needs_role_scope = agent_read or country_qualified_remote or not fields_remote
+        needs_role_scope = (agent_read or country_qualified_remote or not fields_remote
+                            or bool(listed_countries(job.applicant_locations)))
         place_body = drop_company_presence(job.body_text)  # "we have offices in ... Spain" is not this job's place
         limited_to = other_country_restriction(
             job.location, job.remote_text, criteria, place_body,

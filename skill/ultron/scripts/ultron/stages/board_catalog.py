@@ -103,7 +103,7 @@ class CatalogOffer:
             return base
         if not broad or key in self.unnamed:
             return CATALOG_EXCLUDED_RANK, "excluded"
-        return CATALOG_BROAD_RANK, base[1]
+        return CATALOG_BROAD_RANK, CATALOG_GROUP
 
     def family_order(self, key: str) -> int:
         """0: the board lists the profile's family; 1: not observed; 2: observed listing none of it."""

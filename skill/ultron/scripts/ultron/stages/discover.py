@@ -332,9 +332,10 @@ def eligible_seed_count(profile_slug: str, profile: dict) -> int:
     related_sectors, word_only = related_profile_links(profile_slug, profile)
     related = frozenset(related_sectors)
     offer = load_catalog_offer(profile_slug, profile)
+    yields = load_seed_yields(profile_slug)
     rows = best_ranked_rows(profile_slug, related, lambda seed: _catalog_rank(
         offer, seed, _rank(seed, profile_slug, sectors, geo, region_text, related), profile_slug, related, geo,
-        region_text, word_only=word_only), extra=offer.keys)
+        region_text, word_only=word_only, kept=yields.get(seed_key(seed), (0, 0))[1] > 0), extra=offer.keys)
     return sum(1 for _seed, order, _group in rows if order < WIDE_SCOPE_RANK)
 
 

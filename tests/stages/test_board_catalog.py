@@ -330,8 +330,8 @@ def test_offer_ranks_a_word_linked_row_by_its_family_evidence():
 
     assert rank("k:fam") == related
     assert rank("k:miss", kept=True) == related  # a posting kept from it is evidence too
-    assert rank("k:miss") == (WIDE_SCOPE_RANK, "related")  # leftover capacity only
-    assert rank("k:new") == (WIDE_SCOPE_RANK, "related")
+    assert rank("k:miss") == (WIDE_SCOPE_RANK, "catalog")  # leftover capacity only, like other families' boards
+    assert rank("k:new") == (WIDE_SCOPE_RANK, "catalog")
     assert rank("k:none") == (EXCLUDED_RANK, "excluded")  # no title even names a word of the family
     assert rank("k:new", broad=False) == (EXCLUDED_RANK, "excluded")  # never counted toward the seed target
     assert offer.rank(_row(["other"]), "k:fam", (WIDE_SCOPE_RANK, "related"), linked=False, fits=_fits,
@@ -374,6 +374,7 @@ def test_boards_of_a_profile_related_only_by_a_role_word_need_family_evidence_to
     assert order[:2] == ["ownboard", "labboard"]
     assert set(order[2:]) == {"resboard1", "resboard2", "newboard"}
     assert "plainboard" not in order
+    assert {group for seed, group in selected if seed.board_identifier.startswith(("res", "new"))} == {"catalog"}
 
 
 def test_boards_of_a_profile_of_the_same_declared_family_still_fit_without_evidence(empty_packs):

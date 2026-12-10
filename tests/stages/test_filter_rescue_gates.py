@@ -89,6 +89,16 @@ def test_names_excluded_level_reads_profile_terms_and_student_levels():
     assert not filter_stage.names_excluded_level("Praktikant:in", None)
 
 
+
+def test_names_excluded_level_keeps_a_targeted_student_programme_role():
+    # Codex review on PR #256: a direct match of "internship" bypassed the targeted-role exception.
+    criteria = _profile(("internship", "junior"))["criteria"]
+    roles = ("internship advisor", "internship coordinator")
+    assert not filter_stage.names_excluded_level("Internship Advisor", criteria, roles)
+    assert not filter_stage.names_excluded_level("Internship Coordinator", criteria, roles)
+    assert filter_stage.names_excluded_level("Internship - Finance", criteria, roles)
+    assert filter_stage.names_excluded_level("Junior Internship Advisor", criteria, roles)
+
 def test_student_level_helper_respects_the_profiles_own_role():
     assert names_excluded_student_level("Stagiaire Finance", ("intern",))
     assert not names_excluded_student_level("Stage Manager", ("intern",))

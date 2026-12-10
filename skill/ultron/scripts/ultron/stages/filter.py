@@ -25,6 +25,7 @@ from ultron.core.rules.geography import (
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
+from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS
 from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
 from ultron.core.rules.seniority_levels import names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
@@ -154,11 +155,16 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
 
 def names_excluded_level(title: str, criteria: dict | None, role_terms: tuple[str, ...] = ()) -> bool:
     """Whether ``title`` names a level the profile's ``seniority.excluded_terms`` exclude, a student or internship
-    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern")."""
+    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern").
+
+    Student and internship terms are read only through ``names_excluded_student_level``, so a profile that targets
+    such a role ("Internship Advisor") never reads its own title as an excluded level.
+    """
     seniority = (criteria or {}).get("seniority")
     excluded = tuple(str(term) for term in (seniority or {}).get("excluded_terms") or () if str(term).strip()) \
         if isinstance(seniority, dict) else ()
-    return bool(excluded) and bool(find_terms(title, excluded) or names_excluded_student_level(title, excluded, role_terms))
+    other_levels = [term for term in excluded if normalize_text(term) not in STUDENT_LEVEL_TRIGGER_TERMS]
+    return bool(find_terms(title, other_levels) or names_excluded_student_level(title, excluded, role_terms))
 
 
 def location_order(job: ExtractedJob, criteria: dict | None) -> int:

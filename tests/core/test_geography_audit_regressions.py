@@ -133,3 +133,17 @@ def test_a_profile_naming_new_south_wales_keeps_it_as_home():
 
 def test_wales_itself_still_names_a_uk_home():
     assert names_home_place("Cardiff, Wales", "", _crit("United Kingdom")) is True
+
+
+# --- A home city listed next to a foreign country ------------------------------------------------------
+
+
+@pytest.mark.parametrize(("location", "preferred"), [
+    ("Munich; Austria", "Germany"), ("Berlin; Vienna, Austria", "Germany"), ("Dublin; United Kingdom", "Ireland"),
+])
+def test_a_home_city_listed_with_a_foreign_country_is_not_limited(location, preferred):
+    assert other_country_restriction(location, "", _crit(preferred), "", remote_job=False) is None
+
+
+def test_a_foreign_country_alone_is_still_limited():
+    assert other_country_restriction("Vienna, Austria", "", _crit("Germany"), "", remote_job=False) == "austria"

@@ -620,13 +620,12 @@ def other_country_restriction(
     excerpt = _place_text(body_text) if remote_job else ""
     if body_lifts and ((remote_job and _names_home(body_text, homes)) or _body_names_region(excerpt)):
         return None
-    named = find_terms(text, COUNTRY_TERMS)
-    if named:
-        return named[0]
+    home_places = {normalize_text(place) for place in homes}
+    if named := find_terms(text, COUNTRY_TERMS):  # a home city also listed ("Munich; Austria") lifts it
+        return None if set(_bare_city_countries(fields)) & home_places else named[0]
     if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
         # A US place ("Paris, TX") is never read as the foreign city of the same name.
         return None if "united states" in homes else "united states"
-    home_places = {normalize_text(place) for place in homes}
     if coded := coded_countries(fields):  # "Mohali, IND"; a home city also listed ("Mohali, IND; Porto") lifts it
         named = set(coded) | set(_bare_city_countries(fields))
         return None if named & home_places else coded[0]

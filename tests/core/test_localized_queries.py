@@ -144,7 +144,19 @@ def test_a_latam_plan_skips_european_ats_hosts_and_a_european_plan_keeps_them():
     hosts = {query.split()[0].removeprefix("site:") for query in latam if query.startswith("site:")}
     assert hosts and not hosts & EUROPEAN_ATS_HOSTS
     europe = build_query_plan(_fixture_profile("ai-ml-remote-eu"), 120)
-    assert any(query.startswith(("site:personio", "site:factorialhr")) for query in europe)
+    assert any(query.startswith(("site:jobs.personio", "site:factorial")) for query in europe)
+
+
+def test_ats_site_scopes_name_the_hosts_where_postings_live():
+    # Session ab-fin7: "site:personio.de" and "site:factorialhr.com" searched the vendors' own sites, while
+    # postings live on "<board>.jobs.personio.de" and on Factorial careers sites such as "<board>.factorial.es".
+    # The profile sets no site scopes of its own, so every scope comes from the built-in host list.
+    plan = build_query_plan(_fixture_profile("finance-fpna-remote-eu"), 120)
+    hosts = {query.split()[0].removeprefix("site:") for query in plan if query.startswith("site:")}
+    assert len(plan) == 120
+    assert not hosts & {"personio.de", "personio.com", "factorialhr.com"}
+    assert {"jobs.personio.de", "jobs.personio.com"} <= hosts
+    assert any(query.startswith("site:factorial.es ") and "España" in query for query in plan)
 
 
 def test_the_work_mode_is_not_repeated_after_a_region_that_already_names_it():

@@ -15,6 +15,7 @@ from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.city_countries import (
     CITY_COUNTRIES,
+    STATE_COUNTRIES,
     coded_countries,
     region_code_countries,
     region_code_limit,
@@ -802,14 +803,32 @@ def _bare_city_countries(fields: str) -> list[str]:
         if (city := _entry_city(_entry_words(entry))) is not None:
             countries.append(CITY_COUNTRIES[city])
             continue
-        pieces = [_entry_city(_entry_words(piece)) for piece in entry[:300].split(",")] if "," in entry else []
+        raw_pieces = entry[:300].split(",") if "," in entry else []
+        pieces = [_entry_city(_entry_words(piece)) for piece in raw_pieces]
         if pieces and pieces[-1] is not None:
             countries.extend(CITY_COUNTRIES[city] for city in pieces if city is not None)
+        elif pieces and pieces[0] is not None and _states_of(raw_pieces[1:], CITY_COUNTRIES[pieces[0]]):
+            countries.append(CITY_COUNTRIES[pieces[0]])  # "Chennai, Tamil Nadu": the city and its own state
     return countries
 
 
+def _states_of(pieces: list[str], country: str) -> bool:
+    """Whether every piece names a state of ``country`` (``STATE_COUNTRIES``): "London, Ontario" names none of the
+    United Kingdom's, so its city is left alone."""
+    return bool(pieces) and all(STATE_COUNTRIES.get(_entry_words(piece)) == country for piece in pieces)
+
+
+# A note in brackets after a place that gives a former or other name ("Chennai (ex Madras)") is not part of its name.
+# Any other bracket keeps its words: "London (Ontario)" or "London (ON)" names a region the table cannot vouch for,
+# and "Stockholm (HQ)" an office word. Matched on folded text; bounded and linear.
+_BRACKETED_NOTE = re.compile(
+    r"\([ \t]{0,3}(?:ex|formerly|former|previously|aka|also known as|antes|antiguo|antigua|ehemals|fruher"
+    r"|anciennement)\b[^()]{0,100}\)"
+)
+
+
 def _entry_words(entry: str) -> str:
-    return " ".join(re.findall(r"[\w-]+", normalize_text(entry[:300])))
+    return " ".join(re.findall(r"[\w-]+", _BRACKETED_NOTE.sub(" ", normalize_text(entry[:300]))))
 
 
 # An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",

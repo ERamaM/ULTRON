@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from ultron.core.rules.geography import listed_countries
 from ultron.core.rules.term_matching import normalize_text
 from ultron.seeds.naming import company_key, domain_slug
 
@@ -238,24 +239,45 @@ def _board_of(identity_key: str) -> str:
     return f"{parts[0]}:{parts[1]}" if len(parts) >= 3 and parts[0] != "url" and parts[1] else ""
 
 
+# The last part of a title after a dash or bar ("Software Engineer - Aarhus, Denmark"), split linearly.
+_TITLE_PART_SPLIT_RE = re.compile(r"\s[-–—|]\s")
+
+
+def _title_and_place(title: str) -> tuple[str, str]:
+    """``title`` without a trailing part that names a place ("Aarhus, Denmark"), and that part (``""`` without one).
+
+    A/B session ab-fs2: one employer listed "Software Engineer, AI Data - <city>, <country>" in 35 cities.
+    """
+    parts = _TITLE_PART_SPLIT_RE.split(title[:300])
+    if len(parts) > 1 and listed_countries(parts[-1]):
+        return " - ".join(parts[:-1]), parts[-1]
+    return title, ""
+
+
 def _location_masked_digest(job: dict) -> str:
     """A digest of the bounded body without the words of the posting's own location, or ``""`` for a teaser.
 
-    Per-city copies of one job often name their city in the text ("Remote, Latin America - Salto, Uruguay").
+    Per-city copies of one job often name their city in the text ("Remote, Latin America - Salto, Uruguay"), and so
+    does a title ending in its place, whose words are left out too, as are the compensation amounts of pay lines
+    (``_mask_pay_amounts``): each country's copy may state its own pay range ("Salary range for this role is:
+    30,000-120,000 USD/Year", session ab-fs2). Any other figure ("3+ years") still tells two jobs apart.
     """
-    places = {word for word in _NON_WORD_RE.split(normalize_text(str(job.get("location") or "")[:500])) if len(word) > 2}
-    words = [word for word in _NON_WORD_RE.split(normalize_text(str(job.get("body_text") or "")[:MAX_COPY_TEXT_CHARS]))
-             if word and word not in places]
+    place_text = f"{str(job.get('location') or '')[:500]} {_title_and_place(str(job.get('title') or ''))[1]}"
+    places = {word for word in _NON_WORD_RE.split(normalize_text(place_text)) if len(word) > 2}
+    body = str(job.get("body_text") or "")[:MAX_COPY_TEXT_CHARS]
+    masked = "\n".join(_mask_pay_amounts(line) for line in body.splitlines())
+    words = [word for word in _NON_WORD_RE.split(normalize_text(masked)) if word and word not in places]
     text = " ".join(words)
     return hashlib.sha256(text.encode("utf-8")).hexdigest() if len(text) >= MIN_COPY_TEXT_CHARS else ""
 
 
 def requisition_key(identity_key: str, job: dict) -> tuple[str, str, str, str] | None:
-    """The board, company, title and location-masked text digest one requisition's per-city postings share, or
-    ``None`` for a posting with no vendor-API board, company, title or full text."""
+    """The board, company, title (without a trailing place, ``_title_and_place``) and location-masked text digest one
+    requisition's per-city postings share, or ``None`` for a posting with no vendor-API board, company, title or full
+    text."""
     board = _board_of(identity_key)
     company = company_key(str(job.get("company") or ""))
-    title = normalize_title_for_dedup(str(job.get("title") or ""))
+    title = normalize_title_for_dedup(_title_and_place(str(job.get("title") or ""))[0])
     digest = _location_masked_digest(job) if board and company and title else ""
     return (board, company, title, digest) if digest else None
 

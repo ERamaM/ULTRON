@@ -232,6 +232,19 @@ def _is_allowed_domain(domain: str, allowed_domains: Iterable[str]) -> bool:
     return any(normalized == d.lower() or normalized.endswith(f".{d.lower()}") for d in allowed_domains if d)
 
 
+def _source_gate_reason(job: ExtractedJob, allowed_domains: Iterable[str], allow_outside: bool) -> str | None:
+    """The first gate a posting fails before any text is read: its own expiry, then the ATS allowlist.
+
+    A ``validThrough`` deadline in the past is the posting's own structured evidence that it closed, so it wins over
+    the host: an expired page off the allowlist is discarded as ``expired_or_closed``, not ``outside_ats_allowlist``.
+    """
+    if job.valid_through_expired:
+        return "expired_or_closed"
+    if not allow_outside and not _is_allowed_domain(job.domain, allowed_domains):
+        return "outside_ats_allowlist"
+    return None
+
+
 def body_offers_remote_option(body_text: str) -> bool:
     """True when the body says this role may be done remotely, with no on-site or hybrid duty elsewhere in it.
 
@@ -373,8 +386,8 @@ def apply_hard_filters(
     whether the European geography guard runs; outside a European ``geo`` scope it
     never runs. The return value is ``(accepted, discard_reason)``.
     """
-    if not allow_outside_ats_allowlist and not _is_allowed_domain(job.domain, allowed_domains):
-        return False, "outside_ats_allowlist"
+    if reason := _source_gate_reason(job, allowed_domains, allow_outside_ats_allowlist):
+        return False, reason
 
     # Only reject remote policy when there IS remote-related evidence.
     # Jobs with no remote hints at all (neither positive nor negative) should
@@ -446,8 +459,8 @@ def pre_filter_candidate(
     ``soft_reasons`` and allowed through for downstream classification. The European
     geography guard only runs for a European ``geo`` scope.
     """
-    if not allow_outside_ats_allowlist and not _is_allowed_domain(job.domain, allowed_domains):
-        return False, "outside_ats_allowlist"
+    if reason := _source_gate_reason(job, allowed_domains, allow_outside_ats_allowlist):
+        return False, reason
 
     if not is_open_status_ok(
         job.body_text, job.apply_available, job.is_open_hint, expired=job.valid_through_expired

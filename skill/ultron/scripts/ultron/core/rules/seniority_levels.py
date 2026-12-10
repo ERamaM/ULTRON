@@ -213,8 +213,13 @@ def is_mid_level_posting(title: str, body: str, senior_terms: Iterable[str]) -> 
 # ("Stage - Data Analyst", "Stage: ...", "Stage en finance", "Stage d'analyste", "Stage bij ..."). English
 # occupations ("Stage Manager", "Stage Technician") are not internships.
 _LEADING_STAGE = re.compile(
-    r"\s*stage(?:\s*[-–—:|(]|\s+(?:en|de|du|des|bij|in|op)\b|\s+d['’])", re.IGNORECASE
+    r"\s*stages?(?:\s*[-–—:|(]|\s+(?:en|de|du|des|bij|in|op)\b|\s+d['’])", re.IGNORECASE
 )
+# A co-op (a student work placement) names the role after its field ("Supply Chain Co-op (Spring 2027)", A/B session
+# ab-sc2), before a separator or the end of the title. A leading "Co-op" is more often a cooperative employer ("Co-op
+# Store Manager"). Bounded and linear.
+_TRAILING_CO_OP = re.compile(r"\sco-?ops?(?=\s*(?:$|[-–—:|,(/]))", re.IGNORECASE)
+_MAX_TITLE_CHARS = 300
 _PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)\s+)?(\w+)")
 # A trainee word names a programme only through an explicit "programme" ("Trainee Program Lead"); a bare
 # "Trainee Manager" is a manager in training.
@@ -233,7 +238,7 @@ def _names_a_programme(term: str, rest: str) -> bool:
 
 
 def names_excluded_student_level(title: str, excluded_terms: Iterable[str], role_terms: Iterable[str] = ()) -> bool:
-    """Whether ``title`` names a student or internship level ("Praktikant:in", "Becario", "Stage - Finance") for a
+    """Whether ``title`` names a student or internship level ("Praktikant:in", "Becario", "Stage - Finance", "Supply Chain Co-op") for a
     profile whose seniority ``excluded_terms`` exclude interns or students.
 
     A profile that targets such a role (``role_terms``: "stage manager", "internship advisor") never reads its own
@@ -253,7 +258,7 @@ def names_excluded_student_level(title: str, excluded_terms: Iterable[str], role
         # Specialist" stays a student level.
         if match is None or not _names_a_programme(normalize_text(term), low[match.end():]):
             return True
-    return bool(_LEADING_STAGE.match(title))
+    return bool(_LEADING_STAGE.match(title) or _TRAILING_CO_OP.search(title[:_MAX_TITLE_CHARS]))
 
 
 # Title levels below senior ("Semi Senior" is a Spanish mid level, "Pleno" a Brazilian one). "Associate" only counts

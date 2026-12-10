@@ -92,3 +92,12 @@ def test_other_government_hosts_are_not_aggregators():
     assert not is_aggregator_host("apply-for-teacher-training.service.gov.uk")
     assert is_aggregator_name("Find a job")  # the board's own name on a hit names no employer
     assert not is_aggregator_name("Department for Work and Pensions")
+
+
+def test_a_site_reposting_other_employers_postings_is_an_aggregator():
+    # A/B session ab-fs2: a dreamworkhq.com page reposted an employer's posting ("View original posting", a salary
+    # marked "Dreamwork estimate - not employer-provided") and was read as that employer's own page.
+    from ultron.core.feeds.urls import is_aggregator_host
+
+    assert is_aggregator_host("www.dreamworkhq.com")
+    assert is_aggregator_host("dreamworkhq.com")

@@ -56,6 +56,9 @@ def _term_pattern(term: str) -> re.Pattern[str]:
     return re.compile(r"\b" + re.escape(term) + r"\b", re.IGNORECASE)
 
 
+_REMOTE_OR_REMOTELY = re.compile(r"\bremote(?:ly)?\b", re.IGNORECASE)
+
+
 def georgia_window_is_us_state(window: str) -> bool:
     """True when the text around "Georgia" points at the US state, not the country."""
     low = window.lower()
@@ -89,10 +92,19 @@ def title_states_remote(title: str) -> bool:
     return _TITLE_REMOTE_RE.search(low) is not None and not any(term in low for term in DISALLOWED_REMOTE_TERMS)
 
 
-def has_remote_work_hint(text: str) -> bool:
-    """True when the text names remote work, ignoring "not remote" and bare "distributed"."""
+def has_remote_work_hint(text: str, *, adverb: bool = False) -> bool:
+    """True when the text names remote work, ignoring "not remote" and bare "distributed".
+
+    With ``adverb``, "remotely" counts too ("Work remotely from anywhere", "100% remotely based"); the work-mode
+    decision reads it so, while a board header such as "we're hiring remotely" is no remote field on its own.
+    """
     for term in REMOTE_HINT_TERMS:
-        pattern = _DISTRIBUTED_TEAM_HINT if term == "distributed team" else _term_pattern(term)
+        if term == "distributed team":
+            pattern = _DISTRIBUTED_TEAM_HINT
+        elif term == "remote" and adverb:
+            pattern = _REMOTE_OR_REMOTELY
+        else:
+            pattern = _term_pattern(term)
         for match in pattern.finditer(text):
             if term == "remote":
                 prefix = text[max(0, match.start() - 24) : match.start()]

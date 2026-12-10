@@ -271,8 +271,12 @@ WORK_FROM_HOME_TERMS = (
 )
 ONSITE_TERMS = {"on-site", "onsite", "in-office", "office presence", "in office"}
 # ONSITE_TERMS match as whole terms; an office-suite product right after an "office" term on the same line
-# ("in Office 365") is not a work mode. "on-site\nSuite 200" (an address) still counts.
-ONSITE_TERM_PRODUCT_SUFFIX_PATTERN = r"[ \t]*(?:365|suite)\b"
+# ("in Office 365", "in Office applications", "in Office (Excel, Word)") is not a work mode. "on-site\nSuite 200"
+# (an address) still counts, and so does "in office (2 days a week)".
+ONSITE_TERM_PRODUCT_SUFFIX_PATTERN = (
+    r"[ \t]*(?:365|suites?|applications?|apps?|tools?|programs?|packages?|products?|productivity|software"
+    r"|\([ \t]*(?:ms\b|microsoft|excel|word|outlook|powerpoint|access|teams))\b"
+)
 ONSITE_BENEFIT_CONTEXT_TERMS = {
     "therapy",
     "counseling",
@@ -397,6 +401,7 @@ CLOSED_STATUS_EXEMPT_TERMS = {
     "round closed",
     "closed round",
     "deal",
+    "deals",
     "closed-source",
     "closed source",
     "closed beta",

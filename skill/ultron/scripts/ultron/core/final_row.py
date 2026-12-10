@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import (
     COMPANY_NOT_FOUND,
     LOCATION_NOT_SHOWN,
@@ -92,6 +93,30 @@ def vacancy_date_label(job: ExtractedJob) -> str:
     return "Publication date unknown"
 
 
+# Eligibility levels from the strongest down; "unknown" is no judgement and never caps another level.
+_ELIGIBILITY_ORDER = ("confirmed", "high", "medium")
+
+
+def _cap_at_agent_eligibility(extracted: ExtractedJob, evaluation: Any, eligibility: str | None) -> str | None:
+    """``eligibility`` lowered to the agent's level for a posting whose only place evidence is a job aggregator's.
+
+    An aggregator's location field (a country on a Himalayas listing) is neither the employer's page nor structured
+    applicant locations, yet the rules read it as confirmed eligibility over the agent's lower verdict: the finance
+    runs of 2026-12-10 ranked Deblock's and CapsLock's thin Himalayas rows first as "confirmed" with match score
+    100 after the agent had judged them "high".
+    """
+    agent = getattr(evaluation, "eligibility", None)
+    if (
+        getattr(evaluation, "evaluation_source", None) != "agent"
+        or eligibility not in _ELIGIBILITY_ORDER
+        or agent not in _ELIGIBILITY_ORDER
+        or extracted.applicant_locations
+        or not is_aggregator_host(extracted.domain)
+    ):
+        return eligibility
+    return agent if _ELIGIBILITY_ORDER.index(agent) > _ELIGIBILITY_ORDER.index(eligibility) else eligibility
+
+
 def _assemble_final_row(
     extracted: ExtractedJob,
     evaluation: Any,
@@ -128,6 +153,7 @@ def _assemble_final_row(
         ):
             eligibility = evaluation.eligibility
 
+    eligibility = _cap_at_agent_eligibility(extracted, evaluation, eligibility)
     remote_policy, eligibility = resolve_geo_defaults(
         remote_policy, eligibility, geo=geo, remote_required=remote_required
     )

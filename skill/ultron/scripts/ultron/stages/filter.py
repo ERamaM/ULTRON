@@ -13,10 +13,12 @@ from ultron.core.decision.unit import characterize_job, load_allowed_domains, pr
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import (
     COUNTRY_TERMS,
     body_states_open_eligibility,
     geo_scope,
+    home_match_rank,
     listed_countries,
     location_scope,
     names_home_place,
@@ -35,7 +37,7 @@ from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
-from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies, same_text_copies
+from ultron.stages.posting_copies import location_copies, same_job_id_copies, same_job_url_copies, same_text_copies
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -566,7 +568,31 @@ def classify_postings(
     recall = SemanticRecall(profile.get("criteria"), titles)
     discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
+    if is_remote_required(profile.get("criteria") or {}):
+        ambiguous = _merge_location_copies(ambiguous, profile.get("criteria"), discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
+
+
+# A queued posting's other cities, at most this many recorded on its representative (``location_copies``).
+_MAX_COPY_LOCATIONS = 200
+
+
+def _merge_location_copies(
+    ambiguous: list[dict], criteria: dict | None, *, discarded: list[dict], reasons: Counter[str],
+) -> list[dict]:
+    """``ambiguous`` without the per-city copies of a posting (``location_copies``), discarded as ``duplicate_role``;
+    each representative lists the copies' locations in ``location_copies``."""
+    copies = location_copies(ambiguous, lambda job: home_match_rank(job.get("location") or "", job.get("title") or "",
+                                                                    criteria))
+    for index, best in copies.items():
+        entry, representative = ambiguous[index], ambiguous[best]
+        job = ExtractedJob(**entry["job"])
+        recorded = representative.setdefault("location_copies", [])
+        if len(recorded) < _MAX_COPY_LOCATIONS:
+            recorded.append(job.location)
+        discarded.append(_copy_discard(job, entry["identity_key"], "duplicate_role", representative["identity_key"]))
+        reasons["duplicate_role"] += 1
+    return [entry for index, entry in enumerate(ambiguous) if index not in copies]
 
 
 def _scope_discard(job: ExtractedJob, identity: str) -> dict:

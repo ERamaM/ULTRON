@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, date, datetime
 
 from ultron.core.feeds.attribution import credited_source
@@ -192,15 +192,22 @@ def _posting_key(row: FinalRow) -> tuple[str, str, str] | None:
 def _listed_locations(best: FinalRow, rows: list[FinalRow]) -> str:
     """Every distinct place of the variants, the representative's first ("Germany; Austria" and "Germany" list
     Germany once)."""
+    return list_locations([best.location, *(row.location for row in rows)])
+
+
+def list_locations(fields: Iterable[str]) -> str:
+    """Every distinct place of the location ``fields``, the first field's first, at most ``_MAX_LISTED_LOCATIONS``
+    shown ("Germany; Austria (+3 more)"); the first field unchanged when none names a place."""
+    fields = list(fields)
     places: dict[str, str] = {}
-    for row in (best, *rows):
-        for part in str(row.location or "")[:_LOCATION_FIELD_CHARS].split(";"):
+    for field in fields:
+        for part in str(field or "")[:_LOCATION_FIELD_CHARS].split(";"):
             place = part.strip()
             if place and place != LOCATION_NOT_SHOWN and len(places) < _MAX_COUNTED_PLACES:
                 places.setdefault(place.casefold(), place)
     locations = list(places.values())
     if not locations:
-        return best.location
+        return str(fields[0] if fields else "")
     extra = len(locations) - _MAX_LISTED_LOCATIONS
     return "; ".join(locations[:_MAX_LISTED_LOCATIONS]) + (f" (+{extra} more)" if extra > 0 else "")
 

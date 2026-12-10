@@ -60,3 +60,16 @@ def test_a_city_with_a_region_the_table_cannot_vouch_for_is_left_alone(location)
     # Codex review: "London, Ontario" is domestic for a profile in Canada; only a bare city name is mapped.
     canada = {"location_scope": {"preferred": ["Canada"]}}
     assert other_country_restriction(location, "On-site", canada, "", remote_job=False) is None
+
+
+# A/B session ab-sc2: "Chennai, Tamil Nadu" and "Chennai (ex Madras)" reached a Mexico profile's rescue slots,
+# because a city followed by its state or a note was never read as that city.
+@pytest.mark.parametrize("location", ["Chennai, Tamil Nadu", "Chennai (ex Madras)", "Pune, Maharashtra, India"])
+def test_a_city_with_its_own_state_or_a_note_names_its_country(location):
+    mexico = {"location_scope": {"preferred": ["Mexico"]}}
+    assert other_country_restriction(location, "On-site", mexico, "", remote_job=False) == "india"
+
+
+def test_a_state_of_another_country_than_the_city_is_left_alone():
+    canada = {"location_scope": {"preferred": ["Canada"]}}
+    assert other_country_restriction("London, Tamil Nadu", "On-site", canada, "", remote_job=False) is None

@@ -19,13 +19,9 @@ from ultron.core.rules.term_matching import find_terms
 from ultron.core.vocabulary import EMPTY_PACK, VocabularyPack
 
 EXPERIENCE_SIGNAL_PATTERNS = (
-    # Negative lookbehind so the "5 years" inside ranges like "3-5 years"
-    # (or "3–5 years") does not count as a 5+ years senior signal.
-    r"(?<![\d\-–—])\b[3-4]\+\s+(?:years?|a[ñn]os)\b",
-    r"(?<![\d\-–—])\b[5-9]\+?\s+years?\b",
-    r"(?<![\d\-–—])\b[5-9]\+?\s+a[ñn]os\b",
-    r"\b\d{2}\+?\s+years?\b",
-    r"\b\d{2}\+?\s+a[ñn]os\b",
+    # Ignore range ends and fractional tails: the "5 years" inside "3-5 years" or "1.5 years" is no senior signal.
+    r"(?<!\d[.,])(?<![\d\-–—])\b[3-4](?:[.,]\d+)?\+\s+(?:years?|a[ñn]os)\b",
+    r"(?<!\d[.,])(?<![\d\-–—])\b(?:[5-9]|\d{2})(?:[.,]\d+)?\+?\s+(?:years?|a[ñn]os)\b",
     r"\bmento(?:r|ring)\b",
     r"\bown(?:ership)?\b",
     r"\barchitect(?:ure|ing)?\b",

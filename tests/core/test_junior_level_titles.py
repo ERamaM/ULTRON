@@ -21,6 +21,9 @@ def test_targets_junior_level():
     ("3-5 years of experience", 3),
     ("1+ years of experience; 4+ years of experience preferred", 4),
     ("founded 3 years ago", None),
+    ("1.5 years of experience with Python", 1.5),
+    ("experiencia de entre 2,5 y 4,75 años", 2.5),
+    ("0.5 years of experience", 0.5),
 ])
 def test_max_experience_years(text, years):
     assert max_experience_years(text) == years
@@ -99,6 +102,8 @@ def test_asks_experienced_level(title, body, expected):
     ("Software Engineer", "We hire engineers at all levels.", True),
     ("Desarrollador Python", "Buscamos perfiles sin experiencia.", True),
     ("Backend Developer", "1 year of experience with Java.", True),
+    ("Backend Developer", "1.5 years of experience with Java.", True),
+    ("Backend Developer", "Our products have a warranty of 1.0 years.", False),
     ("Backend Engineer", "0-2 years of experience, internships count.", True),
     ("Software Engineer 2027", "Open to new grads finishing a CS degree.", True),
     ("Software Engineer", "Build and ship features end to end with the team.", False),

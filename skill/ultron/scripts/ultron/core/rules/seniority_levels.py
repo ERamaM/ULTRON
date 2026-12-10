@@ -17,8 +17,10 @@ from ultron.core.rules.term_matching import find_terms, normalize_text, with_hyp
 
 # A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años", "entre 3 y 5 años",
 # "between 3 and 5 years".
+_YEAR_COUNT = r"\d{1,2}(?:[.,]\d+)?"
 _YEARS_REQUIREMENT_RE = re.compile(
-    r"(?<![\d\-–—])\b(\d{1,2})\s?(?:(\+)|\s?(?:-|–|—|to|a|y|and)\s?(\d{1,2}))?\+?\s+(?:years?|a[ñn]os)\b"
+    rf"(?<!\d[.,])(?<![\d\-–—])\b({_YEAR_COUNT})\s?"
+    rf"(?:(\+)|\s?(?:-|–|—|to|a|y|and)\s?({_YEAR_COUNT}))?\+?\s+(?:years?|a[ñn]os)\b"
 )
 
 
@@ -32,8 +34,8 @@ def asks_only_mid_level_years(text: str) -> bool:
     """
     found = False
     for match in _YEARS_REQUIREMENT_RE.finditer(text):
-        low = int(match.group(1))
-        high = int(match.group(3)) if match.group(3) else None
+        low = _year_count(match.group(1))
+        high = _year_count(match.group(3)) if match.group(3) else None
         if low == 0 or (high is not None and high <= low):
             continue  # not a requirement ("0 years", a malformed range)
         if (high is None and low >= 5) or (high is not None and (low > 3 or high > 6)):
@@ -59,11 +61,15 @@ def _is_experience_context(text: str, match: re.Match[str]) -> bool:
                 or _EXPERIENCE_BEFORE_RE.search(text, max(0, match.start() - 30), match.start()))
 
 
-def max_experience_years(text: str) -> int | None:
+def _year_count(value: str) -> float:
+    return float(value.replace(",", "."))
+
+
+def max_experience_years(text: str) -> float | None:
     """The highest lower bound of the experience requirements in ``text`` ("3-5 years of experience" gives 3)."""
-    found = [int(match.group(1)) for match in _YEARS_REQUIREMENT_RE.finditer(text)
-             if int(match.group(1)) > 0 and _is_experience_context(text, match)]
-    return max(found) if found else None
+    requirements = (_year_count(match.group(1)) for match in _YEARS_REQUIREMENT_RE.finditer(text)
+                    if _is_experience_context(text, match))
+    return max((years for years in requirements if years > 0), default=None)
 
 
 # Experienced and mid levels, in several languages, never junior: "Développeur Java confirmé", "Développeur/euse
@@ -135,7 +141,7 @@ GRADUATE_INVITE_TERMS = ("new grad", "new graduates", "recent grad", "recent gra
                          "recien graduados", "jeunes diplomes", "berufseinsteiger")
 # A zero-year requirement ("0 years", "0+ years") or a zero-based range ("0-2 years", "0 – 1 años", "0 to 2 years"),
 # which ``max_experience_years`` skips, or a one-year requirement in words.
-_ZERO_BASED_RANGE_RE = re.compile(r"(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a|y|and)\s?[12])?\s+(?:years?|a[ñn]os)\b")
+_ZERO_BASED_RANGE_RE = re.compile(r"(?<!\d[.,])(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a|y|and)\s?[12])?\s+(?:years?|a[ñn]os)\b")
 LOW_EXPERIENCE_TERMS = ("un ano de experiencia", "one year of experience")
 
 

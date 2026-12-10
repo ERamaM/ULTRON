@@ -147,7 +147,8 @@ def _inventory_input(run_id: str) -> bytes:
     run = runs.load_run(run_id)
     slug = run["profile_slug"]
     profile = run.get("profile_snapshot") or {}
-    offer = load_catalog_offer(slug, profile)
+    # Read-only: counting more catalog boards here would change the digest on every call.
+    offer = load_catalog_offer(slug, profile, count_missing=False)
     rows = seeds.inventory_rows(slug, related_profile_slugs(slug, profile), extra=offer.keys)
     return "\n".join([
         json.dumps([sorted(offer.family), sorted(offer.broad), sorted(offer.misses), sorted(offer.unnamed)]),

@@ -107,3 +107,13 @@ def test_without_agent_keeps_the_score_order_is_unchanged():
         _row(company="High", match_score=100, match_band="strong", apply_url="https://x.com/2"),
     ]
     assert [row.company for row in rank_final_rows(rows, use_match_score=True)] == ["High", "Low"]
+
+
+def test_an_aggregator_row_ranks_after_an_equal_employer_row():
+    aggregator = _row(company="Aaa", match_score=100, match_band="strong",
+                      apply_url="https://himalayas.app/companies/aaa/jobs/engineer")
+    employer = _row(company="Zzz", match_score=100, match_band="strong", apply_url="https://boards.greenhouse.io/zzz/jobs/1")
+    better = _row(company="Bbb", match_score=100, match_band="strong", fit_signals=["LLM", "RAG", "evals"],
+                  apply_url="https://himalayas.app/companies/bbb/jobs/engineer")
+    ranked = rank_final_rows([aggregator, better, employer], use_match_score=True)
+    assert [row.company for row in ranked] == ["Zzz", "Bbb", "Aaa"]

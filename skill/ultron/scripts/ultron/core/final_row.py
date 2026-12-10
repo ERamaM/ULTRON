@@ -98,24 +98,30 @@ def vacancy_date_label(job: ExtractedJob) -> str:
 _ELIGIBILITY_ORDER = ("confirmed", "high", "medium")
 
 
-def _cap_at_agent_eligibility(extracted: ExtractedJob, evaluation: Any, eligibility: str | None) -> str | None:
-    """``eligibility`` lowered to the agent's level for a posting whose only place evidence is a job aggregator's.
+def _cap_aggregator_eligibility(extracted: ExtractedJob, evaluation: Any, eligibility: str | None) -> str | None:
+    """``eligibility`` capped for a posting whose only place evidence is a job aggregator's.
 
-    An aggregator's location field (a country on a Himalayas listing) is neither the employer's page nor structured
-    applicant locations, yet the rules read it as confirmed eligibility over the agent's lower verdict: the finance
-    runs of 2026-12-10 ranked Deblock's and CapsLock's thin Himalayas rows first as "confirmed" with match score
-    100 after the agent had judged them "high".
+    An aggregator's location field (a country list on a Himalayas listing) is neither the employer's page nor
+    structured applicant locations, yet the rules read it as confirmed eligibility. With an agent verdict the
+    level is lowered to the agent's: the finance runs of 2026-12-10 ranked Deblock's and CapsLock's thin Himalayas
+    rows first as "confirmed" with match score 100 after the agent had judged them "high". Without one it is at
+    most ``high``, the level of indirect evidence: in A/B session fs1, unjudged Himalayas rows were "confirmed" at
+    100 from the country list alone and held most of the top 10.
     """
-    agent = getattr(evaluation, "eligibility", None)
     if (
-        getattr(evaluation, "evaluation_source", None) != "agent"
-        or eligibility not in _ELIGIBILITY_ORDER
-        or agent not in _ELIGIBILITY_ORDER
+        eligibility not in _ELIGIBILITY_ORDER
         or extracted.applicant_locations
         or not is_aggregator_host(extracted.domain)
     ):
         return eligibility
-    return agent if _ELIGIBILITY_ORDER.index(agent) > _ELIGIBILITY_ORDER.index(eligibility) else eligibility
+    agent = getattr(evaluation, "eligibility", None)
+    if getattr(evaluation, "evaluation_source", None) != "agent":
+        cap = "high"
+    elif agent in _ELIGIBILITY_ORDER:
+        cap = agent
+    else:
+        return eligibility
+    return cap if _ELIGIBILITY_ORDER.index(cap) > _ELIGIBILITY_ORDER.index(eligibility) else eligibility
 
 
 def _without_presence_evidence(evaluation: Any) -> Any:
@@ -168,7 +174,7 @@ def _assemble_final_row(
         ):
             eligibility = evaluation.eligibility
 
-    eligibility = _cap_at_agent_eligibility(extracted, evaluation, eligibility)
+    eligibility = _cap_aggregator_eligibility(extracted, evaluation, eligibility)
     remote_policy, eligibility = resolve_geo_defaults(
         remote_policy, eligibility, geo=geo, remote_required=remote_required
     )

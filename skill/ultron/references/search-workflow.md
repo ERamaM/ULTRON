@@ -438,6 +438,8 @@ Output:
 - Every row you kept ranks before every row you did not confirm (not judged, or `unsure`), whatever their
   scores, unless its score band is `ineligible`, so the role cap cuts unjudged rows first. Judge the postings
   that matter most: an unjudged row can only fill the slots your keeps leave.
+  A posting on a job source's own site (a Himalayas page) ranks after employer postings with the same score,
+  and its eligibility is at most `high` unless you rated it or it lists structured applicant locations.
 - `unsure` rows stay in the results, flagged as unsure. A heuristic keep whose location is limited to a
   country outside the profile's home country also becomes `unsure`, with eligibility `unknown` and the note
   "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the

@@ -305,7 +305,8 @@ def rank_final_rows(
     """Deterministically rank rows, optionally activating score-v1 ordering.
 
     With score-v1 ordering, a row published more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
-    UTC date) is flagged in its ``freshness`` and ranks after the fresh rows of its band, verdict and score.
+    UTC date) is flagged in its ``freshness`` and ranks after the fresh rows of its band, verdict and score, and a
+    posting on a job source's own site (``credited_source``) ranks after the employer-hosted rows tied with it.
 
     ``agent_keeps`` holds the ``id()`` of the rows the agent read and kept. Each of them ranks before every row
     the agent did not confirm (never judged, or left unsure), whatever their bands and scores, unless its band is
@@ -340,6 +341,9 @@ def rank_final_rows(
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
             -(row.match_score if row.match_score is not None else 50),
             id(row) in stale,
+            # A posting on a job source's own site ranks after the employers' postings of its band, verdict and
+            # score: an aggregator's fields are second-hand (A/B session fs1: Himalayas rows held most of the top 10).
+            bool(credited_source(row.apply_url)),
             _ELIGIBILITY_RANK.get(row.eligibility, 4),
             *_tie_breaks(row),
             row.company.casefold(),

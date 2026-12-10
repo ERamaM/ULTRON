@@ -102,7 +102,8 @@ only when the page is a single live posting by the employer or a named client, n
 
 `{"identity_key": "<from evaluate pending>", "evaluation": { JobEvaluation }}`
 
-`identity_key` must be copied exactly from the `pending` output. `JobEvaluation` fields:
+`identity_key` must be copied exactly from the `pending` output. A missing file or one with no
+evaluation line fails with `invalid_evaluation`: write the file again. `JobEvaluation` fields:
 
 | field | type / allowed values | notes |
 |---|---|---|

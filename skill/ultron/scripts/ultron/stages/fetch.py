@@ -27,6 +27,7 @@ from ultron.core.ats.registry import board_company_hint
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
+from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint, parse_generic
@@ -50,6 +51,7 @@ from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
 from ultron.stages.board_listing import BOARD_LISTING_FIELDS, board_listing_job, listed_job
 from ultron.stages.feed_listing import feed_listing_job
+from ultron.stages.fetch_order import fetch_order
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -386,26 +388,6 @@ def occupop_posting_job(url: str, body: str, *, company_hint: str = "") -> tuple
     if job is None:  # {"job": null}, or a job marked closed or inactive
         return None, "expired_or_closed"
     return job, ""
-
-
-def _lane(candidate: CandidateUrl) -> str:
-    """Round-robin lane: the ATS board or feed (``source_key``); web-search hits get one lane per submitted query."""
-    if candidate.source_type == "web_search" or not candidate.source_key:
-        query = " ".join(str(candidate.query or "").split()).casefold()
-        return f"web_search:{query}" if query else "web_search"
-    return candidate.source_key
-
-
-def _round_robin(items: list[tuple[CandidateUrl, str]]) -> list[tuple[CandidateUrl, str]]:
-    """One candidate per lane in turn (first-seen lane order), keeping within-lane order."""
-    groups: dict[str, list[tuple[CandidateUrl, str]]] = {}
-    for item in items:
-        groups.setdefault(_lane(item[0]), []).append(item)
-    queues = list(groups.values())
-    out: list[tuple[CandidateUrl, str]] = []
-    for rank in range(max((len(q) for q in queues), default=0)):
-        out.extend(q[rank] for q in queues if rank < len(q))
-    return out
 
 
 def page_canonical_url(html: str, base_url: str) -> str | None:
@@ -781,7 +763,8 @@ def fetch(run_id: str) -> dict:
         seen.add(identity)
         unique.append((candidate, identity))
 
-    queue = deque(_round_robin(unique))
+    # The profile's role family first: if ``max_pages`` is hit, the least relevant candidates are the ones capped.
+    queue = deque(fetch_order(unique, RoleFamilyTitles.from_profile(run.get("profile_snapshot")).matches))
     done = fetch_progress.load_progress(out_dir)  # outcomes of an earlier fetch of this run that was cut short
     resumed = 0
     deferred: set[str] = set()

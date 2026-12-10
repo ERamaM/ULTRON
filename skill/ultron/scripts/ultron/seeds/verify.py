@@ -15,7 +15,12 @@ from ultron.core.feeds.urls import fetch_page_links
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HostBlocked, HttpClient, HttpError, RequestBudgetExceeded, URLRejected
 from ultron.infra.urlpolicy import admit_url
-from ultron.seeds.custom_domain import custom_domain_boards, page_posting_urls, serves_page_posting
+from ultron.seeds.custom_domain import (
+    custom_domain_boards,
+    embedded_board_guesses,
+    page_posting_urls,
+    serves_page_posting,
+)
 from ultron.seeds.guess_deferral import deferred_guesses, evidenced_vendors, split_guesses
 from ultron.seeds.guesses import guessed_boards
 from ultron.seeds.inventory import (
@@ -341,6 +346,10 @@ def verify_proposal(
                               accept=lambda jobs: serves_page_posting(jobs, shown))
             if found is None and not budget_spent:
                 found = probe(boards, f"{kind}_page", source_url=url if kind == "company" else "")
+            if found is None and not budget_spent and pages.page is not None:
+                # A board widget that names no slug (Workable's): its vendor's slug guesses, judged as guesses.
+                probe(embedded_board_guesses(p.company, *pages.page, linked=frozenset(ats for ats, _ in boards)),
+                      "guess")
             if found is not None:
                 return found
             if budget_spent:

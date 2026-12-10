@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultron.core.rules import hard_filters_data as rules_data
-from ultron.core.rules.term_matching import find_terms, normalize_text
+from ultron.core.rules.term_matching import find_terms, normalize_text, noun_stem
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
+from ultron.core.rules.title_heads import other_family_head
 from ultron.core.rules.title_synonyms import (
     expand_role_terms,
     normalize_role_title,
@@ -161,33 +162,6 @@ def role_family_nouns(allowed_terms: Iterable[str] | None) -> set[str]:
     return nouns
 
 
-# Gendered and plural endings, replaced longest first so every form of one noun has the same stem:
-# German -in/-innen (Entwicklerin, Ingenieurin), French -euse/-rice/-ière (développeuse, directrice, infirmière),
-# Spanish and Portuguese -ora/-oras/-ores (desarrolladora), then a plural -s/-es and one final vowel
-# (ingeniero/ingeniera/ingenieros, analista/analistas, nurse/nurses).
-_GENDER_ENDINGS = (
-    ("erinnen", "er"), ("eurinnen", "eur"), ("erin", "er"), ("eurin", "eur"), ("euses", "eur"), ("euse", "eur"),
-    ("trici", "tor"), ("trice", "tor"), ("rices", "eur"), ("rice", "eur"), ("ieres", "ier"), ("iere", "ier"), ("oras", "or"), ("ores", "or"),
-    ("ora", "or"),
-)
-
-
-def _noun_stem(word: str) -> str:
-    """One stem for the gender and plural forms of a role noun (accents folded)."""
-    stem = normalize_text(word)
-    for ending, replacement in _GENDER_ENDINGS:
-        if stem.endswith(ending) and len(stem) - len(ending) >= 3:
-            stem = stem[: -len(ending)] + replacement
-            break
-    else:
-        if stem.endswith("s") and len(stem) > 4:
-            stem = stem[:-1]
-        if stem[-1:] in {"a", "e", "o"} and len(stem) > 4:
-            stem = stem[:-1]
-    # French -eur and Italian -tore/-trice meet the Spanish and English -or (directeur, direttore, director).
-    return stem[:-3] + "or" if stem.endswith("eur") and len(stem) > 5 else stem
-
-
 def _shares_stem(word_stem: str, stem: str) -> bool:
     """Irregular plural or inflected forms (Architekt/Architekten, actuary/actuaries) share all but a short tail.
 
@@ -204,9 +178,9 @@ def _title_has_family_noun(title_low: str, nouns: set[str]) -> bool:
 
     Compound German titles ("Softwareentwicklerin") name the noun at the end of the word.
     """
-    stems = {_noun_stem(noun) for noun in nouns}
+    stems = {noun_stem(noun) for noun in nouns}
     for word in re.findall(r"\w+", normalize_text(title_low)):
-        word_stem = _noun_stem(word)
+        word_stem = noun_stem(word)
         if word_stem in stems or any(
             (len(stem) >= 6 and word_stem.endswith(stem)) or _shares_stem(word_stem, stem) for stem in stems
         ):
@@ -254,17 +228,17 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
     nouns = role_family_nouns(terms)
     if not nouns or not _title_has_family_noun(title, nouns):
         return False
-    noun_stems = {_noun_stem(noun) for noun in nouns}
+    noun_stems = {noun_stem(noun) for noun in nouns}
     title_words = re.findall(r"\w+", normalize_text(title))
-    title_noun_stems = {_noun_stem(word) for word in title_words} & noun_stems
+    title_noun_stems = {noun_stem(word) for word in title_words} & noun_stems
     # The qualifier must come from a term with another noun: "Software Engineer" only drops a word of "software
     # engineer data" (campaign E14: it admitted every Software Engineer posting of Stripe, Roblox, Mozilla...).
     qualifiers = {
         word for term in terms
-        if not title_noun_stems.intersection(_noun_stem(w) for w in re.findall(r"\w+", normalize_text(term)))
+        if not title_noun_stems.intersection(noun_stem(w) for w in re.findall(r"\w+", normalize_text(term)))
         for word in re.findall(r"\w+", normalize_text(term))
         if len(word) >= 3 and not _is_level_word(word) and word not in rules_data.ROLE_FIELD_PREPOSITIONS
-        and _noun_stem(word) not in noun_stems
+        and noun_stem(word) not in noun_stems
     }
     return bool(qualifiers.intersection(title_words))
 
@@ -464,6 +438,12 @@ def score_role_family(
     if not any(term in t for term in vocabulary.title_anchor_terms) and body_strong_hits:
         signals.append("title_ambiguous_body_positive")
 
+    # A title headed by another family's role ("Account Executive - CFO Solutions") passes on no profile word that
+    # only modifies it (``core.rules.title_heads``), for a profile whose terms name a family noun.
+    title_word_hit = bool(title_exact_hits) or title_strong_hit
+    if score > 0 and family_nouns and title_word_hit and (
+            head := other_family_head(title, (*raw_terms, *vocabulary.role_terms))):
+        return 0, [f"other_family_head:{head}", *signals[:5]]
     return score, signals[:6]
 
 

@@ -23,6 +23,12 @@ DEFAULT_PRESET = "deep"
 # ``max_seeds_per_run``: a ceiling on the boards ``discover ats`` lists, not a target (seed rounds aim at
 # ``seed_target``). ``discover ats`` lists boards in parallel, one lane per vendor, so a high ceiling costs little
 # time; every vendor still stops at its share of ``max_requests_per_vendor`` and every host at its per-host cap.
+#
+# ``max_pages``: candidates ``fetch`` reads per run (a Greenhouse or Himalayas listing costs a slot but no request).
+# A balanced run's sweep of up to 600 boards gave about 540 candidates in December 2026, and 400 pages capped 142 of
+# them unread; 1,000 leaves room while vendor and per-host caps still bound the requests. ``fetch`` reads candidates
+# whose title shows the profile's role family first, so a cap drops the least relevant. Deep's 4,000 already covers
+# its 1,000 boards.
 
 PRESETS: dict[str, dict] = {
     "fast": {
@@ -32,7 +38,7 @@ PRESETS: dict[str, dict] = {
         "seed_target": 35, "packless_seed_target": 35, "seed_rounds": 2, "max_requests_per_vendor": 120,
     },
     "balanced": {
-        "min_roles": 15, "max_roles": 250, "max_pages": 400, "ats_api_timeout": 12,
+        "min_roles": 15, "max_roles": 250, "max_pages": 1000, "ats_api_timeout": 12,
         "ats_api_max_jobs_per_seed": 35, "max_requests_per_host": 30, "max_seeds_per_run": 600,
         "max_search_queries": 40, "llm_ambiguity_threshold": 50, "new_companies_per_run": 25,
         "seed_target": 75, "packless_seed_target": 40, "seed_rounds": 3, "max_requests_per_vendor": 400,

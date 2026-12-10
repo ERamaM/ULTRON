@@ -1,4 +1,4 @@
-"""Small, accent-insensitive word-boundary term matching helpers."""
+"""Small, accent-insensitive word-boundary term matching helpers, and the stem shared by a role noun's forms."""
 
 from __future__ import annotations
 
@@ -105,3 +105,30 @@ def extract_matching_evidence(text: str, terms: Iterable[str]) -> str:
         if find_terms(window, terms):
             return window
     return ""
+
+
+# Gendered and plural endings, replaced longest first so every form of one noun has the same stem:
+# German -in/-innen (Entwicklerin, Ingenieurin), French -euse/-rice/-ière (développeuse, directrice, infirmière),
+# Spanish and Portuguese -ora/-oras/-ores (desarrolladora), then a plural -s/-es and one final vowel
+# (ingeniero/ingeniera/ingenieros, analista/analistas, nurse/nurses).
+_GENDER_ENDINGS = (
+    ("erinnen", "er"), ("eurinnen", "eur"), ("erin", "er"), ("eurin", "eur"), ("euses", "eur"), ("euse", "eur"),
+    ("trici", "tor"), ("trice", "tor"), ("rices", "eur"), ("rice", "eur"), ("ieres", "ier"), ("iere", "ier"), ("oras", "or"), ("ores", "or"),
+    ("ora", "or"),
+)
+
+
+def noun_stem(word: str) -> str:
+    """One stem for the gender and plural forms of a role noun (accents folded)."""
+    stem = normalize_text(word)
+    for ending, replacement in _GENDER_ENDINGS:
+        if stem.endswith(ending) and len(stem) - len(ending) >= 3:
+            stem = stem[: -len(ending)] + replacement
+            break
+    else:
+        if stem.endswith("s") and len(stem) > 4:
+            stem = stem[:-1]
+        if stem[-1:] in {"a", "e", "o"} and len(stem) > 4:
+            stem = stem[:-1]
+    # French -eur and Italian -tore/-trice meet the Spanish and English -or (directeur, direttore, director).
+    return stem[:-3] + "or" if stem.endswith("eur") and len(stem) > 5 else stem

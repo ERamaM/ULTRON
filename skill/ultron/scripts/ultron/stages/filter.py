@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.semantic_recall import RecallMatch, SemanticRecall
-from ultron.core.decision.unit import characterize_job, load_allowed_domains
+from ultron.core.decision.unit import characterize_job, load_allowed_domains, profile_role_terms
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
@@ -21,10 +21,12 @@ from ultron.core.rules.geography import (
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
-from ultron.core.rules.role_matching import role_negatives_for
+from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
 from ultron.core.rules.term_matching import normalize_text
+from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
-from ultron.stages.feed_listing import is_feed_listing
+from ultron.stages.feed_listing import employer_copies, is_feed_listing
+from ultron.stages.posting_copies import same_text_copies
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -51,6 +53,10 @@ MAX_SEMANTIC_RESCUES = 15
 SEMANTIC_RESCUES_PER_EMPLOYER = 2
 # Candidates characterized once more with their title as a role term, at most (one more heuristic pass each).
 MAX_SEMANTIC_CHECKS = 60
+# A job feed's copy of a posting the employer's own board lists in the same run (``stages.feed_listing``).
+EMPLOYER_COPY_REASON = "duplicate_of_employer_posting"
+# A posting the same employer lists again under a related title with the same text (``stages.posting_copies``).
+SAME_TEXT_COPY_REASON = "duplicate_posting_text"
 
 
 def allows_outside_allowlist(row: dict) -> bool:
@@ -73,17 +79,21 @@ def allows_outside_allowlist(row: dict) -> bool:
 
 def _rescuable(
     result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = (),
-    role_signal: RoleTitleSignal | None = None,
+    role_signal: RoleTitleSignal | None = None, role_terms: tuple[str, ...] = (),
 ) -> bool:
     """An evaluator-stage heuristic discard that passed every authoritative gate and has no hard evidence.
 
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
     A role-family discard is rescued only when its title carries the profile's role family (``RoleTitleSignal``):
-    the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent.
+    the live finance runs sent "Business Operations Manager" and "Business Audit Manager" to the agent. Nor is
+    one whose title another family's role heads (``core.rules.title_heads``): a finance run sent "NetSuite
+    Administrator" for its "NetSuite" signal word.
     """
     evaluation = result["_evaluation"]
-    if evaluation.discard_category == "role_family" and role_signal is not None and not role_signal.matches(job.title):
+    if evaluation.discard_category == "role_family" and (
+        (role_signal is not None and not role_signal.matches(job.title)) or other_family_head(job.title, role_terms)
+    ):
         return False
     return (
         result["pipeline_characterization"]["stage"] == "heuristic_evaluator"
@@ -333,8 +343,15 @@ def classify_postings(
 
     Pure: it reads and writes nothing, so ``profile explain --run`` can replay a run with a draft profile.
     Rescued discards (``rescued_discard`` or ``semantic_rescue`` set) are part of ``ambiguous``, exactly as
-    ``filter_run`` writes them.
+    ``filter_run`` writes them. A job feed's copy of a posting the employer's board lists, and a posting the
+    employer lists again with the same text, are discarded first (``EMPLOYER_COPY_REASON``,
+    ``SAME_TEXT_COPY_REASON``), so each pair takes one evaluation slot.
     """
+    rows = list(rows)
+    copies = {index: (EMPLOYER_COPY_REASON, key) for index, key in employer_copies(rows).items()}
+    # A feed row already dropped for the employer's posting is no original: the posting it copies stays evaluated.
+    for index, key in same_text_copies(rows, skip=copies.keys()).items():
+        copies[index] = (SAME_TEXT_COPY_REASON, key)
     allowed = load_allowed_domains()
     pack = active_pack(profile)
     geo = geo_scope(profile)
@@ -343,6 +360,9 @@ def classify_postings(
     excluded_locations = tuple(location_scope(profile)["excluded_terms"]) if geo in {"other", "global"} else ()
     role_negatives = role_negatives_for(profile)
     role_signal = RoleTitleSignal.from_criteria(profile.get("criteria"))
+    # Read for the other family's role that heads a title, when the terms name a family noun (as in the evaluator).
+    role_terms = (*profile_role_terms(profile, pack), *pack.role_terms)
+    role_terms = role_terms if role_family_nouns(role_terms) else ()
     scorer = AmbiguityScorer(vocabulary=pack)
 
     kept: list[dict] = []
@@ -367,6 +387,11 @@ def classify_postings(
     for order, row in enumerate(rows):
         job = ExtractedJob(**row["job"])
         identity = row["identity_key"]
+        if order in copies:
+            reason, original = copies[order]
+            discarded.append(_copy_discard(job, identity, reason, original))
+            reasons[reason] += 1
+            continue
         titles.append(job.title)
         result = characterize_job(
             job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
@@ -382,7 +407,8 @@ def classify_postings(
                 location=job.location, remote_text=job.remote_text,
             ).model_dump(mode="json")
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
-            if reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations):
+            if (reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations)
+                    and not other_family_head(job.title, role_terms)):
                 role_discards.append(role_discard(job, row, result, discard))
             web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
                 job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
@@ -394,7 +420,7 @@ def classify_postings(
                 rescue_candidates.append((location_order(job, profile.get("criteria")),
                                           web_entry["ambiguity"], order, web_entry, discard))
                 continue
-            if _rescuable(result, job, excluded_locations, role_signal):
+            if _rescuable(result, job, excluded_locations, role_signal, role_terms):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
                 if score >= threshold:
                     entry = {
@@ -440,6 +466,16 @@ def classify_postings(
     discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
+
+
+def _copy_discard(job: ExtractedJob, identity: str, reason: str, original: str) -> dict:
+    """The discard record of a copy whose posting ``original`` is evaluated instead."""
+    label = "employer posting" if reason == EMPLOYER_COPY_REASON else "copy of"
+    record = DiscardRecord(
+        apply_url=job.apply_url, reason=reason, detail=f"{label} {original}",
+        title=job.title, company=job.company, location=job.location, remote_text=job.remote_text,
+    ).model_dump(mode="json")
+    return {**record, "stage": "pre_filter", "identity_key": identity}
 
 
 def _move_semantic_rescues(

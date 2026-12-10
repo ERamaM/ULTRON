@@ -7,8 +7,15 @@ from urllib.parse import urlsplit
 import httpx
 
 from ultron.infra.net import HttpClient
-from ultron.seeds import PageHops, Proposal, verify_proposal
-from ultron.seeds.custom_domain import board_slugs, page_posting_urls, served_vendors, serves_page_posting
+from ultron.seeds import PageHops, Proposal, stored_seed, verify_proposal
+from ultron.seeds.custom_domain import (
+    board_slugs,
+    embedded_board_guesses,
+    embedded_vendors,
+    page_posting_urls,
+    served_vendors,
+    serves_page_posting,
+)
 
 RECRUITEE_PAGE = (
     '<html><head><link rel="icon" href="https://careers.recruiteecdn.com/image/upload/i.png"></head><body>'
@@ -248,3 +255,43 @@ def test_a_malformed_link_on_the_page_is_skipped():
     # Codex review of #243: urljoin raises ValueError on a malformed URL; one bad anchor must not end the batch.
     html = '<a href="https://[">broken</a><a href="/jobs/1">Job</a>'
     assert page_posting_urls("https://acme.example/careers", html) == {"acme.example/careers", "acme.example/jobs/1"}
+
+
+WORKABLE_WIDGET_PAGE = (
+    "<html><body><h2>Job openings</h2><script src='https://www.workable.com/assets/embed.js'></script>"
+    "<script>whr(document).ready(function(){whr_embed(12345, {detail: 'titles'});});</script>"
+    '<div id="whr_embed_hook"></div></body></html>'
+)
+WORKABLE_JOBS = {"name": "Acme", "jobs": [{"title": "Controlling Manager", "url": "https://apply.workable.com/j/AB12"}]}
+
+
+def test_a_workable_widget_on_the_careers_page_guesses_the_workable_board():
+    seen: list[str] = []
+    client = make_client(serve({"https://acme.example/careers": WORKABLE_WIDGET_PAGE},
+                               {"https://apply.workable.com/api/v1/widget/accounts/acme?details=true": WORKABLE_JOBS},
+                               seen))
+    res = verify_proposal(Proposal("Acme", domain="acme.example", careers_url="https://acme.example/careers"),
+                          client=client, timeout=5)
+    # A guess never confirms a board on its own: the board is stored unconfirmed instead of no board at all.
+    assert res.status == "unresolved" and res.reason != "no_board_found"
+    assert (res.seed.ats, res.seed.board_identifier) == ("workable", "acme")
+    assert stored_seed(res) is not None  # stored unconfirmed, so discover lists the board
+    assert "https://apply.workable.com/api/v1/widget/accounts/acme?details=true" in seen
+
+
+def test_a_page_without_a_widget_marker_guesses_no_workable_board():
+    seen: list[str] = []
+    client = make_client(serve({"https://acme.example/careers": "<html><body>Jobs soon</body></html>"}, {}, seen))
+    res = verify_proposal(Proposal("Acme", domain="acme.example", careers_url="https://acme.example/careers"),
+                          client=client, timeout=5)
+    assert res.status == "unresolved" and res.reason == "no_board_found"
+    assert not any("workable" in url for url in seen)
+
+
+def test_embedded_board_guesses_skip_a_vendor_the_page_already_links():
+    page = "https://careers.acme.example/"
+    assert embedded_board_guesses("Acme", page, WORKABLE_WIDGET_PAGE) == [("workable", "acme")]
+    assert embedded_board_guesses("Acme", page, WORKABLE_WIDGET_PAGE, linked=frozenset({"workable"})) == []
+    assert embedded_vendors("<script SRC='https://www.WORKABLE.com/assets/embed.js'>") == ["workable"]
+    assert embedded_vendors("<a href='https://apply.workable.com/acme/'>Jobs</a>") == []
+

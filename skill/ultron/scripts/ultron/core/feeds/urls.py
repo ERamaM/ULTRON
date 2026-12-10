@@ -115,6 +115,16 @@ AGGREGATOR_DOMAINS = {
     # A four-day-week job board whose pages copy employers' postings (session ab-fin3: PVcase).
     "4dayweek.io",
     "www.4dayweek.io",
+    # Job boards whose pages list or copy employers' postings (session ab-fin6: web finds rescued or kept).
+    "virtualvocations.com",
+    "www.virtualvocations.com",
+    "eu-startups.com",
+    "www.eu-startups.com",
+    "jobera.com",
+    "www.jobera.com",
+    "nomado24.com",
+    "nomado24.de",
+    "www.nomado24.de",
 }
 SHORTENER_DOMAINS = {
     "amz.run",

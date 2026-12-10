@@ -161,7 +161,7 @@ _NUMERIC_GRADE = re.compile(r"l?\d+")
 _ROMANCE_ROLE_ENDINGS = ("ero", "era", "dor", "dora", "ista", "ante", "ente", "eur", "euse", "ier", "iere", "ico", "ica")
 
 
-def _is_level_word(word: str) -> bool:
+def is_role_level_word(word: str) -> bool:
     """A level word ("senior", "ii") or a numeric grade ("2", "l4")."""
     return word in rules_data.ROLE_LEVEL_WORDS or bool(_NUMERIC_GRADE.fullmatch(word))
 
@@ -182,13 +182,13 @@ def role_family_nouns(allowed_terms: Iterable[str] | None) -> set[str]:
             preposition = next((i for i, word in enumerate(words) if word in rules_data.ROLE_FIELD_PREPOSITIONS), None)
             if preposition:
                 words = words[:preposition]
-            while len(words) > 1 and _is_level_word(words[-1]):
+            while len(words) > 1 and is_role_level_word(words[-1]):
                 words.pop()
-            if words and len(words[-1]) >= 3 and not _is_level_word(words[-1]):
+            if words and len(words[-1]) >= 3 and not is_role_level_word(words[-1]):
                 nouns.add(words[-1])
             # Spanish, Portuguese and French put the role first ("Diseñador UX", "Desarrolladora Backend").
             first = normalize_text(words[0]) if len(words) > 1 else ""
-            if len(first) >= 4 and not _is_level_word(first) and first.endswith(_ROMANCE_ROLE_ENDINGS):
+            if len(first) >= 4 and not is_role_level_word(first) and first.endswith(_ROMANCE_ROLE_ENDINGS):
                 nouns.add(words[0])
     return nouns
 
@@ -239,7 +239,7 @@ def title_names_role_family(title: str, terms: Iterable[str]) -> bool:
             return True
         qualifiers = {
             word for word in re.findall(r"\w+", sources[noun][0])
-            if word != noun and len(word) >= 3 and not _is_level_word(word)
+            if word != noun and len(word) >= 3 and not is_role_level_word(word)
             and word not in rules_data.ROLE_FIELD_PREPOSITIONS
         }
         return not qualifiers or bool(qualifiers & title_words)
@@ -272,7 +272,7 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
         word for term in terms
         if not title_noun_stems.intersection(noun_stem(w) for w in re.findall(r"\w+", normalize_text(term)))
         for word in re.findall(r"\w+", normalize_text(term))
-        if len(word) >= 3 and not _is_level_word(word) and word not in rules_data.ROLE_FIELD_PREPOSITIONS
+        if len(word) >= 3 and not is_role_level_word(word) and word not in rules_data.ROLE_FIELD_PREPOSITIONS
         and noun_stem(word) not in noun_stems
     }
     return bool(qualifiers.intersection(title_words))
@@ -286,7 +286,7 @@ def reordered_title_hits(title: str, role_terms: Iterable[str], signal_terms: It
     fillers = set(rules_data.ROLE_TERM_FILLER_WORDS)
     fillers.update(
         word for term in signal_terms or () for word in re.findall(r"\w+", normalize_text(str(term)))
-        if len(word) >= 2 and not _is_level_word(word)
+        if len(word) >= 2 and not is_role_level_word(word)
     )
     normalized = normalize_role_title(title)
     segmented = unify_compound_spellings(normalize_text(title))
@@ -304,7 +304,7 @@ def _is_unleveled_target(title: str, unleveled_targets: list[str]) -> bool:
         return False
     target_words = {word for term in matched for word in re.findall(r"\w+", normalize_text(term))}
     return not any(
-        _is_level_word(word) for word in re.findall(r"\w+", normalize_text(title)) if word not in target_words
+        is_role_level_word(word) for word in re.findall(r"\w+", normalize_text(title)) if word not in target_words
     )
 
 

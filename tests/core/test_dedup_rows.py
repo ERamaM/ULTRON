@@ -271,6 +271,19 @@ def test_home_match_rank_orders_copies_by_home_fit(location, title, rank):
 
 
 
+def test_verified_employer_variant_retains_the_groups_agent_keep_priority():
+    fields = {"source_key": "greenhouse:acme", "source_type": "ats_api", "provider_job_key": "greenhouse:acme:77"}
+    judged = _row(**fields, location="Spain", unverified_employer=True)
+    verified = _row(**fields, location="Remote - EU", apply_url="https://boards.greenhouse.io/acme/jobs/2")
+    agent_keeps = {id(judged)}
+
+    kept, duplicates = dedupe_final_rows([judged, verified], merge_locations=True, agent_keeps=agent_keeps)
+
+    assert kept == [verified] and duplicates == [judged]
+    assert id(verified) in agent_keeps
+    assert not verified.unverified_employer
+
+
 def test_merged_location_list_reads_bounded_fields():
     # Codex security review of #223: a crafted board's huge location fields must not grow the merged list unbounded.
     rows = [_row(location="; ".join(f"Place {copy}-{n}" for n in range(5000)), apply_url=f"https://x.com/j/{copy}",

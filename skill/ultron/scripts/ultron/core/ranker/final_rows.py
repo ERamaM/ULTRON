@@ -124,12 +124,14 @@ def _duplicate_quality(row: FinalRow, agent_keeps: Collection[int]) -> tuple[int
 
 def dedupe_final_rows(
     rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
-    home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None, agent_keeps: Collection[int] = frozenset(),
+    home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None, agent_keeps: set[int] | None = None,
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
     Two verified finds of the agent at different posting URLs are never merged: it opened and judged each.
     In a sweep, a row confirmed by the agent (its id in ``agent_keeps``) leads an otherwise heuristic group.
+    When a provider-confirmed requisition keeps the employer-verified variant, its keep inherits the ranking tier
+    through ``agent_keeps``. The survivor retains its own evaluation and evidence.
 
     The location variants of one posting (same company, title and board, one listing per city or country)
     also collapse into one row that lists every location when they are remote postings (``remote_rows`` holds
@@ -138,6 +140,7 @@ def dedupe_final_rows(
     match for the profile's homes, such as the "Remote - Germany" copy for a Germany profile) represents the group, so
     its own title, location and link lead the row.
     """
+    agent_keeps = set() if agent_keeps is None else agent_keeps
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
     identities = RoleIdentityIndex()
@@ -226,7 +229,7 @@ def _location_group_key(row: FinalRow, merge_locations: bool) -> tuple[str, str,
 
 def _merge_location_variants(
     rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], home_rank: Callable[[FinalRow], tuple[int, ...]],
-    agent_keeps: Collection[int],
+    agent_keeps: set[int],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
@@ -255,6 +258,8 @@ def _merge_location_variants(
             home_rank(member), str(member.apply_url),
         ))
         if len(members) > 1:
+            if not item[0] and best.evaluation_verdict == "keep" and any(id(row) in agent_keeps for row in members):
+                agent_keeps.add(id(best))
             # In place: callers track rows by identity (finalize maps each row back to its posting).
             best.location = _listed_locations(best, members)
         kept.append(best)

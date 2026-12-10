@@ -10,6 +10,12 @@ the profile's distinctive role words, it is no longer offered. Pack boards of an
 family titles. Within every group, boards that list the profile's family go before boards not yet observed, which go
 before boards observed listing none of it.
 
+A board linked to the profile only through a profile that shares a role word with it, not its family label or a
+vocabulary pack ("materials scientist" and "data scientist"), needs evidence too: it keeps its related rank only when
+its titles list the profile's family or the profile kept a posting from it. Otherwise it only fills leftover capacity
+and never counts toward the seed target, and once its listing shows no title even naming one of the profile's
+distinctive role words it is no longer queried for the profile.
+
 The family of a title is decided from the titles ``storage.board_catalog`` recorded, never with a request: titles
 naming one of the profile's distinctive role words are confirmed with the profile's title matcher, at most
 ``FAMILY_CHECK_BUDGET`` checks per call, and the counts are cached in the ledger under the profile's fingerprint.
@@ -55,6 +61,8 @@ class CatalogOffer:
     family: frozenset[str] = frozenset()
     broad: frozenset[str] = frozenset()
     misses: frozenset[str] = frozenset()
+    # Observed boards none of whose titles even names one of the profile's distinctive role words.
+    unnamed: frozenset[str] = frozenset()
 
     @property
     def keys(self) -> frozenset[str]:
@@ -62,15 +70,19 @@ class CatalogOffer:
         return self.family | self.broad
 
     def rank(self, seed, key: str, base: tuple, *, linked: bool, fits: Callable[[object], bool],
-             broad: bool = True) -> tuple:
+             broad: bool = True, word_linked: bool = False, kept: bool = False) -> tuple:
         """``base`` (``stages.discover._rank``'s order and group), or the catalog's when it offers the board higher.
 
-        ``linked``: the row belongs to the profile or a related profile, which the catalog leaves alone. An auto row
-        of another profile (it has profiles) is offered only by the catalog, else excluded. ``fits`` tells whether
-        the row's stored region fits the profile; ``broad=False`` leaves large boards without family titles out.
+        ``linked``: the row belongs to the profile or a related profile of its family, which the catalog leaves
+        alone. ``word_linked``: the row belongs only to profiles related by a shared role word (``word_linked_rank``;
+        ``kept``: the profile kept a posting from the board). An auto row of another profile (it has profiles) is
+        offered only by the catalog, else excluded. ``fits`` tells whether the row's stored region fits the profile;
+        ``broad=False`` leaves large boards without family titles out.
         """
         if linked:
             return base
+        if word_linked:
+            return self.word_linked_rank(key, base, kept=kept, broad=broad)
         offered = None
         verified_row = bool(getattr(seed, "profiles", None))
         if key in self.family and fits(seed):
@@ -80,6 +92,18 @@ class CatalogOffer:
         if verified_row:
             return offered or (CATALOG_EXCLUDED_RANK, "excluded")
         return offered if offered is not None and offered[0] < base[0] else base
+
+    def word_linked_rank(self, key: str, base: tuple, *, kept: bool = False, broad: bool = True) -> tuple:
+        """``base`` for a board linked only by a shared role word when it lists the profile's family (or ``kept``).
+
+        Otherwise the broad rank (leftover capacity, never counted toward the seed target), or excluded once its
+        listing names none of the profile's distinctive role words, or when ``broad`` is false.
+        """
+        if kept or key in self.family or base[0] >= CATALOG_BROAD_RANK:
+            return base
+        if not broad or key in self.unnamed:
+            return CATALOG_EXCLUDED_RANK, "excluded"
+        return CATALOG_BROAD_RANK, CATALOG_GROUP
 
     def family_order(self, key: str) -> int:
         """0: the board lists the profile's family; 1: not observed; 2: observed listing none of it."""
@@ -98,10 +122,11 @@ def build_offer(listings: Mapping[str, BoardListing], counts: Mapping[str, tuple
     """
     family = frozenset(key for key, (_candidates, matched) in counts.items() if matched > 0)
     misses = frozenset(key for key, (_candidates, matched) in counts.items() if matched <= 0)
+    unnamed = frozenset(key for key, (candidates, matched) in counts.items() if candidates <= 0 and matched <= 0)
     sizes = {**(verified_sizes or {}), **{key: row.listed for key, row in listings.items()}}
     broad = frozenset(key for key, size in sizes.items() if size >= BROAD_MIN_LISTED and key not in family
                       and counts.get(key, (1, 0))[0] > 0)
-    return CatalogOffer(family=family, broad=broad, misses=misses)
+    return CatalogOffer(family=family, broad=broad, misses=misses, unnamed=unnamed)
 
 
 def verified_board_sizes() -> dict[str, int]:

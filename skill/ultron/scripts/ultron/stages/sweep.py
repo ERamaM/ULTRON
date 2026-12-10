@@ -150,7 +150,7 @@ def _inventory_input(run_id: str) -> bytes:
     offer = load_catalog_offer(slug, profile)
     rows = seeds.inventory_rows(slug, related_profile_slugs(slug, profile), extra=offer.keys)
     return "\n".join([
-        json.dumps([sorted(offer.family), sorted(offer.broad), sorted(offer.misses)]),
+        json.dumps([sorted(offer.family), sorted(offer.broad), sorted(offer.misses), sorted(offer.unnamed)]),
         *(json.dumps([row.seed_id, row.priority, row.tags, row.sectors, row.country_scope, row.source_type,
                       row.profiles]) for row in rows),
     ]).encode()

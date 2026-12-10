@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import os
 import tempfile
-from contextlib import ExitStack
 from pathlib import Path
 
 _UNSUPPORTED_LINK_ERRORS = {errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.EXDEV}
@@ -70,16 +69,15 @@ def _publish_new_file(temporary: str, path: Path, content: bytes) -> bool:
 
 def _exclusive_create(path: Path, content: bytes) -> bool:
     """Create ``path`` only if it does not exist and write ``content``; a failed write removes the partial file."""
-    file = None
+    created = False
     try:
-        with ExitStack() as stack:
-            try:
-                file = stack.enter_context(open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)))
-            except FileExistsError:
-                return False
+        with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+            created = True
             file.write(content)
-    except BaseException:
-        if file is not None:
+    except BaseException as exc:
+        if created:
             path.unlink(missing_ok=True)
+        elif isinstance(exc, FileExistsError):
+            return False
         raise
     return True

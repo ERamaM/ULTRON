@@ -10,11 +10,12 @@ from ultron.infra.http_errors import HttpError
 ACCEPT_ENCODING = "gzip, deflate"
 _GZIP_WBITS = zlib.MAX_WBITS | 16
 _RAW_DEFLATE_WBITS = -zlib.MAX_WBITS
+_MAX_ENCODING_LAYERS = 4
+# A layer that is itself compressed can be larger than the final body (headers, trailers, framing).
+_INTERMEDIATE_OVERHEAD = 64 * 1024
 
 
-class BoundedBodyDecoder:
-    """Decode raw (still content-encoded) body chunks without producing more bytes than the caller can keep."""
-
+class _BodyLayer:
     def __init__(self, content_encoding: str) -> None:
         """Prepare a decoder for one ``Content-Encoding`` value; unsupported encodings raise ``HttpError``."""
         encoding = content_encoding.strip().lower()
@@ -44,3 +45,22 @@ class BoundedBodyDecoder:
             return self.decode(data, room)
         self._started = True
         return output[:room], len(output) > room or bool(self._inner.unconsumed_tail)
+
+
+class BoundedBodyDecoder:
+    """Decode a response's content encodings in reverse order under bounded output limits."""
+
+    def __init__(self, content_encoding: str) -> None:
+        """Initialize the codecs listed in the response's Content-Encoding header."""
+        encodings = content_encoding.split(",", _MAX_ENCODING_LAYERS)
+        if len(encodings) > _MAX_ENCODING_LAYERS:
+            raise HttpError("too many response content encodings")
+        self._layers = tuple(_BodyLayer(value) for value in reversed(encodings))
+
+    def decode(self, data: bytes, room: int) -> tuple[bytes, bool]:
+        """Return at most room bytes, or raise if a nested stream exceeds its intermediate budget."""
+        for layer in self._layers[:-1]:
+            data, truncated = layer.decode(data, max(room, 0) + _INTERMEDIATE_OVERHEAD)
+            if truncated:
+                raise HttpError("response body exceeded the intermediate content encoding byte limit")
+        return self._layers[-1].decode(data, room)

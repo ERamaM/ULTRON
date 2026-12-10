@@ -88,3 +88,22 @@ def test_unsupported_or_corrupt_encodings_are_rejected():
     with pytest.raises(HttpError, match="decompressed"):
         BoundedBodyDecoder("gzip").decode(b"not gzip at all", 100)
     assert BoundedBodyDecoder("identity").decode(b"abcdef", 3) == (b"abc", True)
+
+
+@pytest.mark.parametrize("encoding,compress", [
+    ("gzip, deflate", lambda body: zlib.compress(gzip.compress(body))),
+    ("deflate, x-gzip", lambda body: gzip.compress(zlib.compress(body))),
+])
+def test_stacked_body_decodes_in_reverse_order_from_a_stream(encoding, compress):
+    wire = compress(b"hello world")
+    chunks = iter((wire[:8], wire[8:]))
+    with _client(lambda _: httpx.Response(200, content=chunks, headers={"Content-Encoding": encoding})) as client:
+        assert client.request_text("https://example.org/jobs", max_bytes=11, require_complete=True) == "hello world"
+
+
+def test_stacked_body_bounds_intermediate_output():
+    decoder = BoundedBodyDecoder("gzip, deflate")
+    with pytest.raises(HttpError, match="intermediate"):
+        decoder.decode(zlib.compress(b"x" * 100_000), 10)
+    with pytest.raises(HttpError, match="too many"):
+        BoundedBodyDecoder("gzip,gzip,gzip,gzip,gzip")

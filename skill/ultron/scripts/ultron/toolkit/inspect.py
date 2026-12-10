@@ -59,6 +59,7 @@ from ultron.toolkit.boards import (
 from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.dossier import ProfileContext, failed_dossier, posting_dossier
 from ultron.toolkit.evidence_cache import cached_detail, gather_identity, recent_gather_rows
+from ultron.toolkit.posting_cache import append_cache_rows, read_cache_rows
 
 MAX_URLS = 100
 MCP_INSPECTION_SECONDS = 100.0
@@ -448,9 +449,7 @@ def cache_postings(profile_slug: str, rows: list[dict]) -> None:
     """Append rows to the profile's inspect cache (what ``shortlist save`` fills rows from)."""
     if not rows:
         return
-    folder = home.ultron_home() / CACHE_DIR / profile_slug
-    folder.mkdir(parents=True, exist_ok=True)
-    runs.append_jsonl(folder / CACHE_FILE, rows)
+    append_cache_rows(home.ultron_home() / CACHE_DIR / profile_slug / CACHE_FILE, rows, _merge_cached)
 
 
 def with_application_link(row: dict, link: object, listing: object) -> dict:
@@ -491,10 +490,13 @@ def cached_postings(profile_slug: str) -> dict[str, dict]:
     A full read keeps the source credit and unchanged application link its listing recorded (``inspect`` of an
     employer URL knows neither).
     """
-    path = home.ultron_home() / CACHE_DIR / profile_slug / CACHE_FILE
-    # read_jsonl splits on newlines only: posting text may hold U+2028 and other line separators.
+    # The cache splits on newlines only: posting text may hold U+2028 and other line separators.
+    return _merge_cached(read_cache_rows(home.ultron_home() / CACHE_DIR / profile_slug / CACHE_FILE))
+
+
+def _merge_cached(rows: list[dict]) -> dict[str, dict]:
     cached: dict[str, dict] = {}
-    for row in runs.read_jsonl(path):
+    for row in rows:
         identity = row["identity_key"]
         previous = cached.get(identity)
         if previous is None:

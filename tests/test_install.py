@@ -512,6 +512,46 @@ def test_non_editable_venv_install_commands(inst, tmp_path, monkeypatch):
         assert "-e" in calls[-1]
 
 
+
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "shared"])
+def test_pip_fallback_only_repairs_dangling_links_in_owned_venvs(inst, monkeypatch, owned):
+    home = inst.ultron_home()
+    if owned:
+        inst._mark_home(home)
+    venv = home / "venv"
+    python = inst._venv_python(venv)
+    python.parent.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = removed runner\n", encoding="utf-8")
+    alias = python.parent / "python3.13"
+    unrelated = python.parent / "entrypoint"
+    valid = python.parent / "python3.12"
+    retained = python.parent / "retained.txt"
+    retained.write_text("keep", encoding="utf-8")
+    try:
+        for link in (python, alias, unrelated):
+            link.symlink_to(home / "missing-python", target_is_directory=False)
+        valid.symlink_to(retained, target_is_directory=False)
+    except OSError as exc:
+        pytest.skip(f"file symlinks unavailable: {exc}")
+
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        if cmd[:3] == [sys.executable, "-m", "venv"]:
+            assert python.is_symlink() is not owned
+            assert alias.is_symlink() is not owned
+            if owned:
+                python.touch()
+
+    monkeypatch.setattr(inst, "find_on_path", lambda name: None)
+    monkeypatch.setattr(inst, "_run", fake_run)
+    assert inst.create_venv(venv, home / "scripts") == "venv+pip"
+    assert calls[-1][:3] == [str(python), "-m", "pip"]
+    assert unrelated.is_symlink() and valid.is_symlink()
+    assert retained.read_text(encoding="utf-8") == "keep"
+
+
 def test_non_editable_wheel_bundles_data(tmp_path):
     """Non-dev installs are regular installs: the wheel must carry ``ultron/_data`` (phase-1 ruling R6)."""
     uv = shutil.which("uv")
@@ -710,6 +750,48 @@ def test_interrupt_after_moving_previous_install_aside_restores_it(inst, fake_ho
     assert (dest / "old-only.md").read_text(encoding="utf-8") == "old"
     assert inst._has_marker(dest)
     assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+
+@pytest.mark.parametrize("stage", ["interrupted", "completed"])
+def test_copy_update_of_registered_link_retains_source(inst, fake_home, tmp_path, monkeypatch, stage):
+    src = _fake_source(tmp_path)
+    dest = fake_home / "skills" / "ultron"
+    dest.parent.mkdir()
+    try:
+        dest.symlink_to(src, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {exc}")
+    inst._register_link(dest, src)
+    original_rename = Path.rename
+
+    def rename(path, destination):
+        result = original_rename(path, destination)
+        if path == dest and stage == "interrupted":
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename)
+    if stage == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            inst.install_copy(src, dest, inst.runtime_info())
+        assert dest.is_symlink() and dest.resolve() == src
+        assert inst._has_marker(dest)
+    else:
+        assert inst.install_copy(src, dest, inst.runtime_info()) == "updated"
+        assert not dest.is_symlink() and inst._has_marker(dest)
+        assert not inst._read_registry()
+    assert (src / "SKILL.md").is_file()
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+def test_installer_reports_ctrl_c_as_one_json_object(inst, monkeypatch, capsys):
+    def interrupted(**kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(inst, "run_install", interrupted)
+    code, report = _run_main(inst, capsys, "--platforms", "claude")
+    assert code == 130 and report["error"] == "terminated"
 
 
 def _inherited_everyone_read(path: Path) -> bool:

@@ -704,18 +704,17 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
     try:
         shutil.copytree(src, staged, ignore=COPY_IGNORE, copy_function=_copy_skill_file)
         _write_runtime(staged, runtime, src, final_path=dst)
-        if state == "link":
-            _unlink(dst)
-            _forget_link(dst)
-        elif state == "ours":
-            dst.rename(old)  # move the previous install aside; deleted only once the new one is in place
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)  # holds only the partial new copy
         raise
     try:
+        if state == "link":
+            _unlink(dst)
+        elif state == "ours":
+            dst.rename(old)  # move the previous install aside; deleted only once the new one is in place
         staged.rename(dst)
-    except OSError as exc:
-        if old.exists():
+    except BaseException as exc:  # an interrupt can land after a rename already moved the old copy
+        if old.exists() and not os.path.lexists(dst):
             try:
                 old.rename(dst)  # put the previous install back
             except OSError:
@@ -723,6 +722,8 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
         shutil.rmtree(staging, ignore_errors=True)
         raise
     shutil.rmtree(staging, ignore_errors=True)  # our staging folder, now holding only the old copy
+    if state == "link":
+        _forget_link(dst)  # only once the new copy is in place, so a registry error cannot leave nothing installed
     return status
 
 

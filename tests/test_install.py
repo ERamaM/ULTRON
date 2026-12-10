@@ -682,6 +682,29 @@ def test_swap_failure_restores_previous_install(inst, fake_home, tmp_path, monke
     assert not list(dest.parent.glob(".ultron-new-*"))
 
 
+def test_interrupt_after_moving_previous_install_aside_restores_it(inst, fake_home, tmp_path, monkeypatch):
+    src = _fake_source(tmp_path)
+    dest = fake_home / "skills" / "ultron"
+    runtime = inst.runtime_info()
+    inst.install_copy(src, dest, runtime)
+    (dest / "old-only.md").write_text("old", encoding="utf-8")
+    real_rename = Path.rename
+
+    def interrupted_rename(self, target):
+        result = real_rename(self, target)
+        if Path(target).name == "old":  # Ctrl+C lands once the old copy is already moved
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(Path, "rename", interrupted_rename)
+    with pytest.raises(KeyboardInterrupt):
+        inst.install_copy(src, dest, runtime)
+    monkeypatch.setattr(Path, "rename", real_rename)
+    assert (dest / "old-only.md").read_text(encoding="utf-8") == "old"
+    assert inst._has_marker(dest)
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
 def _inherited_everyone_read(path: Path) -> bool:
     # Read rules as SIDs so the check does not depend on account-name resolution.
     escaped_path = str(path).replace("'", "''")

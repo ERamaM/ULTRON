@@ -14,6 +14,7 @@ from ultron.core.ranker.contradictions import (
 from ultron.core.ranker.profile_terms import ProfileTermHits, exclusion_lists_configured
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.hard_filters_data import DISALLOWED_REMOTE_TERMS, ONSITE_TERMS
+from ultron.core.rules.seniority_levels import names_level_below_profile
 from ultron.core.rules.term_matching import find_terms
 
 DimensionState = Literal["matched", "missing", "unknown", "not_required", "penalized"]
@@ -52,6 +53,9 @@ _SENIOR_PREFERENCES = {"senior", "sr", "sr.", "staff", "principal", "lead", "dis
 # Replayed on the labelled runs C25 to C27, the graded score ranks more judge-valid rows above uncertain ones
 # with the same rows; a role term in the title was tried too and ranked worse.
 _INDIRECT_STRENGTH = {"seniority": 0.7, "eligibility": 0.85}
+# The band one step lower: a title naming an early-career level below the profile's preferred one
+# (``_below_profile_band``) and a stale posting (``core.ranker.final_rows``) drop to it.
+LOWER_BAND: dict[str, MatchBand] = {"strong": "good", "good": "borderline"}
 
 
 def _field(value: Any, name: str, default: Any = None) -> Any:
@@ -220,6 +224,7 @@ def compute_match_score(
         band = "good"
     else:
         band = "borderline"
+    band = _below_profile_band(band, dimensions["seniority"], source, preferred)
     return MatchScore(
         value=value,
         band=band,
@@ -243,6 +248,23 @@ def _value(dimensions: dict[str, MatchDimension], total_weight: int, *, graded: 
     return round(100 * earned / total_weight)
 
 
+def _below_profile_band(band: MatchBand, seniority: MatchDimension, source: ExtractedJob | None,
+                        preferred: Any) -> MatchBand:
+    """``band`` one step lower when the title names an early-career level below the profile's preferred levels
+    (``names_level_below_profile``), noted in the seniority evidence.
+
+    The level counts even when the profile does not require it (``seniority.required: false``): A/B session fs2
+    ranked "Software Engineer, New Grad - Frontend" strong in the top 25 of a mid-level profile. The score is kept,
+    so the row still ranks by it within its new band.
+    """
+    terms = [term for term in preferred if isinstance(term, str)] if isinstance(preferred, (list, tuple)) else []
+    if band not in LOWER_BAND or source is None or not names_level_below_profile(source.title, terms):
+        return band
+    note = "Title names an early-career level below the profile's preferred level"
+    seniority.evidence = f"{seniority.evidence} | {note}" if seniority.evidence else note
+    return LOWER_BAND[band]
+
+
 def _grade_evidence(
     dimensions: dict[str, MatchDimension], eligibility: Any, source: ExtractedJob | None, preferred: Any,
 ) -> None:
@@ -258,4 +280,4 @@ def _grade_evidence(
         dimensions["eligibility"].strength = _INDIRECT_STRENGTH["eligibility"]
 
 
-__all__ = ["SCORE_VERSION", "MatchDimension", "MatchScore", "compute_match_score"]
+__all__ = ["LOWER_BAND", "SCORE_VERSION", "MatchDimension", "MatchScore", "compute_match_score"]

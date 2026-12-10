@@ -316,6 +316,14 @@ def test_a_spent_guess_share_skips_that_vendors_guesses_but_not_a_named_board():
     assert named.status == "verified" and named.seed.seed_id == "greenhouse:zeta"
 
 
+def test_a_name_a_posting_gave_keeps_its_guesses_past_the_guess_share():
+    """Feed hints and aggregator leads come after the agent's seed rounds: the guess share must not cut them first."""
+    seen: list[str] = []
+    client = _budget_client(_rootstock_handler(seen), {"greenhouse": 130})
+    res = verify_proposal(Proposal("RootstockLabs", title="Financial Controller Lead"), client=client, timeout=5)
+    assert res.candidate is not None and res.candidate["board"] == "rootstocklabsltd"
+
+
 def test_a_name_only_proposal_whose_guesses_were_all_skipped_reports_the_vendor_budget():
     spent = dict.fromkeys(("greenhouse", "lever", "ashby", "recruitee", "teamtailor", "pinpoint"), 200)
     spent.update(dict.fromkeys(LOW_YIELD_VENDORS, 200))
@@ -323,3 +331,46 @@ def test_a_name_only_proposal_whose_guesses_were_all_skipped_reports_the_vendor_
     client = _budget_client(lambda request: seen.append(str(request.url)) or httpx.Response(404), spent)
     res = verify_proposal(Proposal("Zeta Analytics Labs"), client=client, timeout=5)
     assert seen == [] and res.reason == "vendor_budget_exhausted"
+
+
+# --- legal-suffix slugs for title-hinted names (A/B session ab-fin5) ------------------------------------------------
+
+def _rootstock_handler(seen: list[str]):
+    def handler(request):
+        seen.append(str(request.url))
+        if request.url.host == "boards-api.eu.greenhouse.io" and request.url.path == "/v1/boards/rootstocklabsltd/jobs":
+            return httpx.Response(200, json={"jobs": [{
+                "id": 7, "title": "Financial Controller Lead", "location": {"name": "Remote - Europe"},
+                "absolute_url": "https://job-boards.eu.greenhouse.io/rootstocklabsltd/jobs/7"}]})
+        return httpx.Response(404)
+    return handler
+
+
+def test_a_hinted_name_finds_its_board_under_a_legal_suffix_slug_on_the_eu_host():
+    """RootstockLabs' board is Greenhouse EU ``rootstocklabsltd``; the name carries no legal form."""
+    seen: list[str] = []
+    p = Proposal("RootstockLabs", title="Financial Controller - Lead")  # the aggregator hit's punctuation
+    res = verify_proposal(p, client=make_client(_rootstock_handler(seen)), timeout=5)
+    assert res.candidate is not None and (res.candidate["ats"], res.candidate["board"]) == (
+        "greenhouse", "rootstocklabsltd")
+    assert res.seed is not None and res.seed.source_type == "feed_hint"  # it lists the hinted posting
+    suffixed = [url for url in seen if "rootstocklabsinc" in url or "rootstocklabsltd" in url]
+    assert len(suffixed) <= 14  # one joined slug per suffix on the main vendors (Greenhouse asks two hosts)
+
+
+def test_legal_suffix_slugs_need_a_title_hint_and_a_name_without_a_legal_form():
+    for p in (Proposal("RootstockLabs"), Proposal("RootstockLabs Ltd", title="Financial Controller Lead")):
+        seen: list[str] = []
+        verify_proposal(p, client=make_client(_rootstock_handler(seen)), timeout=5)
+        assert not any("rootstocklabsinc" in url for url in seen)
+        assert p.company.endswith("Ltd") or not any("rootstocklabsltd" in url for url in seen)
+
+
+def test_lists_title_ignores_punctuation_between_words():
+    from types import SimpleNamespace
+
+    from ultron.seeds.ownership import lists_title
+
+    jobs = [SimpleNamespace(title="Financial Controller Lead")]
+    assert lists_title(jobs, "Financial Controller - Lead") and lists_title(jobs, "financial  controller lead")
+    assert not lists_title(jobs, "Financial Controller") and not lists_title(jobs, " - ")

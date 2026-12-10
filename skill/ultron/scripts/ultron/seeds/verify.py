@@ -28,7 +28,7 @@ from ultron.seeds.guess_deferral import (
     has_guess_room,
     split_guesses,
 )
-from ultron.seeds.guesses import guessed_boards
+from ultron.seeds.guesses import guessed_boards, legal_suffix_guesses
 from ultron.seeds.inventory import (
     OTHER_COMPANY_SOURCE_TYPE,
     UNCONFIRMED_SEED_PRIORITY,
@@ -244,8 +244,10 @@ def verify_proposal(
                     jobs = answered[key]  # a guessed board the page now links: judge it again, no new request
                 elif ats in skipped_vendors:
                     continue
-                elif mode == "guess" and not has_guess_room(client, ats, guess_share(ats, evidence)):
-                    vendor_budget = True  # the run's guess share of this vendor is spent: not checked
+                elif mode == "guess" and not p.title and not has_guess_room(client, ats, guess_share(ats, evidence)):
+                    # The run's guess share of this vendor is spent: not checked. A name a posting gave (feed hints
+                    # and aggregator leads, a capped few per run) still gets its guesses within the verify share.
+                    vendor_budget = True
                     continue
                 else:
                     seen.add(key)
@@ -367,6 +369,9 @@ def verify_proposal(
     evidence = evidenced_vendors(p, links)
     if not stopped and (found := probe(deferred_guesses(low_yield, evidence), "guess")):
         return found
+    if not stopped and doubtful is None and not budget_spent and p.title and (main_guesses or low_yield):
+        # A name a fitting posting gave, with no board under any of its slugs: its board may add a legal form.
+        probe(legal_suffix_guesses(p.company), "guess")
     if budget_spent:
         return budget_exhausted()
     if doubtful is not None:

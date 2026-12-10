@@ -24,6 +24,7 @@ Ownership = Literal["name_match", "ownership_unknown", "wrong_tenant"]
 
 # A name with one core word or a short key ("Acme", "Acme GmbH", "Nova") is shared by many companies.
 _SHORT_COMPANY_KEY = 6
+_TITLE_WORD_RE = re.compile(r"\w+")
 
 
 def vendor_company_names(jobs) -> set[str]:
@@ -66,11 +67,15 @@ def is_short_name(company: str) -> bool:
     return len(words) < 2 or len("".join(words)) < _SHORT_COMPANY_KEY
 
 
+def _title_words(title: str) -> str:
+    return " ".join(_TITLE_WORD_RE.findall(str(title or "").casefold()))
+
+
 def lists_title(jobs, title: str) -> bool:
-    """Whether one of the board's postings has ``title`` (case and spacing ignored)."""
-    wanted = " ".join(title.casefold().split())
-    return bool(wanted) and any(" ".join(str(getattr(job, "title", "") or "").casefold().split()) == wanted
-                                for job in jobs)
+    """Whether one of the board's postings has ``title`` (case, spacing and punctuation between words ignored:
+    an aggregator's "Financial Controller - Lead" is the board's "Financial Controller Lead")."""
+    wanted = _title_words(title)
+    return bool(wanted) and any(_title_words(getattr(job, "title", "")) == wanted for job in jobs)
 
 
 def guessed_board_ownership(p: Claim, jobs) -> Ownership:

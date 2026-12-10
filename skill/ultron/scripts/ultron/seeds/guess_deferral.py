@@ -5,9 +5,10 @@ vendors and found no board with them. ``verify_proposal`` therefore tries their 
 guesses and the careers-page hop, at most ``LOW_YIELD_GUESS_CAP`` of them per proposal. A vendor that the proposal's
 own domain or URLs, or a link on its careers page, point to keeps every guess.
 
-Slug guesses also stop once the run has spent ``GUESS_VENDOR_SHARE`` of a vendor's request cap
-(``LOW_YIELD_GUESS_SHARE`` for a low-yield vendor nothing points to), so guessing can never take the requests that
-discover and fetch need for the boards already known.
+Slug guesses for a name with no posting title also stop once the run has spent ``GUESS_VENDOR_SHARE`` of a vendor's
+request cap (``LOW_YIELD_GUESS_SHARE`` for a low-yield vendor nothing points to), so guessing can never take the
+requests that discover and fetch need for the boards already known. Names a fitting posting gave (feed hints and
+aggregator leads, a capped few per run) are exempt: they come after the agent's seed rounds and would be cut first.
 """
 
 from __future__ import annotations

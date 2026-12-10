@@ -156,3 +156,22 @@ def test_registry_workday_icims_taleo_and_parser_fallbacks():
     )
     parsed = registry.parse_ats_page(page)
     assert parsed.apply_url == "unknown.example/job"
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("Acme", True),
+    ("Société Générale Investment Banking", True),
+    ("", False),
+    ("Acme - https://jobs.lever.co/acme/1", False),
+    ("see www.acme.example", False),
+    ("At Acme we are looking for a Data Engineer with deep expertise", False),
+])
+def test_plausible_company_name(name, expected):
+    assert registry.plausible_company_name(name) is expected
+
+
+def test_a_sentence_hint_does_not_name_the_seed():
+    hint = "At Acme we are looking for a Data Engineer - https://jobs.lever.co/acme/123"
+    seed = extract_seed_from_url("https://jobs.lever.co/acme/123", hint)
+    assert seed is not None and seed.company == "Acme"
+    assert registry.board_display_name("acme-labs-2") == "Acme Labs"

@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from ultron.core.ats.identity import seed_identity
-from ultron.core.ats.registry import extract_seed_from_url
+from ultron.core.ats.registry import board_display_name, extract_seed_from_url, plausible_company_name
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
 from ultron.core.ats.vendors import SUPPORTED_ATS_NAMES
 from ultron.core.models import AtsBoardSeed
@@ -72,6 +72,14 @@ def _tags(value: object) -> list[str]:
     return list(dict.fromkeys(str(t).strip() for t in raw if str(t or "").strip()))
 
 
+def _stored_company(value: object, board: str) -> str:
+    """A stored row's company name, or the name its board spells when the stored one is a sentence or a URL."""
+    company = str(value or "").strip()
+    if not company or plausible_company_name(company):
+        return company or board
+    return board_display_name(board) or board
+
+
 def parse_rows(rows: list) -> list[AtsBoardSeed]:
     """Parse raw YAML row dictionaries into ``AtsBoardSeed`` objects."""
     seeds: list[AtsBoardSeed] = []
@@ -84,7 +92,7 @@ def parse_rows(rows: list) -> list[AtsBoardSeed]:
             seed_id = make_seed_id(ats, board)
             seed = AtsBoardSeed(
                 seed_id=seed_id,
-                company=str(row.get("company", "")).strip() or board,
+                company=_stored_company(row.get("company"), board),
                 ats=ats,
                 board_identifier=board,
                 enabled=_coerce_bool(row.get("enabled", True)),

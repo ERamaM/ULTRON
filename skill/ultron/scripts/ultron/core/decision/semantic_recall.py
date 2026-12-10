@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultron.core.decision.ambiguity import RoleTitleSignal, criteria_strings
+from ultron.core.rules.lead_titles import recombines_lead_and_field
 from ultron.core.rules.role_matching import role_family_nouns
 from ultron.core.rules.term_matching import find_terms, normalize_text
 
@@ -31,7 +32,9 @@ BODY_CHARS = 6000
 CORE_WEIGHT = 1.0
 RELATED_WEIGHT = 0.6
 # A title holding only related words needs this many distinct profile terms in its description: "Senior Account
-# Executive" shares "account" with "accounting manager", and only the description tells the two apart.
+# Executive" shares "account" with "accounting manager", and only the description tells the two apart. A title that
+# puts the field of one profile term under the lead of another ("Head of Accounting" for "head of finance" and
+# "accounting manager", ``recombines_lead_and_field``) needs none.
 MIN_BODY_TERMS_FOR_RELATED = 2
 # Share of the title's words a core match must cover alone. Plain coverage, not weighted by rarity: a run's titles
 # were already searched for the family, so its own words are common there.
@@ -90,7 +93,8 @@ class SemanticRecall:
     def __init__(self, criteria: Mapping[str, Any] | None, titles: Iterable[str] = ()) -> None:
         criteria = criteria if isinstance(criteria, Mapping) else {}
         self.signal = RoleTitleSignal.from_criteria(criteria)
-        nouns = role_family_nouns(criteria_strings(criteria, _TITLE_SOURCES))
+        self.role_terms = tuple(criteria_strings(criteria, _TITLE_SOURCES))
+        nouns = role_family_nouns(self.role_terms)
         self.nouns = frozenset(normalize_text(noun) for noun in nouns)
         seniority = criteria.get("seniority") if isinstance(criteria.get("seniority"), Mapping) else {}
         self.exclusions = tuple(criteria_strings(criteria, _EXCLUSION_SOURCES)
@@ -144,7 +148,8 @@ class SemanticRecall:
             return None
         coverage = sum(weight for weight in weights.values() if weight == CORE_WEIGHT) / len(words)
         body_terms = tuple(sorted(find_terms(body[:BODY_CHARS], self.signal.phrases)))
-        if coverage < MIN_CORE_COVERAGE and len(body_terms) < MIN_BODY_TERMS_FOR_RELATED:
+        if (coverage < MIN_CORE_COVERAGE and len(body_terms) < MIN_BODY_TERMS_FOR_RELATED
+                and not recombines_lead_and_field(title[:TITLE_CHARS], self.role_terms)):
             return None
         # Rarity among the run's titles only orders the matches.
         total = sum(self._idf(word) for word in words)

@@ -304,7 +304,7 @@ and across every stage and `seeds verify` call of that run, one request cap (the
 (HTTP 403) with no success between them, block the vendor for the rest of the run: its remaining boards and
 postings are recorded as `vendor_blocked` and get no request. Workable (90 seconds) and Workday (60 seconds) are
 only paused, at most three times per run each, because their rate limits lift by themselves; discover retries the boards it skipped during a pause once,
-after the other boards. Discover lists each vendor's boards in its own lane, with the lanes in parallel, so a slow
+after the other boards, and fetch retries a paused vendor's postings once after the other pages, waiting at most 10 minutes in all for the pause to end (a longer pause skips them as `vendor_blocked` at once). Discover lists each vendor's boards in its own lane, with the lanes in parallel, so a slow
 or paused vendor only delays its own boards. Once only paused vendors are left, it waits at most 30 seconds more:
 boards whose pause lasts longer are recorded as `vendor_paused_timeout`, get no request and stay eligible next run. Verification stops at half of the cap. Discover may spend another half on top of what
 verification spent, but never more than three quarters of the cap, so fetch always keeps at least a quarter; discover splits its part evenly between the run's Workday boards. Boards or postings left

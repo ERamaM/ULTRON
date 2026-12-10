@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ import yaml
 
 from ultron.cli import main
 from ultron.profiles import store as profiles
+from ultron.stages import finalize as finalize_stage
 from ultron.storage import runs
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -69,6 +71,24 @@ def test_replay_matches_the_recorded_run_and_writes_nothing(capsys):
     assert _digest(folder) == before
     assert sorted(p.name for p in home.rglob("*")) == home_before
     assert os.environ["ULTRON_HOME"] == str(home)
+
+
+def test_replay_ranks_postings_as_of_the_archived_run_date(monkeypatch, capsys):
+    run_id = _finished_run(capsys)
+    archived = runs.load_run(run_id)
+    archived["created_at"] = "2026-10-14T18:45:00+00:00"
+    runs._write_run(run_id, archived)
+    original_rank = finalize_stage.rank_final_rows
+    rank_dates = []
+
+    def observe_rank_date(rows, **options):
+        rank_dates.append(options["today"])
+        return original_rank(rows, **options)
+
+    monkeypatch.setattr(finalize_stage, "rank_final_rows", observe_rank_date)
+    replay_run.replay_run(run_id)
+
+    assert rank_dates == [date(2026, 10, 14)]
 
 
 def test_recorded_agent_evaluations_are_reused_unless_disabled(capsys):

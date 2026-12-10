@@ -114,13 +114,14 @@ def _blocks(text: str, ref: date) -> list[tuple[ClaimScope, str]]:
     entries = experience.parse_date_ranges_from_lines(work, as_of=ref)
     if not entries:
         return [(ClaimScope(), text)]
-    out = [(ClaimScope(), "\n".join(
-        line for name, lines in sections.items() if name != "experience" for line in lines
-    ))]
+    # Experience lines above the first role are unscoped; each role owns its lines from its heading on,
+    # so a statement between a role's title and its dates is still checked.
+    unscoped = [line for name, lines in sections.items() if name != "experience" for line in lines]
+    out = [(ClaimScope(), "\n".join([*unscoped, *work[:entries[0].heading_line_index]]))]
     for index, entry in enumerate(entries):
         scope = identify_role_scope(entry.title_hint)
         end = entries[index + 1].heading_line_index if index + 1 < len(entries) else len(work)
-        out.append((scope, "\n".join(work[entry.line_index + 1:end])))
+        out.append((scope, "\n".join(work[entry.heading_line_index:end])))
     return out
 
 

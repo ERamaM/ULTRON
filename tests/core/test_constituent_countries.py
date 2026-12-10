@@ -65,3 +65,10 @@ def test_the_filter_drops_such_postings_before_the_agent():
                        apply_url="https://example.com/1", domain="example.com")
     assert filter_stage.outside_profile_scope(job, ENGLAND) is True
     assert filter_stage.outside_profile_scope(job, WHOLE_UK) is False
+
+
+def test_a_preferred_locality_in_another_constituent_country_stays_open():
+    # Codex review of #267: a profile naming Cardiff as well as England is at home in Cardiff, Wales.
+    profile = {"location_scope": {"preferred": ["England", "Cardiff"]}}
+    assert other_country_restriction("Cardiff, Wales, United Kingdom", "", profile, "", remote_job=False) is None
+    assert other_country_restriction("Swansea, Wales, United Kingdom", "", profile, "", remote_job=False) == "wales"

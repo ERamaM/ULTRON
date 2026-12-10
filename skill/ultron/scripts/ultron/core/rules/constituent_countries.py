@@ -34,6 +34,13 @@ def _scoped_constituents(preferred: Iterable[str]) -> list[tuple[frozenset[str],
     return scoped
 
 
+def _preferred_localities(preferred: Iterable[str]) -> tuple[str, ...]:
+    """The preferred places that are neither a constituent country nor a spelling of its state ("Cardiff", "London")."""
+    names = {name for state, parts in CONSTITUENT_COUNTRIES for name in (*state, *parts)}
+    places = (normalize_text(str(place)).strip() for place in preferred)
+    return tuple(place for place in places if place and place not in names)
+
+
 def _entry_constituent(entry: str, parts: tuple[str, ...]) -> str | None:
     """The constituent a location entry names as one of its comma-separated pieces ("Cardigan, Wales, UK"), else
     ``None``: "Prince of Wales Hospital" or "New South Wales" name no constituent country."""
@@ -46,8 +53,12 @@ def other_constituent(fields: str, preferred: Iterable[str], accepted: Iterable[
 
     Applies only when ``preferred`` names a constituent country ("South East England") and no spelling of its state.
     Every entry of the field must name a constituent outside that scope and outside the ``accepted`` eligibility
-    terms; an entry in scope or naming no constituent ("St Austell, United Kingdom") leaves the field open.
+    terms; an entry in scope or naming no constituent ("St Austell, United Kingdom") leaves the field open, and so
+    does a field naming one of the other preferred places ("Cardiff" for a profile preferring England and Cardiff).
     """
+    preferred = list(preferred)
+    if find_terms(normalize_text(fields or ""), _preferred_localities(preferred)):
+        return None  # a place the profile names itself ("Cardiff" beside "England") is a home
     accepted_terms = {normalize_text(str(term)).strip() for term in accepted}
     entries = [entry for entry in _ENTRY_SPLIT_RE.split(fields or "") if entry.strip()]
     for named, parts in _scoped_constituents(preferred):

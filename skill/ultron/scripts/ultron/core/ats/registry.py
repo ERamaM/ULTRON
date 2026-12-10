@@ -22,6 +22,7 @@ from ultron.core.ats.vendors import (
 from ultron.core.extractors.base import parse_generic
 from ultron.core.extractors.parser_factory import ParserFn, parser_for_vendor
 from ultron.core.models import AtsBoardSeed, ExtractedJob, JobRawPage
+from ultron.infra.urlpolicy import URLRejected, admit_url
 
 SeedExtractorFn = Callable[[str, str], str | None]
 # Board identifiers kept in their original case: Workday site segments, Occupop share tokens, CandidateManager ids,
@@ -648,9 +649,16 @@ def parse_ats_page(page: JobRawPage, ats_hints: dict[str, str] | None = None) ->
 def extract_seed_from_url(url: str, company_hint: str) -> AtsBoardSeed | None:
     """Extract an ``AtsBoardSeed`` from a candidate board or job URL, or return None."""
     raw_url = str(url or "").strip()
-    normalized_url = raw_url if "://" in raw_url else f"https://{raw_url}"
-    parsed = urlparse(normalized_url)
-    host = parsed.netloc.lower()
+    normalized_url = f"https:{raw_url}" if raw_url.startswith("//") else raw_url
+    if "://" not in normalized_url:
+        normalized_url = f"https://{normalized_url}"
+    try:
+        host = admit_url(normalized_url).hostname
+    except URLRejected:
+        return None
+    # Vendor extractors expect the host alone; retain the exact path and query carrying the board token.
+    authority = f"[{host}]" if ":" in host else host
+    normalized_url = urlparse(normalized_url)._replace(netloc=authority).geturl()
     spec = match_vendor_spec_by_domain(host)
     if spec is not None and spec.name not in _WWW_BOARD_VENDORS and any(
         _is_marketing_vendor_host(host, domain) for domain in spec.domains if domain.count(".") == 1

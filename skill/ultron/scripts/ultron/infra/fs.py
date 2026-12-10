@@ -69,15 +69,17 @@ def _publish_new_file(temporary: str, path: Path, content: bytes) -> bool:
 
 def _exclusive_create(path: Path, content: bytes) -> bool:
     """Create ``path`` only if it does not exist and write ``content``; a failed write removes the partial file."""
-    created = False
     try:
-        with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
-            created = True
-            file.write(content)
-    except BaseException as exc:
-        if created:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    complete = False
+    try:
+        with os.fdopen(descriptor, "wb", closefd=False) as handle:
+            handle.write(content)
+        complete = True
+    finally:
+        os.close(descriptor)
+        if not complete:
             path.unlink(missing_ok=True)
-        elif isinstance(exc, FileExistsError):
-            return False
-        raise
     return True

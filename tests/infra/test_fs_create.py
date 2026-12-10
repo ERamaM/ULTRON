@@ -24,9 +24,11 @@ def test_fallback_write_failure_removes_the_partial_file(tmp_path, monkeypatch):
     monkeypatch.setattr(fs.os, "link", _no_hard_links)
     monkeypatch.setattr(fs, "_RENAME_IS_EXCLUSIVE", False)
 
+    fdopen = fs.os.fdopen
+
     @contextmanager
-    def partial_write(path, *args, **kwargs):
-        with open(path, *args, **kwargs) as handle:
+    def partial_write(descriptor, *args, **kwargs):
+        with fdopen(descriptor, *args, **kwargs) as handle:
             class Writer:
                 def write(self, content):
                     handle.write(content[:1])
@@ -34,7 +36,7 @@ def test_fallback_write_failure_removes_the_partial_file(tmp_path, monkeypatch):
 
             yield Writer()
 
-    monkeypatch.setattr(fs, "open", partial_write, raising=False)
+    monkeypatch.setattr(fs.os, "fdopen", partial_write)
     with pytest.raises(OSError, match="disk full"):
         fs.atomic_create_bytes(tmp_path / "out.bin", b"data")
     assert list(tmp_path.iterdir()) == []

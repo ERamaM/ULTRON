@@ -62,3 +62,10 @@ def test_profiles_that_also_target_mid_levels_keep_them():
     criteria = copy.deepcopy(PROFILE["criteria"])
     criteria["seniority"]["required"] = False
     assert not names_excluded_level("Intermediate Backend Engineer", criteria)
+
+
+def test_a_below_senior_level_the_profile_prefers_is_not_vetoed():
+    # Codex review of #265: "pleno, senior" asks for pleno roles too.
+    assert not names_below_senior_level("Backend Engineer Pleno", ("pleno", "senior"))
+    assert not names_below_senior_level("Associate Backend Engineer", ("associate", "senior"))
+    assert names_below_senior_level("Intermediate Backend Engineer", ("pleno", "senior"))

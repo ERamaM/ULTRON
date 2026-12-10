@@ -280,13 +280,15 @@ def names_below_senior_level(title: str, preferred_terms: Iterable[str]) -> bool
     "Pleno" backend roles of a senior profile to the agent, which dropped every one.
 
     A title that also names a preferred level once those words are left out ("Pleno/Senior", "Senior Compiler
-    Engineer, Intermediate Representation") is not below senior.
+    Engineer, Intermediate Representation") is not below senior, nor is a level the preferred terms name themselves.
     """
     preferred_terms = tuple(preferred_terms)
     if not targets_senior_level(preferred_terms):
         return False
     low = " ".join(normalize_text(title)[:_LEVEL_TITLE_CHARS].split())
-    if not (find_terms(low, BELOW_SENIOR_TITLE_TERMS) or _ASSOCIATE_LEVEL_RE.search(low)):
+    named = [*find_terms(low, BELOW_SENIOR_TITLE_TERMS), *(["associate"] if _ASSOCIATE_LEVEL_RE.search(low) else [])]
+    # A level the profile itself prefers ("pleno, senior") is never below what it asks for (Codex review of #265).
+    if not named or find_terms(" | ".join(preferred_terms), named):
         return False
     rest = _ASSOCIATE_LEVEL_RE.sub(" ", _BELOW_SENIOR_RE.sub(" ", low))
     return not find_terms(rest, preferred_terms)

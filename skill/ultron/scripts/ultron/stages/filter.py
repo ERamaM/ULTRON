@@ -30,7 +30,7 @@ from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WOR
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
 from ultron.core.rules.region_countries import names_only_emea_regions_outside_scope
 from ultron.core.rules.role_matching import names_excluded_title, role_family_nouns, role_negatives_for
-from ultron.core.rules.seniority_levels import names_excluded_student_level
+from ultron.core.rules.seniority_levels import names_below_senior_level, names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
@@ -187,7 +187,8 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
 
 def names_excluded_level(title: str, criteria: dict | None, role_terms: tuple[str, ...] = ()) -> bool:
     """Whether ``title`` names a level the profile's ``seniority.excluded_terms`` exclude, a student or internship
-    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern").
+    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern"), or a level
+    below senior for a profile that requires only senior levels (``names_below_senior_level``).
 
     Student and internship terms are read only through ``names_excluded_student_level``, so a profile that targets
     such a role ("Internship Advisor") never reads its own title as an excluded level.
@@ -196,7 +197,10 @@ def names_excluded_level(title: str, criteria: dict | None, role_terms: tuple[st
     excluded = tuple(str(term) for term in (seniority or {}).get("excluded_terms") or () if str(term).strip()) \
         if isinstance(seniority, dict) else ()
     other_levels = [term for term in excluded if normalize_text(term) not in STUDENT_LEVEL_TRIGGER_TERMS]
-    return bool(find_terms(title, other_levels) or names_excluded_student_level(title, excluded, role_terms))
+    below_senior = isinstance(seniority, dict) and seniority.get("required") is not False and names_below_senior_level(
+        title, tuple(str(term) for term in seniority.get("preferred_terms") or ()))
+    return bool(find_terms(title, other_levels) or below_senior
+                or names_excluded_student_level(title, excluded, role_terms))
 
 
 def location_order(job: ExtractedJob, criteria: dict | None) -> int:

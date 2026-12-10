@@ -40,6 +40,7 @@ from ultron.core.rules.role_matching import (
 )
 from ultron.core.rules.seniority_levels import (
     junior_level_unsure,
+    names_below_senior_level,
     names_excluded_student_level,
     targets_junior_level,
 )
@@ -171,7 +172,7 @@ class HeuristicEvaluator:
             level_terms=getattr(profile, "seniority_preferred_terms", ()) or None,
             excluded_level_terms=getattr(profile, "seniority_excluded_terms", ()) or None,
             target_titles=getattr(profile, "target_titles", ()),
-        )
+        ) and not self._below_senior_level(job)
         allowed = is_allowed_family(
             job.title,
             job.body_text,
@@ -184,6 +185,13 @@ class HeuristicEvaluator:
         if signals is not None and int(signals.role_score) >= ROLE_FAMILY_PASS_SCORE:
             allowed = True
         return senior, allowed
+
+    def _below_senior_level(self, job: ExtractedJob) -> bool:
+        """A title naming a level below senior ("Semi Senior", "Intermediate") for a senior-only profile."""
+        profile = getattr(self.cfg, "evaluation_profile", None)
+        if profile is None or profile.seniority == "any":
+            return False
+        return names_below_senior_level(job.title or "", profile.seniority_preferred_terms)
 
     def _criteria(self) -> dict | None:
         snapshot = self.cfg.search_profile_snapshot
@@ -288,7 +296,7 @@ class HeuristicEvaluator:
         profile = getattr(self.cfg, "evaluation_profile", None)
         preferred = tuple(getattr(profile, "seniority_preferred_terms", ()) or ())
         excluded = tuple(getattr(profile, "seniority_excluded_terms", ()) or ())
-        if excluded and find_terms(job.title or "", excluded):
+        if (excluded and find_terms(job.title or "", excluded)) or self._below_senior_level(job):
             return False
         if targets_junior_level(preferred):
             return junior_level_unsure(job.title or "", job.body_text or "", preferred, excluded)

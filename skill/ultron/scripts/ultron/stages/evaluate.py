@@ -7,6 +7,7 @@ otherwise); ``evaluate`` itself has no declared prerequisite in ``runs.STAGE_REQ
 from __future__ import annotations
 
 import json
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -19,6 +20,10 @@ from ultron.storage import runs
 
 EXCERPT_CHARS = 1500
 GEO_EXCERPT_CHARS = 800
+# A location listing more places than this is shown as a count, the profile's places in it and a short sample: a job
+# feed lists every country it accepts (about 200 for "anywhere"), twice per item (location and remote text).
+MAX_LISTED_PLACES = 12
+SAMPLE_PLACES = 5
 
 
 class RecordError(ValueError):
@@ -89,6 +94,32 @@ def record_evaluations(run_id: str, path: Path) -> dict:
     }
 
 
+def _fold(text: str) -> str:
+    folded = unicodedata.normalize("NFKD", text)
+    return " ".join("".join(ch for ch in folded if not unicodedata.combining(ch)).casefold().split())
+
+
+def compact_place_list(text: str, home_terms: tuple[str, ...]) -> str:
+    """``text``, or for a list of more than ``MAX_LISTED_PLACES`` comma-separated places a short summary.
+
+    The summary keeps the count, every listed place that a profile home term names ("Spain" for "Remote Spain") and
+    the first ``SAMPLE_PLACES`` places: "198 places incl. Spain (e.g. Albania, Andorra, ...)".
+    """
+    places = [part.strip() for part in str(text or "").split(",") if part.strip()]
+    if len(places) <= MAX_LISTED_PLACES:
+        return text
+    homes = [f" {_fold(term)} " for term in home_terms if term]
+    found = [place for place in places if any(f" {_fold(place)} " in home for home in homes)]
+    sample = ", ".join(places[:SAMPLE_PLACES])
+    incl = f" incl. {', '.join(dict.fromkeys(found))}" if found else ""
+    return f"{len(places)} places{incl} (e.g. {sample}, ...)"
+
+
+def _home_terms(run_id: str) -> tuple[str, ...]:
+    scope = ((runs.load_run(run_id).get("profile_snapshot") or {}).get("criteria") or {}).get("location_scope") or {}
+    return tuple(str(term) for key in ("preferred", "eligibility_terms") for term in (scope.get(key) or ()))
+
+
 def pending_batch(run_id: str, limit: int = 10) -> dict:
     """Return up to ``limit`` unevaluated ambiguous postings for ``run_id``."""
     _require_filter(run_id)
@@ -102,15 +133,16 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
     todo.sort(key=lambda r: ("semantic_rescue" in r, (r.get("heuristic") or {}).get("verdict") != "unsure",
                              "rescued_discard" not in r))
     items = []
+    homes = _home_terms(run_id)
     for row in todo[: max(limit, 0)]:
         job, heuristic = row["job"], row["heuristic"]
         item = {
             "identity_key": row["identity_key"],
             "title": job.get("title", ""),
             "company": job.get("company", ""),
-            "location": job.get("location", ""),
-            "remote_text": job.get("remote_text", ""),
-            "applicant_locations": (job.get("applicant_locations") or "")[:1000],
+            "location": compact_place_list(job.get("location", ""), homes),
+            "remote_text": compact_place_list(job.get("remote_text", ""), homes),
+            "applicant_locations": compact_place_list((job.get("applicant_locations") or "")[:1000], homes),
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
             "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
             "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),

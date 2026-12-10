@@ -220,3 +220,13 @@ def test_record_rejects_an_empty_or_missing_file(tmp_path, capsys):
         assert out["error"] == "invalid_evaluation" and "recorded" not in out
     assert not (runs.run_dir(run_id) / "evaluations.jsonl").exists()
     assert "evaluate" not in runs.load_run(run_id)["stages_done"]
+
+
+def test_compact_place_list_summarizes_long_country_lists():
+    from ultron.stages.evaluate import compact_place_list
+
+    places = ", ".join([f"Country {n}" for n in range(20)] + ["España", "Lithuania"])
+    out = compact_place_list(places, ("Remote Espana", "Remote EU"))
+    assert out == "22 places incl. España (e.g. Country 0, Country 1, Country 2, Country 3, Country 4, ...)"
+    assert compact_place_list("Remote - Spain, Lithuania", ("Spain",)) == "Remote - Spain, Lithuania"
+    assert compact_place_list(", ".join(f"C{n}" for n in range(13)), ()).startswith("13 places (e.g. C0")

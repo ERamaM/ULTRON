@@ -55,7 +55,8 @@ _PAY_WORD_RE = re.compile(
     re.IGNORECASE,
 )
 _CURRENCY = r"(?:[€$£]|\b(?:eur|euros?|usd|gbp|chf|pln|sek|nok|dkk)\b)"
-_AMOUNT = (rf"(?:{_CURRENCY}\s?)?\d+(?:[.,']\d{{3}})*(?:[.,]\d{{1,2}})?"
+# An amount never starts inside a digit run, so a long run of digits is tried once, not from every offset.
+_AMOUNT = (rf"(?:{_CURRENCY}\s?)?(?<![\d.,'])\d+(?:[.,']\d{{3}})*(?:[.,]\d{{1,2}})?"
            r"(?!\s?(?:m|mm|bn|million|billion|mio|mrd)\b)\s?k?\b" rf"(?:\s?{_CURRENCY})?")
 _PAY_AMOUNT_RE = re.compile(rf"{_AMOUNT}(?:\s?(?:-|–|to|bis)\s?{_AMOUNT})?", re.IGNORECASE)
 _PAY_MARKER_RE = re.compile(rf"{_CURRENCY}|\dk\b|\d\sk\b", re.IGNORECASE)

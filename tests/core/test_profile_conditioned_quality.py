@@ -233,6 +233,17 @@ def test_a_programme_role_is_not_an_intern_level(title):
     assert _outcome(_job(title, body="Run the early-careers programme and hiring."), profile) == "keep"
 
 
+@pytest.mark.parametrize("title", [
+    "Software Engineering Internship Program",
+    "Data Science Internship Program - Summer 2026",
+    "Internship Programme (Finance)",
+])
+def test_an_internship_programme_without_an_operator_role_is_a_student_level(title):
+    from ultron.core.rules.seniority_levels import names_excluded_student_level
+
+    assert names_excluded_student_level(title, ("intern", "junior"))
+
+
 def test_a_profile_role_term_with_a_student_word_is_never_an_intern_level():
     profile = _stage_profile(role_focus_terms=["internship advisor"], target_titles=["Internship Advisor"],
                              role_signal_terms=["students"])

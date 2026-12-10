@@ -26,7 +26,7 @@ STUDENT_LEVEL_TITLE_TERMS = (
 # ("Internship Coordinator", "Apprenticeship Programme Manager"), not the level of the role.
 STUDENT_PROGRAMME_ROLE_NOUNS = (
     "coordinator", "manager", "lead", "officer", "recruiter", "specialist", "director", "advisor", "adviser",
-    "partner", "program", "programme", "administrator", "consultant", "head", "coach", "mentor",
+    "partner", "administrator", "consultant", "head", "coach", "mentor",
 )
 # Student words that can name a programme ("Internship Coordinator"); "working student" or "trainee" never do.
 STUDENT_PROGRAMME_WORDS = frozenset({

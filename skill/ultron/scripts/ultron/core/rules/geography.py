@@ -354,9 +354,27 @@ _US_CODE = re.compile(r"(?<![\w.])US(?![\w.])")
 _NORTHERN_IRELAND = re.compile(r"\bnorthern\s+ireland\b")
 
 
-def _place_text(text: str) -> str:
-    """Normalized text with "US" spelled out and "Northern Ireland" read as the United Kingdom."""
-    return _NORTHERN_IRELAND.sub("united kingdom", normalize_text(_US_CODE.sub("United States", text or "")))
+# Places whose name holds a country's ("New Mexico"), read as the country they lie in.
+_LOOKALIKE_PLACES = {"new mexico": "united states"}
+_LOOKALIKE_PLACE_RE = re.compile(r"\bnew\s+mexico\b")
+
+
+def _rename_lookalike_places(normalized: str, keep: Iterable[str] = ()) -> str:
+    """Normalized text with each ``_LOOKALIKE_PLACES`` name replaced by its country, unless it is in ``keep``."""
+    keep = frozenset(keep)
+
+    def rename(match: re.Match[str]) -> str:
+        name = " ".join(match.group(0).split())
+        return match.group(0) if name in keep else _LOOKALIKE_PLACES[name]
+
+    return _LOOKALIKE_PLACE_RE.sub(rename, normalized)
+
+
+def _place_text(text: str, keep: Iterable[str] = ()) -> str:
+    """Normalized text with "US" spelled out, "Northern Ireland" read as the United Kingdom and a place whose name
+    holds a country's ("New Mexico") read as its own country, unless that place is in ``keep``."""
+    normalized = normalize_text(_US_CODE.sub("United States", text or ""))
+    return _NORTHERN_IRELAND.sub("united kingdom", _rename_lookalike_places(normalized, keep))
 
 
 def _names_home(text: str, homes: Iterable[str]) -> bool:
@@ -368,7 +386,8 @@ def _names_home(text: str, homes: Iterable[str]) -> bool:
     """
     homes = tuple(homes)
     as_written = tuple(home for home in homes if home != "ireland")
-    return bool(find_terms(_place_text(text), homes) or find_terms(normalize_text(text or ""), as_written))
+    written = _rename_lookalike_places(normalize_text(text or ""), homes)
+    return bool(find_terms(_place_text(text, homes), homes) or find_terms(written, as_written))
 
 
 # Federations whose own states license professions: a "state licence" there is not US evidence.

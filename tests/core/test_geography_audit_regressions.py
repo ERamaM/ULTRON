@@ -8,6 +8,7 @@ from ultron.core.models import ExtractedJob
 from ultron.core.rules.geography import (
     assess_geography,
     body_states_open_eligibility,
+    listed_countries,
     names_home_place,
     other_country_restriction,
 )
@@ -100,3 +101,17 @@ def test_pronoun_us_does_not_name_a_united_states_home():
 def test_upper_case_us_still_names_a_united_states_home():
     assert names_home_place("Remote - US", "", _crit("United States")) is True
     assert names_home_place("Remote - US", "", _crit("US")) is True
+
+
+# --- Places whose name holds a country's ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("location", "remote_job"), [("Albuquerque, New Mexico", False), ("Remote - New Mexico", True)])
+def test_new_mexico_is_a_us_state_not_mexico(location, remote_job):
+    assert other_country_restriction(location, "", _crit("United States"), "", remote_job=remote_job) is None
+    assert other_country_restriction(location, "", _crit("Mexico"), "", remote_job=remote_job) == "united states"
+    assert listed_countries(location) == frozenset({"united states"})
+
+
+def test_mexico_itself_still_limits():
+    assert other_country_restriction("Monterrey, Mexico", "", _crit("United States"), "", remote_job=False) == "mexico"

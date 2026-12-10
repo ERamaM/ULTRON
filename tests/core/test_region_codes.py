@@ -25,7 +25,8 @@ IRELAND = {"location_scope": {"preferred": ["Ireland"]}}
     ("Buderim, Sunshine Coast, QLD", "australia"),
     ("Frankston, VIC", "australia"),
     ("Sydney, NSW 2000", "australia"),
-    ("St Leonards, Sydney", "australia"),  # a major city after the locality
+    ("St Leonards, Sydney, NSW", "australia"),
+    ("St Leonards, Sydney", None),  # Sydney is in Nova Scotia too: no country without other evidence
     ("Southport, Gold Coast", "australia"),
     ("Toronto, ON", "canada"),
     ("Ottawa, ON", "canada"),
@@ -82,3 +83,8 @@ def test_a_code_naming_a_home_is_not_overridden_by_a_foreign_city():
     assert other_country_restriction("Brisbane; Seattle, WA", "", USA, "", remote_job=False) is None
     assert other_country_restriction("Brisbane; Joondalup, WA", "", AUSTRALIA, "", remote_job=False) is None
     assert other_country_restriction("Brisbane", "", USA, "", remote_job=False) == "australia"
+
+
+def test_a_bare_sydney_is_not_limited_for_a_canadian_profile():
+    # Codex review of #267: Sydney, Nova Scotia exists.
+    assert other_country_restriction("Sydney", "", CANADA, "", remote_job=False) is None

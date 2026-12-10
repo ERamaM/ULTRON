@@ -13,6 +13,7 @@ from ultron.core.ranker import dedupe_final_rows, rank_final_rows
 from ultron.core.ranker.final_rows import list_locations
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.reporting.export import write_outputs
+from ultron.core.rules.eligibility_evidence import drop_company_presence
 from ultron.core.rules.geography import (
     body_states_open_eligibility,
     geo_scope,
@@ -24,7 +25,7 @@ from ultron.core.rules.geography import (
     restricted_countries_label,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only
-from ultron.core.rules.hard_filters_signals import has_remote_work_hint
+from ultron.core.rules.hard_filters_signals import has_remote_work_hint, title_states_remote
 from ultron.core.rules.language_requirements import language_note, other_required_languages, valid_spoken_languages
 from ultron.core.rules.seniority_levels import (
     is_mid_level_posting,
@@ -142,16 +143,27 @@ def finalize(run_id: str) -> dict:
         agent_read = key in agent and evaluation.verdict in {"keep", "unsure"}
         agent_keep = key in agent and evaluation.verdict == "keep"
         remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
-        # A country explicitly qualifying a remote location needs role-level evidence to broaden its scope.
-        country_qualified_remote = (
-            has_remote_work_hint(job.location.lower()) and len(listed_countries(job.location)) == 1
+        # A country explicitly qualifying a remote location ("Remote, Poland" or a remote field "Remote Poland")
+        # needs role-level evidence to broaden its scope. So does a row the agent never judged whose location
+        # fields say nothing of remote work ("Warsaw", "Slovakia"): only the body made it look remote ("distributed
+        # team"), so it is checked as the job at its location and a company blurb in the body ("a leading European
+        # company", "distributed across the globe") no longer lifts the limit (A/B session fs1: unjudged keeps in
+        # Athens, Poland, Slovakia and Warsaw stayed confident keeps for a profile in Spain). A title that sets remote
+        # work apart ("Engineer (Remote, EU)") counts as such a field (Codex review of #266).
+        fields_remote = (has_remote_work_hint(f"{job.location}\n{job.remote_text}".lower())
+                         or title_states_remote(job.title or ""))
+        country_qualified_remote = any(
+            has_remote_work_hint(field.lower()) and len(listed_countries(field)) == 1
+            for field in (job.location, job.remote_text)
         )
-        needs_role_scope = agent_read or country_qualified_remote
+        needs_role_scope = agent_read or country_qualified_remote or not fields_remote
+        place_body = drop_company_presence(job.body_text)  # "we have offices in ... Spain" is not this job's place
         limited_to = other_country_restriction(
-            job.location, job.remote_text, criteria, job.body_text, remote_job=remote_job, body_lifts=not needs_role_scope,
+            job.location, job.remote_text, criteria, place_body,
+            remote_job=remote_job and (agent_read or fields_remote), body_lifts=not needs_role_scope,
         )
         if limited_to and ((agent_keep and names_open_country_list(job.location, job.remote_text))
-                           or (needs_role_scope and remote_job and body_states_open_eligibility(job.body_text, criteria))):
+                           or (needs_role_scope and remote_job and body_states_open_eligibility(place_body, criteria))):
             limited_to = None
         # Every listed country counts: "Canada; Portugal" is still open to a profile that takes jobs across Europe.
         open_country = limited_to and any(
@@ -206,7 +218,10 @@ def finalize(run_id: str) -> dict:
             detail=f"duplicate of earlier role company={row.company} title={row.title}",
             title=row.title, company=row.company, location=row.location,
         ), row_keys[id(row)], "dedup")
-    ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date())
+    # A row the agent read and kept ranks before, and outlasts the role cap over, every row it did not confirm.
+    agent_keeps = {id(row) for row in deduped if row_keys[id(row)] in agent and row.evaluation_verdict == "keep"}
+    ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date(),
+                             agent_keeps=agent_keeps)
     capped: list[FinalRow] = []
     if max_roles and len(ranked) > max_roles:
         capped = ranked[max_roles:]

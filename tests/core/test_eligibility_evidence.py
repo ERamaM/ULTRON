@@ -56,3 +56,39 @@ def test_quote_budget_reports_omission_without_splitting_or_duplicating():
     first = "Candidates must reside in Germany."
     second = "Visa sponsorship is not available."
     assert eligibility_quotes([first, first, second], len(first)) == ([first], True)
+
+
+@pytest.mark.parametrize(("sentence", "expected"), [
+    ("In Europe, we have a presence in Dublin, Germany, France, Spain and Italy currently.", True),
+    ("And now we’re expanding to help millions more drivers in the UK and Spain.", True),
+    ("Headquartered in Berlin, we serve customers worldwide.", True),
+    ("Tenemos presencia en España, Portugal y México.", True),
+    ("Unsere Standorte in Berlin und Wien wachsen.", True),
+    ("You will join our offices in Madrid as we expand to Portugal.", False),
+    ("This role can be based remotely anywhere in Spain.", False),
+    ("Remote within the EU, Seville Spain.", False),
+    ("Asistencia presencial en la oficina dos días por semana.", False),
+])
+def test_is_company_presence(sentence, expected):
+    from ultron.core.rules.eligibility_evidence import is_company_presence
+
+    assert is_company_presence(sentence) is expected
+
+
+def test_drop_company_presence_keeps_the_job_sentences_and_lines():
+    from ultron.core.rules.eligibility_evidence import drop_company_presence
+
+    text = "Location: Dublin, Ireland\nBuild query engines. In Europe, we have a presence in Spain and Italy.\nHybrid."
+    assert drop_company_presence(text) == "Location: Dublin, Ireland\nBuild query engines.\nHybrid."
+
+
+@pytest.mark.parametrize("sentence", [
+    "Headquartered in Berlin, employees can work remotely from anywhere in the EU.",
+    "With offices in Lisbon, team members may be based anywhere in Europe.",
+    "We have a presence in Spain and staff can work remotely from any EU country.",
+])
+def test_a_work_location_clause_keeps_a_company_presence_sentence(sentence):
+    # Codex review of #266: the work-eligibility clause of such a sentence was dropped with the company background.
+    from ultron.core.rules.eligibility_evidence import is_company_presence
+
+    assert is_company_presence(sentence) is False

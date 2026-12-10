@@ -33,8 +33,15 @@ def test_agent_level_caps_an_aggregator_row():
     assert _row("himalayas.app", agent="medium").eligibility == "medium"
 
 
+def test_an_unjudged_aggregator_row_is_never_confirmed():
+    # A/B session fs1: unjudged Himalayas rows were "confirmed" at score 100 from the aggregator's country list alone
+    # and filled most of the top 10, one a recruitment agency's "Data Engineer (Sweden)".
+    row = _row("himalayas.app", source="heuristic_fallback")
+    assert row.eligibility == "high"
+    assert row.match_score < _row("boards.greenhouse.io", source="heuristic_fallback").match_score
+
+
 @pytest.mark.parametrize("kwargs", [
-    {"source": "heuristic_fallback"},  # no agent verdict
     {"agent": "unknown"},  # the agent did not judge eligibility
     {"applicant_locations": "Spain"},  # structured applicant locations
 ])
@@ -44,3 +51,4 @@ def test_rules_keep_confirmed_without_a_lower_agent_verdict_or_with_structured_p
 
 def test_an_employer_page_keeps_the_rules_eligibility():
     assert _row("boards.greenhouse.io").eligibility == "confirmed"
+    assert _row("boards.greenhouse.io", source="heuristic_fallback").eligibility == "confirmed"

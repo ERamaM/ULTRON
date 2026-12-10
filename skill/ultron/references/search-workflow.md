@@ -31,9 +31,14 @@ executable named in `RUNTIME.md` (see SKILL.md). Every command prints **one JSON
 | preset | max roles kept | pages fetched | seeds queried | stored plan queries | new companies | seed target (rounds) |
 |---|---|---|---|---|---|---|
 | `fast` | 5 | 70 | 120 | 20 | 10 | 35 (2) |
-| `balanced` | 250 | 400 | 600 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
+| `balanced` | 250 | 1000 | 600 | 40 | 25 | 75 (3); 40 without a fitting seed pack |
 | `deep` (default) | 250 | 4000 | 1000 | 120 | 60 | 100 (3) |
 | `seed_boost` | 250 | 4000 | 1000 | 220 | 120 | 130 (4) |
+
+"Pages fetched" (`max_pages`) counts the candidates `fetch` reads, failed reads included, and a posting built
+from its board or feed listing without a request takes a slot too: `fetched` plus `failed` in fetch's output
+reaches it before any candidate is `capped` (a posting skipped because its vendor's budget ran out does
+not count).
 
 A profile that no bundled seed pack fits gets every missing board from your proposals, so `balanced` aims lower
 for it (40): `discover ats` also sweeps the boards of employers that the run's web search and feeds show hiring
@@ -435,6 +440,11 @@ Output:
 
 - Merges your verdicts with the heuristics, ranks, removes duplicates, applies the preset's role cap
   (`final_cap` = good roles cut by the cap; `fast` keeps only 5), records history and exports.
+- Every row you kept ranks before every row you did not confirm (not judged, or `unsure`), whatever their
+  scores, unless its score band is `ineligible`, so the role cap cuts unjudged rows first. Judge the postings
+  that matter most: an unjudged row can only fill the slots your keeps leave.
+  A posting on a job source's own site (a Himalayas page) ranks after employer postings with the same score,
+  and its eligibility is at most `high` unless you rated it or it lists structured applicant locations.
 - `unsure` rows stay in the results, flagged as unsure. A heuristic keep whose location is limited to a
   country outside the profile's home country also becomes `unsure`, with eligibility `unknown` and the note
   "location limited to <country>"; check it before recommending it. An `unsure` row (yours or the
@@ -444,6 +454,10 @@ Output:
   posting's structured applicant locations) limit it to another country, unless they list many countries or a
   body sentence about where the hire may work opens a region. For a row you kept or marked `unsure`, only its
   location fields decide this: a region named in the body (often the company blurb) does not lift the limit.
+  The same holds for a heuristic keep whose location fields name no remote work ("Warsaw") or tie remote work
+  to one country ("Remote Poland"): only a body sentence about where the hire may work lifts its limit.
+  A sentence about where the company is present ("we have a presence in ... Spain", "expanding to the UK
+  and Spain") is never eligibility evidence for the job.
 - For a full-remote profile, a posting listed once per city (same company, title and board) becomes one
   row whose location lists the cities.
 - A role you kept can still be dropped here (location conflict, duplicate, cap); those are listed in

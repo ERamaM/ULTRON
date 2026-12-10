@@ -580,3 +580,69 @@ def test_agent_keeps_in_a_city_named_with_city_or_a_country_code_are_dropped(cap
     assert "Taipei City" not in rows
     assert "Mohali, IND" not in rows
     assert rows["Madrid, Spain"]["evaluation_verdict"] == "keep"
+
+
+def test_unjudged_keeps_whose_fields_limit_them_to_another_country_need_review(capsys):
+    # A/B session fs1: heuristic keeps in Poland, Greece, Slovakia and Warsaw stayed confident keeps because a
+    # company blurb ("distributed across the globe", "a leading European company") or "distributed team" in the
+    # body lifted the limit their location fields set.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    blurb = " We are a leading European company, proudly distributed across the globe."
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Poland", "Remote Poland", ML_BODY + blurb),
+        ("Senior Machine Learning Engineer", "Athens, Attica, Greece", "Remote Athens, Attica, Greece", ML_BODY + blurb),
+        ("Senior Machine Learning Engineer", "Slovakia", "Slovakia",
+         ML_BODY + " Work from one of our Central European offices or from home." + blurb),
+        ("Senior Machine Learning Engineer", "Warsaw", "Warsaw", ML_BODY + " You join a distributed team."),
+        ("Senior Machine Learning Engineer", "Berlin, Germany", "Fully remote", ML_BODY + blurb),
+        ("Senior Machine Learning Engineer", "Germany", "Remote Germany",
+         ML_BODY + " This role can be based remotely within the EU."),
+    ], profile)
+    for place in ("Poland", "Athens, Attica, Greece", "Slovakia", "Warsaw"):
+        assert rows[place]["evaluation_verdict"] == "unsure", place
+        assert rows[place]["eligibility"] == "unknown", place
+        assert "location limited to" in rows[place]["eligibility_evidence"], place
+    assert rows["Berlin, Germany"]["evaluation_verdict"] == "keep"  # fully remote, no country in its remote field
+    assert rows["Germany"]["evaluation_verdict"] == "keep"  # a sentence about where the hire may work opens it
+
+
+def test_a_company_presence_sentence_is_no_eligibility_evidence(capsys):
+    # A/B session fs1: a Dublin row was "remote_spain"/"confirmed" from "we have a presence in ... Spain" and a Milan
+    # row "confirmed" from "we're expanding to help millions more drivers in the UK and Spain".
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Dublin, Ireland", "Dublin, Ireland",
+         ML_BODY + " In Europe, we have a presence in Dublin, Germany, France, Spain and Italy currently."),
+        ("Senior Machine Learning Engineer", "Milan", "Remote",
+         ML_BODY + " And now we’re expanding to help millions more drivers in the UK and Spain."),
+        ("Senior Machine Learning Engineer", "Valencia", "Remote - Spain", ML_BODY),
+        ("Senior Machine Learning Engineer", "Germany", "Remote", ML_BODY + " We have offices in Berlin and Madrid."),
+    ], profile)
+    assert rows["Germany"]["evaluation_verdict"] == "unsure"  # the offices sentence no longer lifts the limit
+    for place, phrase in (("Dublin, Ireland", "presence"), ("Milan", "expanding")):
+        assert rows[place]["eligibility"] != "confirmed", place
+        assert rows[place]["remote_policy"] != "remote_spain", place
+        assert phrase not in rows[place]["eligibility_evidence"], place
+        assert rows[place]["match_score"] < rows["Valencia"]["match_score"], place
+    assert rows["Valencia"]["eligibility"] == "confirmed"
+
+
+def test_an_agent_keep_whose_presence_sentence_also_opens_the_eu_stays(capsys):
+    # Codex review of #266: "Headquartered in Berlin, employees can work remotely from anywhere in the EU" was dropped
+    # whole as company background, so the agent keep stayed limited to Germany and was discarded.
+    body = ML_BODY + " Headquartered in Berlin, employees can work remotely from anywhere in the EU."
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Germany", "Remote Germany", body)],
+                verdicts={"Germany": "keep"})
+    assert rows["Germany"]["evaluation_verdict"] == "keep"
+
+
+def test_an_unjudged_keep_whose_title_states_remote_is_not_confined_to_its_city(capsys):
+    # Codex review of #266: "(Remote, EU)" in the title with only "Warsaw" in the location fields was limited to Poland.
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    rows = _run(capsys, [("Senior Machine Learning Engineer (Remote, EU)", "Warsaw", "Warsaw",
+                          ML_BODY + " This is a fully remote position.")], profile)
+    assert rows["Warsaw"]["evaluation_verdict"] == "keep"
+    assert "location limited" not in rows["Warsaw"]["eligibility_evidence"]

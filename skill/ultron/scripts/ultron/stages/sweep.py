@@ -42,6 +42,7 @@ _LOCK_FILE = ".sweep.lock"
 _SKIPPED = {"skipped": "already_done"}
 _FEED_COMPANIES = "feed_companies"
 _AGGREGATOR_TRIED = "aggregator_employers_tried"  # case-folded names, in the sweep fingerprint
+_LOCATOR_FIELDS = ("domain", "ats", "board", "careers_url", "source_url")
 
 
 class SweepRunning(RuntimeError):
@@ -54,32 +55,58 @@ def verify_feed_companies(run_id: str, *, aggregator_rows: list[dict] | None = N
 
     Like ``seeds verify``, feed names with no domain or board are verified only when a role-family posting named them.
     Aggregator employers came from the profile's own web searches, so they need no such posting; a feed name that is
-    also one of them is verified once.
+    also one of them is verified once, as the aggregator lead with the feed row's domain and URLs.
+    """
+    return verify_employer_leads(run_id, aggregator_rows=aggregator_rows, feeds=feeds)[0]
+
+
+def verify_employer_leads(run_id: str, *, aggregator_rows: list[dict] | None = None,
+                          feeds: bool = True) -> tuple[dict, list[str]]:
+    """``verify_feed_companies`` plus the names of the aggregator leads whose verification started.
+
+    Leads left unstarted because the run's request budget ran out are not in the list, so a later sweep tries them.
     """
     run = runs.load_run(run_id)
     settings = run["settings"]
-    leads = aggregator_rows or []
+    feed_rows = runs.read_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE)
+    leads = _with_feed_locators(aggregator_rows or [], feed_rows)
     rows, skipped = ([], 0)
     if feeds:
-        rows, skipped = feed_hint_window(runs.read_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE),
-                                         run.get("profile_snapshot"), settings["new_companies_per_run"])
+        rows, skipped = feed_hint_window(feed_rows, run.get("profile_snapshot"), settings["new_companies_per_run"])
         names = {row["company"].casefold() for row in leads}
-        rows = [row for row in rows
-                if not isinstance(row, dict) or str(row.get("company") or "").strip().casefold() not in names]
+        rows = [row for row in rows if not isinstance(row, dict) or _row_name(row) not in names]
     out = {"tried": 0, "verified": 0, "skipped_no_demand": skipped, "aggregator_leads": len(leads)}
     if not rows and not leads:
-        return out
+        return out, []
     # Like ``seeds verify``: probing tries many slugs on few ATS hosts, so only the global budget bounds it.
     client = client_for_run(
         run, max_requests_per_host=settings["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
         vendor_share=VERIFY_VENDOR_SHARE,
     )
-    labels = [as_aggregator_lead] * len(leads) + [seeds.as_feed_company] * len(rows)
     # Proposals left unstarted once the request budget ran out come back as None: not tried.
-    results = [(label, r) for label, r in zip(labels, seeds.verify_proposals(
+    outcomes = seeds.verify_proposals(
         [seeds.proposal_from_row(row) for row in [*leads, *rows]], client=client, timeout=settings["ats_api_timeout"],
-    ), strict=True) if r is not None]
-    return {**out, **_store_verified(run, results)}
+    )
+    labels = [as_aggregator_lead] * len(leads) + [seeds.as_feed_company] * len(rows)
+    results = [(label, r) for label, r in zip(labels, outcomes, strict=True) if r is not None]
+    started = [row["company"] for row, r in zip(leads, outcomes[:len(leads)], strict=True) if r is not None]
+    return {**out, **_store_verified(run, results)}, started
+
+
+def _row_name(row: dict) -> str:
+    return str(row.get("company") or "").strip().casefold()
+
+
+def _with_feed_locators(leads: list[dict], feed_rows: list) -> list[dict]:
+    """``leads`` with the domain and URLs of the feed proposal naming the same employer (case ignored), where the
+    lead has none, so the lead verifies like the feed name would (domain slugs, careers page)."""
+    locators: dict[str, dict] = {}
+    for row in feed_rows:
+        if isinstance(row, dict):
+            found = {k: str(row.get(k) or "").strip() for k in _LOCATOR_FIELDS if str(row.get(k) or "").strip()}
+            if found:
+                locators.setdefault(_row_name(row), found)
+    return [{**locators.get(_row_name(lead), {}), **{k: v for k, v in lead.items() if v}} for lead in leads]
 
 
 def _store_verified(run: dict, results: list[tuple[Callable, seeds.VerifyResult]]) -> dict:
@@ -204,9 +231,11 @@ class _Sweep:
         if not feeds_due and not leads:
             self.stages[_FEED_COMPANIES] = dict(_SKIPPED)
             return
-        self.stages[_FEED_COMPANIES] = verify_feed_companies(self.run_id, aggregator_rows=leads, feeds=feeds_due)
+        out, started = verify_employer_leads(self.run_id, aggregator_rows=leads, feeds=feeds_due)
+        self.stages[_FEED_COMPANIES] = out
         self.state[_FEED_COMPANIES] = True
-        self.state[_AGGREGATOR_TRIED] = sorted({*tried, *(row["company"].casefold() for row in leads)})
+        # Only leads whose verification started count as tried: the rest wait for a sweep with request budget left.
+        self.state[_AGGREGATOR_TRIED] = sorted({*tried, *(name.casefold() for name in started)})
         self._save()
 
     def fetch(self) -> None:

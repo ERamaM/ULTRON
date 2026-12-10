@@ -274,3 +274,25 @@ def test_a_new_aggregator_employer_is_verified_alone_on_the_next_sweep(requests_
     assert any("globex" in url for url in requests_log) and not any("initech" in url for url in requests_log)
     state = json.loads((runs.run_dir(run_id) / SWEEP_STATE_FILE).read_text(encoding="utf-8"))
     assert state["aggregator_employers_tried"] == ["globex", "initech"]
+
+
+def test_an_aggregator_employer_left_unstarted_by_the_budget_is_tried_on_the_next_sweep(requests_log, tmp_path,
+                                                                                       monkeypatch):
+    _globex_board(requests_log)
+    run_id = _new_run()
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Initech"))
+    add_candidates(run_id, _aggregator_hit(tmp_path, "Globex"))
+    real = seeds.verify_proposals
+
+    def out_of_budget_after_one(proposals, **kwargs):  # the budget ran out before the second lead started
+        return [*real(proposals[:1], **kwargs), *([None] * (len(proposals) - 1))]
+
+    monkeypatch.setattr(sweep.seeds, "verify_proposals", out_of_budget_after_one)
+    sweep_run(run_id)
+    state = json.loads((runs.run_dir(run_id) / SWEEP_STATE_FILE).read_text(encoding="utf-8"))
+    assert state["aggregator_employers_tried"] == ["initech"]
+    monkeypatch.setattr(sweep.seeds, "verify_proposals", real)
+    requests_log.clear()
+    out = sweep_run(run_id)
+    assert out["stages"]["feed_companies"]["aggregator_leads"] == 1
+    assert any("globex" in url for url in requests_log) and not any("initech" in url for url in requests_log)

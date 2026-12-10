@@ -48,3 +48,36 @@ def test_a_field_or_a_lead_outside_the_profile_terms_does_not_pass(title):
 
 def test_without_a_lead_term_no_lead_title_passes():
     assert not recombines_lead_and_field("Head of Accounting", ["accounting manager", "finance manager"])
+
+
+LEAD_CRITERIA = {"role_focus_terms": ["head of finance", "accounting manager"], "target_titles": ["Head of Finance"]}
+
+
+# Codex (PR #255): the prefilter normalized "Head of Accounting - EU" to "head of accounting eu" before the lead-title
+# check, so the suffix became part of the field and the posting was dropped.
+@pytest.mark.parametrize("title", ["Head of Accounting", "Head of Accounting - EU", "Head of Accounting - Remote",
+                                   "Head of Accounting | Berlin", "Head of Accounting (Remote)"])
+def test_the_discovery_prefilter_admits_a_lead_title_with_a_suffix(title):
+    from types import SimpleNamespace
+
+    from ultron.core.discovery.prefilter import passes_coarse_prefilter
+    from ultron.core.discovery.title_vocabulary import build_title_vocabulary
+    from ultron.core.vocabulary import active_pack
+
+    vocabulary = active_pack({"criteria": LEAD_CRITERIA})
+    posting = SimpleNamespace(title=title, location="Berlin", remote_hint="")
+    assert passes_coarse_prefilter(
+        posting, title_vocabulary=build_title_vocabulary(LEAD_CRITERIA, vocabulary=vocabulary), vocabulary=vocabulary)
+
+
+def test_the_discovery_prefilter_still_drops_a_lead_title_over_another_field():
+    from types import SimpleNamespace
+
+    from ultron.core.discovery.prefilter import passes_coarse_prefilter
+    from ultron.core.discovery.title_vocabulary import build_title_vocabulary
+    from ultron.core.vocabulary import active_pack
+
+    vocabulary = active_pack({"criteria": LEAD_CRITERIA})
+    posting = SimpleNamespace(title="Head of Product Development - EU", location="Berlin", remote_hint="")
+    assert not passes_coarse_prefilter(
+        posting, title_vocabulary=build_title_vocabulary(LEAD_CRITERIA, vocabulary=vocabulary), vocabulary=vocabulary)

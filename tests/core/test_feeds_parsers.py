@@ -64,7 +64,8 @@ def test_collectors_parse_rss_markdown_hn_and_html():
     assert second[0][0]["company_name"] == "Beta"
     github = collectors.collect_github_awesome_companies(1, url="u", request_text=c.request_text)
     assert github[0][0]["company_name"] == "Acme"
-    hn = FakeClient({"hits": [{"objectID": "123"}]}, {"children": [{"text": "Beta | Remote | Engineer | https://beta.example/jobs"}]})
+    hn = FakeClient({"hits": [{"objectID": "123", "title": "Ask HN: Who is hiring?"}]},
+                    {"children": [{"text": "Beta | Engineer | Remote | https://beta.example/jobs"}]})
     rows, _ = collectors.collect_hn_who_is_hiring(
         1, max_comments=5, request_json=hn.request_json, search_url="https://hn/search", items_url="https://hn/items/"
     )
@@ -192,3 +193,28 @@ def test_arbeitnow_keeps_earlier_rows_and_scopes_continuations(continuation):
     assert [row["title"] for row in rows] == ["First", "Second"]
     assert outside not in requests
     assert discards
+
+
+def _hn_rows(search: object, text: str = "Acme | Senior Data Engineer | Remote (EU) | Full-time") -> list[dict]:
+    client = FakeClient(search, {"children": [{"text": text}]})
+    rows, _ = collectors.collect_hn_who_is_hiring(
+        1, max_comments=5, request_json=client.request_json, search_url="https://hn/search", items_url="https://hn/items/"
+    )
+    return rows
+
+
+def test_hn_rows_take_the_role_field_as_title():
+    rows = _hn_rows({"hits": [{"objectID": "9", "title": "Ask HN: Who is hiring? (December 2026)"}]})
+    assert rows[0]["title"] == "Senior Data Engineer"
+    assert rows[0]["headline"] == "Acme | Senior Data Engineer | Remote (EU) | Full-time"
+
+
+def test_hn_search_skips_hits_that_are_not_a_hiring_thread():
+    search = {"hits": ["junk", {"objectID": "1", "title": "Ask HN: Who wants to be hired? (December 2026)"},
+                       {"objectID": "2", "title": "Ask HN: Who is hiring? (December 2026)"}]}
+    client = FakeClient(search, {"children": [{"text": "Acme | Engineer"}]})
+    collectors.collect_hn_who_is_hiring(
+        1, max_comments=5, request_json=client.request_json, search_url="https://hn/search", items_url="https://hn/items/"
+    )
+    assert client.requested[1] == "https://hn/items/2"
+    assert _hn_rows({"hits": ["junk"]}) == []

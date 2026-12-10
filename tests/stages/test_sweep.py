@@ -158,6 +158,18 @@ def test_a_changed_board_catalog_offer_reruns_discover(requests_log, monkeypatch
     assert "discover" in sweep_run(run_id)["ran"]
 
 
+
+def test_a_newly_unnamed_catalog_board_reruns_discover(requests_log, monkeypatch):
+    # A word-linked board becoming eligible for leftover capacity changes what discover selects.
+    run_id = _new_run()
+    monkeypatch.setattr(sweep, "load_catalog_offer", lambda slug, profile: CatalogOffer(broad=frozenset({"x:y"})))
+    sweep_run(run_id)
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == []
+    monkeypatch.setattr(sweep, "load_catalog_offer",
+                        lambda slug, profile: CatalogOffer(broad=frozenset({"x:y"}), unnamed=frozenset({"x:y"})))
+    assert "discover" in sweep_run(run_id)["ran"]
+
 def test_a_new_feed_row_reruns_discover_and_its_replacement_is_not_a_change(requests_log):
     run_id = _new_run()
     sweep_run(run_id)

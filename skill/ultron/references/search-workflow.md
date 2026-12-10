@@ -64,7 +64,8 @@ Output:
   step 3 (see "Cold start" there).
 - `fitting_seeds`: the boards that count toward the preset's `seed_target`, counted the way step 4b selects
   them (seed and per-host limits). Feed seeds, guessed boards of unknown ownership and boards with no openings
-  do not count. `seed_deficit` above 0: generate the missing companies in rounds in step 2 (`references/seeds.md`,
+  do not count, nor do boards of a profile that shares only a role word with this one unless their titles list
+  this profile's role family. `seed_deficit` above 0: generate the missing companies in rounds in step 2 (`references/seeds.md`,
   "Seed rounds").
 
 If the user has yet to select a profile, follow the interactive profile selection steps in SKILL.md

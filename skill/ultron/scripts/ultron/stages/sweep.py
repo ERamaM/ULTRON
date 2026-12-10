@@ -1,14 +1,15 @@
 """``ultron run sweep``: every deterministic stage of a Full sweep in one process, up to the evaluation queue.
 
 The agent creates the run, verifies its own company proposals and adds its web-search hits with ``candidates add``;
-the sweep then runs, in order, ``discover feeds``, verification of the companies the feeds named, ``discover ats``
+the sweep then runs, in order, ``discover feeds``, verification of the employers of the agent's aggregator hits and
+of the companies the feeds named, ``discover ats``
 (which verifies the boards of the agent's search hits), ``fetch`` and ``filter``, and reports the evaluation queue.
 
 It can run again on the same run. A stage already done is skipped unless its input changed since the sweep last ran
 it: ``discover ats`` when web-search hits, feed postings, search proposals, the profile's seed inventory, the board
 catalog's offer or the board leads still to verify changed (a later ``discover feeds`` adds both of the first),
-``fetch`` when the candidates changed. A
-stage that runs again does exactly what its own command does (a fetch cut short resumes; a new fetch replaces the
+``fetch`` when the candidates changed, and the employer verification only for aggregator employers it has not tried
+in this run. A stage that runs again does exactly what its own command does (a fetch cut short resumes; a new fetch replaces the
 postings and clears the evaluations, so add every hit before evaluating). The inputs each stage last saw are kept in
 ``SWEEP_STATE_FILE``.
 """
@@ -29,7 +30,7 @@ from ultron.seeds import rounds as seed_rounds
 from ultron.stages.board_catalog import load_catalog_offer
 from ultron.stages.discover import discover_ats, profile_seed_scope, related_profile_slugs
 from ultron.stages.evaluate import pending_batch
-from ultron.stages.expansion import feed_hint_window, pending_board_leads
+from ultron.stages.expansion import aggregator_lead_rows, as_aggregator_lead, feed_hint_window, pending_board_leads
 from ultron.stages.feeds import PROPOSALS_FILE, discover_feeds
 from ultron.stages.fetch import fetch
 from ultron.stages.filter import filter_run
@@ -40,38 +41,54 @@ SWEEP_STATE_FILE = "sweep_state.json"
 _LOCK_FILE = ".sweep.lock"
 _SKIPPED = {"skipped": "already_done"}
 _FEED_COMPANIES = "feed_companies"
+_AGGREGATOR_TRIED = "aggregator_employers_tried"  # case-folded names, in the sweep fingerprint
 
 
 class SweepRunning(RuntimeError):
     """Another sweep of the same run holds its lock."""
 
 
-def verify_feed_companies(run_id: str) -> dict:
-    """Verify company names found by feeds (``new_companies_per_run`` of them, role-family hints first) and store
-    the boards found.
+def verify_feed_companies(run_id: str, *, aggregator_rows: list[dict] | None = None, feeds: bool = True) -> dict:
+    """Verify the employers of the run's aggregator hits (``aggregator_rows``), then company names found by feeds
+    (``new_companies_per_run`` of them, role-family hints first, when ``feeds``), and store the boards found.
 
-    Like ``seeds verify``, names with no domain or board are verified only when a role-family posting named them.
+    Like ``seeds verify``, feed names with no domain or board are verified only when a role-family posting named them.
+    Aggregator employers came from the profile's own web searches, so they need no such posting; a feed name that is
+    also one of them is verified once.
     """
     run = runs.load_run(run_id)
     settings = run["settings"]
-    rows = runs.read_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE)
-    rows, skipped = feed_hint_window(rows, run.get("profile_snapshot"), settings["new_companies_per_run"])
-    if not rows:
-        return {"tried": 0, "verified": 0, "skipped_no_demand": skipped}
+    leads = aggregator_rows or []
+    rows, skipped = ([], 0)
+    if feeds:
+        rows, skipped = feed_hint_window(runs.read_jsonl(runs.run_dir(run_id) / PROPOSALS_FILE),
+                                         run.get("profile_snapshot"), settings["new_companies_per_run"])
+        names = {row["company"].casefold() for row in leads}
+        rows = [row for row in rows
+                if not isinstance(row, dict) or str(row.get("company") or "").strip().casefold() not in names]
+    out = {"tried": 0, "verified": 0, "skipped_no_demand": skipped, "aggregator_leads": len(leads)}
+    if not rows and not leads:
+        return out
     # Like ``seeds verify``: probing tries many slugs on few ATS hosts, so only the global budget bounds it.
     client = client_for_run(
         run, max_requests_per_host=settings["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
         vendor_share=VERIFY_VENDOR_SHARE,
     )
+    labels = [as_aggregator_lead] * len(leads) + [seeds.as_feed_company] * len(rows)
+    # Proposals left unstarted once the request budget ran out come back as None: not tried.
+    results = [(label, r) for label, r in zip(labels, seeds.verify_proposals(
+        [seeds.proposal_from_row(row) for row in [*leads, *rows]], client=client, timeout=settings["ats_api_timeout"],
+    ), strict=True) if r is not None]
+    return {**out, **_store_verified(run, results)}
+
+
+def _store_verified(run: dict, results: list[tuple[Callable, seeds.VerifyResult]]) -> dict:
+    """Store the boards ``results`` found, each verified one labelled by its own function, and count them."""
     verified = []
     unconfirmed_seeds = []
-    # Proposals left unstarted once the request budget ran out come back as None: not tried.
-    results = [r for r in seeds.verify_proposals(
-        [seeds.proposal_from_row(row) for row in rows], client=client, timeout=settings["ats_api_timeout"],
-    ) if r is not None]
-    for result in results:
+    for label, result in results:
         if result.status == "verified" and result.seed:
-            verified.append(seeds.as_feed_company(result))
+            verified.append(label(result))
         elif (unconfirmed := seeds.stored_seed(result)) is not None:
             unconfirmed_seeds.append(unconfirmed)  # tagged guessed board, low priority (seed_yield decides)
     added = 0
@@ -82,7 +99,7 @@ def verify_feed_companies(run_id: str) -> dict:
         except seeds.SeedFileError:
             added = 0
     return {"tried": len(results), "verified": len(verified), "unconfirmed": len(unconfirmed_seeds),
-            "seeds_added": added, "skipped_no_demand": skipped}
+            "seeds_added": added}
 
 
 def _digest(*parts: bytes) -> str:
@@ -179,12 +196,17 @@ class _Sweep:
         self._save()
 
     def feed_companies(self) -> None:
-        """Verify the feeds' company names once per run (the agent's own ``seeds verify`` calls do not count)."""
-        if _FEED_COMPANIES in self.state:
+        """Verify the feeds' company names once per run (the agent's own ``seeds verify`` calls do not count) and the
+        aggregator employers not tried yet, so a re-run with no new aggregator hit sends no request."""
+        tried = [str(name) for name in self.state.get(_AGGREGATOR_TRIED) or []]
+        leads = aggregator_lead_rows(runs.load_run(self.run_id)["profile_slug"], self.out_dir, tried)
+        feeds_due = _FEED_COMPANIES not in self.state
+        if not feeds_due and not leads:
             self.stages[_FEED_COMPANIES] = dict(_SKIPPED)
             return
-        self.stages[_FEED_COMPANIES] = verify_feed_companies(self.run_id)
+        self.stages[_FEED_COMPANIES] = verify_feed_companies(self.run_id, aggregator_rows=leads, feeds=feeds_due)
         self.state[_FEED_COMPANIES] = True
+        self.state[_AGGREGATOR_TRIED] = sorted({*tried, *(row["company"].casefold() for row in leads)})
         self._save()
 
     def fetch(self) -> None:

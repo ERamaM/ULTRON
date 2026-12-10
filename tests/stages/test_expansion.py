@@ -70,3 +70,48 @@ def test_feed_hint_window_tries_role_family_titles_first_then_evidence_then_the_
     assert [r["company"] if isinstance(r, dict) else r for r in kept] == ["Fit1", "Fit2", "Dom", ["bad"]]
     assert skipped == 2
     assert feed_hint_window(rows, PROFILE, 0) == ([], 0)
+
+
+def test_aggregator_employers_are_recorded_once_in_first_seen_order(tmp_path):
+    from ultron.stages.expansion import AGGREGATOR_EMPLOYERS_FILE, record_aggregator_employers
+    from ultron.storage import runs
+
+    assert record_aggregator_employers(tmp_path, {"Wire": "Head of FP&A", "Grüns": ""}) == 2
+    assert record_aggregator_employers(tmp_path, {"wire": "Other", "Beta": "Analyst"}) == 1
+    assert record_aggregator_employers(tmp_path, {}) == 0
+    assert runs.read_jsonl(tmp_path / AGGREGATOR_EMPLOYERS_FILE) == [
+        {"company": "Wire", "title": "Head of FP&A"}, {"company": "Grüns", "title": ""},
+        {"company": "Beta", "title": "Analyst"}]
+
+
+def test_aggregator_leads_skip_tried_and_known_employers_and_stay_under_the_cap(tmp_path):
+    from ultron import seeds
+    from ultron.core.models import AtsBoardSeed
+    from ultron.stages.expansion import AGGREGATOR_LEADS_PER_RUN, aggregator_lead_rows, record_aggregator_employers
+
+    seeds.add_seeds([AtsBoardSeed(seed_id="lever:known", company="Known", ats="lever", board_identifier="known")],
+                    profile_slug="p")
+    names = {"Known": "", "Tried": "", **{f"Co{i:02d}": "Analyst" for i in range(AGGREGATOR_LEADS_PER_RUN + 3)}}
+    record_aggregator_employers(tmp_path, names)
+    rows = aggregator_lead_rows("p", tmp_path, ["tried"])
+    assert len(rows) == AGGREGATOR_LEADS_PER_RUN - 1
+    assert rows[0] == {"company": "Co00", "title": "Analyst"}
+    assert aggregator_lead_rows("p", tmp_path, [f"x{i}" for i in range(AGGREGATOR_LEADS_PER_RUN)]) == []
+    assert aggregator_lead_rows("p", tmp_path / "missing", []) == []
+
+
+def test_an_aggregator_board_listing_the_hit_is_a_hint_and_any_other_keeps_the_agent_type():
+    from types import SimpleNamespace
+
+    from ultron import seeds
+    from ultron.core.models import AtsBoardSeed
+    from ultron.stages.expansion import as_aggregator_lead
+
+    seed = AtsBoardSeed(seed_id="lever:wire", company="Wire", ats="lever", board_identifier="wire",
+                        source_type="agent_generated")
+    proposal = seeds.Proposal(company="Wire", title="Head of FP&A")
+    listed = seeds.VerifyResult(proposal, "verified", seed, 1, "", jobs=(SimpleNamespace(title="Head of FP&A"),))
+    assert as_aggregator_lead(listed).source_type == seeds.FEED_HINT_SOURCE_TYPE
+    other = seeds.VerifyResult(proposal, "verified", seed, 1, "", jobs=(SimpleNamespace(title="Designer"),))
+    assert as_aggregator_lead(other).source_type == "agent_generated"
+    assert as_aggregator_lead(seeds.VerifyResult(proposal, "unresolved", None, 0, "no_board")) is None

@@ -6,6 +6,10 @@ hit on the employer's own site (not an ATS) is followed through its careers page
 direct link or by serving a vendor's board on the employer's own host (``seeds.custom_domain``); that board then
 joins ``demand``. ``seeds verify`` and the unattended mode use ``demanded_feed_hints`` to skip feed company names that
 can only be guessed and that no role-family posting named.
+
+The employers of the run's aggregator hits, which ``candidates add`` never fetches, are kept in
+``AGGREGATOR_EMPLOYERS_FILE``; the sweep verifies up to ``AGGREGATOR_LEADS_PER_RUN`` of them by name
+(``aggregator_lead_rows``) before the feed company hints, never requesting the aggregator page.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
 from ultron.core.feeds.urls import is_aggregator_host
+from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HttpClient
 from ultron.seeds.ownership import company_keys
 from ultron.stages.board_leads import BoardLead, collect_board_leads, record_lead_outcomes, verify_board_leads
@@ -33,6 +38,12 @@ from ultron.storage import runs
 SEARCH_UNRESOLVED_FILE = "search_proposals_unresolved.jsonl"
 _BOARD_SOURCE_TYPE = "ats_api"
 _PAGE_LINK_METHOD = "company_page"  # verified through the employer's own careers page (a direct link or a served board)
+# Employer names (with the hit's title) of the run's aggregator hits, in first-seen order. Only the name and title are
+# kept: a ``source_url`` would make verification open the aggregator page (``seeds.page_hops``).
+AGGREGATOR_EMPLOYERS_FILE = "aggregator_employers.jsonl"
+# Aggregator employers verified by name per run: each costs slug guesses on several vendors.
+AGGREGATOR_LEADS_PER_RUN = 20
+_AGGREGATOR_LEAD_LABEL = "Aggregator employer (guessed board)"
 
 
 @dataclass
@@ -271,3 +282,50 @@ def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None,
     titles = titles or RoleFamilyTitles.from_profile(profile)
     kept = [row for row in rows if not isinstance(row, dict) or demanded_hint(row, titles)]
     return kept, len(rows) - len(kept)
+
+
+def record_aggregator_employers(out_dir: Path, employers: Mapping[str, str]) -> int:
+    """Add the ``{employer name: hit title}`` of aggregator hits to ``AGGREGATOR_EMPLOYERS_FILE``; how many are new.
+
+    Names are kept once (case ignored), in first-seen order, with the first title seen.
+    """
+    path = out_dir / AGGREGATOR_EMPLOYERS_FILE
+    rows = runs.read_jsonl(path)
+    seen = {str(row.get("company") or "").casefold() for row in rows}
+    new = [{"company": name, "title": title} for name, title in employers.items()
+           if name and name.casefold() not in seen]
+    if new:
+        runs.append_jsonl(path, new)
+    return len(new)
+
+
+def aggregator_lead_rows(profile_slug: str, out_dir: Path, tried: Iterable[str]) -> list[dict]:
+    """The aggregator employers to verify by name now: proposal rows with only ``company`` and ``title``.
+
+    Employers already tried in this run (``tried``, case-folded names) or already in the profile's inventory are left
+    out; at most ``AGGREGATOR_LEADS_PER_RUN`` minus those tried are returned, in first-seen order.
+    """
+    done = set(tried)
+    room = AGGREGATOR_LEADS_PER_RUN - len(done)
+    done.update(s.company.strip().casefold() for s in seed_store.load_inventory(profile_slug) if s.company)
+    rows: list[dict] = []
+    for row in runs.read_jsonl(out_dir / AGGREGATOR_EMPLOYERS_FILE):
+        if len(rows) >= room:
+            break
+        name = str(row.get("company") or "").strip() if isinstance(row, dict) else ""
+        if name and name.casefold() not in done:
+            done.add(name.casefold())
+            rows.append({"company": name, "title": str(row.get("title") or "").strip()})
+    return rows
+
+
+def as_aggregator_lead(result: seed_store.VerifyResult) -> AtsBoardSeed | None:
+    """Label a board verified from an aggregator employer's name.
+
+    A board that lists the hit's posting is a ``feed_hint``, like a feed company's; any other keeps the agent
+    proposal's type, so ``discover ats`` queries it in this run with the agent's boards.
+    """
+    seed = seed_store.as_feed_company(result)
+    if result.seed is None or (seed is not None and seed.source_type == seed_store.FEED_HINT_SOURCE_TYPE):
+        return seed
+    return result.seed.model_copy(update={"source_label": _AGGREGATOR_LEAD_LABEL})

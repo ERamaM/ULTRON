@@ -152,6 +152,9 @@ def test_add_candidates_drops_aggregator_listings_without_fetching_them(tmp_path
     res = add_candidates(run_id, src)
     assert res["aggregator_listings"] == 4 and res["blocked"] == 1 and res["added"] == 1
     assert res["aggregator_companies"] == ["Pragmatike", "Xentral"]
+    from ultron.stages.expansion import AGGREGATOR_EMPLOYERS_FILE  # kept for the sweep, with the first title seen
+    assert runs.read_jsonl(runs.run_dir(run_id) / AGGREGATOR_EMPLOYERS_FILE) == [
+        {"company": "Xentral", "title": "Head"}, {"company": "Pragmatike", "title": "FP&A Manager"}]
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
     assert [r["source_url"] for r in rows] == ["https://jobs.ashbyhq.com/newco/1"]
     proposals = runs.read_jsonl(runs.run_dir(run_id) / "seed_proposals_from_search.jsonl")

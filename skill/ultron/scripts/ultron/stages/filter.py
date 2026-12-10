@@ -238,7 +238,10 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
     An employer takes at most ``RESCUES_PER_EMPLOYER`` slots while other employers' candidates wait: campaign C27
     gave 11 of 20 slots to one employer's office roles. Slots still free after every candidate was seen go to the
     employers' further candidates, in the same order, so an employer with several good roles still gets them when
-    few others compete. Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``.
+    few others compete. Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``,
+    except web finds on employer sites (``outside_ats_allowlist``): they passed every check but the allowlist, while
+    that share bounds the evaluator's mostly off-family discards (session ab-mat1 lost an employer's own "Process
+    Engineer" page, whose place the page did not show, to five such rows).
     """
     rescued: list[tuple[int, dict]] = []  # (position in ``candidates``, entry)
     away = [0]  # rescued rows that name no home place
@@ -249,9 +252,10 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
 
     def take(position: int) -> bool:
         place, _score, _order, entry, _discard = candidates[position]
-        if len(rescued) >= MAX_RESCUED_DISCARDS or (place and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
+        counted = bool(place) and (entry.get("rescued_discard") or {}).get("reason") != "outside_ats_allowlist"
+        if len(rescued) >= MAX_RESCUED_DISCARDS or (counted and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
             return False
-        away[0] += bool(place)
+        away[0] += counted
         rescued.append((position, entry))
         return True
 

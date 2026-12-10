@@ -19,6 +19,7 @@ from ultron.core.rules.city_countries import (
     region_code_countries,
     region_code_limit,
 )
+from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -608,6 +609,11 @@ def other_country_restriction(
     if not homes:  # only cities ("Dublin") or regions: the home country is not known, so nothing is limited
         return None
     fields = f"{location}\n{remote_text}"
+    scope = location_scope({"criteria": criteria or {}})
+    # "Cardigan, Wales, UK" for a profile in England: every spelling of the state is a home, so this comes first.
+    places = location or remote_text  # a work-mode field ("On-site") names no place
+    if not remote_job and (part := other_constituent(places, scope["preferred"], scope["eligibility_terms"])):
+        return part
     text = _place_text(fields)
     if (names_wide_region(text) and not _regions_exclude_homes(text, homes)) or _names_home(fields, homes):
         return None
@@ -718,6 +724,8 @@ def body_states_open_eligibility(body_text: str, criteria: Mapping[str, Any] | N
 def restricted_countries_label(limited_to: str, location: str, remote_text: str = "") -> str:
     """Every country a limited posting's location fields name, sorted and comma-joined ("portugal, united kingdom"),
     not only the one ``other_country_restriction`` returned."""
+    if is_constituent_country(limited_to):  # "wales", not the state every spelling of it names
+        return limited_to
     countries = {_country_spellings(limited_to)[0], *listed_countries(location, remote_text)}
     return ", ".join(sorted(countries))
 

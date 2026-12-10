@@ -25,7 +25,14 @@ from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
-from ultron.infra.urlpolicy import Resolver, URLRejected, admit_url, resolve_public_addresses
+from ultron.infra.urlpolicy import (
+    Resolver,
+    URLRejected,
+    admit_url,
+    blocked_source_domains,
+    domain_is_denied,
+    resolve_public_addresses,
+)
 
 if TYPE_CHECKING:
     from ultron.infra.vendor_budget import VendorBudget
@@ -265,8 +272,8 @@ class HttpClient:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
         self.block_threshold = block_threshold
-        # Hosts (and their subdomains) this client never contacts, on the first request or on any redirect hop.
-        self._denied_domains = tuple(d.strip().lower().rstrip(".") for d in denied_domains if d.strip())
+        # Additional denials supplement the bundled source policy on every hop, including optional clients.
+        self._denied_domains = (*blocked_source_domains(), *denied_domains)
         # Called with the URL before every attempt (each retry and redirect hop included), right before it is sent:
         # it may raise to refuse the attempt (per-source request limits kept outside this module).
         self._request_gate = request_gate
@@ -695,7 +702,7 @@ class HttpClient:
         raise HttpError(f"too many redirects (max {MAX_REDIRECTS})")
 
     def _is_denied(self, host: str) -> bool:
-        return any(host == d or host.endswith(f".{d}") for d in self._denied_domains)
+        return domain_is_denied(host, self._denied_domains)
 
     # -- public API ------------------------------------------------------
 

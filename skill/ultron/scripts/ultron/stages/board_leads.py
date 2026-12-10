@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from ultron import seeds as seed_store
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.ats.vendors import SUPPORTED_ATS_NAMES
-from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
+from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.infra import home
 from ultron.infra.net import HttpClient
@@ -46,8 +46,6 @@ _LEAD_SOURCE_LABEL = "Board lead from an earlier run"
 _URL_FIELDS = ("source_url", "careers_url", "url")
 _WEB_SOURCE_TYPE = "web_search"
 _FEED_PREFIX = "feed:"
-# Sites the owner forbids that ``domain_rules.yaml`` does not block (yet): a lead linking one is dropped too.
-FORBIDDEN_LEAD_DOMAINS = ("welcometothejungle.com", "welcometothejungle.co", "infojobs.net", "remote.es")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,26 +75,21 @@ class LeadVerification:
 
 def _host_of(value: str) -> str:
     try:
-        return (urlsplit(value if "://" in value else f"//{value}").hostname or "").lower().rstrip(".")
+        parsed = urlsplit(value if "://" in value or value.startswith("//") else f"//{value}")
+        return (parsed.hostname or "").lower().rstrip(".")
     except ValueError:
         return ""
 
 
-def is_forbidden_host(host: str) -> bool:
-    """Whether ``host`` is a blocked source or one of ``FORBIDDEN_LEAD_DOMAINS`` (or a subdomain of one)."""
-    host = str(host or "").strip().lower().rstrip(".")
-    return is_blocked_host(host) or any(host == d or host.endswith(f".{d}") for d in FORBIDDEN_LEAD_DOMAINS)
-
-
 def _links_blocked_source(row: Mapping[str, Any]) -> bool:
     urls = [str(row.get(name) or "") for name in _URL_FIELDS]
-    return any(is_blocked_source(url) or is_forbidden_host(_host_of(url)) for url in urls if url)
+    return any(is_blocked_host(_host_of(url)) for url in urls if url)
 
 
 def board_lead(company: str, ats: str, board: str) -> BoardLead | None:
     """The lead for a named board of a supported vendor, or ``None`` (unsupported vendor, blocked board host)."""
     ats, board = str(ats or "").strip().lower(), str(board or "").strip()
-    if not ats or not board or ats not in SUPPORTED_ATS_NAMES or is_forbidden_host(_host_of(board)):
+    if not ats or not board or ats not in SUPPORTED_ATS_NAMES or is_blocked_host(_host_of(board)):
         return None
     try:
         key = seed_store.make_seed_id(ats, board)
@@ -108,7 +101,7 @@ def board_lead(company: str, ats: str, board: str) -> BoardLead | None:
 def domain_lead(company: str, domain: str) -> BoardLead | None:
     """The lead for an employer's own domain, or ``None`` (blocked, aggregator, ATS or unusable domain)."""
     reg = seed_store.registrable_domain(domain)
-    if not reg or not company.strip() or is_forbidden_host(reg) or is_aggregator_host(reg):
+    if not reg or not company.strip() or is_blocked_host(reg) or is_aggregator_host(reg):
         return None
     if is_direct_supported_ats_host(reg) or not domain_slug_guesses(reg):
         return None

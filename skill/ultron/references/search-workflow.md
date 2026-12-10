@@ -368,8 +368,9 @@ Output (the geography rules follow the profile's scope, see `references/profile.
   the profile's own role terms ("Senior Accountant" for a profile listing "accounting manager"). A title that
   holds only a weaker word of those terms also needs some of the profile's terms in its description. They are
   part of `ambiguous`, at most 15 per run, 2 per employer and one per role, best score first, and only when the
-  posting would pass every other check. Their row has `semantic_rescue: {"reason", "stage", "score", "why", ...}`,
-  `evaluate pending` returns them last with the `why`, and unevaluated they stay discarded at finalize.
+  posting would pass every other check. Their row in `ambiguous.jsonl` has
+  `semantic_rescue: {"reason", "stage", "score", "why", ...}`. `evaluate pending` returns them last, and its item
+  carries only the `why`, as the string `semantic_rescue`. Unevaluated, they stay discarded at finalize.
 - `kept`: postings that skip the queue; with default presets this is always 0, because every heuristic
   keep scores above the ambiguity threshold and goes to the ambiguous queue.
 

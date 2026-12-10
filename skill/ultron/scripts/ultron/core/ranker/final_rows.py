@@ -106,13 +106,13 @@ def _tier(row: FinalRow) -> int:
     return 0 if row.found_by == VERIFIED_FOUND_BY else 1
 
 
-def _duplicate_quality(row: FinalRow) -> tuple[int, int, bool, int, int, float, bool]:
-    # A verified find wins its group; then the agent's scout priority comes before the heuristic signals. Sweep rows
-    # have no ``found_by`` and no priority, so they all tie on the first two keys and sweep results do not change.
+def _duplicate_quality(row: FinalRow, agent_keeps: Collection[int]) -> tuple[int, bool, int, bool, int, int, float, bool]:
+    # Verified scout finds and agent keeps lead their groups before inferred ranking signals.
     # A posting on a job source's own site (a Himalayas listing kept for want of an employer link) yields to the
     # employer's posting of the same job.
     return (
         _tier(row),
+        id(row) not in agent_keeps,
         _VERDICT_RANK.get(row.evaluation_verdict, 2),
         bool(credited_source(row.apply_url)),
         row.priority if row.priority is not None else 2,
@@ -124,11 +124,12 @@ def _duplicate_quality(row: FinalRow) -> tuple[int, int, bool, int, int, float, 
 
 def dedupe_final_rows(
     rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
-    home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None,
+    home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None, agent_keeps: Collection[int] = frozenset(),
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
     Two verified finds of the agent at different posting URLs are never merged: it opened and judged each.
+    In a sweep, a row confirmed by the agent (its id in ``agent_keeps``) leads an otherwise heuristic group.
 
     The location variants of one posting (same company, title and board, one listing per city or country)
     also collapse into one row that lists every location when they are remote postings (``remote_rows`` holds
@@ -151,13 +152,13 @@ def dedupe_final_rows(
         at = positions[int(group)]
         if _both_verified_apart(row, kept[at]):
             kept.append(row)  # the agent opened both postings and judged each: two vacancies, not one
-        elif _duplicate_quality(row) < _duplicate_quality(kept[at]):
+        elif _duplicate_quality(row, agent_keeps) < _duplicate_quality(kept[at], agent_keeps):
             duplicates.append(kept[at])
             kept[at] = row
         else:
             duplicates.append(row)
     kept, merged = _merge_location_variants(kept, lambda row: merge_locations or id(row) in remote_rows,
-                                            home_rank or (lambda _row: ()))
+                                            home_rank or (lambda _row: ()), agent_keeps)
     duplicates.extend(merged)
     return kept, duplicates
 
@@ -225,6 +226,7 @@ def _location_group_key(row: FinalRow, merge_locations: bool) -> tuple[str, str,
 
 def _merge_location_variants(
     rows: list[FinalRow], mergeable: Callable[[FinalRow], bool], home_rank: Callable[[FinalRow], tuple[int, ...]],
+    agent_keeps: Collection[int],
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     groups: dict[tuple[str, str, str], list[FinalRow]] = {}
     order: list[tuple[str, str, str] | int] = []
@@ -249,7 +251,8 @@ def _merge_location_variants(
         # in (the ledger tracks it as one job). Campaign C26: "Remote - Portugal" (location "Spain; Portugal") won
         # over "Remote - Spain" on the URL alone, as both named Spain.
         best = min(members, key=lambda member: (
-            not item[0] and member.unverified_employer, _duplicate_quality(member), home_rank(member), str(member.apply_url),
+            not item[0] and member.unverified_employer, _duplicate_quality(member, agent_keeps),
+            home_rank(member), str(member.apply_url),
         ))
         if len(members) > 1:
             # In place: callers track rows by identity (finalize maps each row back to its posting).

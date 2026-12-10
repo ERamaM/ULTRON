@@ -19,6 +19,7 @@ from ultron.core.rules.city_countries import (
     region_code_countries,
     region_code_limit,
     region_code_readings,
+    us_state_code_matches,
 )
 from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
 from ultron.core.rules.geo_eu import (
@@ -370,43 +371,8 @@ def _names_home(text: str, homes: Iterable[str]) -> bool:
     return bool(find_terms(_place_text(text), homes) or find_terms(normalize_text(text or ""), as_written))
 
 
-# US places that name no country. State and territory codes after a comma, at the end of a location part
-# ("Austin, TX", "Lewes, DE 19958"), are matched as written: "Co. Meath" and "CO. WESTMEATH" are Irish counties.
-# Most codes are also a country code ("CA" Canada, "DE" Germany, "AR" Argentina) or a region code elsewhere
-# ("PR" Parana, "DC" Bogota, "MI" Milan, "WA" Western Australia), so they only count before a ZIP code, and never
-# when that country is a home place. The codes below have no such double reading and count on their own.
-_US_STATE_CODES_ALONE = frozenset({
-    "AK", "FL", "GU", "HI", "IA", "KS", "ND", "NH", "NJ", "NM", "NY", "OH", "OK", "TX", "WI", "WV", "WY",
-})
-_US_STATE_CODES = _US_STATE_CODES_ALONE | frozenset({
-    "AK", "AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "GU", "HI", "IA", "ID", "IL", "IN", "KS",
-    "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY",
-    "OH", "OK", "OR", "PA", "PR", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY",
-})
-_ISO_COUNTRY_OF_STATE_CODE = {
-    "AL": "albania", "AR": "argentina", "AZ": "azerbaijan", "CA": "canada", "CO": "colombia", "DE": "germany",
-    "GA": "gabon", "ID": "indonesia", "IL": "israel", "IN": "india", "KY": "cayman islands", "LA": "laos",
-    "MA": "morocco", "MD": "moldova", "ME": "montenegro", "MN": "mongolia", "MO": "macao", "MS": "montserrat",
-    "MT": "malta", "NC": "new caledonia", "NE": "niger", "PA": "panama", "SC": "seychelles", "SD": "sudan",
-    "TN": "tunisia", "VA": "vatican city",
-}
-# Codes that are also a region of another country: Italian provinces ("Milano, MI 20121" has a five-digit postal
-# code too), Brazilian states, Indian states, Bogota D.C. and Western Australia. Such a code
-# never counts when that country is a home place.
-_REGION_CODE_COUNTRIES: dict[str, frozenset[str]] = {
-    code: frozenset(countries) for code, countries in {
-        "AL": ("italy", "brazil", "brasil"), "AR": ("italy", "india"), "CA": ("italy",),
-        "CO": ("italy",), "CT": ("italy",), "GA": ("india",), "MA": ("brazil", "brasil"),
-        "ME": ("italy",), "MI": ("italy",), "MN": ("italy", "india"), "MO": ("italy",),
-        "MS": ("italy", "brazil", "brasil"), "MT": ("italy", "brazil", "brasil"), "OR": ("italy", "india"),
-        "PA": ("italy", "brazil", "brasil"), "PR": ("italy", "brazil", "brasil"), "RI": ("italy",),
-        "SC": ("brazil", "brasil"), "TN": ("italy", "india"), "UT": ("india",), "VA": ("italy",),
-        "VT": ("italy",), "DC": ("colombia",), "WA": ("australia",),
-    }.items()
-}
 # Federations whose own states license professions: a "state licence" there is not US evidence.
 _STATE_LICENSING_COUNTRIES = frozenset({"australia", "india", "nigeria", "malaysia"})
-_US_STATE_CODE_AT_END = re.compile(r",\s*([A-Z]{2})(\s+\d{5}(?:-\d{4})?)?\s*(?=$|[;|/\n])", re.MULTILINE)
 # State names at the end of a location part ("Memphis, Tennessee") or before "(Any City)". Left out: "Georgia"
 # (also a country), a bare "Washington" (also a town in England), "Florida" (also a department of Uruguay) and
 # "Montana" (also a province of Bulgaria). "Virginia, Co. Cavan" is an Irish town: a state name only counts after a
@@ -512,14 +478,7 @@ def _is_pay_range(body_text: str, match: re.Match[str]) -> bool:
 def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:
     """True when the location fields, US payroll in the body or a state-licence requirement place a posting in the US."""
     homes = set(homes)
-    for match in _US_STATE_CODE_AT_END.finditer(fields):
-        code, zip_code = match.group(1), match.group(2)
-        if code in _US_STATE_CODES_ALONE:
-            return True
-        other_uses = {_ISO_COUNTRY_OF_STATE_CODE.get(code), *_REGION_CODE_COUNTRIES.get(code, ())}
-        if zip_code and code in _US_STATE_CODES and not other_uses & homes:
-            return True
-    if _US_STATE_NAME_IN_PLACE.search(fields):
+    if next(us_state_code_matches(fields, homes), None) is not None or _US_STATE_NAME_IN_PLACE.search(fields):
         return True
     if not _DOLLAR_HOMES & homes and _has_us_payroll_signal(body_text):
         return True
@@ -865,11 +824,12 @@ def assess_geography(
     ``home_countries`` (``profile_home_countries``) name the home whose mention is a ``"confirmed"`` eligibility.
     A home job is remote only when its location fields or its ``title`` (``title_states_remote``) say so.
     """
+    home_countries = tuple(home_countries)
     geo_text = f"{location}\n{remote_text}\n{build_geo_body_excerpt(body_text)}"
     scope = is_european_scope(target_regions)
     red_flags = (
-        has_region_red_flags(geo_text)
-        or bool(location and has_region_red_flags(f"Location: {location}"))
+        has_region_red_flags(geo_text, home_countries)
+        or bool(location and has_region_red_flags(f"Location: {location}", home_countries))
         or fields_limited_outside_europe(location, remote_text, body_text)
     )
     remote = classify_eu_remote_policy(geo_text, home_countries)

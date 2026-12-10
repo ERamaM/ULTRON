@@ -1,0 +1,48 @@
+"""Regression tests for geography rule findings from the repository audit."""
+
+from __future__ import annotations
+
+from ultron.core.models import ExtractedJob
+from ultron.core.rules.geography import assess_geography
+from ultron.core.rules.hard_filters import apply_hard_filters
+
+
+def _job(location: str, remote_text: str, body_text: str = "Apply now.") -> ExtractedJob:
+    return ExtractedJob(
+        apply_url="https://boards.greenhouse.io/acme/jobs/1", domain="boards.greenhouse.io", title="Engineer",
+        location=location, remote_text=remote_text, body_text=body_text,
+    )
+
+
+def _crit(*preferred: str) -> dict:
+    return {"location_scope": {"preferred": list(preferred)}}
+
+
+# --- US state codes in the EU red-flag check -------------------------------------------------------------
+
+
+def test_ms_office_in_body_is_no_us_state_code():
+    job = _job("Remote", "Remote", "About the role\nThis is a fully remote position. You use Excel, MS Office daily.")
+    assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Spain", "Remote EU"]) == (True, None)
+
+
+def test_italian_province_code_is_no_us_state_code():
+    job = _job("Milano, MI", "Hybrid")
+    assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Italy"], remote_required=False) == (True, None)
+
+
+def test_italian_province_with_postal_code_is_lifted_for_an_italy_home():
+    geo = assess_geography(location="Modena, MO 41121", remote_text="Hybrid", body_text="", target_regions=["Italy"],
+                           home_countries=["italy"])
+    assert geo.red_flags is False
+
+
+def test_upper_case_irish_county_is_no_us_state_code():
+    geo = assess_geography(location="MULLINGAR, CO. WESTMEATH", remote_text="", body_text="",
+                           target_regions=["Ireland"], home_countries=["ireland"])
+    assert geo.conflict is False
+
+
+def test_us_state_code_still_flags_a_us_place():
+    geo = assess_geography(location="Austin, TX", remote_text="Remote", body_text="", target_regions=["Spain"])
+    assert geo.conflict is True

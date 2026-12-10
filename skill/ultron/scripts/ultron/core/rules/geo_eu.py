@@ -18,6 +18,7 @@ from functools import lru_cache
 
 from ultron.core.models import Eligibility, RemotePolicy
 from ultron.core.rules import hard_filters_signals as signals
+from ultron.core.rules.city_countries import us_state_code_matches
 from ultron.core.rules.hard_filters_data import (
     EXPLICIT_HIRING_SCOPE_TERMS,
     INCIDENTAL_GEO_TERMS,
@@ -617,14 +618,12 @@ def _has_us_city_in_context(text: str) -> bool:
     return False
 
 
-_US_STATE_CODE_RE = re.compile(
-    r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|FL|GA|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MS|MT|"
-    r"NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VA|VT|WA|WI|WV|WY|DC)\b"
-)
+# A US state code with no ZIP code that may also name one of these countries ("Milano, MI") is no US evidence.
+_EUROPEAN_COUNTRY_NAMES = frozenset(EU_COUNTRY_TERMS | EEA_NON_EU_COUNTRY_TERMS)
 
 
-def _has_us_state_code_signal(raw_text: str) -> bool:
-    for match in _US_STATE_CODE_RE.finditer(raw_text or ""):
+def _has_us_state_code_signal(raw_text: str, home_countries: Iterable[str] = ()) -> bool:
+    for match in us_state_code_matches(raw_text, home_countries, plausible=_EUROPEAN_COUNTRY_NAMES):
         window = (raw_text or "")[max(0, match.start() - 60) : min(len(raw_text or ""), match.end() + 40)]
         low_w = window.lower()
         if any(term in low_w for term in INCIDENTAL_GEO_TERMS) or contains_any_substring(low_w, EU_COUNTRY_TERMS):
@@ -633,25 +632,28 @@ def _has_us_state_code_signal(raw_text: str) -> bool:
     return False
 
 
-def _has_us_location_signal(text: str, *, raw_text: str = "") -> bool:
+def _has_us_location_signal(text: str, *, raw_text: str = "", home_countries: Iterable[str] = ()) -> bool:
     if contains_any_term_boundary(text, US_EXPLICIT_TERMS):
         return True
     if _has_us_city_in_context(text):
         return True
     if _has_pattern_match(text, US_REMOTE_LOCATION_PATTERNS):
         return True
-    if raw_text and _has_us_state_code_signal(raw_text):
+    if raw_text and _has_us_state_code_signal(raw_text, home_countries):
         return True
     return _has_us_state_in_location_context(text)
 
 
-def has_region_red_flags(text: str) -> bool:
-    """Return True if text indicates non-EU/US-only location eligibility barriers."""
+def has_region_red_flags(text: str, home_countries: Iterable[str] = ()) -> bool:
+    """Return True if text indicates non-EU/US-only location eligibility barriers.
+
+    ``home_countries`` keep a US state code that may name a home region ("Milano, MI 20121" for Italy) from counting.
+    """
     raw = text or ""
     low = normalize_text(raw)
     has_strong_us = _has_disallowed_region_terms(low)
     has_tz_us = contains_any_word_boundary(low, DISALLOWED_REGION_TERMS_WB) or _has_est_timezone_signal(low)
-    has_loc_us = _has_us_location_signal(low, raw_text=raw)
+    has_loc_us = _has_us_location_signal(low, raw_text=raw, home_countries=home_countries)
     has_loc_non_eu = _has_non_eu_location_in_context(low) or _has_scoped_non_eu_place_in_context(low)
     has_eu_signal = _has_eu_eligibility_signal(low)
 

@@ -318,6 +318,13 @@ def _greenhouse_seed(url: str, company_hint: str) -> str | None:
     return None
 
 
+def _api_path_board(parts: list[str], prefix: tuple[str, ...]) -> str:
+    """The tenant segment after a vendor API path ``prefix`` ("/v0/postings/<board>"), else "" (never a board)."""
+    if len(parts) > len(prefix) and tuple(part.lower() for part in parts[: len(prefix)]) == prefix:
+        return parts[len(prefix)]
+    return ""
+
+
 def _lever_seed(url: str, _company_hint: str) -> str | None:
     parsed = urlparse(url)
     host = parsed.netloc.lower()
@@ -328,6 +335,8 @@ def _lever_seed(url: str, _company_hint: str) -> str | None:
         # Lever's postings API matches the board token case-sensitively ("Osmind" answers, "osmind" is "Document
         # not found", session ab-bk1): the URL's case is kept. Seed identity still folds case for dedupe.
         return _normalize_board_identifier(parts[0] if parts else "", preserve_case=True)
+    if host in {"api.lever.co", "api.eu.lever.co"}:
+        return _normalize_board_identifier(_api_path_board(parts, ("v0", "postings")), preserve_case=True)
     if domain_matches(host, "lever.co"):
         if _is_marketing_vendor_host(host, "lever.co"):
             # Bare apex / www marketing pages (lever.co/customers) are not boards.
@@ -345,6 +354,8 @@ def _ashby_seed(url: str, _company_hint: str) -> str | None:
     parts = [part.strip().lower() for part in parsed.path.split("/") if part.strip()]
     if host == "jobs.ashbyhq.com":
         return parts[0].replace(" ", "%20") if parts else None
+    if host == "api.ashbyhq.com":
+        return _normalize_board_identifier(_api_path_board(parts, ("posting-api", "job-board")))
     if domain_matches(host, "ashbyhq.com"):
         if _is_marketing_vendor_host(host, "ashbyhq.com"):
             # Bare apex / www marketing pages (ashbyhq.com/customers) are not boards.
@@ -363,6 +374,8 @@ def _workable_seed(url: str, _company_hint: str) -> str | None:
     if host == "apply.workable.com" and parts:
         if parts[0] in {"j", "jobs"}:
             return ""
+        if parts[0] == "api":
+            return _normalize_board_identifier(_api_path_board(parts, ("api", "v1", "widget", "accounts")))
         return _normalize_board_identifier(parts[0])
     return None
 
@@ -408,6 +421,9 @@ def _jobvite_seed(url: str, company_hint: str) -> str | None:
         return candidate
     if _is_marketing_vendor_host(host, "jobvite.com"):
         # Bare apex / www marketing pages (jobvite.com/customers) are not boards.
+        return None
+    if parts and parts[0] == "companyjobs":
+        # The legacy app path carries an opaque company code (?c=...), not the career-site token.
         return None
     return _normalize_board_identifier(parts[0] if parts else "")
 

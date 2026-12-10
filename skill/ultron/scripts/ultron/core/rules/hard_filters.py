@@ -291,7 +291,8 @@ _POSITION_NOUNS_RE = "|".join(sorted(rules_data.CLOSED_STATUS_POSITION_CONTEXT_T
 # closed tickets", "track deals closed by the sales team".
 _CLOSURE_SUBJECT_BEFORE_RE = re.compile(
     r"\b(?:" + _POSITION_NOUNS_RE + r")s?[\s:]+"
-    r"(?:(?:is|are|was|were|has|have|had|been|now|currently|already|officially|status)[\s:]+)*$"
+    r"(?:(?:is|are|was|were|has|have|had|been|now|currently|already|officially|"
+    r"permanently|temporarily|recently|status)[\s:]+)*$"
 )
 _CLOSURE_NOUN_AFTER_RE = re.compile(r"\s+(?:" + _POSITION_NOUNS_RE + r")s?\b")
 

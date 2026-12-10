@@ -121,6 +121,7 @@ def test_labels_without_a_remote_alternative_still_conflict(label):
     "Successful candidates cannot work remotely.",
     "Employees may not work remotely.",
     "Remote work is unavailable.",
+    "Remote work is not permitted outside Spain. This role is not remote.",
     "Remote-eligible? No. Build a hybrid cloud platform.",
 ])
 @pytest.mark.parametrize("label", ["", "Remote", "Fully Remote"])
@@ -134,6 +135,8 @@ def test_explicit_denial_cannot_be_read_as_unknown_or_remote(label, body):
 
 @pytest.mark.parametrize("body", [
     "Fully remote, 3 days per week.",
+    "This role is fully remote within Spain. Remote work is not permitted outside Spain.",
+    "Fully remote within France. Employees cannot work remotely from outside France.",
     "Work remotely from anywhere in Spain. Schedule: three days per week.",
     "Fully remote. You will work 3 days/week.",
     "This role is fully remote, 3 days per week developing our hybrid cloud platform.",

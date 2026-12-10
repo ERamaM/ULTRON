@@ -20,6 +20,8 @@ def test_duties_naming_closed_or_expired_things_stay_open(body):
 
 @pytest.mark.parametrize("body", [
     "This position is now closed.",
+    "This position is permanently closed.",
+    "This posting has recently expired.",
     "Applications for this role are now closed.",
     "This job has expired.",
     "The posting expired last week.",

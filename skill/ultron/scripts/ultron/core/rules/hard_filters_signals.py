@@ -83,12 +83,22 @@ _REMOTE_DENIED_LABEL_RE = re.compile(
 )
 
 
+# Restrictions on cross-border work are separate from blanket bans.
+_REMOTE_GEOGRAPHIC_DENIAL_SUFFIX_RE = re.compile(
+    r"[ \t]+(?:from[ \t]+)?(?:outside(?:[ \t]+of)?|beyond)[ \t]+"
+)
+
+
 def explicitly_denies_full_remote(text: str) -> bool:
     """Whether a posting or work-mode label explicitly denies a fully remote arrangement."""
     low = normalize_text(text).translate(_TYPOGRAPHIC_APOSTROPHES)
-    return any(pattern.search(low) for pattern in (
-        _REMOTE_DENIED_BEFORE_RE, _REMOTE_DENIED_AFTER_RE, _REMOTE_DENIED_ABILITY_RE, _REMOTE_DENIED_LABEL_RE,
-    ))
+    return any(
+        not _REMOTE_GEOGRAPHIC_DENIAL_SUFFIX_RE.match(low, match.end())
+        for pattern in (
+            _REMOTE_DENIED_BEFORE_RE, _REMOTE_DENIED_AFTER_RE, _REMOTE_DENIED_ABILITY_RE, _REMOTE_DENIED_LABEL_RE,
+        )
+        for match in pattern.finditer(low)
+    )
 
 
 def georgia_window_is_us_state(window: str) -> bool:

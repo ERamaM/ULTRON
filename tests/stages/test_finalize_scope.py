@@ -676,4 +676,3 @@ def test_an_unjudged_keep_is_held_to_its_structured_applicant_locations(capsys, 
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Germany", "Remote", ML_BODY + sentence)],
                 applicant_locations="Germany")
     assert rows["Germany"]["evaluation_verdict"] == expected
-

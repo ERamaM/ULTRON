@@ -34,6 +34,11 @@ STUDENT_PROGRAMME_WORDS = frozenset({
 })
 STUDENT_LEVEL_TRIGGER_TERMS = frozenset({*STUDENT_LEVEL_TITLE_TERMS, "student", "students", "stage"})
 SENIOR_REQUIRED_TERMS = {"senior", "sr.", "sr "}
+# Level words of a profile that targets management roles, and the levels above them, which such a profile reads as
+# senior: a finance profile asking for "manager" and "head" discarded "Commercial Finance Director, EMEA" as not
+# senior (live finance runs of 2026-12-10). Chief officer titles are left out.
+MANAGEMENT_LEVEL_TERMS = frozenset({"manager", "head"})
+ABOVE_MANAGER_LEVEL_TERMS = ("director", "vp", "vice president", "head")
 DISALLOWED_REMOTE_TERMS = {
     "hybrid",
     "on-site",

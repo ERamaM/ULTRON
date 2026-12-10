@@ -18,6 +18,7 @@ from typing import Any
 
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.job_identity import final_row_identity
+from ultron.core.ranker.final_rows import STALE_NOTE
 from ultron.core.reporting.export import UNVERIFIED_EMPLOYER_LABEL
 from ultron.exports import sanitize, view_model
 from ultron.exports.html_assets import CSP, REPORT_CSS, REPORT_JS
@@ -103,6 +104,12 @@ def _identity(row: dict, url: str | None) -> str:
     return _clean(identity.identity_key)
 
 
+def _freshness_note(row: dict, date: dict) -> str:
+    """The row's freshness note: shown when no vacancy date is, or when it flags a stale posting ("may be filled")."""
+    freshness = _clean(row.get("freshness"))
+    return freshness if not date or STALE_NOTE in freshness else ""
+
+
 def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
     url = sanitize.safe_http_url(row.get("apply_url"))
     priority = view_model.normalize_priority(row.get("priority"))
@@ -125,7 +132,7 @@ def _display_job(row: dict, rank: int, home_country: str = "") -> dict:
         "eligibility": _clean(row.get("eligibility")), "evidence": _clean(row.get("eligibility_evidence")),
         "source": credited_source(listing), "listing_url": listing,
         "unverified_employer": row.get("unverified_employer") is True,
-        "freshness": _clean(row.get("freshness")) if not date else "",
+        "freshness": _freshness_note(row, date),
         "date_evidence": [(label, _clean(row.get(key))) for key, label in (
             ("published_at", "Published"), ("updated_at", "Updated"), ("first_seen", "First seen"),
             ("unverified_date", "Unverified source date"),

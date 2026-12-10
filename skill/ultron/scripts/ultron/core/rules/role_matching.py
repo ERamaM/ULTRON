@@ -259,6 +259,14 @@ def _is_unleveled_target(title: str, unleveled_targets: list[str]) -> bool:
     )
 
 
+def _above_manager_levels(level_terms: tuple[str, ...]) -> tuple[str, ...]:
+    """The levels above manager (``ABOVE_MANAGER_LEVEL_TERMS``) for a profile whose level words name a management
+    level ("manager", "head"); none for any other profile, so an engineer profile asking for "lead" still reads a
+    director as another job."""
+    named = {normalize_text(term) for term in level_terms}
+    return rules_data.ABOVE_MANAGER_LEVEL_TERMS if named & rules_data.MANAGEMENT_LEVEL_TERMS else ()
+
+
 def is_senior_title(
     title: str,
     allowed_terms: Iterable[str] | None = None,
@@ -271,9 +279,16 @@ def is_senior_title(
 
     Role focus exempts explicitly targeted management titles from disallowed terms. A title holding one of the
     profile's ``target_titles`` that names no level ("Finance Business Partner") has the level the user asked
-    for; excluded and junior levels still fail.
+    for; excluded and junior levels still fail. A profile whose ``level_terms`` name a management level also
+    reads director, VP and head titles as senior (``_above_manager_levels``).
     """
     title_low = title.lower()
+    if level_terms is not None:
+        level_terms = tuple(level_terms)
+        above_manager = _above_manager_levels(level_terms)
+        level_terms = (*level_terms, *above_manager)
+    else:
+        above_manager = ()
 
     def names_level(text: str) -> bool:
         if level_terms is not None:
@@ -288,6 +303,7 @@ def is_senior_title(
 
     focus = tuple(allowed_terms or ())
     effective_wb_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_WB, focus)
+    effective_wb_disallowed = {term for term in effective_wb_disallowed if term not in above_manager}
     effective_substr_disallowed = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus)
 
     if effective_wb_disallowed and contains_any_word_boundary(title_low, effective_wb_disallowed):

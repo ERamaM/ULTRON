@@ -15,14 +15,20 @@ from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.geography import (
     COUNTRY_TERMS,
+    body_states_open_eligibility,
     geo_scope,
+    listed_countries,
     location_scope,
     names_home_place,
+    names_open_country_list,
+    open_region_includes,
     other_country_restriction,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
+from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS
 from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
-from ultron.core.rules.term_matching import normalize_text
+from ultron.core.rules.seniority_levels import names_excluded_student_level
+from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
@@ -79,9 +85,14 @@ def allows_outside_allowlist(row: dict) -> bool:
 
 def _rescuable(
     result: dict, job: ExtractedJob, excluded_locations: tuple[str, ...] = (),
-    role_signal: RoleTitleSignal | None = None, role_terms: tuple[str, ...] = (),
+    role_signal: RoleTitleSignal | None = None, role_terms: tuple[str, ...] = (), *,
+    criteria: dict | None = None, level_roles: tuple[str, ...] = (),
 ) -> bool:
     """An evaluator-stage heuristic discard that passed every authoritative gate and has no hard evidence.
+
+    A posting finalize would drop as limited to another country (``outside_profile_scope``), or whose title names a
+    level the profile excludes (``names_excluded_level``), is never rescued: the evaluator stops at its first discard
+    reason, so a seniority discard was never checked for either.
 
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
@@ -91,6 +102,8 @@ def _rescuable(
     Administrator" for its "NetSuite" signal word.
     """
     evaluation = result["_evaluation"]
+    if outside_profile_scope(job, criteria) or names_excluded_level(job.title, criteria, level_roles):
+        return False
     if evaluation.discard_category == "role_family" and (
         (role_signal is not None and not role_signal.matches(job.title)) or other_family_head(job.title, role_terms)
     ):
@@ -120,6 +133,38 @@ def limited_to_other_country(job: ExtractedJob, criteria: dict | None) -> bool:
     remote_job = is_full_remote_only(job.remote_text, job.body_text)
     return other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                      remote_job=remote_job) is not None
+
+
+def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
+    """Whether finalize would drop the posting even if the agent kept it: limited to a country outside the profile's
+    homes and open regions, read from its location fields as for an agent keep (``stages.finalize``).
+
+    A rescue that can never reach the shortlist only spends an agent slot: E16 and the 2026-12-10 finance runs sent
+    on-site roles in Selangor and other countries to the agent as seniority rescues.
+    """
+    remote_job = is_full_remote_only(job.remote_text, job.body_text)
+    limited = other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
+                                        remote_job=remote_job, body_lifts=False)
+    if not limited or names_open_country_list(job.location, job.remote_text):
+        return False
+    if remote_job and body_states_open_eligibility(job.body_text, criteria):
+        return False
+    return not any(open_region_includes(criteria, country)
+                   for country in {limited, *listed_countries(job.location, job.remote_text)})
+
+
+def names_excluded_level(title: str, criteria: dict | None, role_terms: tuple[str, ...] = ()) -> bool:
+    """Whether ``title`` names a level the profile's ``seniority.excluded_terms`` exclude, a student or internship
+    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern").
+
+    Student and internship terms are read only through ``names_excluded_student_level``, so a profile that targets
+    such a role ("Internship Advisor") never reads its own title as an excluded level.
+    """
+    seniority = (criteria or {}).get("seniority")
+    excluded = tuple(str(term) for term in (seniority or {}).get("excluded_terms") or () if str(term).strip()) \
+        if isinstance(seniority, dict) else ()
+    other_levels = [term for term in excluded if normalize_text(term) not in STUDENT_LEVEL_TRIGGER_TERMS]
+    return bool(find_terms(title, other_levels) or names_excluded_student_level(title, excluded, role_terms))
 
 
 def location_order(job: ExtractedJob, criteria: dict | None) -> int:
@@ -361,8 +406,8 @@ def classify_postings(
     role_negatives = role_negatives_for(profile)
     role_signal = RoleTitleSignal.from_criteria(profile.get("criteria"))
     # Read for the other family's role that heads a title, when the terms name a family noun (as in the evaluator).
-    role_terms = (*profile_role_terms(profile, pack), *pack.role_terms)
-    role_terms = role_terms if role_family_nouns(role_terms) else ()
+    level_roles = (*profile_role_terms(profile, pack), *pack.role_terms)
+    role_terms = level_roles if role_family_nouns(level_roles) else ()
     scorer = AmbiguityScorer(vocabulary=pack)
 
     kept: list[dict] = []
@@ -408,19 +453,23 @@ def classify_postings(
             ).model_dump(mode="json")
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
             if (reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations)
-                    and not other_family_head(job.title, role_terms)):
+                    and not other_family_head(job.title, role_terms)
+                    and not names_excluded_level(job.title, profile.get("criteria"), level_roles)):
                 role_discards.append(role_discard(job, row, result, discard))
             web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
                 job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
                 allow_outside_ats_allowlist=True, target_regions=target_regions,
             ))
+            if web_entry is not None and outside_profile_scope(job, profile.get("criteria")):
+                web_entry = None
             if web_entry is not None:
                 web_entry["ambiguity"] = max(threshold, scorer.score(job, evaluation, classification_signals=result["_signals"]))
                 web_entry["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
                 rescue_candidates.append((location_order(job, profile.get("criteria")),
                                           web_entry["ambiguity"], order, web_entry, discard))
                 continue
-            if _rescuable(result, job, excluded_locations, role_signal, role_terms):
+            if _rescuable(result, job, excluded_locations, role_signal, role_terms,
+                          criteria=profile.get("criteria"), level_roles=level_roles):
                 score = scorer.score(job, evaluation, classification_signals=result["_signals"])
                 if score >= threshold:
                     entry = {

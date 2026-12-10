@@ -10,6 +10,7 @@ import re
 import pytest
 
 from ultron.cli import main
+from ultron.exports.html_report import render_html
 from ultron.profiles import store as profiles
 from ultron.storage import runs
 
@@ -181,8 +182,6 @@ def test_redaction_runs_after_removing_format_characters():
 
 
 def test_toolkit_hero_priority_salary_and_shared_triage_views():
-    from ultron.exports.html_report import render_html
-
     malicious = '<script>alert("bad")</script>'
     page = render_html({"run_id": "toolkit"}, {"rows": [
         _row(priority=1, match_score=None, match_band=None, salary="EUR 90,000 / year",
@@ -206,8 +205,6 @@ def test_toolkit_hero_priority_salary_and_shared_triage_views():
 
 
 def test_search_index_includes_requirement_text():
-    from ultron.exports.html_report import render_html
-
     page = render_html({}, {"rows": [
         _row(fit_signals=[], matched_requirements=["Java"], missing_requirements=["Italian"],
              uncertain_requirements=["German"]),
@@ -250,8 +247,6 @@ def test_atomic_publish_failure_preserves_previous_html_report(run_id, tmp_path,
 
 
 def test_a_kept_application_link_keeps_the_ledger_identity_of_the_posting_read():
-    from ultron.exports.html_report import render_html
-
     posting, link = "https://boards.greenhouse.io/acme/jobs/4012345", "https://hico.example/apply/9"
     page = render_html({"run_id": "r"}, {"rows": [
         _row(url=link, posting_url=posting),
@@ -262,3 +257,12 @@ def test_a_kept_application_link_keeps_the_ledger_identity_of_the_posting_read()
     assert f'data-id="{canonical_job_identity(posting).identity_key}"' in page
     assert f'href="{link}"' in page and f'href="{posting}"' not in page
     assert 'data-id="url://example.com/job/2"' in page  # an unsafe posting URL falls back to the link
+
+
+def test_stale_posting_warning_survives_a_vacancy_date():
+    # Codex review on PR #256: a published date blanked the freshness note, so the stale warning was lost.
+    stale = _row(published_at="2024-06-01", freshness="2024-06-01 (900 days ago, may be filled)")
+    fresh = _row("Fresh role", "https://example.com/a", published_at="2026-12-01", freshness="2026-12-01")
+    page = render_html({}, {"rows": [stale, fresh]}, [])
+    assert "900 days ago, may be filled" in page
+    assert "<p>2026-12-01</p>" not in page

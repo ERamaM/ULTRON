@@ -185,7 +185,7 @@ def finalize(run_id: str) -> dict:
             detail=f"duplicate of earlier role company={row.company} title={row.title}",
             title=row.title, company=row.company, location=row.location,
         ), row_keys[id(row)], "dedup")
-    ranked = rank_final_rows(deduped, use_match_score=True)
+    ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date())
     capped: list[FinalRow] = []
     if max_roles and len(ranked) > max_roles:
         capped = ranked[max_roles:]

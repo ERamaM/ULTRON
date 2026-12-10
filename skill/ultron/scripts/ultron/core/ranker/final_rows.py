@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Collection
+from datetime import UTC, date, datetime
 
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.models import COMPANY_NOT_FOUND, LOCATION_NOT_SHOWN, TITLE_NOT_FOUND, FinalRow
@@ -268,8 +269,43 @@ def _tie_breaks(row: FinalRow) -> tuple[int, int]:
     return -len(row.fit_signals or ()), -newest
 
 
-def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False) -> list[FinalRow]:
-    """Deterministically rank rows, optionally activating score-v1 ordering."""
+# A posting published longer ago than this is probably filled: it is flagged and ranks after the fresh rows of its
+# band, verdict and score, but stays (the finance runs of 2026-12-10 kept a "Revenue Accounting Manager" published in June 2024 with
+# nothing to show its age).
+STALE_POSTING_DAYS = 120
+STALE_NOTE = "may be filled"
+
+
+def posted_days_ago(row: FinalRow, today: date) -> int | None:
+    """Days from the posting's verified publication date (``published_at``) to ``today``, or ``None`` without one."""
+    match = _ISO_DATE_RE.match(str(row.published_at or ""))
+    if not match:
+        return None
+    try:
+        published = date(*(int(part) for part in match.groups()))
+    except ValueError:
+        return None
+    return (today - published).days
+
+
+def _flag_stale(row: FinalRow, today: date) -> bool:
+    """Whether ``row`` is stale; a stale row's ``freshness`` gets the posting's age once."""
+    days = posted_days_ago(row, today)
+    if days is None or days <= STALE_POSTING_DAYS:
+        return False
+    if STALE_NOTE not in row.freshness:
+        row.freshness = f"{row.freshness} ({days} days ago, {STALE_NOTE})"
+    return True
+
+
+def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False, today: date | None = None) -> list[FinalRow]:
+    """Deterministically rank rows, optionally activating score-v1 ordering.
+
+    With score-v1 ordering, a row published more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
+    UTC date) is flagged in its ``freshness`` and ranks after the fresh rows of its band, verdict and score.
+    """
+    today = today if today is not None else datetime.now(UTC).date()
+    stale = {id(row) for row in rows if use_match_score and _flag_stale(row, today)}
 
     def key(row: FinalRow) -> tuple:
         if not use_match_score:
@@ -289,6 +325,7 @@ def rank_final_rows(rows: list[FinalRow], *, use_match_score: bool = False) -> l
             _BAND_RANK.get(row.match_band, 2),
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
             -(row.match_score if row.match_score is not None else 50),
+            id(row) in stale,
             _ELIGIBILITY_RANK.get(row.eligibility, 4),
             *_tie_breaks(row),
             row.company.casefold(),

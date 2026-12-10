@@ -24,16 +24,40 @@ MIN_COPY_TEXT_CHARS = 400
 MAX_COPY_TEXT_CHARS = 20_000
 MAX_GROUP_POSTINGS = 80
 _NON_WORD_RE = re.compile(r"\W+")
+# A pay line names pay ("salary", "compensation", "gross/yearly"); only its compensation amounts, a figure tied to a
+# currency or a "k" (a range included), are left out of the comparison, so one job listed twice with two pay ranges is
+# still one job (PVcase listed "Finance Business Partner" at 38,000 - 50,000 EUR and the same text as "Finance
+# Business Partner (Revenue & Product)" at 38,000 - 60,000 EUR). Any other figure, "3+ years" or a "EUR 5 million"
+# budget, still tells two postings apart. Every pattern is linear: no nested or overlapping repetition.
+_PAY_WORD_RE = re.compile(
+    r"\b(?:salary|salaries|pay|compensation|remuneration|gross|brutto|bruto|yearly|annual|annually|per annum"
+    r"|per year|per month|ote|gehalt|jahresgehalt|salario|sueldo|retribuci[oó]n|remuneraci[oó]n)\b",
+    re.IGNORECASE,
+)
+_CURRENCY = r"(?:[€$£]|\b(?:eur|euros?|usd|gbp|chf|pln|sek|nok|dkk)\b)"
+_AMOUNT = (rf"(?:{_CURRENCY}\s?)?\d+(?:[.,']\d{{3}})*(?:[.,]\d{{1,2}})?"
+           r"(?!\s?(?:m|mm|bn|million|billion|mio|mrd)\b)\s?k?\b" rf"(?:\s?{_CURRENCY})?")
+_PAY_AMOUNT_RE = re.compile(rf"{_AMOUNT}(?:\s?(?:-|–|to|bis)\s?{_AMOUNT})?", re.IGNORECASE)
+_PAY_MARKER_RE = re.compile(rf"{_CURRENCY}|\dk\b|\d\sk\b", re.IGNORECASE)
+
+
+def _mask_pay_amounts(line: str) -> str:
+    """``line`` with its compensation amounts replaced by one placeholder when it is a pay line, else unchanged."""
+    if not _PAY_WORD_RE.search(line):
+        return line
+    return _PAY_AMOUNT_RE.sub(lambda match: " payamount " if _PAY_MARKER_RE.search(match.group()) else match.group(),
+                              line)
 
 
 def _text_key(body: str, titles: Sequence[str]) -> str:
-    """The body's words, without the lines that only name one of ``titles`` (alone or after the company)."""
+    """The body's words, without the lines that only name one of ``titles`` (alone or after the company) and without
+    the compensation amounts of pay lines."""
     names = {_NON_WORD_RE.sub(" ", normalize_text(title)).strip() for title in titles}
     kept = []
     for line in str(body or "").splitlines():
         words = _NON_WORD_RE.sub(" ", normalize_text(line)).strip()
         if words and not any(words == name or words.endswith(f" {name}") for name in names if name):
-            kept.append(words)
+            kept.append(_NON_WORD_RE.sub(" ", normalize_text(_mask_pay_amounts(line))).strip())
     return " ".join(kept)
 
 
@@ -58,7 +82,7 @@ def same_text_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[i
     """Positions of postings that repeat another posting of the same employer, with that posting's identity key.
 
     A copy names the same company and location, a related title (``_titles_related``) and the same text once the
-    lines naming either title are left out. The employer's own vendor-API postings are the originals before any
+    lines naming either title, and the compensation amounts of pay lines, are left out. The employer's own vendor-API postings are the originals before any
     other listing, then the first listed. Positions in ``skip`` (already discarded) are neither copies nor originals.
     """
     groups: dict[tuple[str, str], list[int]] = {}

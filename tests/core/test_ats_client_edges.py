@@ -83,6 +83,21 @@ def test_pinpoint_failed_api_falls_back_to_html():
     assert jobs[0].apply_url == "https://acme.pinpointhq.com/jobs/1"
 
 
+def test_pinpoint_empty_board_page_does_not_hide_api_failure():
+    client = FC(boom("api unavailable"), lambda _url: "<main>Careers</main>")
+    with pytest.raises(RuntimeError, match="api unavailable"):
+        pinpoint.fetch_pinpoint_jobs("acme", client=client)
+
+
+def test_lever_list_text_keeps_inline_phrases_and_decodes_entities():
+    client = FC(lambda _url: [{
+        "text": "Engineer", "hostedUrl": "https://jobs.lever.co/acme/1",
+        "lists": [{"text": "Requirements", "content": "<li>Fully <strong>remote</strong>&nbsp;only</li><li>A &amp; B</li>"}],
+    }])
+    row, = lever.fetch_lever_jobs("acme", client=client)
+    assert row.description == "Requirements\nFully remote only\nA & B"
+
+
 def test_pinpoint_api_rows():
     c = FC(lambda u: {"jobs": [{"title": "API", "url": "https://p/1"}]})
     assert pinpoint.fetch_pinpoint_jobs("acme", client=c)[0].title == "API"

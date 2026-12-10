@@ -141,7 +141,7 @@ def limited_to_other_country(job: ExtractedJob, criteria: dict | None) -> bool:
 
 
 def states_no_remote_work(job: ExtractedJob) -> bool:
-    """Whether the posting names a place, its text was read and none of its fields mentions remote work.
+    """Whether the posting names a place, its text was read and none of its fields, title included, mentions remote work.
 
     A work-mode discard of a remote-only profile that names a place and no remote word anywhere is an office role:
     session ab-fin7 sent four of them (Workday and Personio postings naming only a city) to the agent, which dropped
@@ -150,7 +150,7 @@ def states_no_remote_work(job: ExtractedJob) -> bool:
     """
     if not job.location.strip() or not job.body_text.strip():
         return False
-    text = normalize_text(f"{job.location}\n{job.remote_text}\n{job.body_text}")
+    text = normalize_text(f"{job.title}\n{job.location}\n{job.remote_text}\n{job.body_text}")
     return not (has_remote_work_hint(text) or find_terms(text, WORK_FROM_HOME_TERMS))
 
 

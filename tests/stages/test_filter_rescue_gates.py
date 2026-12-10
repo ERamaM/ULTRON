@@ -174,3 +174,10 @@ def test_a_remote_policy_discard_that_names_no_place_stays_rescuable():
 def test_a_posting_that_names_working_from_home_in_another_language_stays_rescuable(words):
     job = _onsite_job(0, body_text=f"Build LLM retrieval pipelines in production. {words} Applications open.")
     assert _rescued([job], _profile()) == ["id:0"]
+
+
+def test_a_remote_title_keeps_an_office_looking_posting_rescuable():
+    office = _job(0, location="Madrid, Spain", remote_text="", body_text="Build LLM pipelines in production.")
+    assert filter_stage.states_no_remote_work(ExtractedJob(**office)) is True
+    remote_title = {**office, "title": "Senior Machine Learning Engineer (Remote)"}
+    assert filter_stage.states_no_remote_work(ExtractedJob(**remote_title)) is False

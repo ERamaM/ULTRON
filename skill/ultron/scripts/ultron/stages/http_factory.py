@@ -7,7 +7,9 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from ultron.core import presets
 from ultron.core.ats.registry import PROXY_ATS_HOSTS
@@ -131,8 +133,54 @@ def _save_state(path: Path, budget: VendorBudget) -> None:
                 Path(tmp).unlink()
 
 
-def load_vendor_budget(run: dict) -> VendorBudget:
-    """The run's vendor budget, read from its run folder and saved back after every change."""
+# Stage label for requests of a client built without one (toolkit, CV audit, ...).
+OTHER_STAGE = "other"
+
+
+def _stage_counts(state: object) -> dict[str, dict[str, int]]:
+    """The saved ``requests_by_stage`` map (stage -> vendor -> requests), invalid entries dropped."""
+    saved = state.get("requests_by_stage") if isinstance(state, Mapping) else None
+    if not isinstance(saved, Mapping):
+        return {}
+    return {str(stage): {str(v): n for v, n in counts.items() if type(n) is int and n >= 0}
+            for stage, counts in saved.items() if isinstance(counts, Mapping)}
+
+
+class StagedVendorBudget(VendorBudget):
+    """A run's vendor budget that also counts each vendor's requests by the stage that sent them.
+
+    The run folder's ``vendor_budget.json`` then says where a vendor's cap went (slug guesses in verification,
+    board listings in discover, posting pages in fetch), which a total alone cannot.
+    """
+
+    def __init__(self, *, stage: str = OTHER_STAGE, state: Mapping[str, Any] | None = None, **options) -> None:
+        super().__init__(state=state, **options)
+        self.stage = stage
+        self.requests_by_stage = _stage_counts(state)
+
+    def charge(self, vendor: str, *, host: str | None = None) -> None:
+        """Reserve a vendor request as ``VendorBudget.charge`` does and count it for this budget's stage."""
+        with self._lock:
+            if host is not None:
+                self.check_host(host)  # a refused request is not counted
+            counts = self.requests_by_stage.setdefault(self.stage, {})
+            counts[vendor] = counts.get(vendor, 0) + 1
+            super().charge(vendor, host=host)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The saved state, with the per-stage request counts when any request was counted."""
+        out = super().to_dict()
+        if self.requests_by_stage:
+            out["requests_by_stage"] = {stage: dict(sorted(counts.items()))
+                                        for stage, counts in sorted(self.requests_by_stage.items())}
+        return out
+
+
+def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBudget:
+    """The run's vendor budget, read from its run folder and saved back after every change.
+
+    ``stage`` labels the requests charged through this budget in its ``requests_by_stage`` counts.
+    """
     path = _state_path(run)
     state = None
     if path is not None and path.is_file():
@@ -140,8 +188,8 @@ def load_vendor_budget(run: dict) -> VendorBudget:
             state = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             state = None
-    return VendorBudget(
-        max_requests=_vendor_cap(run), block_threshold=VENDOR_BLOCK_THRESHOLD, state=state,
+    return StagedVendorBudget(
+        stage=stage, max_requests=_vendor_cap(run), block_threshold=VENDOR_BLOCK_THRESHOLD, state=state,
         cooldowns=VENDOR_COOLDOWNS,
         on_change=(lambda budget: _save_state(path, budget)) if path is not None else None,
     )
@@ -163,15 +211,16 @@ def discover_host_cap(settings: dict) -> int:
 
 
 def client_for_run(
-    run: dict, *, vendor_share: float = 1.0, vendor_limit: float | None = None, **overrides,
+    run: dict, *, vendor_share: float = 1.0, vendor_limit: float | None = None, stage: str = OTHER_STAGE,
+    **overrides,
 ) -> HttpClient:
     """Budgets come from the run's preset settings; ``overrides`` (transport, resolver, sleep, ...) win.
 
-    With ``vendor_limit``, ``vendor_share`` of each vendor's cap counts from the run's spend so far, up to
+    ``stage`` names the stage in the vendor budget's per-stage request counts. With ``vendor_limit``, ``vendor_share`` of each vendor's cap counts from the run's spend so far, up to
     ``vendor_limit`` of the cap (see ``HttpClient.vendor_allowance``).
     """
     settings = run["settings"]
-    budget = load_vendor_budget(run)
+    budget = load_vendor_budget(run, stage=stage)
     proxy_url = (os.environ.get("ULTRON_ATS_HTTPS_PROXY") or "").strip() or None
     proxy_ca = (os.environ.get("ULTRON_ATS_PROXY_CA_FILE") or "").strip() or None
     options = {

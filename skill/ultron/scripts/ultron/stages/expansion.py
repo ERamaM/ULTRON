@@ -172,11 +172,13 @@ def _plan_rows(rows: list[tuple[dict, bool]], known: set[tuple[str, str]], limit
 def _verify_planned(state: _Pass, planned: list[tuple[dict, bool, str]], *, client: HttpClient, timeout: int) -> bool:
     """Verify the ``planned`` proposals concurrently and record them in plan order; True when the budget ran out.
 
-    Recording in plan order keeps the result independent of which verification finished first.
+    Recording in plan order keeps the result independent of which verification finished first. Greenhouse boards are
+    listed with their postings' text: discover reuses these postings, and without it fetch read each matching posting
+    from the per-job API (a live run's DoiT and Ebury boards: 22 requests).
     """
     outcomes = iter(seed_store.verify_proposals(
         [seed_store.proposal_from_row(row) for row, _demanded, stop in planned if not stop],
-        client=client, timeout=timeout, verify_only=True,
+        client=client, timeout=timeout, verify_only=True, include_content=True,
     ))
     budget_spent = False
     for row, demanded, stop in planned:
@@ -218,7 +220,8 @@ def verify_search_proposals(
     leads = pending_board_leads(run["profile_slug"], (row for row, _demanded in rows))
     if not rows and not leads:
         return SearchVerification()
-    client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE)
+    client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE,
+                            stage="search_proposals")
     planned = _plan_rows(rows, state.known, run["settings"]["new_companies_per_run"])
     budget_spent = _verify_planned(state, planned, client=client, timeout=timeout)
     if rows:

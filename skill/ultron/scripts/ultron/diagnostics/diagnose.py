@@ -169,7 +169,7 @@ def _lookup(run_id: str, identity: str, trace: list[dict]) -> tuple[str, str]:
 def _replay(url: str, profile: dict, run: dict | None, profile_slug: str, trace: list[dict]) -> None:
     label = "offline_replay"
     run = run or {"settings": presets.resolve("balanced"), "profile_slug": profile_slug}
-    client = client_for_run(run)
+    client = client_for_run(run, stage="diagnose")
     try:
         status, final_url, html = get_posting_page(client, url)  # an Occupop link reads the vendor's job JSON
     except (HttpError, URLRejected, RequestBudgetExceeded) as exc:

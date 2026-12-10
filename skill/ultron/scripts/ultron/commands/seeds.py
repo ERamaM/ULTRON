@@ -110,7 +110,7 @@ def _verify(args: argparse.Namespace) -> int:
     # R14: verification probes many slugs on few ATS hosts; only the global budget bounds it (like fetch).
     client = client_for_run(
         run, max_requests_per_host=run["settings"]["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
-        vendor_share=VERIFY_VENDOR_SHARE,
+        vendor_share=VERIFY_VENDOR_SHARE, stage="seeds_verify",
     )
     timeout = run["settings"]["ats_api_timeout"]
     verified: list[seeds.VerifyResult] = []

@@ -230,7 +230,7 @@ def watch(profile_slug: str, preset: str = presets.DEFAULT_PRESET, overrides: di
         settings.update(presets.validate_overrides(overrides, settings))
     run = {"profile_slug": profile_slug, "profile_snapshot": profile, "settings": settings}
     seeds = watch_seeds(run)
-    client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD)
+    client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, stage="watch")
     timeout = run["settings"]["ats_api_timeout"]
     errors, matched = [], []
     claims = confirmed_board_claims(inventory_rows(None)) if seeds else frozenset()

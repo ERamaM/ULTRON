@@ -311,7 +311,7 @@ def discover_feeds(run_id: str) -> dict:
     title_vocabulary = build_title_vocabulary(criteria, vocabulary=pack)
     timeout = settings["ats_api_timeout"]
     # Large JSON feeds (e.g. arbeitnow ~10 MB) exceed the default 5 MB page cap.
-    client = client_for_run(run, max_bytes=15_000_000)
+    client = client_for_run(run, max_bytes=15_000_000, stage="feeds")
 
     inventory = load_inventory(profile_slug)
     known_boards = {seed_identity(s.ats, s.board_identifier) for s in inventory}

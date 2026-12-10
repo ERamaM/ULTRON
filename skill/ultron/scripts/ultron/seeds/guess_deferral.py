@@ -69,9 +69,14 @@ def deferred_guesses(low_yield: Sequence[tuple[str, str]], evidence: frozenset[s
     return [*backed, *others]
 
 
+def is_long_shot(vendor: str, evidence: frozenset[str] = frozenset()) -> bool:
+    """Whether ``vendor`` is a low-yield vendor that nothing (``evidence``: vendors pointed to) points to."""
+    return vendor in LOW_YIELD_VENDORS and vendor not in evidence
+
+
 def guess_share(vendor: str, evidence: frozenset[str] = frozenset()) -> float:
     """The share of ``vendor``'s run cap up to which its slug guesses are sent (``evidence``: vendors pointed to)."""
-    return LOW_YIELD_GUESS_SHARE if vendor in LOW_YIELD_VENDORS and vendor not in evidence else GUESS_VENDOR_SHARE
+    return LOW_YIELD_GUESS_SHARE if is_long_shot(vendor, evidence) else GUESS_VENDOR_SHARE
 
 
 def has_guess_room(client: object, vendor: str, share: float) -> bool:

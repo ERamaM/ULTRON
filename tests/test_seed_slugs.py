@@ -91,8 +91,9 @@ NEW_PROBE_PAGES = {
                '<li class="job-listing"><a href="/apply/abc/Engineer"><span class="job-title">Engineer</span></a></li>'),
     "jobvite": ("jobs.jobvite.com", "/acme",
                 '<tr class="jv-job-list"><a href="https://jobs.jobvite.com/acme/job/o1" data-title="Engineer">x</a></tr>'),
-    "factorial": ("jobs.factorialhr.com", "/acme/api/jobs",
-                  {"jobs": [{"title": "Engineer", "url": "https://jobs.factorialhr.com/acme/job/1"}]}),
+    "factorial": ("acme.factorialhr.com", "/",
+                  ("<li class='job-offer-item' data-job-postings-url='https://acme.factorialhr.com/job_posting/e-1'>"
+                   "<div>Engineer</div></li>")),
 }
 
 
@@ -134,5 +135,5 @@ def test_misses_on_the_bare_slug_vendors_stay_no_board_found():
 
     res = verify_proposal(Proposal(company="Acme", domain="acme.com"), client=make_client(handler), timeout=5)
     assert (res.status, res.reason) == ("unresolved", "no_board_found")
-    for host in ("acme.bamboohr.com", "acme.applytojob.com", "jobs.jobvite.com", "jobs.factorialhr.com"):
+    for host in ("acme.bamboohr.com", "acme.applytojob.com", "jobs.jobvite.com", "acme.factorialhr.com"):
         assert host in hosts

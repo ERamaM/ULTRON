@@ -89,7 +89,7 @@ def test_run_clients_deny_the_bundled_blocklist(tmp_path, monkeypatch):
 
     captured = {}
     monkeypatch.setattr(http_factory, "HttpClient", lambda **options: captured.update(options))
-    monkeypatch.setattr(http_factory, "load_vendor_budget", lambda run: None)
+    monkeypatch.setattr(http_factory, "load_vendor_budget", lambda run, **_: None)
     run = {"settings": {"max_pages": 1, "max_seeds_per_run": 1, "max_requests_per_host": 1, "ats_api_timeout": 5}}
     http_factory.client_for_run(run)
     assert captured["denied_domains"] == blocked_source_domains()

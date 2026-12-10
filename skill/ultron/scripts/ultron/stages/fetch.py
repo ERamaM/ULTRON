@@ -104,8 +104,9 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
             job_id = gh_jids[0]
     if not board or not job_id:
         return None
-    api_host = "boards-api.eu.greenhouse.io" if _host_is(host, "eu.greenhouse.io") else "boards-api.greenhouse.io"
-    api_url = f"https://{api_host}/v1/boards/{board}/jobs/{job_id}"
+    # One API host serves every board, EU ones included: boards-api.eu.greenhouse.io does not resolve, so an EU
+    # posting's API read failed and fetch paid its page and redirect instead.
+    api_url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}"
     try:
         payload = client.request_json(api_url, allowed_domains=("greenhouse.io",))
     except (RequestBudgetExceeded, HttpError, URLRejected, ValueError, TypeError):
@@ -125,7 +126,7 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
 
 
 def _job_api_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -> PostingFetch | None:
-    """A Greenhouse-hosted board posting read from the per-job API, or ``None`` to read its page instead."""
+    """A Greenhouse board posting read from the per-job API, or ``None`` to read its page instead."""
     fallback = _greenhouse_api_fallback(candidate, client)
     if fallback is None or len((fallback[0].body_text or "").strip()) < MIN_BOARD_TEXT_CHARS:
         return None
@@ -767,7 +768,7 @@ def fetch(run_id: str) -> dict:
     out_dir = runs.run_dir(run_id)
     max_pages = run["settings"]["max_pages"]
     # Per-host caps limit seeds per API host in discovery, not page fetching: shared ATS hosts are bounded by max_pages.
-    client = client_for_run(run, max_requests_per_host=max_pages, block_threshold=HOST_BLOCK_THRESHOLD)
+    client = client_for_run(run, max_requests_per_host=max_pages, block_threshold=HOST_BLOCK_THRESHOLD, stage="fetch")
     allowed_domains = load_allowed_domains()
     successfactors_pages = successfactors_pages_for_inventory()
 

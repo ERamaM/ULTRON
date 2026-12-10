@@ -79,11 +79,12 @@ class HopTurn:
 def verify_proposals(
     proposals: Sequence[Proposal], *, client: HttpClient, timeout: int, verify_only: bool = False,
     page_hops: PageHops | None = None, workers: int = VERIFY_WORKERS,
-    guesses: Sequence[list[tuple[str, str]] | None] | None = None,
+    guesses: Sequence[list[tuple[str, str]] | None] | None = None, include_content: bool = False,
 ) -> list[VerifyResult | None]:
     """Verify ``proposals`` concurrently, those naming a careers page first; results in input order.
 
     ``guesses``, when given, holds one entry per proposal: the ``guesses`` passed to ``verify_proposal`` for it.
+    ``include_content`` is passed to every ``verify_proposal``.
 
     Once a verification reports ``budget_exhausted`` (the run's global request budget ran out), proposals that have
     not started yet are not tried: their entry is ``None``. Proposals already running finish with their own result.
@@ -101,6 +102,7 @@ def verify_proposals(
             result = verify_proposal(
                 proposals[index], client=client, timeout=timeout, verify_only=verify_only,
                 page_hops=hops.turn(turn), guesses=None if guesses is None else guesses[index],
+                include_content=include_content,
             )
         finally:
             hops.finish(turn)

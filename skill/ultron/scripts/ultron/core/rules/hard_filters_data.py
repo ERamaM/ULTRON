@@ -399,6 +399,8 @@ ROLE_BRIDGE_TITLE_TERMS = {
     "data scientist",
     "infrastructure engineer",
 }
+# Generic words a title may insert inside a role term ("Backend Software Engineer" for "backend engineer").
+ROLE_TERM_FILLER_WORDS = frozenset({"software"})
 # Titles that name no field ("Member of Technical Staff, Agentic Environments" at AI labs, campaign C21): only
 # the body tells the role, so one scoring in the gray zone with a profile signal goes to review.
 FIELDLESS_TITLE_TERMS = ("member of technical staff", "technical staff", "research staff")

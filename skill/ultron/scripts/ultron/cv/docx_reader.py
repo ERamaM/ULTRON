@@ -115,7 +115,7 @@ def _error(message: str, code: str = "no_extractable_text"):
 def _open_archive(content: bytes) -> tuple[zipfile.ZipFile, list[zipfile.ZipInfo]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
-    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, RuntimeError, EOFError) as exc:
         raise _error("The file is not a readable Word document") from exc
     entries = archive.infolist()
     if len(entries) > MAX_ARCHIVE_ENTRIES:

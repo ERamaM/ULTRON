@@ -82,3 +82,21 @@ def test_feed_hints_are_verified_with_a_board_a_domain_or_a_role_family_posting(
     assert demanded_hint({"company": "Acme", "title": "Finance Manager"}, finance)
     assert not demanded_hint({"company": "Acme", "title": "Sales Director"}, finance)
     assert not demanded_hint({"company": "Acme"}, finance)
+
+
+def test_a_board_alias_is_not_positive_evidence_for_speculative_board_demand():
+    titles = RoleFamilyTitles.from_profile({"criteria": {
+        "role_focus_terms": ["energy demand planner"],
+        "role_ambiguity_terms": ["planner", "operations"],
+        "exclusion_terms": ["construction"],
+    }, "query_templates": {"titles": ["System Load Planner", "Construction Planner", "Recruiting Coordinator"]}})
+
+    assert titles.matches_board_alias("Sr. Planner L4")
+    assert titles.matches_board_alias("System Load Planner")
+    assert not titles.matches_board_alias("Operations II")
+    assert not titles.matches_board_alias("Event Planner")
+    assert not titles.matches_board_alias("Construction Planner")
+    assert not titles.matches_board_alias("Recruiting Coordinator")
+    assert not titles.matches("Planner II")
+    assert titles.keeps_board_listing_open("Planner II")
+    assert not demand_board_keys([{"hit_title": "Planner II", "source_url": "https://jobs.lever.co/example/1"}], titles)

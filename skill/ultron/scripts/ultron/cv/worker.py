@@ -198,6 +198,26 @@ def _walk_page_resources(
     return images
 
 
+def _page_size(reader, page_count: int) -> tuple[float | None, float | None]:
+    """Return the first page size in points, or ``None`` values when its MediaBox is malformed."""
+    if not page_count:
+        return None, None
+    try:
+        media_box = reader.pages[0].mediabox
+        return float(media_box.width), float(media_box.height)
+    except Exception:
+        return None, None
+
+
+def _document_info(reader) -> tuple[str, str]:
+    """Return the producer and creator, or empty strings when the document info is malformed."""
+    try:
+        raw_meta = getattr(reader, "metadata", None)
+        return _meta_str(raw_meta, "/Producer"), _meta_str(raw_meta, "/Creator")
+    except Exception:
+        return "", ""
+
+
 def _meta_str(meta, key: str) -> str:
     if meta is None:
         return ""
@@ -301,15 +321,15 @@ def extract_pdf_inspection(
     if not collect_metadata:
         return chunks, {"page_count": page_count}
 
-    raw_meta = getattr(reader, "metadata", None)
-    media_box = getattr(reader.pages[0], "mediabox", None) if page_count else None
+    width_pt, height_pt = _page_size(reader, page_count)
+    producer, creator = _document_info(reader)
     metadata: dict[str, object] = {
         "page_count": page_count,
-        "page_width_pt": float(media_box.width) if media_box is not None else None,
-        "page_height_pt": float(media_box.height) if media_box is not None else None,
+        "page_width_pt": width_pt,
+        "page_height_pt": height_pt,
         "is_encrypted": bool(getattr(reader, "is_encrypted", False)),
-        "producer": _meta_str(raw_meta, "/Producer"),
-        "creator": _meta_str(raw_meta, "/Creator"),
+        "producer": producer,
+        "creator": creator,
         "two_column_pages": two_col_pages,
         "rotated_text_pages": rotated_pages,
         "image_count": image_count,

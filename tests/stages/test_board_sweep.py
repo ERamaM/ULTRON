@@ -7,6 +7,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import yaml
 
@@ -299,3 +300,50 @@ def test_resuming_lane_clears_the_grace_and_later_pauses_start_a_new_one():
     with state.waiting():
         assert state.grace_left() == 30.0
         assert state.only_pauses_left.is_set()
+
+
+def test_board_admission_reuses_profile_aliases_before_workday_runs_dry():
+    profiles.install_example()
+    profile = profiles.load_profile(profiles.EXAMPLE_SLUG)
+    profile["criteria"] = {
+        "role_focus_terms": ["energy demand planner", "grid capacity analyst"],
+        "target_titles": ["Energy Demand Planner", "Grid Capacity Analyst"],
+        "role_signal_terms": ["meter balancing"],
+        "role_ambiguity_terms": ["planner", "operations"],
+        "seniority": {"required": True, "preferred_terms": ["senior"]},
+        "remote_policy": {"required": "any"},
+        "location_scope": {"preferred": ["United States"]},
+    }
+    profile["query_templates"] = {"titles": ["System Load Planner", "Campus Recruiting Coordinator"]}
+    profiles.save_profile(profile, force=True)
+    board = "example.wd3.myworkdayjobs.com/External"
+    seeds.add_seeds([_seed("workday", board).model_copy(update={"country_scope": "United States"})],
+                    profile_slug=profiles.EXAMPLE_SLUG)
+    offsets = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "example.wd3.myworkdayjobs.com"
+        assert request.method == "POST"
+        offset = json.loads(request.content)["offset"]
+        offsets.append(offset)
+        titles = ["Warehouse Operator"] * 20
+        if offset == 80:
+            titles[:4] = ["Planner II", "Project Planner", "Junior Planner", "Campus Recruiting Coordinator"]
+        if offset == 120:
+            titles[:2] = ["System Load Planner", "Senior Energy Demand Planner"]
+        return httpx.Response(200, json={
+            "total": 160,
+            "jobPostings": [{"title": title, "externalPath": f"/job/example/role-{offset + i}",
+                             "locationsText": "Boston, United States"} for i, title in enumerate(titles)],
+        })
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(reply), resolver=lambda _h, _p: ["93.184.216.34"],
+                                    sleep=lambda _delay: None, min_interval_per_host=0.0)
+    run = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    result = discover_ats(run)
+
+    assert offsets == list(range(0, 160, 20))
+    candidates = runs.read_jsonl(runs.run_dir(run) / "candidates.jsonl")
+    assert candidates[0]["ats_title"] == "Senior Energy Demand Planner"
+    assert {row["ats_title"] for row in candidates} == {"Planner II", "System Load Planner", "Senior Energy Demand Planner"}
+    assert result["board_postings"] == {"listed": 160, "matched": 3, "cut_by_cap": 0}

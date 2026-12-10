@@ -10,7 +10,7 @@ from typing import Any
 
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.lead_titles import recombines_lead_and_field
-from ultron.core.rules.term_matching import find_terms, normalize_text, noun_stem
+from ultron.core.rules.term_matching import find_terms, names_phrase_spread, normalize_text, noun_stem
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.rules.title_synonyms import (
@@ -125,6 +125,28 @@ def filter_negatives_against_focus(
         term for term in negative_terms
         if not re.search(r"(?<![\w-])" + re.escape(" ".join(normalize_text(term).split())) + r"(?![\w-])", corpus)
     }
+
+
+def _criteria_terms(criteria: Mapping[str, Any], key: str) -> list[str]:
+    values = criteria.get(key)
+    return [str(value) for value in values if str(value).strip()] if isinstance(values, (list, tuple)) else []
+
+
+def names_excluded_title(title: str, criteria: Mapping[str, Any] | None) -> bool:
+    """Whether ``title`` names one of the profile's multi-word ``exclusion_terms``, its words in order with at most
+    two other words between them (``names_phrase_spread``).
+
+    Session ab-mat1: "Software Development Engineer" matched the role term "development engineer" of a materials
+    profile that excludes "software engineer". An exclusion that one of the profile's own ``role_focus_terms`` or
+    ``target_titles`` contains never counts.
+    """
+    if not isinstance(criteria, Mapping):
+        return False
+    exclusions = [term for term in _criteria_terms(criteria, "exclusion_terms") if len(term.split()) > 1]
+    if not exclusions:
+        return False
+    focus = (*_criteria_terms(criteria, "role_focus_terms"), *_criteria_terms(criteria, "target_titles"))
+    return any(names_phrase_spread(title, term) for term in filter_negatives_against_focus(exclusions, focus))
 
 
 _NUMERIC_GRADE = re.compile(r"l?\d+")

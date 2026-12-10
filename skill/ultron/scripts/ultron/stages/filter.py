@@ -28,7 +28,7 @@ from ultron.core.rules.geography import (
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
-from ultron.core.rules.role_matching import role_family_nouns, role_negatives_for
+from ultron.core.rules.role_matching import names_excluded_title, role_family_nouns, role_negatives_for
 from ultron.core.rules.seniority_levels import names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
@@ -98,6 +98,7 @@ def _rescuable(
     level the profile excludes (``names_excluded_level``), is never rescued: the evaluator stops at its first discard
     reason, so a seniority discard was never checked for either.
 
+    Nor is a title naming one of the profile's exclusion phrases (``names_excluded_title``).
     A posting that names one of the profile's excluded locations is never rescued, even when another reason
     (seniority, say) was the one the evaluator reported: the evaluator stops at its first discard reason.
     Nor is a work-mode discard whose page text never mentions remote work (``states_no_remote_work``).
@@ -107,7 +108,8 @@ def _rescuable(
     Administrator" for its "NetSuite" signal word.
     """
     evaluation = result["_evaluation"]
-    if outside_profile_scope(job, criteria) or names_excluded_level(job.title, criteria, level_roles):
+    if (outside_profile_scope(job, criteria) or names_excluded_level(job.title, criteria, level_roles)
+            or names_excluded_title(job.title, criteria)):
         return False
     if evaluation.discard_category == "remote_policy" and states_no_remote_work(job):
         return False
@@ -487,7 +489,8 @@ def classify_postings(
             discard = {**record, "stage": decision["stage"], "identity_key": identity}
             if (reason == SEMANTIC_RESCUE_REASON and _passes_hard_gates(result, job, excluded_locations)
                     and not other_family_head(job.title, role_terms)
-                    and not names_excluded_level(job.title, profile.get("criteria"), level_roles)):
+                    and not names_excluded_level(job.title, profile.get("criteria"), level_roles)
+                    and not names_excluded_title(job.title, profile.get("criteria"))):
                 role_discards.append(role_discard(job, row, result, discard))
             web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
                 job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,

@@ -57,6 +57,33 @@ def terms_with_all_words(text: str, terms: Iterable[str]) -> list[str]:
     return found
 
 
+# Title words read when looking for a phrase whose words are spread out: titles are short, page fields are not.
+_MAX_SPREAD_WORDS = 60
+
+
+def names_phrase_spread(text: str, phrase: str, *, max_gap: int = 2) -> bool:
+    """Whether the words of a multi-word ``phrase`` appear in ``text`` in order, with at most ``max_gap`` other words
+    between two of them ("Software Development Engineer" names "software engineer"). Single words never match here.
+    """
+    words = _TITLE_WORD.findall(normalize_text(text))[:_MAX_SPREAD_WORDS]
+    target = _TITLE_WORD.findall(normalize_text(phrase))
+    if len(target) < 2:
+        return False
+    for start, word in enumerate(words):
+        if word != target[0]:
+            continue
+        position, matched = start, 1
+        while matched < len(target):
+            window = words[position + 1:position + 2 + max_gap]
+            step = next((offset for offset, candidate in enumerate(window) if candidate == target[matched]), None)
+            if step is None:
+                break
+            position, matched = position + 1 + step, matched + 1
+        if matched == len(target):
+            return True
+    return False
+
+
 def matching_term_span(text: str, terms: Iterable[str], *, max_length: int) -> tuple[int, int] | None:
     """Return the first matching term's span in the original, unnormalized text."""
     folded = []

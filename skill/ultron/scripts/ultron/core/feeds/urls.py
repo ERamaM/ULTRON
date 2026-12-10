@@ -10,7 +10,7 @@ from urllib.parse import ParseResult, parse_qs, unquote, urlparse
 from bs4 import BeautifulSoup
 
 from ultron.core.ats.clients.base import AtsHTTPClient
-from ultron.core.ats.registry import is_direct_supported_ats_host
+from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.ats.vendors import domain_matches
 from ultron.core.job_identity import canonical_job_identity
 from ultron.infra.net import HostBlocked, RequestBudgetExceeded
@@ -112,6 +112,9 @@ AGGREGATOR_DOMAINS = {
     "remotestack.in",
     "remotelyaijobs.com",
     "glassdoor.com",
+    # A four-day-week job board whose pages copy employers' postings (session ab-fin3: PVcase).
+    "4dayweek.io",
+    "www.4dayweek.io",
 }
 SHORTENER_DOMAINS = {
     "amz.run",
@@ -350,6 +353,17 @@ def is_aggregator_host(host: str) -> bool:
         return False
     labels = rest.split(".")
     return len(labels) == 1 or (len(labels) == 2 and labels[0] in COUNTRY_SLDS)
+
+
+# ATS boards an intermediary runs under its own name to re-post other employers' jobs, hiding the employer
+# (``(vendor, board)``). An aggregator's own name is not enough: Glassdoor or Wellfound hire on boards of their own.
+INTERMEDIARY_ATS_BOARDS = frozenset({("lever", "jobgether")})  # session ab-fin3 x1: four 404 copies, one proposal
+
+
+def is_aggregator_board(url: str) -> bool:
+    """Whether ``url`` is a posting on one of the ``INTERMEDIARY_ATS_BOARDS``: an aggregator copy, not the employer's."""
+    seed = extract_seed_from_url(url, "")
+    return seed is not None and (seed.ats, str(seed.board_identifier).casefold()) in INTERMEDIARY_ATS_BOARDS
 
 
 # Path segments of a company's careers index ("/careers", "/company/careers", "/en/jobs"), never of a posting.

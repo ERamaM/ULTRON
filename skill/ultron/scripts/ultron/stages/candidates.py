@@ -9,7 +9,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.urls import feed_link_kind, is_aggregator_host
+from ultron.core.feeds.urls import feed_link_kind, is_aggregator_board, is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
@@ -46,7 +46,8 @@ def hit_drop_reason(url: str) -> str:
 
     ``blocked``: a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...). ``rejected``: not a
     safe public http(s) URL. ``aggregator``: a job board's copy of a posting, which the filter always discards as
-    outside the ATS allowlist, so it is never fetched.
+    outside the ATS allowlist, so it is never fetched; so is an aggregator's own ATS board (``is_aggregator_board``),
+    which hides the employer.
     """
     if is_blocked_source(url):
         return "blocked"
@@ -54,7 +55,8 @@ def hit_drop_reason(url: str) -> str:
         admit_url(url)
     except URLRejected:
         return "rejected"
-    return "aggregator" if is_aggregator_host(domain_of(normalize_url(url))) else ""
+    aggregator = is_aggregator_host(domain_of(normalize_url(url))) or is_aggregator_board(url)
+    return "aggregator" if aggregator else ""
 
 
 def add_candidates(run_id: str, path: Path) -> dict:

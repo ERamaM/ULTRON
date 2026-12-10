@@ -174,8 +174,8 @@ _ISO_COUNTRY_OF_STATE_CODE = {
     "TN": "tunisia", "VA": "vatican city",
 }
 # Codes that are also a region of another country: Italian provinces ("Milano, MI 20121" has a five-digit postal
-# code too), Brazilian states, Indian states, Bogota D.C. and Western Australia. Such a code
-# never counts when that country is a home place.
+# code too), Brazilian states, Indian states, Dutch provinces, Bogota D.C. and Western Australia. Such a code
+# never counts when that country is a home place, even one of the codes that otherwise count on their own.
 _US_CODE_OTHER_REGIONS: dict[str, frozenset[str]] = {
     code: frozenset(countries) for code, countries in {
         "AL": ("italy", "brazil", "brasil"), "AR": ("italy", "india"), "CA": ("italy",),
@@ -185,6 +185,8 @@ _US_CODE_OTHER_REGIONS: dict[str, frozenset[str]] = {
         "PA": ("italy", "brazil", "brasil"), "PR": ("italy", "brazil", "brasil"), "RI": ("italy",),
         "SC": ("brazil", "brasil"), "TN": ("italy", "india"), "UT": ("india",), "VA": ("italy",),
         "VT": ("italy",), "DC": ("colombia",), "WA": ("australia",),
+        # Dutch provinces (Noord-Holland, Flevoland): "Amsterdam, NH" is at home for a Netherlands profile.
+        "NH": ("netherlands",), "FL": ("netherlands",),
     }.items()
 }
 _US_STATE_CODE_AT_END = re.compile(r",\s*([A-Z]{2})(\s+\d{5}(?:-\d{4})?)?\s*(?=$|[;|/\n])", re.MULTILINE)

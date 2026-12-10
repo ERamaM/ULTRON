@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ultron.core.models import ExtractedJob
-from ultron.core.rules.geography import assess_geography
+from ultron.core.rules.geography import assess_geography, other_country_restriction
 from ultron.core.rules.hard_filters import apply_hard_filters
 
 
@@ -46,3 +48,15 @@ def test_upper_case_irish_county_is_no_us_state_code():
 def test_us_state_code_still_flags_a_us_place():
     geo = assess_geography(location="Austin, TX", remote_text="Remote", body_text="", target_regions=["Spain"])
     assert geo.conflict is True
+
+
+# --- Dutch province codes -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("location", ["Amsterdam, NH", "Almere, FL"])
+def test_dutch_province_code_is_home_for_a_netherlands_profile(location):
+    assert other_country_restriction(location, "", _crit("Netherlands"), "", remote_job=False) is None
+
+
+def test_florida_code_still_limits_a_spain_profile():
+    assert other_country_restriction("Tampa, FL", "", _crit("Spain"), "", remote_job=False) == "united states"

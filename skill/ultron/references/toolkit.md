@@ -160,7 +160,7 @@ A row names a posting by the `id` of its dossier, or by `url` with `title` and `
 | `id` or `url` | Required: an inspected posting's `id` fills in its URL, title, company and location |
 | `verdict` | `keep`, `unsure` or `discard` |
 | `priority` | `1` (apply first), `2` or `3` (apply last); default `2` |
-| `remote_policy` | `remote_spain`, `remote_eu`, `remote_europe`, `remote_emea`, `remote_other`, `hybrid`, `onsite` or `unknown` (default) |
+| `remote_policy` | `remote_spain` (remote and open to the profile's home country, whatever it is), `remote_eu`, `remote_europe`, `remote_emea`, `remote_other`, `hybrid`, `onsite` or `unknown` (default) |
 | `eligibility` | `confirmed`, `high`, `medium` or `unknown`; default `high` for `keep`, `unknown` for `unsure` |
 | `eligibility_evidence` | Optional: the posting text that shows the user is eligible |
 | `fit_signals` | Optional: up to 8 short reasons it fits |

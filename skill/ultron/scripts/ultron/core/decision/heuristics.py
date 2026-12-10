@@ -11,6 +11,7 @@ from ultron.core.models import ClassificationSignals, ExtractedJob, ExtractionMe
 from ultron.core.rules.geography import (
     is_european_scope,
     location_scope,
+    profile_home_countries,
     scoped_eligibility_terms,
     scoped_posting_eligibility,
 )
@@ -254,7 +255,8 @@ class HeuristicEvaluator:
                     return "high"
             return "medium" if "remote" in normalized else None
         eligibility = (
-            signals.eligibility_hint if signals and signals.eligibility_hint is not None else classify_eligibility(text)
+            signals.eligibility_hint if signals and signals.eligibility_hint is not None
+            else classify_eligibility(text, home_countries=profile_home_countries(self._criteria()))
         )
         if signals and signals.remote_scope_hint and eligibility is None:
             return {

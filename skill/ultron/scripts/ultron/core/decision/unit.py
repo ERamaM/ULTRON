@@ -17,7 +17,7 @@ from ultron.core.decision.heuristics import HeuristicConfig, HeuristicEvaluator
 from ultron.core.models import ExtractedJob, GeoScope, JobEvaluation
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.classification_signals import build_classification_signals
-from ultron.core.rules.geography import geo_scope, scoped_eligibility_terms
+from ultron.core.rules.geography import geo_scope, profile_home_countries, scoped_eligibility_terms
 from ultron.core.rules.hard_filters import apply_hard_filters, pre_filter_candidate
 from ultron.core.rules.role_matching import RoleNegatives, role_negatives_for
 from ultron.core.vocabulary import VocabularyPack, active_pack
@@ -125,6 +125,7 @@ def characterize_job(
         geo=geo,
         eligibility_terms=scoped_eligibility_terms(profile),
         role_negatives=role_negatives,
+        home_countries=profile_home_countries(profile.get("criteria")),
     )
     remote_required = is_remote_required(profile.get("criteria"))
     pre_keep, pre_reason = pre_filter_candidate(

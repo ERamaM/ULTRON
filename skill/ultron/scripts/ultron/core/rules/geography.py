@@ -25,7 +25,9 @@ from ultron.core.rules.geo_eu import (
     classify_eu_remote_policy,
     has_region_red_flags,
     home_locality_terms,
+    reads_spain_as_home,
 )
+from ultron.core.rules.hard_filters_signals import has_remote_work_hint
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.text_patterns import contains_any_substring
 
@@ -326,6 +328,15 @@ def open_region_includes(criteria: Mapping[str, Any] | None, country: str) -> bo
 def profile_home_country(criteria: Mapping[str, Any] | None) -> str | None:
     """The first single country among the profile's home places, else ``None`` (a profile naming only cities or regions)."""
     return next((place for place in profile_home_places(criteria) if place in _COUNTRY_NAMES), None)
+
+
+def profile_home_countries(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """Every spelling of the profile's home countries ("germany", "deutschland"), or ``()`` without one.
+
+    Two-letter codes are left out: "us" is also a pronoun.
+    """
+    places = [place for place in profile_home_places(criteria) if place in _COUNTRY_NAMES]
+    return tuple(dict.fromkeys(name for place in places for name in _country_spellings(place) if len(name) > 2))
 
 
 _ANYWHERE_IN_PLACE = re.compile(r"\banywhere\s+in\s+(?:the\s+)?\w+")
@@ -814,8 +825,12 @@ def assess_geography(
     body_text: str,
     target_regions: Iterable[str],
     eligibility_hint: str | None = None,
+    home_countries: Iterable[str] = (),
 ) -> GeoAssessment:
-    """European geography assessment (MARK III). Only European-scope callers use it."""
+    """European geography assessment (MARK III). Only European-scope callers use it.
+
+    ``home_countries`` (``profile_home_countries``) name the home whose mention is a ``"confirmed"`` eligibility.
+    """
     geo_text = f"{location}\n{remote_text}\n{build_geo_body_excerpt(body_text)}"
     scope = is_european_scope(target_regions)
     red_flags = (
@@ -823,8 +838,11 @@ def assess_geography(
         or bool(location and has_region_red_flags(f"Location: {location}"))
         or fields_limited_outside_europe(location, remote_text, body_text)
     )
-    remote = classify_eu_remote_policy(geo_text)
-    eligibility = classify_eu_eligibility(geo_text)
+    remote = classify_eu_remote_policy(geo_text, home_countries)
+    if (remote == "remote_spain" and not reads_spain_as_home(home_countries)
+            and not has_remote_work_hint(f"{location}\n{remote_text}".lower())):
+        remote = None  # a job at home that no location field calls remote (session sl1: "Munich, Germany")
+    eligibility = classify_eu_eligibility(geo_text, home_countries)
     positive = (remote is not None or eligibility is not None or eligibility_hint is not None
                 or location_lists_an_eu_place(location))
     return GeoAssessment(scope, red_flags, remote, eligibility, scope and red_flags and not positive)

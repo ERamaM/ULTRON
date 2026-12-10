@@ -45,8 +45,12 @@ def build_classification_signals(
     geo: GeoScope = "eu",
     eligibility_terms: Iterable[str] = (),
     role_negatives: RoleNegatives = DEFAULT_ROLE_NEGATIVES,
+    home_countries: Iterable[str] = (),
 ) -> ClassificationSignals:
-    """Pre-evaluation signals. ``geo``/``eligibility_terms`` pick the geography rules (EU only for ``"eu"``)."""
+    """Pre-evaluation signals. ``geo``/``eligibility_terms`` pick the geography rules (EU only for ``"eu"``).
+
+    ``home_countries`` (``geography.profile_home_countries``) name the home whose mention is a ``"confirmed"`` hint.
+    """
     role_score, role_signals = score_role_family(
         job.title,
         job.body_text,
@@ -90,11 +94,12 @@ def build_classification_signals(
         role_signals=role_signals[:6],
         role_ambiguous=role_ambiguous,
         remote_scope_hint=classify_remote_policy(
-            low_geo_text, geo, remote_text=job.remote_text, body_text=job.body_text, title=job.title
+            low_geo_text, geo, remote_text=job.remote_text, body_text=job.body_text, title=job.title,
+            home_countries=home_countries,
         ),
         remote_conflict=remote_conflict,
         eligibility_hint=(
-            classify_eligibility(low_geo_text)
+            classify_eligibility(low_geo_text, home_countries=home_countries)
             if geo == "eu"
             else scoped_posting_eligibility(job.location, job.remote_text, job.body_text, eligibility_terms)
         ),

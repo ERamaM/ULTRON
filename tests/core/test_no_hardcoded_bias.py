@@ -55,3 +55,63 @@ def test_detector_bans_spain_but_not_identifiers():
     assert BANNED.search("spain")
     assert not BANNED.search("remote_spain")
     assert not BANNED.search("SPAIN_NEGATION_TERMS")
+
+
+# A/B session sl1: a profile living in Germany had postings that named only Spain marked "remote_spain" (the code of
+# a remote job open to the profile's home country) and "confirmed", because the home signal read Spain whatever the
+# profile's home was. The home signal follows the profile's own home country.
+_GERMANY = {"location_scope": {"preferred": ["Berlin", "Germany"]}, "remote_policy": {"required": "any"}}
+
+
+def _geography(location: str, criteria: dict):
+    from ultron.core.final_row import prepare_geography
+    from ultron.core.models import ExtractedJob
+
+    job = ExtractedJob(title="Account Executive", company="Acme", location=location, remote_text=location,
+                       body_text="Sell our software.", apply_url="https://jobs.example.test/1",
+                       domain="jobs.example.test")
+    return prepare_geography(job, criteria, geo="eu")[0]
+
+
+def test_home_signal_follows_the_profile_home_country():
+    other = _geography("Remote - Spain", _GERMANY)
+    assert other.remote_policy != "remote_spain"
+    assert other.eligibility != "confirmed"
+    home = _geography("Remote - Germany", _GERMANY)
+    assert (home.remote_policy, home.eligibility) == ("remote_spain", "confirmed")
+    assert _geography("Remote - Deutschland", _GERMANY).eligibility == "confirmed"
+    # An on-site job at home is confirmed, but no field calls it remote.
+    onsite = _geography("Munich, Germany", _GERMANY)
+    assert (onsite.remote_policy, onsite.eligibility) == (None, "confirmed")
+
+
+def test_home_signal_keeps_spain_for_a_profile_in_spain_or_without_home():
+    for criteria in ({"location_scope": {"preferred": ["Spain"]}}, {"location_scope": {"preferred": ["Remote EU"]}}):
+        spain = _geography("Remote - Spain", criteria)
+        assert (spain.remote_policy, spain.eligibility) == ("remote_spain", "confirmed")
+
+
+def test_home_locality_confirms_only_a_profile_in_that_country():
+    from ultron.core.final_row import _assemble_final_row
+    from ultron.core.models import CandidateUrl, ExtractedJob, JobEvaluation
+
+    job = ExtractedJob(title="Account Executive", company="Acme", location="Vigo, Pontevedra", remote_text="Onsite",
+                       body_text="Sell our software.", apply_url="https://jobs.example.test/2",
+                       domain="jobs.example.test")
+    evaluation = JobEvaluation(verdict="keep", keep=True, is_senior=True, is_allowed_family=True,
+                               is_full_remote=False, open_status_ok=True)
+    row = _assemble_final_row(
+        job, evaluation, heur_remote_policy=None, heur_eligibility=None, geo_red_flags=False, geo_risk_note="",
+        candidate=CandidateUrl(query_id="q", query="", source_url=job.apply_url, normalized_url=job.apply_url,
+                               domain=job.domain),
+        profile_criteria={"role_focus_terms": ["account executive"], **_GERMANY}, geo="eu",
+    )
+    assert row.eligibility != "confirmed"
+
+
+def test_home_signal_outside_europe_is_no_european_policy():
+    from ultron.core.rules.hard_filters import classify_remote_policy
+
+    assert classify_remote_policy("Remote - Spain", "other", home_countries=("brazil",)) == "remote_eu"
+    assert classify_remote_policy("Remote - Brazil", "other", remote_text="Remote - Brazil",
+                                  home_countries=("brazil",)) == "remote_other"

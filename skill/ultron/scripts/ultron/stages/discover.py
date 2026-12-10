@@ -638,20 +638,24 @@ class _BoardMatcher:
     scope: Mapping
     per_seed: int
     claims: object
+    titles: RoleFamilyTitles
 
     def __call__(self, seed, group: str, postings: list) -> tuple[dict, list[CandidateUrl]]:
         """Return the board's report row and the candidates of its first ``per_seed`` matching postings."""
         scope = self.scope
-        kept = [
-            p for p in postings
-            if passes_coarse_prefilter(p, title_vocabulary=self.title_vocabulary, vocabulary=self.pack)
-            and not is_clearly_ineligible_at_discovery(
-                p, geo=self.geo, remote_required=self.remote_required, excluded_location_terms=scope["excluded_terms"],
-            )
-        ]
+        kept = []
+        for posting in postings:
+            coarse_match = passes_coarse_prefilter(posting, title_vocabulary=self.title_vocabulary, vocabulary=self.pack)
+            if not (coarse_match or self.titles.matches_board_alias(posting.title)):
+                continue
+            if not is_clearly_ineligible_at_discovery(
+                posting, geo=self.geo, remote_required=self.remote_required, excluded_location_terms=scope["excluded_terms"],
+            ):
+                kept.append((coarse_match, posting))
+        # A profile alias can spend a spare slot without displacing a match the normal prefilter already admits.
         kept.sort(
-            key=lambda p: posting_rank_score(
-                p,
+            key=lambda item: (item[0], posting_rank_score(
+                item[1],
                 title_vocabulary=self.title_vocabulary,
                 vocabulary=self.pack,
                 geo=self.geo,
@@ -659,13 +663,13 @@ class _BoardMatcher:
                 preferred_regions=scope["preferred"],
                 eligibility_terms=scope["eligibility_terms"],
                 excluded_location_terms=scope["excluded_terms"],
-            ),
+            )),
             reverse=True,
         )
         report = {"seed_key": seed_key(seed), "company": seed.company, "group": group,
                   "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - self.per_seed)}
         unverified = is_unconfirmed_board(seed, self.claims)
-        rows = [posting_candidate(seed, posting, unverified_employer=unverified) for posting in kept[:self.per_seed]]
+        rows = [posting_candidate(seed, posting, unverified_employer=unverified) for _, posting in kept[:self.per_seed]]
         return report, [row for row in rows if row is not None]
 
 
@@ -716,7 +720,7 @@ def discover_ats(run_id: str) -> dict:
     claims = confirmed_board_claims(inventory_rows(None))
     recovery = BoardRecovery(run["profile_slug"], profile_seed_scope(profile))
     outcomes, budget_spent = _sweep_selected(seeds, prefetched, client, timeout=timeout,
-                                             preferred_locations=scope["preferred"], in_family=titles.matches)
+                                             preferred_locations=scope["preferred"], in_family=titles.keeps_board_listing_open)
     for index, (seed, group) in enumerate(seeds):
         if outcomes[index].offer_recovery:
             recovery.offer(seed, group)
@@ -731,7 +735,7 @@ def discover_ats(run_id: str) -> dict:
         seeds.append((recovered_seed, group))
 
     # Assembled in selection order (recovered boards last), whatever order the vendor lanes finished in.
-    match = _BoardMatcher(title_vocabulary, pack, geo, remote_required, scope, per_seed, claims)
+    match = _BoardMatcher(title_vocabulary, pack, geo, remote_required, scope, per_seed, claims, titles)
     candidates: list[CandidateUrl] = []
     seen_urls: set[str] = set()
     errors: list[dict] = []

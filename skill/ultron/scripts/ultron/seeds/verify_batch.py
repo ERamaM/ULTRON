@@ -1,11 +1,14 @@
-"""Concurrent verification of many proposals with the outcome a serial pass in input order would give.
+"""Concurrent verification of many proposals with the outcome a serial pass would give.
 
 ``verify_proposals`` runs ``verify_proposal`` for up to ``VERIFY_WORKERS`` proposals at a time on the run's shared
 ``HttpClient``, which keeps per-host and per-vendor spacing, pauses, breakers and request caps exact across threads.
-Results are returned in input order. The careers-page hop budget is the only state proposals share inside a call: a
-proposal asks for a page hop only once every earlier proposal has finished, so the hops go to the same proposals as in
-a serial pass whatever order the threads run in. While no request cap or breaker is reached, the results therefore
-match a serial pass; once one is, which requests got in before it depends on thread timing.
+Results are returned in input order. Proposals that name a careers page (``careers_url``) are tried first, then the
+others, each group in input order: a named page is the strongest lead, and domain-only proposals ahead of it once
+spent the call's page budget (campaign ab-fin5: Spacelift, team.blue and MGID left at ``page_budget_exhausted``).
+The careers-page hop budget is the only state proposals share inside a call: a proposal asks for a page hop only once
+every proposal tried before it has finished, so the hops go to the same proposals as in a serial pass whatever order
+the threads run in. While no request cap or breaker is reached, the results therefore match a serial pass; once one
+is, which requests got in before it depends on thread timing.
 """
 
 from __future__ import annotations
@@ -78,7 +81,7 @@ def verify_proposals(
     page_hops: PageHops | None = None, workers: int = VERIFY_WORKERS,
     guesses: Sequence[list[tuple[str, str]] | None] | None = None,
 ) -> list[VerifyResult | None]:
-    """Verify ``proposals`` concurrently; results in input order.
+    """Verify ``proposals`` concurrently, those naming a careers page first; results in input order.
 
     ``guesses``, when given, holds one entry per proposal: the ``guesses`` passed to ``verify_proposal`` for it.
 
@@ -87,22 +90,28 @@ def verify_proposals(
     """
     hops = OrderedPageHops(page_hops if page_hops is not None else PageHops(), len(proposals))
     out_of_budget = threading.Event()
+    # Turn ``n`` verifies proposal ``order[n]``: page hops and threads follow the turns, results the input.
+    order = sorted(range(len(proposals)), key=lambda index: (not proposals[index].careers_url.strip(), index))
 
-    def run(index: int) -> VerifyResult | None:
+    def run(turn: int) -> VerifyResult | None:
+        index = order[turn]
         try:
             if out_of_budget.is_set():
                 return None
             result = verify_proposal(
                 proposals[index], client=client, timeout=timeout, verify_only=verify_only,
-                page_hops=hops.turn(index), guesses=None if guesses is None else guesses[index],
+                page_hops=hops.turn(turn), guesses=None if guesses is None else guesses[index],
             )
         finally:
-            hops.finish(index)
+            hops.finish(turn)
         if result.reason == "budget_exhausted":
             out_of_budget.set()
         return result
 
     if not proposals:
         return []
+    results: list[VerifyResult | None] = [None] * len(proposals)
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(proposals)))) as pool:
-        return list(pool.map(run, range(len(proposals))))
+        for turn, result in enumerate(pool.map(run, range(len(proposals)))):
+            results[order[turn]] = result
+    return results

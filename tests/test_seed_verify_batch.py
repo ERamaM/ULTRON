@@ -250,3 +250,22 @@ def test_guesses_go_to_their_own_proposal():
     assert any("alphaguess" in u and "greenhouse" in u for u in seen)
     assert any("betaguess" in u and "lever" in u for u in seen)
     assert not any("alphaguess" in u and "lever" in u for u in seen)
+
+
+@pytest.mark.parametrize("workers", [1, 8])
+def test_proposals_naming_a_careers_page_get_page_hops_first(monkeypatch, workers):
+    # Campaign ab-fin5: domain-only proposals ahead of Spacelift's careers_url spent the call's page budget.
+    granted: dict[str, bool] = {}
+
+    def fake(p, *, page_hops, **_kwargs):
+        granted[p.company] = page_hops.take(p.domain)
+        return VerifyResult(p, "unresolved", None, 0, "no_board_found" if granted[p.company] else "page_budget_exhausted")
+
+    monkeypatch.setattr(verify_batch, "verify_proposal", fake)
+    proposals = [Proposal(f"Co {i}", domain=f"co{i}.example") for i in range(10)]
+    proposals.append(Proposal("Named", domain="named.example", careers_url="https://careers.named.example/jobs/1"))
+    results = verify_proposals(proposals, client=None, timeout=5, page_hops=PageHops(total=3, per_host=2),
+                               workers=workers)
+    assert [r.proposal.company for r in results] == [p.company for p in proposals]  # results keep input order
+    assert granted["Named"] is True and results[-1].reason == "no_board_found"
+    assert [name for name, ok in granted.items() if ok and name != "Named"] == ["Co 0", "Co 1"]

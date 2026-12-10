@@ -69,13 +69,23 @@ _ROLE_SENTENCE_RE = re.compile(
     r"\b(?:you|your|this role|the role|this position|the position|candidates?|applicants?"
     r"|tu|tus|puesto|candidat[oa]s?|ihr|sie|vous|votre|poste)\b"
 )
+# So does a clause saying where people may work, even after company background ("Headquartered in Berlin, employees
+# can work remotely from anywhere in the EU", Codex review of #266).
+_WORK_LOCATION_RE = re.compile(
+    r"\b(?:can|may|will|are free to|are able to|is able to) (?:work|be based|be located|live|reside)\b"
+    r"|\bwork(?:ing)? remotely (?:from|within|in|across)\b"
+    r"|\b(?:pueden|puede|podras|podran) (?:trabajar|residir|vivir)\b"
+    r"|\b(?:konnen|kann|darf|durfen) (?:von|aus|in) \w+ (?:arbeiten|remote)\b"
+    r"|\b(?:peuvent|peut|pourrez) (?:travailler|resider|etre bases?)\b"
+)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 def is_company_presence(sentence: str) -> bool:
     """Whether ``sentence`` only tells where the company is present, not where this job may be done."""
     normalized = normalize_text(sentence).replace("’", "'")
-    return bool(_COMPANY_PRESENCE_RE.search(normalized)) and not _ROLE_SENTENCE_RE.search(normalized)
+    return bool(_COMPANY_PRESENCE_RE.search(normalized)) and not (
+        _ROLE_SENTENCE_RE.search(normalized) or _WORK_LOCATION_RE.search(normalized))
 
 
 def drop_company_presence(text: str) -> str:

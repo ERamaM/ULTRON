@@ -627,3 +627,12 @@ def test_a_company_presence_sentence_is_no_eligibility_evidence(capsys):
         assert phrase not in rows[place]["eligibility_evidence"], place
         assert rows[place]["match_score"] < rows["Valencia"]["match_score"], place
     assert rows["Valencia"]["eligibility"] == "confirmed"
+
+
+def test_an_agent_keep_whose_presence_sentence_also_opens_the_eu_stays(capsys):
+    # Codex review of #266: "Headquartered in Berlin, employees can work remotely from anywhere in the EU" was dropped
+    # whole as company background, so the agent keep stayed limited to Germany and was discarded.
+    body = ML_BODY + " Headquartered in Berlin, employees can work remotely from anywhere in the EU."
+    rows = _run(capsys, [("Senior Machine Learning Engineer", "Germany", "Remote Germany", body)],
+                verdicts={"Germany": "keep"})
+    assert rows["Germany"]["evaluation_verdict"] == "keep"

@@ -27,7 +27,7 @@ def _check(profile: str, preset: str) -> int | None:
     except KeyError as exc:
         return fail("unknown_preset", str(exc.args[0]))
     try:
-        profile_store.load_profile(profile)
+        profile_store.load_search_profile(profile)
     except FileNotFoundError:
         return fail("profile_not_found", f"profile not found: {profile}")
     return None

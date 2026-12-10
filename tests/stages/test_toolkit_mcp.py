@@ -396,3 +396,14 @@ def test_failed_watch_acknowledgement_keeps_the_mcp_session_alive(monkeypatch, c
     assert "acknowledgement failed" in capsys.readouterr().err
     with closing(ledger.connect()) as conn:
         assert [row["identity_key"] for row in watchlist.pending(conn, SLUG)] == [identity]
+
+
+def test_search_tool_reports_an_invalid_profile():
+    profiles.user_path(SLUG).write_text("- invalid\n- shape\n", encoding="utf-8")
+
+    response, = _session(_call("search_jobs", {"profile": SLUG}))
+
+    assert response["result"]["isError"] is True
+    assert _payload(response) == {
+        "error": "profile_invalid", "message": "profile must be a mapping", "errors": ["profile must be a mapping"],
+    }

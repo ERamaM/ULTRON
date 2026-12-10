@@ -231,3 +231,43 @@ def test_new_run_creates_no_folder_when_the_record_cannot_be_built(profile_slug,
     with pytest.raises(RuntimeError):
         runs.new_run(profile_slug, "fast")
     assert not runs._runs_root().exists() or not any(runs._runs_root().iterdir())
+
+
+@pytest.mark.parametrize("command", [["run", "--unattended"], ["watch"], ["search"], ["gather"]])
+def test_search_commands_reject_bad_profile_before_starting_discovery(command, capsys, monkeypatch):
+    from ultron.commands import toolkit as toolkit_commands
+    from ultron.stages import watch as watch_stage
+
+    def no_discovery(*_args, **_kwargs):
+        pytest.fail("discovery must not run with an invalid profile")
+
+    monkeypatch.setattr(toolkit_commands, "_discover_with_budget", no_discovery)
+    monkeypatch.setattr(watch_stage, "watch_seeds", no_discovery)
+    _write_user_profile("bad-profile", "- invalid\n- shape\n")
+
+    assert main([*command, "--profile", "bad-profile"]) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["error"] == "profile_invalid"
+    assert output["errors"] == ["profile must be a mapping"]
+
+
+def test_run_write_failure_does_not_leave_an_empty_run_folder(profile_slug, monkeypatch):
+    def fail_write(*_args):
+        raise OSError("temporary storage unavailable")
+
+    monkeypatch.setattr(runs, "_atomic_write", fail_write)
+
+    with pytest.raises(OSError, match="temporary storage unavailable"):
+        runs.new_run(profile_slug, "balanced")
+    assert not list(runs._runs_root().iterdir())
+
+
+def test_saved_search_reports_a_profile_that_became_invalid(profile_slug, capsys):
+    assert main(["saved-search", "create", "my-search", "--profile", profile_slug]) == 0
+    capsys.readouterr()
+    _write_user_profile(profile_slug, "- invalid\n- shape\n")
+
+    assert main(["saved-search", "run", "my-search"]) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["error"] == "profile_invalid"
+    assert output["errors"] == ["profile must be a mapping"]

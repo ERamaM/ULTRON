@@ -75,7 +75,7 @@ WORK_ORDER = {"board_postings": 0, "board": 0, "postings": 1, "aggregator": 2, "
 
 def run_context(profile_slug: str, preset: str) -> dict:
     """The run-like context the stage helpers read: the profile snapshot and the preset's settings."""
-    return {"profile_slug": profile_slug, "profile_snapshot": profile_store.load_profile(profile_slug),
+    return {"profile_slug": profile_slug, "profile_snapshot": profile_store.load_search_profile(profile_slug),
             "settings": presets.resolve(preset)}
 
 

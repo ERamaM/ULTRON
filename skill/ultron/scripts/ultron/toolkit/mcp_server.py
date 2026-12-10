@@ -18,6 +18,7 @@ from ultron import __version__
 from ultron.core import presets
 from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.infra.vendor_budget import VendorBudget
+from ultron.profiles.store import ProfileInvalidError
 from ultron.stages.http_factory import load_vendor_budget
 from ultron.stages.scout_verified import ELIGIBILITIES, REMOTE_POLICIES
 from ultron.toolkit.gather import DEFAULT_QUERIES, MAX_LIMIT, MAX_QUERIES, SearxngUnavailableError, gather_candidates
@@ -235,6 +236,8 @@ def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | N
     except SearxngUnavailableError as exc:
         return _text_result({"error": "searxng_unavailable", "message": str(exc),
                              "user_confirmation_required": True, "web_search": exc.web_search}, error=True)
+    except ProfileInvalidError as exc:
+        return _text_result({"error": "profile_invalid", "message": str(exc), "errors": exc.errors}, error=True)
     except FileNotFoundError:
         return _text_result({"error": "profile_not_found", "message": "profile not found"}, error=True)
     except (ToolInputError, ValueError, KeyError) as exc:

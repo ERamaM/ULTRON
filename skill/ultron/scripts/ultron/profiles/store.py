@@ -47,6 +47,17 @@ def load_profile(slug: str, *, user_dir: Path | None = None) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
+def load_search_profile(slug: str) -> dict:
+    """Load a saved profile for search and reject malformed input before using its criteria."""
+    try:
+        profile = load_profile(slug)
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ProfileInvalidError(slug, ["profile must be readable UTF-8 YAML"]) from exc
+    if errors := validate_profile(profile):
+        raise ProfileInvalidError(slug, errors)
+    return profile
+
+
 def list_profiles(*, user_dir: Path | None = None) -> list[dict]:
     """List bundled and user search profiles with user copies taking precedence."""
     found: dict[str, dict] = {}
@@ -285,10 +296,11 @@ class ProfileExistsError(FileExistsError):
     """Raised when saving over an existing user profile without ``force``."""
 
 
-class ProfileInvalidError(ValueError):
+class ProfileInvalidError(Exception):
     """Raised when a profile fails schema or value validation."""
-    def __init__(self, errors: list[str]) -> None:
+    def __init__(self, slug: str, errors: list[str]) -> None:
         super().__init__("; ".join(errors))
+        self.slug = slug
         self.errors = errors
 
 

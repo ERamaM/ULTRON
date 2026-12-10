@@ -538,15 +538,21 @@ def test_agent_unsure_rows_with_incompatible_locations_stay_out_of_export(capsys
 GERMAN = " You are fluent in English and German (written and spoken)."
 
 
-@pytest.mark.parametrize(("spoken", "extra", "expected"), [
-    (None, GERMAN, "unsure"),  # campaign ab-fin3: a profile in Spain that names no languages
-    (None, " You are fluent in English and Spanish.", "keep"),  # the language of a market the profile names
-    (None, "", "keep"),
-    (["en", "de"], GERMAN, "keep"),  # a confirmed list decides; a described hire is no hard requirement
+@pytest.mark.parametrize(("preferred", "spoken", "extra", "expected"), [
+    (["Spain", "Remote EU"], None, GERMAN, "unsure"),  # campaign ab-fin3: a profile in Spain naming no languages
+    (["Spain", "Remote EU"], None, " You are fluent in English and Spanish.", "keep"),  # the market's language
+    (["Spain", "Remote EU"], None, "", "keep"),
+    (["Spain", "Remote EU"], ["en", "de"], GERMAN, "keep"),  # a confirmed list decides through the hard filter
+    (["Netherlands", "Remote EU"], None, " You are fluent in English and Dutch.", "keep"),  # no known market
+    (["Remote EU"], None, GERMAN, "keep"),
 ])
-def test_an_agent_keep_requiring_a_language_the_profile_does_not_name_becomes_unsure(capsys, spoken, extra, expected):
+def test_an_agent_keep_requiring_a_language_the_profile_does_not_name_becomes_unsure(
+    capsys, preferred, spoken, extra, expected,
+):
     profile = json.loads(json.dumps(PROFILE))
-    profile["criteria"]["location_scope"]["preferred"] = ["Spain", "Remote EU"]
+    profile["criteria"]["location_scope"]["preferred"] = preferred
+    profile["criteria"]["location_scope"]["eligibility_terms"] = [term.lower() for term in preferred]
+    profile.setdefault("query_templates", {})["languages"] = ["en"]  # search languages are not spoken languages
     if spoken:
         profile["criteria"]["spoken_languages"] = spoken
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Remote - Europe", "Remote", ML_BODY + extra)],

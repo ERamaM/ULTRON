@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ultron.core.decision.decision import DecisionFinalizer
 from ultron.core.decision.heuristics import HeuristicConfig
-from ultron.core.discovery.localized_queries import infer_search_languages
+from ultron.core.discovery.localized_queries import market_languages
 from ultron.core.final_row import _assemble_final_row, fallback_fit_signals, prepare_geography
 from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluation, RunSummary
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
@@ -80,9 +80,11 @@ def finalize(run_id: str) -> dict:
         preferred_levels) else ()
 
     # A profile that names no spoken languages leaves open whether its user speaks a language a posting requires,
-    # unless it is English or a language of the markets the profile names (``infer_search_languages``).
-    implied_languages = (frozenset() if valid_spoken_languages(criteria.get("spoken_languages"))
-                         else frozenset(infer_search_languages(run.get("profile_snapshot") or {})))
+    # unless it is English or a language of the markets the profile names (``market_languages``). Only a profile
+    # naming a market whose language is known is checked: a profile in the Netherlands would see Dutch flagged.
+    markets = market_languages(run.get("profile_snapshot") or {})
+    implied_languages = (frozenset(markets) if len(markets) > 1
+                         and not valid_spoken_languages(criteria.get("spoken_languages")) else frozenset())
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}

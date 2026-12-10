@@ -191,7 +191,7 @@ industrial R&D or healthcare. For example, use `[Ingeniero de Desarrollo de Prod
 Procesos I+D]` for a Spanish materials profile. Include only titles that name the target role.
 
 If the candidate confirms a complete list of their workplace languages, set
-`criteria.spoken_languages` to lowercase ISO 639-1 codes such as `[en, es]`. Omit it when the list is incomplete or unknown. The deterministic filter checks explicit requirements for supported language names in English posting text. Language levels still require evaluation of the evidence. Without the list, finalize marks a kept posting `unsure` when it requires a language other than English or a language of the markets the profile names.
+`criteria.spoken_languages` to lowercase ISO 639-1 codes such as `[en, es]`. Omit it when the list is incomplete or unknown. The deterministic filter checks explicit requirements for supported language names in English posting text. Language levels still require evaluation of the evidence. Without the list, when the location scope names a market such as Spain, Germany, France, Portugal or Italy, finalize marks a kept posting `unsure` when it requires a language other than English or that market's language.
 
 Set `query_templates.languages` to an explicit list of search language codes (`en`, `es`, `de`,
 `fr`, `pt`, `it`) when the user wants to override geography-based inference. English stays in the

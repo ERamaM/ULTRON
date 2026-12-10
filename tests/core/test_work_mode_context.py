@@ -135,6 +135,7 @@ def test_explicit_denial_cannot_be_read_as_unknown_or_remote(label, body):
 
 @pytest.mark.parametrize("body", [
     "Fully remote, 3 days per week.",
+    "Fully remote. There are no remote work restrictions.",
     "This role is fully remote within Spain. Remote work is not permitted outside Spain.",
     "Fully remote within France. Employees cannot work remotely from outside France.",
     "Work remotely from anywhere in Spain. Schedule: three days per week.",
@@ -155,6 +156,8 @@ def test_plain_schedules_and_technical_negation_do_not_conflict(body):
     "Remote. You will work three days per week from the London office.",
     "Remote. You will work 3 days per week in-person.",
     "You will work remotely 3 days per week.",
+    "Remote work is available 3 days per week.",
+    "Remote work is offered for up to 3 days per week.",
     "You can work from home 3 days per week.",
 ])
 def test_partial_remote_and_office_schedules_still_conflict(body):

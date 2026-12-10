@@ -66,7 +66,7 @@ _REMOTE_DENIED_BEFORE_RE = re.compile(
     + r"\b(?:[ \t]*(?=$|[.,:;!?)\n\u2013\u2014])"
     r"|[ \t]+(?:and|but|for|only)\b"
     r"|[ \t]+(?:options?|roles?|positions?|jobs?|arrangements?|work(?:ing)?)\b"
-    r"(?![ \t]+(?:(?:is|are)[ \t]+)?(?:experience|requirements?|authorization|required|needed|mandatory|necessary)\b))"
+    r"(?![ \t]+(?:(?:is|are)[ \t]+)?(?:experience|requirements?|restrictions?|limits?|limitations?|authorization|required|needed|mandatory|necessary)\b))"
 )
 _REMOTE_DENIED_AFTER_RE = re.compile(
     r"\b(?:" + _REMOTE_WORK_MODE + r"(?:[ \t]+(?:work(?:ing)?|options?))?|working[ \t]+remotely)[ \t]+"

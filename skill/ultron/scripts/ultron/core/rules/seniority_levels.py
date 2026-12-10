@@ -278,7 +278,7 @@ _LEADING_STAGE = re.compile(
 # Store Manager"). Bounded and linear.
 _TRAILING_CO_OP = re.compile(r"\sco-?ops?(?=\s*(?:$|[-–—:|,(/]))", re.IGNORECASE)
 _MAX_TITLE_CHARS = 300
-_PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)\s+)?(\w+)")
+_PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)(?:\s*[-\u2013\u2014:|]\s*|\s+))?(\w+)")
 # Trainee and graduate levels can name the programme in "Trainee Program Lead" or "Graduate Programme Coordinator".
 # Require the programme noun so "Trainee Manager" still means a manager in training.
 _PROGRAMME_ONLY_WITH_NOUN = frozenset({"trainee", "trainees", "graduate", "new grad"})

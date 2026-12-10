@@ -225,7 +225,7 @@ def test_body_evidence_of_a_home_place_or_a_wide_region_is_not_a_country_restric
 @pytest.mark.parametrize(
     "title",
     ["Internship Coordinator", "Senior Apprenticeship Programme Manager", "Apprenticeship Recruiter",
-     "Trainee Program Lead"],
+     "Trainee Program Lead", "Internship Program - Coordinator", "Internship Programme \u2013 Manager"],
 )
 def test_a_programme_role_is_not_an_intern_level(title):
     profile = _stage_profile(role_focus_terms=["coordinator", "manager", "recruiter", "lead"],

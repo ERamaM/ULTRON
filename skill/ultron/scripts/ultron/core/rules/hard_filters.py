@@ -107,9 +107,13 @@ _NEGATED_DUTY_AFTER_RE = re.compile(
     r"\s+(?:(?:is|are)\s+(?:not|never)|isn't|aren't)\s+(?:required|mandatory|expected|needed|necessary)\b"
     r"|\s+(?:is|are)\s+(?:entirely\s+|fully\s+)?optional\b"
 )
-# "3 days per week" describes a schedule, unless the same clause also names an attendance obligation.
+# A day count describes a schedule unless the clause ties it to an attendance or remote-work limit.
 _ATTENDANCE_PLACE_RE = re.compile(
     r"\b(?:office(?:[ \t]+(?:attendance|days?|presence))?|on-?site|in[ \t-]person|commute|campus|hub)\b"
+)
+_REMOTE_SCHEDULE_PREFIX_RE = re.compile(
+    r"\bremote(?:[ \t]+work)?[ \t]+(?:(?:is[ \t]+)?(?:available|allowed|offered|permitted)[ \t]+)"
+    r"(?:for[ \t]+)?(?:up[ \t]+to[ \t]+)?(?:[0-9]+[ \t]+)?$"
 )
 _HOME_OFFICE_PREFIX_RE = re.compile(r"\bhome[ \t-]+$")
 _DAYS_PER_WEEK_RE = re.compile(r"\b(?:\d+\s+)?days?\s*(?:/|per)\s*week\b")
@@ -130,6 +134,8 @@ def _is_schedule_without_attendance(text: str, match: re.Match[str]) -> bool:
     clause_start = breaks_before[-1] if breaks_before else window_start
     after = _ARRANGEMENT_CLAUSE_BREAK_RE.search(text, match.end(), window_end)
     clause_end = after.start() if after else window_end
+    if _REMOTE_SCHEDULE_PREFIX_RE.search(text, clause_start, match.start()):
+        return False
     for place in _ATTENDANCE_PLACE_RE.finditer(text, clause_start, clause_end):
         if not (
             _negated_duty(text, place)

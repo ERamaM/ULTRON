@@ -376,6 +376,25 @@ def is_aggregator_board(url: str) -> bool:
     return seed is not None and (seed.ats, str(seed.board_identifier).casefold()) in INTERMEDIARY_ATS_BOARDS
 
 
+_INTERMEDIARY_NAMES = frozenset(board for _vendor, board in INTERMEDIARY_ATS_BOARDS)
+# Aggregator names that are ordinary words an employer may also be called ("Arc", "Join"): never read as a name.
+_ORDINARY_WORD_NAMES = frozenset({"arc", "join", "jobs", "hiring", "startup"})
+_NAME_NOISE_RE = re.compile(r"[^a-z0-9-]")
+
+
+def is_aggregator_name(name: str) -> bool:
+    """Whether ``name`` is the whole name of an aggregator or of an intermediary board ("Jobgether", "We Work
+    Remotely", "jobgether.com"), read case- and space-blind; generic names ("Remote", "Arc") never count.
+
+    Such a name on an aggregator hit is the reseller's, not the employer's: it is no employer lead.
+    """
+    low = str(name or "").strip().casefold()
+    if "." in low and " " not in low:
+        low = low.split(".", 1)[0]  # a bare domain ("jobgether.com")
+    key = _NAME_NOISE_RE.sub("", low)
+    return (key in _AGGREGATOR_NAMES and key not in _ORDINARY_WORD_NAMES) or key in _INTERMEDIARY_NAMES
+
+
 # Path segments of a company's careers index ("/careers", "/company/careers", "/en/jobs"), never of a posting.
 _LANDING_SEGMENTS = frozenset({
     "about", "career", "careers", "company", "hiring", "job", "jobs", "join", "join-us", "joinus", "openings",

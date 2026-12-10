@@ -9,7 +9,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.url_filter import domain_of, normalize_url
-from ultron.core.feeds.urls import feed_link_kind, is_aggregator_board, is_aggregator_host
+from ultron.core.feeds.urls import feed_link_kind, is_aggregator_board, is_aggregator_host, is_aggregator_name
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
@@ -84,7 +84,8 @@ def add_candidates(run_id: str, path: Path) -> dict:
         drop = hit_drop_reason(url)
         if drop:
             dropped[drop] += 1
-            if drop == "aggregator" and (name := clean_text(row.get("company"))):
+            # A reseller's own name on its hit (a posting "on behalf of a partner company") names no employer.
+            if drop == "aggregator" and (name := clean_text(row.get("company"))) and not is_aggregator_name(name):
                 aggregator_companies.setdefault(name, clean_text(row.get("title")))
             continue
         title = clean_text(row.get("title"))

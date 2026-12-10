@@ -148,9 +148,12 @@ def test_add_candidates_drops_aggregator_listings_without_fetching_them(tmp_path
         {"url": "https://remotive.com/remote/jobs/finance/analyst-2", "title": "Analyst"},
         {"url": "https://www.linkedin.com/jobs/view/123", "title": "AI Engineer", "company": "Blocked"},
         {"url": "https://jobs.ashbyhq.com/newco/1", "title": "AI Engineer", "company": "NewCo"},
+        # Session ab-fin7: a reseller's own board names the reseller, not the employer it posts for.
+        {"url": "https://jobs.lever.co/jobgether/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "title": "Controller",
+         "company": "Jobgether"},
     ]), encoding="utf-8")
     res = add_candidates(run_id, src)
-    assert res["aggregator_listings"] == 4 and res["blocked"] == 1 and res["added"] == 1
+    assert res["aggregator_listings"] == 5 and res["blocked"] == 1 and res["added"] == 1
     assert res["aggregator_companies"] == ["Pragmatike", "Xentral"]
     from ultron.stages.expansion import AGGREGATOR_EMPLOYERS_FILE  # kept for the sweep, with the first title seen
     assert runs.read_jsonl(runs.run_dir(run_id) / AGGREGATOR_EMPLOYERS_FILE) == [

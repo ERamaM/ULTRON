@@ -186,3 +186,54 @@ def test_pipeline_geography_uses_the_profiles_home(home, region, location, remot
     result = characterize_job(_job(location, remote), profile, ["greenhouse.io"], target_regions=(home, region))
     assert result["pre_filter"]["keep"] is keep
     assert result["hard_filter"]["keep"] is keep
+
+
+def test_workshop_address_does_not_limit_a_remote_role_to_the_us():
+    body = "This is a fully remote role.\nThe workshop location is Lewes, DE 19958\nApply now."
+    job = _job("Remote", "Remote", body)
+
+    assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (True, None)
+
+
+def test_structured_us_address_still_conflicts_with_a_remote_europe_scope():
+    job = _job("Lewes, DE 19958", "Remote")
+
+    assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (False, "non_eu_remote")
+
+
+def test_an_explicit_residence_requirement_can_use_a_us_state_code():
+    job = _job("Remote", "Remote", "This is a remote role. Candidates must be based in Lewes, DE 19958")
+
+    assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (False, "non_eu_remote")
+
+
+@pytest.mark.parametrize(("body", "keep"), [
+    ("This is a remote role. Candidates must be based in Canada.", False),
+    ("Applicants must reside in Canada.", False),
+    ("Canada only.", False),
+    ("Candidates must be based in Canada. Our head office is in the United Kingdom.", False),
+    ("Candidates must be based in Canada or the United Kingdom.", True),
+    ("Candidates must be based in Canada or the UK.", True),
+    ("This role is available from Canada only.", False),
+    ("Our head office is in Canada.", True),
+    ("The workshop location is Lewes, DE 19958", True),
+])
+def test_home_city_exception_preserves_explicit_hiring_requirements(body, keep):
+    profile = {"criteria": {**_crit("United Kingdom", "Remote Europe"), "role_focus_terms": ["engineer"]}}
+    regions = ("United Kingdom", "Remote Europe")
+    result = characterize_job(_job("London", "Remote", body), profile, ["greenhouse.io"], target_regions=regions)
+
+    assert result["pre_filter"]["keep"] is keep
+    assert result["hard_filter"]["keep"] is keep
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Agencies: contact us only through the hiring portal.", False),
+    ("Please email us only via the application form.", False),
+    ("Please call us only to confirm your interview.", False),
+    ("Remote US only.", True),
+    ("We accept applicants from US only.", True),
+    ("This is a role for U.S. only.", True),
+])
+def test_contact_pronouns_do_not_read_as_us_only(text, expected):
+    assert has_region_red_flags(text) is expected

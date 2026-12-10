@@ -23,6 +23,7 @@ from ultron.core.rules.city_countries import (
     us_state_code_matches,
 )
 from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
+from ultron.core.rules.eligibility_evidence import eligibility_quotes
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -855,6 +856,27 @@ class GeoAssessment:
     conflict: bool
 
 
+def _body_eligibility_requirements(text: str) -> str:
+    sentences = _SENTENCE_BOUNDARY.sub("\n", text).splitlines()
+    quotes, _omitted = eligibility_quotes(sentences, max_chars=1200)
+    # A standalone "Canada only" line can express the scope without a subject or verb.
+    concise = []
+    for sentence in sentences:
+        place, only, suffix = normalize_text(sentence).strip().rstrip(".!").rpartition(" only")
+        if only and not suffix and place in _COUNTRY_NAMES:
+            concise.append(sentence.strip())
+    return "\n".join(dict.fromkeys((*quotes, *concise)))
+
+
+def _explicit_scope_conflict(remote_text: str, body_text: str, homes: tuple[str, ...]) -> bool:
+    requirements = _body_eligibility_requirements(_bounded_body(body_text))
+    scope_text = f"{remote_text}\n{requirements}"
+    if not has_region_red_flags(scope_text, homes):
+        return False
+    home_spellings = tuple(alias for place in homes for alias in _country_spellings(place) if alias != "us")
+    return classify_eu_eligibility(scope_text, home_spellings) is None
+
+
 def assess_geography(
     *,
     location: str,
@@ -868,14 +890,17 @@ def assess_geography(
     """European geography assessment (MARK III). Only European-scope callers use it.
 
     ``home_countries`` (``profile_home_countries``) name the home whose mention is a ``"confirmed"`` eligibility.
-    A recognized city in a home country also prevents a conflict unless the remote field names another scope.
+    A recognized home city prevents a conflict unless the remote field or an explicit body requirement limits hiring.
     A home job is remote only when its location fields or its ``title`` (``title_states_remote``) say so.
     """
     home_countries = tuple(home_countries)
-    geo_text = f"{location}\n{remote_text}\n{build_geo_body_excerpt(body_text)}"
+    fields = f"{location}\n{remote_text}"
+    excerpt = build_geo_body_excerpt(body_text)
+    geo_text = f"{fields}\n{excerpt}"
+    state_code_text = f"{fields}\n{_body_eligibility_requirements(excerpt)}"
     scope = is_european_scope(target_regions)
     red_flags = (
-        has_region_red_flags(geo_text, home_countries)
+        has_region_red_flags(geo_text, home_countries, state_code_text=state_code_text)
         or bool(location and has_region_red_flags(f"Location: {location}", home_countries))
         or fields_limited_outside_europe(location, remote_text, body_text)
     )
@@ -887,8 +912,9 @@ def assess_geography(
     positive = (remote is not None or eligibility is not None or eligibility_hint is not None
                 or location_lists_an_eu_place(location))
     conflict = scope and red_flags and not positive
-    if conflict and set(home_countries).intersection(_bare_city_countries(location)):
-        conflict = has_region_red_flags(remote_text, home_countries)
+    if scope and home_countries and set(home_countries).intersection(_bare_city_countries(location)):
+        conflict = _explicit_scope_conflict(remote_text, body_text, home_countries)
+        red_flags = red_flags or conflict
     return GeoAssessment(scope, red_flags, remote, eligibility, conflict)
 
 

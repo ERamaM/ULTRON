@@ -18,7 +18,10 @@ _RESIDENCE = (
     r"\b(?:must|required|only|not|deb\w*|se aceptan|doivent|limite\w*|limited|n'acceptons pas)\b",
 )
 _REMOTE = (
-    r"\b(?:only (?:from|within|in)|no geographic restrictions|solo desde|uniquement depuis)\b",
+    (
+        r"\b(?:only (?:from|within|in)|no geographic restrictions|solo desde|uniquement depuis|"
+        r"(?:remote|available) (?:from|within|in) [^.!?\n]{1,60}\bonly)\b"
+    ),
     r"\b(?:remote|remoto|teletravail|role|position|poste)\b",
 )
 _WORKSITE = (

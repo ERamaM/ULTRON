@@ -59,8 +59,10 @@ DISALLOWED_REGION_TERMS_WB = {"pst", "cst", "mst"}
 
 # "us only" variants with word boundaries plus an idiom guard ("join us only",
 # "to us only", ...) handled in _has_us_only_signal.
-US_ONLY_PATTERN = re.compile(r"\b(?:usa|us|u\.s\.a?\.?)[\s\-]?only\b", re.IGNORECASE)
-US_ONLY_IDIOM_PRECEDERS = {"join", "to", "for", "with"}
+US_ONLY_PATTERN = re.compile(r"\b(usa|us|u\.s\.a?\.?)[\s\-]?only\b", re.IGNORECASE)
+US_ONLY_IDIOM_PRECEDERS = {
+    "join", "to", "for", "with", "contact", "email", "reach", "call", "message", "tell",
+}
 
 SECURITY_CLEARANCE_PATTERN = re.compile(r"\bsecurity clearance\b", re.IGNORECASE)
 SECURITY_CLEARANCE_NEGATIONS = ("no ", "without ", "not require")
@@ -460,7 +462,7 @@ def _has_us_only_signal(text: str) -> bool:
     low = text.lower()
     for match in US_ONLY_PATTERN.finditer(low):
         prefix_words = low[max(0, match.start() - 12) : match.start()].split()
-        if prefix_words and prefix_words[-1] in US_ONLY_IDIOM_PRECEDERS:
+        if match.group(1) == "us" and prefix_words and prefix_words[-1] in US_ONLY_IDIOM_PRECEDERS:
             continue
         return True
     return False
@@ -656,13 +658,16 @@ def _has_us_location_signal(text: str, *, raw_text: str = "", home_countries: It
     return _has_us_state_in_location_context(text)
 
 
-def has_region_red_flags(text: str, home_countries: Iterable[str] = ()) -> bool:
+def has_region_red_flags(
+    text: str, home_countries: Iterable[str] = (), *, state_code_text: str | None = None,
+) -> bool:
     """Return True if text indicates non-EU/US-only location eligibility barriers.
 
     ``home_countries`` keep a US state code that may name a home region ("Milano, MI 20121" for Italy) from counting.
+    ``state_code_text`` limits abbreviation matching to structured locations and explicit eligibility statements.
     """
-    raw = text or ""
-    low = normalize_text(raw)
+    raw = (text or "") if state_code_text is None else state_code_text
+    low = normalize_text(text)
     has_strong_us = _has_disallowed_region_terms(low)
     has_tz_us = contains_any_word_boundary(low, DISALLOWED_REGION_TERMS_WB) or _has_est_timezone_signal(low)
     has_loc_us = _has_us_location_signal(low, raw_text=raw, home_countries=home_countries)

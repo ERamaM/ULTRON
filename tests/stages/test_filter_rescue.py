@@ -314,3 +314,17 @@ def test_a_waiting_employer_row_also_respects_the_away_cap(monkeypatch):
     rescued, left = filter_stage._take_rescues(candidates)
     assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:2"]
     assert [discard["identity_key"] for discard in left] == ["id:1"]
+
+
+def test_web_finds_on_employer_sites_do_not_spend_the_away_from_home_share(monkeypatch):
+    # Session ab-mat1: an employer's own "Process Engineer" page (no readable place) lost its slot because five
+    # off-family role discards with no home place had already used the away-from-home share. A web find passes
+    # every check but the ATS allowlist, so only the overall cap bounds it.
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_AWAY_FROM_HOME", 1)
+    role = [(1, *_candidate(n, f"Role {n}", f"Analyst {n}")[1:]) for n in range(2)]
+    web = (1, *_candidate(2, "Employer", "Process Engineer")[1:])
+    web[3]["rescued_discard"] = {"reason": "outside_ats_allowlist", "stage": "pre_filter"}
+    rescued, left = filter_stage._take_rescues([*role, web])
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:2"]
+    assert [discard["identity_key"] for discard in left] == ["id:1"]

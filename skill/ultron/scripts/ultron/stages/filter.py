@@ -13,10 +13,12 @@ from ultron.core.decision.unit import characterize_job, load_allowed_domains, pr
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import (
     COUNTRY_TERMS,
     body_states_open_eligibility,
     geo_scope,
+    home_match_rank,
     listed_countries,
     location_scope,
     names_home_place,
@@ -28,13 +30,14 @@ from ultron.core.rules.geography import (
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint
+from ultron.core.rules.region_countries import names_only_emea_regions_outside_scope
 from ultron.core.rules.role_matching import names_excluded_title, role_family_nouns, role_negatives_for
-from ultron.core.rules.seniority_levels import names_excluded_student_level
+from ultron.core.rules.seniority_levels import names_below_senior_level, names_excluded_student_level
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
-from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies, same_text_copies
+from ultron.stages.posting_copies import location_copies, same_job_id_copies, same_job_url_copies, same_text_copies
 from ultron.storage import runs
 
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
@@ -65,6 +68,8 @@ MAX_SEMANTIC_CHECKS = 60
 EMPLOYER_COPY_REASON = "duplicate_of_employer_posting"
 # A posting the same employer lists again under a related title with the same text (``stages.posting_copies``).
 SAME_TEXT_COPY_REASON = "duplicate_posting_text"
+# A row the agent would review that finalize drops as outside the profile's place scope, whatever the agent says.
+SCOPE_DISCARD_REASON = "location_ineligible"
 # A posting whose URL ends in the job id of another posting on the same host (``stages.posting_copies``).
 SAME_JOB_URL_REASON = "duplicate_job_url"
 
@@ -139,7 +144,7 @@ def _passes_hard_gates(result: dict, job: ExtractedJob, excluded_locations: tupl
 
 def limited_to_other_country(job: ExtractedJob, criteria: dict | None) -> bool:
     """Whether the posting is limited to a country that is none of the profile's homes (``other_country_restriction``)."""
-    remote_job = is_full_remote_only(job.remote_text, job.body_text)
+    remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
     return other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                      remote_job=remote_job) is not None
 
@@ -165,10 +170,12 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
 
     A rescue that can never reach the shortlist only spends an agent slot: E16 and the 2026-12-10 finance runs sent
     on-site roles in Selangor and other countries to the agent as seniority rescues, and session ab-fin7 sent
-    "Home Based - Americas" and "Global - Remote North America" roles of a European profile.
+    "Home Based - Americas" and "Global - Remote North America" roles of a European profile, and session ab-bk1
+    "Home based - EMEA" roles of a Latin American one (``names_only_emea_regions_outside_scope``).
     """
-    remote_job = is_full_remote_only(job.remote_text, job.body_text)
-    if names_only_regions_outside_scope(job.location, job.remote_text, criteria):
+    remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
+    if (names_only_regions_outside_scope(job.location, job.remote_text, criteria)
+            or names_only_emea_regions_outside_scope(job.location, job.remote_text, criteria)):
         return not (remote_job and body_states_open_eligibility(job.body_text, criteria))
     limited = other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                         remote_job=remote_job, body_lifts=False)
@@ -182,7 +189,8 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
 
 def names_excluded_level(title: str, criteria: dict | None, role_terms: tuple[str, ...] = ()) -> bool:
     """Whether ``title`` names a level the profile's ``seniority.excluded_terms`` exclude, a student or internship
-    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern").
+    level in any language included ("Praktikant:in - CFO Office" for a profile that excludes "intern"), or a level
+    below senior for a profile that requires only senior levels (``names_below_senior_level``).
 
     Student and internship terms are read only through ``names_excluded_student_level``, so a profile that targets
     such a role ("Internship Advisor") never reads its own title as an excluded level.
@@ -191,7 +199,10 @@ def names_excluded_level(title: str, criteria: dict | None, role_terms: tuple[st
     excluded = tuple(str(term) for term in (seniority or {}).get("excluded_terms") or () if str(term).strip()) \
         if isinstance(seniority, dict) else ()
     other_levels = [term for term in excluded if normalize_text(term) not in STUDENT_LEVEL_TRIGGER_TERMS]
-    return bool(find_terms(title, other_levels) or names_excluded_student_level(title, excluded, role_terms))
+    below_senior = isinstance(seniority, dict) and seniority.get("required") is not False and names_below_senior_level(
+        title, tuple(str(term) for term in seniority.get("preferred_terms") or ()))
+    return bool(find_terms(title, other_levels) or below_senior
+                or names_excluded_student_level(title, excluded, role_terms))
 
 
 def location_order(job: ExtractedJob, criteria: dict | None) -> int:
@@ -238,7 +249,10 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
     An employer takes at most ``RESCUES_PER_EMPLOYER`` slots while other employers' candidates wait: campaign C27
     gave 11 of 20 slots to one employer's office roles. Slots still free after every candidate was seen go to the
     employers' further candidates, in the same order, so an employer with several good roles still gets them when
-    few others compete. Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``.
+    few others compete. Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``,
+    except web finds on employer sites (``outside_ats_allowlist``): they passed every check but the allowlist, while
+    that share bounds the evaluator's mostly off-family discards (session ab-mat1 lost an employer's own "Process
+    Engineer" page, whose place the page did not show, to five such rows).
     """
     rescued: list[tuple[int, dict]] = []  # (position in ``candidates``, entry)
     away = [0]  # rescued rows that name no home place
@@ -249,9 +263,10 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
 
     def take(position: int) -> bool:
         place, _score, _order, entry, _discard = candidates[position]
-        if len(rescued) >= MAX_RESCUED_DISCARDS or (place and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
+        counted = bool(place) and (entry.get("rescued_discard") or {}).get("reason") != "outside_ats_allowlist"
+        if len(rescued) >= MAX_RESCUED_DISCARDS or (counted and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
             return False
-        away[0] += bool(place)
+        away[0] += counted
         rescued.append((position, entry))
         return True
 
@@ -531,6 +546,13 @@ def classify_postings(
         # Outside Europe the rules cannot judge eligibility: an unclear one goes to the agent.
         unclear_geo = geo == "other" and evaluation.eligibility is None
         if evaluation.verdict == "unsure" or score >= threshold or unclear_geo:
+            # Outside Europe, a row finalize drops after any agent verdict (``outside_profile_scope``) takes no agent
+            # slot: session ab-bk1 queued ~230 "Remote - USA", "Remote Canada" and "Home based - EMEA" rows of a LATAM
+            # profile. European scopes keep their review: without an agent, finalize shows such a keep as unsure.
+            if geo == "other" and outside_profile_scope(job, profile.get("criteria")):
+                discarded.append(_scope_discard(job, identity))
+                reasons[SCOPE_DISCARD_REASON] += 1
+                continue
             ambiguous.append(entry)
         else:
             kept.append(entry)
@@ -550,7 +572,40 @@ def classify_postings(
     recall = SemanticRecall(profile.get("criteria"), titles)
     discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
+    if is_remote_required(profile.get("criteria") or {}):
+        ambiguous = _merge_location_copies(ambiguous, profile.get("criteria"), discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
+
+
+# A queued posting's other cities, at most this many recorded on its representative (``location_copies``).
+_MAX_COPY_LOCATIONS = 200
+
+
+def _merge_location_copies(
+    ambiguous: list[dict], criteria: dict | None, *, discarded: list[dict], reasons: Counter[str],
+) -> list[dict]:
+    """``ambiguous`` without the per-city copies of a posting (``location_copies``), discarded as ``duplicate_role``;
+    each representative lists the copies' locations in ``location_copies``."""
+    copies = location_copies(ambiguous, lambda job: home_match_rank(job.get("location") or "", job.get("title") or "",
+                                                                    criteria))
+    for index, best in copies.items():
+        entry, representative = ambiguous[index], ambiguous[best]
+        job = ExtractedJob(**entry["job"])
+        recorded = representative.setdefault("location_copies", [])
+        if len(recorded) < _MAX_COPY_LOCATIONS:
+            recorded.append(job.location)
+        discarded.append(_copy_discard(job, entry["identity_key"], "duplicate_role", representative["identity_key"]))
+        reasons["duplicate_role"] += 1
+    return [entry for index, entry in enumerate(ambiguous) if index not in copies]
+
+
+def _scope_discard(job: ExtractedJob, identity: str) -> dict:
+    """The discard row of a posting outside the profile's place scope (``outside_profile_scope``)."""
+    record = DiscardRecord(
+        apply_url=job.apply_url, reason=SCOPE_DISCARD_REASON, detail="outside the profile's location scope",
+        title=job.title, company=job.company, location=job.location, remote_text=job.remote_text,
+    ).model_dump(mode="json")
+    return {**record, "stage": "hard_filter", "identity_key": identity}
 
 
 def _copy_discard(job: ExtractedJob, identity: str, reason: str, original: str) -> dict:

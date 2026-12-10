@@ -309,7 +309,7 @@ def _scoped_geography(
         european_scope=False,
         red_flags=False,
         remote_policy=classify_remote_policy(
-            geo_text, geo, remote_text=extracted.remote_text, body_text=extracted.body_text
+            geo_text, geo, remote_text=extracted.remote_text, body_text=extracted.body_text, title=extracted.title
         ),
         eligibility=scoped_posting_eligibility(
             extracted.location, extracted.remote_text, extracted.body_text, scoped_eligibility_terms({"criteria": criteria})

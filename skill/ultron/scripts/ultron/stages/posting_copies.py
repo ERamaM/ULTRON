@@ -3,8 +3,10 @@
 Some boards list one job under two titles, the second with a qualifier ("Finance Business Partner" and "Finance
 Business Partner (Revenue & Product)"), with the same text and the same location. ``same_text_copies`` finds such
 pairs before evaluation; the employer's own vendor-API posting, else the first listed, is evaluated and the other is
-discarded as its copy. Postings of one job in different locations are never merged here: their location decides
-eligibility (finalize merges remote location variants itself).
+discarded as its copy. Postings of one job in different locations are not merged by ``same_text_copies``: their
+location decides eligibility (finalize merges remote location variants itself). ``location_copies`` merges them only
+for a remote-only profile, among the postings already queued for the agent (after the place-scope gate), so one
+agent slot covers a job listed once per city; the representative records the other cities.
 
 ``same_job_id_copies`` finds a web find whose URL carries the numeric job id of the same employer's vendor-API posting
 ("canonical.com/careers/5830044/..." and ``greenhouse:canonical:5830044``): one job under two URLs, whatever their
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from urllib.parse import urlsplit
 
 from ultron.core.feeds.urls import is_aggregator_host
@@ -220,4 +222,58 @@ def same_job_url_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dic
             continue
         for key in keys[index]:
             originals.setdefault(key, index)
+    return copies
+
+
+# How a queued posting's heuristic verdict ranks when one location copy represents the others: the best one stays.
+_VERDICT_RANK = {"keep": 0, "unsure": 1}
+_LOCATION_SPLIT_RE = re.compile(r"[;|/]")
+
+
+def _board_of(identity_key: str) -> str:
+    """The ``vendor:board`` of a vendor-API identity (``greenhouse:acme:123``), else ``""``."""
+    parts = str(identity_key or "").split(":")
+    return f"{parts[0]}:{parts[1]}" if len(parts) >= 3 and parts[0] != "url" and parts[1] else ""
+
+
+def _location_masked_digest(job: dict) -> str:
+    """A digest of the bounded body without the words of the posting's own location, or ``""`` for a teaser.
+
+    Per-city copies of one job often name their city in the text ("Remote, Latin America - Salto, Uruguay").
+    """
+    places = {word for word in _NON_WORD_RE.split(normalize_text(str(job.get("location") or "")[:500])) if len(word) > 2}
+    words = [word for word in _NON_WORD_RE.split(normalize_text(str(job.get("body_text") or "")[:MAX_COPY_TEXT_CHARS]))
+             if word and word not in places]
+    text = " ".join(words)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() if len(text) >= MIN_COPY_TEXT_CHARS else ""
+
+
+def location_copies(entries: Sequence[dict], home_rank: Callable[[dict], tuple[int, ...]]) -> dict[int, int]:
+    """Positions of queued postings that repeat another one in another city, mapped to the representative's position.
+
+    A copy is a vendor-API posting of the same board, company and title whose text matches once each posting's own
+    location words are left out. The representative has the best heuristic verdict, then the best ``home_rank`` for
+    its job, then the most listed places, then the smallest apply URL. Only a remote-only profile may merge them, as
+    finalize merges their rows (session ab-bk1: one role listed in 35 cities took 35 agent slots).
+    """
+    groups: dict[tuple[str, str, str, str], list[int]] = {}
+    for index, entry in enumerate(entries):
+        job = entry.get("job") or {}
+        board = _board_of(entry.get("identity_key", ""))
+        company = company_key(str(job.get("company") or ""))
+        title = normalize_title_for_dedup(str(job.get("title") or ""))
+        digest = _location_masked_digest(job) if board and company and title else ""
+        if digest:
+            groups.setdefault((board, company, title, digest), []).append(index)
+    copies: dict[int, int] = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        best = min(members, key=lambda index: (
+            _VERDICT_RANK.get(str((entries[index].get("heuristic") or {}).get("verdict")), 2),
+            home_rank(entries[index]["job"]),
+            -len(_LOCATION_SPLIT_RE.split(str(entries[index]["job"].get("location") or "")[:2_000])),
+            str(entries[index]["job"].get("apply_url") or ""),
+        ))
+        copies.update({index: best for index in members if index != best})
     return copies

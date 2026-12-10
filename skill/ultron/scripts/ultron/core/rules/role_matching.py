@@ -10,7 +10,14 @@ from typing import Any
 
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.lead_titles import recombines_lead_and_field
-from ultron.core.rules.term_matching import find_terms, names_phrase_spread, normalize_text, noun_stem
+from ultron.core.rules.term_matching import (
+    find_terms,
+    names_inverted_phrase,
+    names_phrase_spread,
+    names_phrase_with_fillers,
+    normalize_text,
+    noun_stem,
+)
 from ultron.core.rules.text_patterns import contains_any_substring, contains_any_word_boundary
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.rules.title_synonyms import (
@@ -270,6 +277,25 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
     return bool(qualifiers.intersection(title_words))
 
 
+def reordered_title_hits(title: str, role_terms: Iterable[str], signal_terms: Iterable[str] | None = None) -> list[str]:
+    """Multi-word role terms a title writes in another word order: with one filler word inside ("Backend Software
+    Engineer", "Backend Node Developer" for a profile signalling "node.js") or inverted ("Software Engineer,
+    Backend"). Fillers are the generic ``ROLE_TERM_FILLER_WORDS`` and the words of the profile's signal terms.
+    """
+    fillers = set(rules_data.ROLE_TERM_FILLER_WORDS)
+    fillers.update(
+        word for term in signal_terms or () for word in re.findall(r"\w+", normalize_text(str(term)))
+        if len(word) >= 2 and not _is_level_word(word)
+    )
+    normalized = normalize_role_title(title)
+    segmented = unify_compound_spellings(normalize_text(title))
+    return [
+        term for term in sorted(role_terms)
+        if names_phrase_with_fillers(normalized, term, fillers)
+        or names_inverted_phrase(segmented, term, rules_data.ROLE_LEVEL_WORDS)
+    ]
+
+
 def _is_unleveled_target(title: str, unleveled_targets: list[str]) -> bool:
     """The title holds an unleveled target title and names no other level ("Senior ML Engineer" does)."""
     matched = find_terms(title, unleveled_targets)
@@ -380,6 +406,8 @@ def score_role_family(
     else:
         normalized_title = normalize_role_title(t)
         title_exact_hits = [term for term in role_terms if normalize_role_title(term) in normalized_title]
+    if custom_role_terms and not title_exact_hits:
+        title_exact_hits = reordered_title_hits(t, role_terms, strong_signal_terms)
     custom_exact_title_match = custom_role_terms and bool(title_exact_hits)
 
     # Built-in penalties yield when a complete negative phrase is part of the role focus.

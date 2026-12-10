@@ -59,3 +59,51 @@ def test_language_words_keep_their_symbols(term, title, matches):
     from ultron.core.rules.term_matching import terms_with_all_words
 
     assert bool(terms_with_all_words(title, [term])) is matches
+
+
+# Session ab-bk1 (backend LatAm): the evaluator's exact-phrase title match missed reordered backend titles, so
+# "Senior Backend Software Engineer" was discarded as another role family when its body named few signal terms.
+_BACKEND_TERMS = ["backend engineer", "back-end engineer", "backend developer", "platform engineer"]
+_BACKEND_SIGNALS = ["golang", "node.js", "kafka"]
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Backend Software Engineer",
+    "Senior Backend Software Engineer (APIs)",
+    "Senior Software Engineer, Backend",
+    "Staff Software Engineer, Back-end (LatAm)",
+    "Software Engineer II, Backend",
+    "Senior Software Engineer (Backend) - Payments",
+    "Sr Backend Node Developer",
+])
+def test_reordered_backend_titles_pass_the_role_family_score(title):
+    from ultron.core.rules.role_matching import is_allowed_family
+
+    assert is_allowed_family(title, "", allowed_terms=_BACKEND_TERMS, strong_signal_terms=_BACKEND_SIGNALS)
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Software Engineer, iOS Platform",
+    "Senior Frontend Software Engineer",
+    "Senior Software Engineer",
+    "Backend Team Assistant",
+    "Senior Backend Customer Support Engineer",
+])
+def test_titles_without_a_reordered_role_term_still_fail_the_role_family_score(title):
+    from ultron.core.rules.role_matching import is_allowed_family
+
+    assert not is_allowed_family(title, "", allowed_terms=_BACKEND_TERMS, strong_signal_terms=_BACKEND_SIGNALS)
+
+
+def test_filler_words_fill_one_gap_only():
+    from ultron.core.rules.term_matching import names_inverted_phrase, names_phrase_with_fillers
+
+    assert names_phrase_with_fillers("backend software engineer", "backend engineer", ["software"])
+    assert not names_phrase_with_fillers("backend software node engineer", "backend engineer", ["software", "node"])
+    assert not names_phrase_with_fillers("software backend", "backend engineer", ["software"])
+    assert not names_phrase_with_fillers("backend", "backend", ["software"])
+    assert names_inverted_phrase("engineer ii, backend", "backend engineer", ["ii"])
+    assert not names_inverted_phrase("engineer, ios platform", "platform engineer")
+    assert not names_inverted_phrase("backend engineer", "backend engineer")
+    assert not names_inverted_phrase("engineer, backend", "engineer")
+    assert not names_inverted_phrase("staff software engineer, ai systems", "ai engineer")

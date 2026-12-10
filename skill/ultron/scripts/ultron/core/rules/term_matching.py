@@ -84,6 +84,53 @@ def names_phrase_spread(text: str, phrase: str, *, max_gap: int = 2) -> bool:
     return False
 
 
+def names_phrase_with_fillers(text: str, phrase: str, fillers: Iterable[str]) -> bool:
+    """Whether ``text`` holds the words of a multi-word ``phrase`` in order, each gap being at most one word from
+    ``fillers`` ("Backend Software Engineer" names "backend engineer" when "software" is a filler).
+    """
+    allowed = {normalize_text(word) for word in fillers}
+    words = _TITLE_WORD.findall(normalize_text(text))[:_MAX_SPREAD_WORDS]
+    target = _TITLE_WORD.findall(normalize_text(phrase))
+    if len(target) < 2:
+        return False
+    for start in range(len(words)):
+        position, matched = start, 0
+        while matched < len(target) and position < len(words):
+            if words[position] == target[matched]:
+                position, matched = position + 1, matched + 1
+            elif matched and words[position] in allowed and words[position - 1] == target[matched - 1]:
+                position += 1  # one filler word, never two in a row
+            else:
+                break
+        if matched == len(target):
+            return True
+    return False
+
+
+# Title segments end at a separator ("Software Engineer, Backend", "Engineer (Backend) - Payments").
+_SEGMENT_SPLIT_RE = re.compile(r"\s[-–—|]\s|[,()\[\]:;]")
+
+
+def names_inverted_phrase(text: str, phrase: str, trailing_words: Iterable[str] = ()) -> bool:
+    """Whether ``text`` writes a multi-word ``phrase`` as "<noun>, <qualifier>": its main segment ends with the
+    phrase's last word (after dropping ``trailing_words`` such as level words) and the next segment is exactly the
+    phrase's other words ("Senior Software Engineer, Backend" and "Engineer (Backend) - Payments" name
+    "backend engineer"; "Software Engineer, Platform Systems" does not name "platform engineer").
+    """
+    target = _TITLE_WORD.findall(normalize_text(phrase))
+    if len(target) < 2:
+        return False
+    segments = _SEGMENT_SPLIT_RE.split(normalize_text(text)[: _MAX_SPREAD_WORDS * 10], maxsplit=2)
+    if len(segments) < 2:
+        return False
+    trailing = {normalize_text(word) for word in trailing_words}
+    head = _TITLE_WORD.findall(segments[0])
+    while len(head) > 1 and head[-1] in trailing:
+        head.pop()
+    tail = _TITLE_WORD.findall(segments[1])
+    return bool(head) and head[-1] == target[-1] and tail == target[:-1]
+
+
 def matching_term_span(text: str, terms: Iterable[str], *, max_length: int) -> tuple[int, int] | None:
     """Return the first matching term's span in the original, unnormalized text."""
     folded = []

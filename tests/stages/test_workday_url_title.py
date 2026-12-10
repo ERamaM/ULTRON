@@ -17,6 +17,9 @@ ROVI = "https://rovi.wd3.myworkdayjobs.com/es/ROVI_Careers/job/Madrid/Accountant
      ("Senior Accountant - Financial Reporting", "Fort Worth")),
     ("https://selinc.wd1.myworkdayjobs.com/en-US/SEL/job/Spain---Madrid/Accountant_2025-18158", ("Accountant", "Spain - Madrid")),
     ("https://acme.wd1.myworkdayjobs.com/en-US/site", ("", "")),
+    # Session ab-mat1: a posting URL with no place segment still spells its title.
+    ("https://acme.wd1.myworkdayjobs.com/es/Acme/job/Process-Engineer--m-f-d-_R0027731", ("Process Engineer - m f d", "")),
+    ("https://acme.wd1.myworkdayjobs.com/Acme/job/Madrid", ("", "")),
     ("https://example.com/job/Madrid/Accountant_R1", ("", "")),
 ])
 def test_posting_hints_from_url(url, hints):
@@ -58,3 +61,13 @@ def test_short_workday_closure_notice_stays_a_closed_job():
     closed = ExtractedJob(apply_url=ROVI, domain="rovi.wd3.myworkdayjobs.com", title="Accountant",
                           body_text="This job is no longer available.")
     assert not is_bodiless_workday_posting(ROVI, closed)
+
+
+# Session ab-mat1: a web find on a Workday posting URL with no place segment ("/job/<title>_<requisition>") kept an
+# empty body, so a posting the vendor no longer served reached the shortlist.
+def test_bodiless_workday_posting_without_a_place_segment_is_a_fetch_failure():
+    from ultron.stages.fetch import is_bodiless_workday_posting
+
+    url = "https://acme.wd1.myworkdayjobs.com/es/Acme/job/Process-Engineer--m-f-d-_R0027731"
+    empty = ExtractedJob(apply_url=url, domain="acme.wd1.myworkdayjobs.com", title="Process Engineer", body_text="")
+    assert is_bodiless_workday_posting(url, empty)

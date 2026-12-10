@@ -56,3 +56,43 @@ def test_localized_plan_fillers_keep_the_work_mode():
     profile = _profile(["Process Engineer", "Quality Engineer"], ["Spain", "Madrid"], work_mode="hybrid")
     english = [query for query in build_query_plan(profile, 20) if query.endswith(INTENT)]
     assert english and all(" hybrid " in query for query in english)
+
+
+def _scoped_profile(scopes):
+    profile = _profile(["Process Engineer", "Quality Engineer"], ["Spain"])
+    profile["query_templates"] = {"site_scopes": scopes}
+    return profile
+
+
+def test_plans_never_carry_a_site_scope_on_a_blocked_host():
+    # Session ab-mat1: a profile's site_scopes listed a vendor host that blocked_final_domains names.
+    from ultron.core.discovery.blocked_sources import blocked_source_domains
+    from ultron.core.discovery.query_plan import blocked_site_scopes
+    from ultron.core.web_search.query_builder import build_queries
+
+    blocked = f"jobs.{blocked_source_domains()[0]}"
+    profile = _scoped_profile(["jobs.lever.co", blocked, f"site:{blocked.upper()}/careers", "teamtailor.com"])
+    for plan in (build_query_plan(profile, 40), build_queries(profile, 40), build_queries(profile, 40, query="x")):
+        hosts = {word.removeprefix("site:").casefold() for query in plan for word in query.split()
+                 if word.startswith("site:")}
+        assert hosts and not any(blocked in host for host in hosts)
+    assert any(query.startswith("site:jobs.lever.co ") for query in build_query_plan(profile, 40))
+    assert blocked_site_scopes(profile) == [blocked, f"{blocked.upper()}/careers"]
+    assert blocked_site_scopes(_scoped_profile(["jobs.lever.co"])) == []
+    assert blocked_site_scopes({"query_templates": {"site_scopes": "jobs.lever.co"}}) == []
+
+
+def test_bundled_profiles_and_default_hosts_name_no_blocked_site_scope():
+    import yaml
+
+    from ultron.core.data_paths import data_dir
+    from ultron.core.discovery.blocked_sources import is_blocked_host
+    from ultron.core.discovery.query_plan import blocked_site_scopes
+    from ultron.core.web_search.query_builder import ATS_HOSTS
+
+    assert not [host for host in ATS_HOSTS if is_blocked_host(host)]
+    paths = sorted(data_dir().rglob("*.yaml"))
+    for path in paths:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if isinstance(document, dict) and isinstance(document.get("query_templates"), dict):
+            assert blocked_site_scopes(document) == [], path.name

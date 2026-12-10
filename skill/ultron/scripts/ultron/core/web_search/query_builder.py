@@ -4,7 +4,7 @@ from itertools import product
 
 from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries
-from ultron.core.discovery.query_plan import work_mode_term
+from ultron.core.discovery.query_plan import allowed_site_scopes, without_blocked_sites, work_mode_term
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
 
@@ -104,7 +104,8 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
     if not broad:
         return interleave_localized_queries(profile, [], limit, mode=mode, specialties=local_specialties)
     scopes = _terms(templates.get("site_scopes"), ATS_HOSTS)
-    hosts = tuple(dict.fromkeys(scope.removeprefix("site:") for scope in scopes if scope.removeprefix("site:")))
+    hosts = tuple(dict.fromkeys(allowed_site_scopes(
+        [scope.removeprefix("site:") for scope in scopes if scope.removeprefix("site:")])))
     scoped = [_scoped_query(host, broad[(index + rotation) % len(broad)])
               for rotation in range(len(broad)) for index, host in enumerate(hosts)]
     job_queries = [_broad_query(phrase, override) for phrase in broad]
@@ -113,14 +114,14 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
         first = job_queries[0]
         plan = [first, *(item for item in plan if item != first)]
     if override is not None:
-        return plan[:limit]
+        return without_blocked_sites(plan[:limit])
     # Keep the first exact-title searches and give specialties a share of the same budget.
     specialty_queries = _specialty_queries(profile, regions, mode, hosts, limit)
     final = list(dict.fromkeys([*plan[:2], *specialty_queries, *plan[2:]]))[:limit]
     # Preserve the Workday role rotation when localization reserves some of the Quick budget.
-    return interleave_localized_queries(
+    return without_blocked_sites(interleave_localized_queries(
         profile, final, limit, mode=mode, priority_scope=f"site:{_WORKDAY_HOST} ", specialties=local_specialties,
-    )
+    ))
 
 
 def relaxed_queries(query: str) -> tuple[str, ...]:

@@ -90,6 +90,8 @@ class RoleIdentityIndex:
         url, role, location = self._keys(row)
         existing = self._group_key(url, role, location)
         if existing is not None:
+            if url:
+                self._urls[url] = existing
             if role is not None and location not in _UNKNOWN_LOCATIONS:
                 self._bind_location(role, location, existing)
             return False

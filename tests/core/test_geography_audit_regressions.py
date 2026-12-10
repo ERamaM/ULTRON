@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ultron.core.decision.unit import characterize_job
 from ultron.core.models import ExtractedJob
 from ultron.core.rules.geo_eu import has_region_red_flags
 from ultron.core.rules.geography import (
@@ -167,3 +168,21 @@ def test_french_est_in_the_body_does_not_conflict_with_a_remote_job_in_paris():
     assessment = assess_geography(location="Paris", remote_text="Remote", body_text="Notre team est en full remote.",
                                   target_regions=["France", "Remote Europe"], home_countries=["france"])
     assert assessment.conflict is False
+
+
+@pytest.mark.parametrize(("home", "region", "location", "remote", "keep"), [
+    ("United Kingdom", "Remote Europe", "London", "Remote", True),
+    ("United Kingdom", "Remote Europe", "Remote - United Kingdom", "Remote", True),
+    ("United Kingdom", "Remote Europe", "Manchester, England", "Hybrid", True),
+    ("United Kingdom", "Remote Europe", "London, Ontario", "Remote", False),
+    ("United Kingdom", "Remote Europe", "London", "Remote US only", False),
+    ("India", "Remote EMEA", "Hyderabad", "Remote", True),
+    ("India", "Remote EMEA", "Remote - India", "Remote", True),
+    ("India", "Remote EMEA", "Toronto, Canada", "Remote", False),
+])
+def test_pipeline_geography_uses_the_profiles_home(home, region, location, remote, keep):
+    profile = {"criteria": {**_crit(home, region), "role_focus_terms": ["engineer"],
+                            "remote_policy": {"required": "any"}}}
+    result = characterize_job(_job(location, remote), profile, ["greenhouse.io"], target_regions=(home, region))
+    assert result["pre_filter"]["keep"] is keep
+    assert result["hard_filter"]["keep"] is keep

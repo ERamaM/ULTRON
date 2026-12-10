@@ -868,6 +868,7 @@ def assess_geography(
     """European geography assessment (MARK III). Only European-scope callers use it.
 
     ``home_countries`` (``profile_home_countries``) name the home whose mention is a ``"confirmed"`` eligibility.
+    A recognized city in a home country also prevents a conflict unless the remote field names another scope.
     A home job is remote only when its location fields or its ``title`` (``title_states_remote``) say so.
     """
     home_countries = tuple(home_countries)
@@ -885,7 +886,10 @@ def assess_geography(
     eligibility = classify_eu_eligibility(geo_text, home_countries)
     positive = (remote is not None or eligibility is not None or eligibility_hint is not None
                 or location_lists_an_eu_place(location))
-    return GeoAssessment(scope, red_flags, remote, eligibility, scope and red_flags and not positive)
+    conflict = scope and red_flags and not positive
+    if conflict and set(home_countries).intersection(_bare_city_countries(location)):
+        conflict = has_region_red_flags(remote_text, home_countries)
+    return GeoAssessment(scope, red_flags, remote, eligibility, conflict)
 
 
 _EU_PLACES = (*EU_COUNTRY_TERMS, *(city for city, country in CITY_COUNTRIES.items() if country in EU_COUNTRY_TERMS),

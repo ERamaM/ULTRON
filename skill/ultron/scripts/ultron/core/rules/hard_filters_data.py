@@ -309,6 +309,17 @@ ONSITE_NEGATION_TERMS = {
     "remote or onsite",
     "remote or on-site",
     "work from home or office",
+    # A conditional work mode is no requirement: "En caso de requerir modalidad híbrida o presencial, serás informado".
+    "en caso de requerir",
+    "en caso de que se requiera",
+    "caso seja necessario",
+    # Spanish and Portuguese negations and remote alternatives of a work-mode label, on accent-folded text.
+    "sin trabajo presencial",
+    "sem trabalho presencial",
+    "no es presencial",
+    "nao e presencial",
+    " o remot",
+    " ou remot",
 }
 REMOTE_CONFLICT_NEGATION_TERMS = {
     "no relocation",
@@ -339,6 +350,10 @@ ONSITE_BODY_CONFLICT_PATTERNS = (
     r"\b(?:work(?:ing)?\s+from\s+home|wfh)\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
     r"\b(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\s+(?:from\s+home|remotely|in\s+(?:the\s+)?office)\b",
     r"\bin\s+(?:the\s+)?office\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
+    # Spanish and Portuguese work-mode labels, read on accent-folded text (session ab-bk1: "Modalidad: Híbrida").
+    r"\bmodalidade?(?: de (?:trabajo|trabalho))?\s*(?::\s*)?(?:hibrid[ao]|presencial)\b",
+    r"\b(?:modelo|regime|regimen|esquema|formato|trabajo|trabalho)(?: de (?:trabajo|trabalho))? (?:hibrido|presencial)\b",
+    r"\b100% presencial\b",
 )
 HYBRID_WORK_CONTEXT_TERMS = {
     "work arrangement",

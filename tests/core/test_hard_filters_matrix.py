@@ -641,3 +641,15 @@ def test_no_minimum_in_office_requirement_is_not_an_onsite_conflict():
             "there is no minimum in-office qualification requirement.")
     assert h._has_contextual_onsite_conflict(text) is False
     assert h._has_contextual_onsite_conflict("this role requires a minimum in-office presence of 3 days.") is True
+
+
+def test_expired_valid_through_wins_over_the_allowlist_on_any_host():
+    # Session ab-te1: 88 Teaching Vacancies pages with a past validThrough were discarded as outside_ats_allowlist.
+    expired = _job(apply_url="https://teaching-vacancies.service.gov.uk/jobs/teacher-of-science",
+                   domain="teaching-vacancies.service.gov.uk", valid_through_expired=True)
+    assert h.pre_filter_candidate(expired, ["greenhouse.io"]) == (False, "expired_or_closed")
+    assert h.apply_hard_filters(expired, ["greenhouse.io"]) == (False, "expired_or_closed")
+    # An open posting on the same host is still outside the allowlist.
+    open_job = expired.model_copy(update={"valid_through_expired": False})
+    assert h.pre_filter_candidate(open_job, ["greenhouse.io"]) == (False, "outside_ats_allowlist")
+    assert h.apply_hard_filters(open_job, ["greenhouse.io"]) == (False, "outside_ats_allowlist")

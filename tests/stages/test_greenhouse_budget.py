@@ -1,7 +1,8 @@
 """Greenhouse and Factorial request waste found in a live balanced run (run 20261210-055111).
 
-Greenhouse spent its 400-request cap (133 in verification, 131 in discover, 136 in fetch) and 64 Greenhouse postings
-went unfetched; Factorial slug guesses spent 57 requests and got the vendor blocked.
+Greenhouse spent its 400-request cap (133 in seed and feed-company verification, 131 in discover with its
+search-proposal verification, 136 in fetch) and 64 Greenhouse postings went unfetched; Factorial slug guesses spent 57
+requests and got the vendor blocked.
 """
 
 from __future__ import annotations
@@ -148,20 +149,55 @@ def test_a_factorial_careers_site_that_fails_otherwise_still_tries_the_legacy_bo
     assert len(client.calls) == 3
 
 
-def test_a_blocked_factorial_never_reports_other_companies_as_vendor_budget_exhausted():
-    """The run's seven ``vendor_budget_exhausted`` proposals came from spent guess shares of other vendors with the
-    careers-page budget spent; a blocked vendor's guesses are skipped like a missed board."""
-    class NoHops:
-        def take(self, host):
-            return False
+class _NoPageHops:
+    def take(self, host):
+        return False
 
-    budget = VendorBudget(max_requests=400, state={"blocked": ["factorial"]})
+
+def _verify_with_spent(requests: dict[str, int], blocked: tuple[str, ...] = ()) -> tuple[str, VendorBudget]:
+    """Verify a company known only by its domain, every board missing, its careers page budget spent."""
+    budget = VendorBudget(max_requests=400, state={"requests": dict(requests), "blocked": list(blocked)})
     client = HttpClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(404)), resolver=lambda h, p: ["93.184.216.34"],
         sleep=lambda s: None, min_interval_per_host=0.0, vendor_of=http_factory.vendor_for_host,
         vendor_budget=budget, vendor_share=0.5, max_requests=1000, max_requests_per_host=100,
     )
     result = seeds.verify_proposal(seeds.Proposal(company="Automattic", domain="automattic.com"), client=client,
-                                   timeout=5, verify_only=True, page_hops=NoHops())
-    assert result.reason == "page_budget_exhausted"
+                                   timeout=5, verify_only=True, page_hops=_NoPageHops())
+    return result.reason, budget
+
+
+def test_a_low_yield_vendor_past_its_guess_share_leaves_the_company_checked():
+    """Live balanced run: once one low-yield vendor's 15% guess share was spent, seven companies whose other vendors
+    had all answered 404 were reported ``vendor_budget_exhausted``, as if never checked."""
+    reason, budget = _verify_with_spent({"jobvite": 60})
+    assert reason == "page_budget_exhausted"  # what was really left unchecked: the careers page
+    assert budget.requests["jobvite"] == 60
+
+
+def test_a_main_vendor_past_its_guess_share_still_leaves_the_company_unchecked():
+    reason, budget = _verify_with_spent({"greenhouse": 120})
+    assert reason == "vendor_budget_exhausted"
+    assert budget.requests["greenhouse"] == 120
+
+
+def test_a_blocked_factorial_is_not_reported_as_a_spent_vendor_budget():
+    reason, budget = _verify_with_spent({}, blocked=("factorial",))
+    assert reason == "page_budget_exhausted"
     assert "factorial" not in budget.requests
+
+
+def test_board_recovery_lists_the_board_it_hands_to_discover_with_its_postings_text(monkeypatch):
+    from ultron.seeds import recovery
+
+    asked: dict = {}
+
+    def verify(proposal, **kwargs):
+        asked.update(kwargs)
+        return seeds.VerifyResult(proposal, "unresolved", None, 0, "no_board_found")
+
+    monkeypatch.setattr(recovery, "verify_proposal", verify)
+    board_recovery = recovery.BoardRecovery(profiles.EXAMPLE_SLUG, "EU")
+    board_recovery.pending.append((_seed(), "pack", "acme.com"))
+    assert board_recovery.resolve(client=None, timeout=5, known_ids=set()) is None
+    assert asked["include_content"] is True

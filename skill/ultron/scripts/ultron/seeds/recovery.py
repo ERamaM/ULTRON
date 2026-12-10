@@ -65,7 +65,7 @@ class BoardRecovery:
         result = verify_proposal(
             Proposal(company=seed.company, domain=domain, careers_url=seed.source_url),
             client=client, timeout=timeout, page_hops=self.hops, excluded_vendors=frozenset({seed.ats}),
-            excluded_seed_ids=frozenset(known_ids),
+            excluded_seed_ids=frozenset(known_ids), include_content=True,  # discover uses these postings
         )
         alternative = result.seed
         if result.status != "verified" or alternative is None:

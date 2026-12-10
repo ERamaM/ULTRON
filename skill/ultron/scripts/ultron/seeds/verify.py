@@ -26,6 +26,7 @@ from ultron.seeds.guess_deferral import (
     evidenced_vendors,
     guess_share,
     has_guess_room,
+    is_long_shot,
     split_guesses,
 )
 from ultron.seeds.guesses import guessed_boards, legal_suffix_guesses
@@ -249,7 +250,10 @@ def verify_proposal(
                 elif mode == "guess" and not p.title and not has_guess_room(client, ats, guess_share(ats, evidence)):
                     # The run's guess share of this vendor is spent: not checked. A name a posting gave (feed hints
                     # and aggregator leads, a capped few per run) still gets its guesses within the verify share.
-                    vendor_budget = True
+                    # A long shot skipped by its smaller share leaves the company checked: in a live balanced run,
+                    # once one low-yield vendor's share was spent, seven companies whose other vendors had all
+                    # answered 404 were reported vendor_budget_exhausted.
+                    vendor_budget = vendor_budget or not is_long_shot(ats, evidence)
                     continue
                 else:
                     seen.add(key)

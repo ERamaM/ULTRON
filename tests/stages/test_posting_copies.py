@@ -40,3 +40,17 @@ def test_two_teasers_never_match():
 def test_a_third_listing_is_a_copy_of_the_first_not_of_another_copy():
     rows = [_row("a", "Finance Manager"), _row("b", "Finance Manager EMEA"), _row("c", "Finance Manager EMEA North")]
     assert same_text_copies(rows) == {1: "a", 2: "a"}
+
+
+def test_many_large_distinct_postings_are_compared_quickly():
+    """Hostile boards: one digest per bounded body, not a full re-normalization per pair."""
+    import time
+
+    from ultron.stages.posting_copies import same_text_copies
+
+    rows = [{"identity_key": f"k{i}", "candidate": {"source_type": "ats_api"},
+             "job": {"company": "Acme", "location": "Remote", "title": f"Finance Manager {i}",
+                     "body_text": (f"unique body {i} " * 3000)}} for i in range(200)]
+    started = time.perf_counter()
+    assert same_text_copies(rows) == {}
+    assert time.perf_counter() - started < 5

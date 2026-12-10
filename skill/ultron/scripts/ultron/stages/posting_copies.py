@@ -9,6 +9,7 @@ eligibility (finalize merges remote location variants itself).
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Collection, Sequence
 
@@ -18,6 +19,10 @@ from ultron.seeds.naming import company_key
 
 # A text this short is a teaser, not a posting body: two teasers can match by chance.
 MIN_COPY_TEXT_CHARS = 400
+# Bounds that keep the pass linear on hostile boards: only this much of a body is compared, and only this many
+# postings of one company and location are checked against each other.
+MAX_COPY_TEXT_CHARS = 20_000
+MAX_GROUP_POSTINGS = 80
 _NON_WORD_RE = re.compile(r"\W+")
 
 
@@ -38,10 +43,10 @@ def _titles_related(first: str, second: str) -> bool:
     return bool(shorter) and (longer == shorter or longer.startswith(f"{shorter} "))
 
 
-def _same_text(first: dict, second: dict) -> bool:
-    titles = (str(first.get("title") or ""), str(second.get("title") or ""))
-    text = _text_key(str(first.get("body_text") or ""), titles)
-    return len(text) >= MIN_COPY_TEXT_CHARS and text == _text_key(str(second.get("body_text") or ""), titles)
+def _text_digest(job: dict, titles: Sequence[str]) -> str:
+    """A digest of the bounded body without the lines naming any of ``titles``, or ``""`` for a teaser."""
+    text = _text_key(str(job.get("body_text") or "")[:MAX_COPY_TEXT_CHARS], titles)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() if len(text) >= MIN_COPY_TEXT_CHARS else ""
 
 
 def _employer_first(rows: Sequence[dict], members: list[int]) -> list[int]:
@@ -64,12 +69,16 @@ def same_text_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[i
             groups.setdefault((company, str(job.get("location") or "").strip().casefold()), []).append(index)
     copies: dict[int, str] = {}
     for members in groups.values():
-        ordered = _employer_first(rows, members)
+        ordered = _employer_first(rows, members)[:MAX_GROUP_POSTINGS]
+        titles = [str((rows[index].get("job") or {}).get("title") or "") for index in ordered]
+        unique_titles = list(dict.fromkeys(titles))
+        digests = [_text_digest(rows[index].get("job") or {}, unique_titles) for index in ordered]
         for position, index in enumerate(ordered):
-            job = rows[index].get("job") or {}
-            original = next((other for other in ordered[:position] if other not in copies and _titles_related(
-                str((rows[other].get("job") or {}).get("title") or ""), str(job.get("title") or ""))
-                and _same_text(rows[other].get("job") or {}, job)), None)
+            if not digests[position]:
+                continue
+            original = next((ordered[earlier] for earlier in range(position) if ordered[earlier] not in copies
+                             and digests[earlier] == digests[position]
+                             and _titles_related(titles[earlier], titles[position])), None)
             if original is not None:
                 copies[index] = str(rows[original].get("identity_key") or "")
     return copies

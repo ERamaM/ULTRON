@@ -9,6 +9,11 @@ eligibility (finalize merges remote location variants itself).
 ``same_job_id_copies`` finds a web find whose URL carries the numeric job id of the same employer's vendor-API posting
 ("canonical.com/careers/5830044/..." and ``greenhouse:canonical:5830044``): one job under two URLs, whatever their
 texts and locations say. The board posting is evaluated and the web find is discarded as its copy.
+
+``same_job_url_copies`` finds postings whose URLs on one host end in the same numeric job id under different slug
+text ("careers.ensto.com/jobs/8773918-materials-engineer" and ".../jobs/8773918-materials-engineer-materiaali-insinoori",
+session ab-mat1): an employer-hosted board with no ``vendor:board:id`` identity and a web find of the same job. The
+vendor-API posting, else the first listed, is evaluated and the other is discarded as its copy.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import re
 from collections.abc import Collection, Sequence
 from urllib.parse import urlsplit
 
+from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.rules.term_matching import normalize_text
 from ultron.seeds.naming import company_key, domain_slug
@@ -32,6 +38,8 @@ _NON_WORD_RE = re.compile(r"\W+")
 # A job id is a whole number of this many digits in a URL's path or query: shorter numbers are years or page numbers.
 # Bounded and anchored on non-alphanumerics, so the scan stays linear.
 _JOB_ID_RE = re.compile(r"(?<![0-9A-Za-z])\d{5,20}(?![0-9A-Za-z])")
+# The parts of a URL's last path segment ("8773918-materials-engineer"): a job id is the first of them.
+_SLUG_PART_RE = re.compile(r"[-_.]")
 # A pay line names pay ("salary", "compensation", "gross/yearly"); only its compensation amounts, a figure tied to a
 # currency or a "k" (a range included), are left out of the comparison, so one job listed twice with two pay ranges is
 # still one job (PVcase listed "Finance Business Partner" at 38,000 - 50,000 EUR and the same text as "Finance
@@ -166,4 +174,50 @@ def same_job_id_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict
                          if names & _employer_names(rows[board])), None)
         if original is not None:
             copies[index] = str(rows[original].get("identity_key") or "")
+    return copies
+
+
+def _slug_job_id(url: str) -> tuple[str, str, str] | None:
+    """``(host, parent path, job id)`` when the last path segment of ``url`` starts with a numeric job id and holds no
+    other one ("/jobs/8773918-materials-engineer"); ``None`` otherwise, and on an aggregator host, which lists many
+    employers. A trailing number ("/jobs/engineer-28001", a postcode or a date) is never read as the id. The parent path keeps apart the copies of one requisition a board lists per location
+    ("/job/Madrid/Engineer_JR-161100" and "/job/Sevilla/Engineer_JR-161100"): their location decides eligibility."""
+    try:
+        parts = urlsplit(str(url or "")[:2_000])
+        host = (parts.hostname or "").casefold().removeprefix("www.")
+    except ValueError:
+        return None
+    pieces = [piece for piece in parts.path.split("/") if piece]
+    segment = pieces[-1] if pieces else ""
+    slug = _SLUG_PART_RE.split(segment)
+    ids = [piece for piece in slug if _JOB_ID_RE.fullmatch(piece)]
+    if not host or len(ids) != 1 or ids[0] != slug[0] or is_aggregator_host(host):
+        return None
+    return host, "/".join(pieces[:-1]).casefold(), ids[0]
+
+
+def _row_slug_job_ids(row: dict) -> set[tuple[str, str, str]]:
+    """The ``(host, parent path, job id)`` keys of a row's apply URL and the URL its candidate was found at."""
+    candidate = row.get("candidate") or {}
+    urls = ((row.get("job") or {}).get("apply_url"), candidate.get("normalized_url"), candidate.get("source_url"))
+    return {key for url in urls if (key := _slug_job_id(str(url or ""))) is not None}
+
+
+def same_job_url_copies(rows: Sequence[dict], skip: Collection[int] = ()) -> dict[int, str]:
+    """Positions of postings whose URL ends in the same host, parent path and numeric job id as another posting's,
+    with that posting's identity key.
+
+    The employer's own vendor-API postings are the originals before any other listing, then the first listed.
+    Positions in ``skip`` (already discarded) are neither copies nor originals.
+    """
+    keys = {index: _row_slug_job_ids(row) for index, row in enumerate(rows) if index not in skip}
+    originals: dict[tuple[str, str, str], int] = {}
+    copies: dict[int, str] = {}
+    for index in _employer_first(rows, list(keys)):
+        original = next((originals[key] for key in sorted(keys[index]) if key in originals), None)
+        if original is not None:
+            copies[index] = str(rows[original].get("identity_key") or "")
+            continue
+        for key in keys[index]:
+            originals.setdefault(key, index)
     return copies

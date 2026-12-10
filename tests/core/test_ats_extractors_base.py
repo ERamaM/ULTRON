@@ -74,12 +74,12 @@ def test_parse_generic_finds_date_via_regex_when_no_structured_date():
 def test_parse_generic_prefers_posted_date_over_earlier_updated_date():
     html = "<html><body><p>Last updated: 1 January 2023</p><p>Posted on 14 March 2026</p></body></html>"
     job = base.parse_generic(_page(html))
-    assert job.posting_date == "14 March 2026"
+    assert job.posting_date == "2026-03-14"
 
 
 def test_parse_generic_uses_posted_date_and_returns_none_without_dates():
     posted = base.parse_generic(_page("<html><body><p>Posted on 14 March 2026</p></body></html>"))
-    assert posted.posting_date == "14 March 2026"
+    assert posted.posting_date == "2026-03-14"
     empty = base.parse_generic(_page("<html><body><p>No calendar here.</p></body></html>"))
     assert empty.posting_date is None
 

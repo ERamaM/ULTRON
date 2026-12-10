@@ -46,6 +46,8 @@ CITY_COUNTRIES: dict[str, str] = {
     "sao paulo": "brazil", "buenos aires": "argentina", "bogota": "colombia", "kuwait city": "kuwait",
     "algiers": "algeria", "cairo": "egypt", "lagos": "nigeria", "nairobi": "kenya", "cape town": "south africa",
     "johannesburg": "south africa", "manila": "philippines", "jakarta": "indonesia", "kuala lumpur": "malaysia",
+    # Malaysian employers list the state of their Klang Valley offices as the location ("Selangor").
+    "selangor": "malaysia", "petaling jaya": "malaysia",
     "bangkok": "thailand", "ho chi minh city": "vietnam",
     # Campaign E15: on-site rows in these cities reached a Spanish profile's shortlist.
     "baku": "azerbaijan", "casablanca": "morocco", "rabat": "morocco", "taipei": "taiwan", "dubai": "united arab emirates",

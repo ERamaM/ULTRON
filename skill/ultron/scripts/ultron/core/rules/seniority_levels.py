@@ -5,8 +5,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from ultron.core.rules.hard_filters_data import HIGH_SENIORITY_IC_TERMS, SENIOR_REQUIRED_TERMS
-from ultron.core.rules.term_matching import find_terms
+from ultron.core.rules.hard_filters_data import (
+    HIGH_SENIORITY_IC_TERMS,
+    SENIOR_REQUIRED_TERMS,
+    STUDENT_LEVEL_TITLE_TERMS,
+    STUDENT_LEVEL_TRIGGER_TERMS,
+    STUDENT_PROGRAMME_ROLE_NOUNS,
+    STUDENT_PROGRAMME_WORDS,
+)
+from ultron.core.rules.term_matching import find_terms, normalize_text
 
 # A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años", "entre 3 y 5 años",
 # "between 3 and 5 years".
@@ -200,3 +207,50 @@ def is_mid_level_posting(title: str, body: str, senior_terms: Iterable[str]) -> 
     if find_terms(title.lower(), tuple(term.lower() for term in senior_terms)):
         return False
     return asks_only_mid_level_years(f"{title}\n{body}".lower())
+
+
+# The French and Dutch internship marker leads the title and is followed by a separator or a preposition
+# ("Stage - Data Analyst", "Stage: ...", "Stage en finance", "Stage d'analyste", "Stage bij ..."). English
+# occupations ("Stage Manager", "Stage Technician") are not internships.
+_LEADING_STAGE = re.compile(
+    r"\s*stage(?:\s*[-–—:|(]|\s+(?:en|de|du|des|bij|in|op)\b|\s+d['’])", re.IGNORECASE
+)
+_PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)\s+)?(\w+)")
+# A trainee word names a programme only through an explicit "programme" ("Trainee Program Lead"); a bare
+# "Trainee Manager" is a manager in training.
+_PROGRAMME_ONLY_WITH_NOUN = frozenset({"trainee", "trainees"})
+
+
+def _names_a_programme(term: str, rest: str) -> bool:
+    """True when a programme word ("internship") is directly followed by a role that runs it ("coordinator")."""
+    with_noun_only = term in _PROGRAMME_ONLY_WITH_NOUN
+    if term not in STUDENT_PROGRAMME_WORDS and not with_noun_only:
+        return False
+    match = _PROGRAMME_TAIL.match(rest)
+    if not match or (with_noun_only and not match.group(1)):
+        return False
+    return match.group(2) in STUDENT_PROGRAMME_ROLE_NOUNS
+
+
+def names_excluded_student_level(title: str, excluded_terms: Iterable[str], role_terms: Iterable[str] = ()) -> bool:
+    """Whether ``title`` names a student or internship level ("Praktikant:in", "Becario", "Stage - Finance") for a
+    profile whose seniority ``excluded_terms`` exclude interns or students.
+
+    A profile that targets such a role (``role_terms``: "stage manager", "internship advisor") never reads its own
+    title as a student level.
+    """
+    if not any(normalize_text(term) in STUDENT_LEVEL_TRIGGER_TERMS for term in excluded_terms):
+        return False
+    title = title or ""
+    student_roles = [term for term in role_terms if find_terms(term, (*STUDENT_LEVEL_TRIGGER_TERMS,))]
+    if find_terms(title, student_roles):
+        return False
+    low = normalize_text(title)
+    for term in find_terms(title, STUDENT_LEVEL_TITLE_TERMS):
+        match = re.search(r"(?<!\w)" + re.escape(normalize_text(term)) + r"(?!\w)", low)
+        # "Internship Coordinator", "Apprenticeship Programme Manager": a programme word directly followed by
+        # the role that runs it names the programme, not the level. "Working Student Data Analyst - Reporting
+        # Specialist" stays a student level.
+        if match is None or not _names_a_programme(normalize_text(term), low[match.end():]):
+            return True
+    return bool(_LEADING_STAGE.match(title))

@@ -81,7 +81,7 @@ def verify_employer_leads(run_id: str, *, aggregator_rows: list[dict] | None = N
     # Like ``seeds verify``: probing tries many slugs on few ATS hosts, so only the global budget bounds it.
     client = client_for_run(
         run, max_requests_per_host=settings["max_pages"], block_threshold=HOST_BLOCK_THRESHOLD,
-        vendor_share=VERIFY_VENDOR_SHARE,
+        vendor_share=VERIFY_VENDOR_SHARE, stage="feed_companies",
     )
     # Proposals left unstarted once the request budget ran out come back as None: not tried.
     outcomes = seeds.verify_proposals(

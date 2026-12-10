@@ -247,9 +247,10 @@ def _check_leads(out: LeadVerification, leads: list[BoardLead], guesses: list[li
     Results are added to ``out`` in lead order. A lead left unstarted once the request budget ran out is
     ``budget_exhausted``.
     """
+    # With Greenhouse postings' text: discover reuses the postings of a verified lead (see ``verify_search_proposals``).
     results = seed_store.verify_proposals(
         [lead.proposal() for lead in leads], client=client, timeout=timeout, verify_only=True,
-        page_hops=seed_store.PageHops(total=0), guesses=guesses,
+        page_hops=seed_store.PageHops(total=0), guesses=guesses, include_content=True,
     )
     reasons = ["budget_exhausted" if result is None else _lead_reason(out, result) for result in results]
     return reasons, "budget_exhausted" in reasons

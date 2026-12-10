@@ -314,7 +314,7 @@ def test_fetch_retries_the_pages_of_a_paused_vendor_after_the_pause(pack_dir):
     budget.record("workday", 429)
     budget.record("workday", 429)  # paused for 60 s
     original = http_factory.load_vendor_budget
-    http_factory.load_vendor_budget = lambda run: budget
+    http_factory.load_vendor_budget = lambda run, **_: budget
     try:
         url = f"https://{hosts[0]}/External/job/Remote-EU/ML_R-1"
         runs.write_jsonl(runs.run_dir(run_id) / "candidates.jsonl", [CandidateUrl(
@@ -351,7 +351,7 @@ def test_deferred_pages_share_one_pause_wait_and_skip_it_once_capped(pack_dir):
     budget.record("workday", 429)
     budget.record("workday", 429)  # paused for 30 minutes
     original = http_factory.load_vendor_budget
-    http_factory.load_vendor_budget = lambda run: budget
+    http_factory.load_vendor_budget = lambda run, **_: budget
     try:
         urls = [f"https://{hosts[0]}/External/job/Remote-EU/ML_R-{i}" for i in range(5)]
         runs.write_jsonl(runs.run_dir(run_id) / "candidates.jsonl", [CandidateUrl(
@@ -385,7 +385,7 @@ def test_a_deferred_page_does_not_wait_once_the_page_cap_is_reached(pack_dir):
     budget.record("workday", 429)
     budget.record("workday", 429)
     original = http_factory.load_vendor_budget
-    http_factory.load_vendor_budget = lambda run: budget
+    http_factory.load_vendor_budget = lambda run, **_: budget
     try:
         paused = f"https://{hosts[0]}/External/job/Remote-EU/ML_R-1"
         other = "https://boards.greenhouse.io/example/jobs/1"

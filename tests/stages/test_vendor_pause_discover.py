@@ -12,7 +12,6 @@ import yaml
 
 from ultron import seeds
 from ultron.core.models import AtsBoardSeed
-from ultron.infra.net import VendorBudget
 from ultron.profiles import store as profiles
 from ultron.stages import board_sweep, http_factory
 from ultron.stages.discover import discover_ats
@@ -43,7 +42,8 @@ def _discover(monkeypatch, cooldowns: dict[str, float], ats: str = "greenhouse")
     seeds.add_seeds([_seed(name, ats) for name in ("alpha", "beta", "gamma")], profile_slug=profiles.EXAMPLE_SLUG)
     wall = [1_000.0]
     monkeypatch.setattr(http_factory, "VENDOR_COOLDOWNS", cooldowns)
-    monkeypatch.setattr(http_factory, "VendorBudget", functools.partial(VendorBudget, clock=lambda: wall[0]))
+    monkeypatch.setattr(http_factory, "StagedVendorBudget",
+                        functools.partial(http_factory.StagedVendorBudget, clock=lambda: wall[0]))
     defer = board_sweep.defer_paused
 
     def defer_while_time_passes(*args):
@@ -134,7 +134,8 @@ def _discover_with_long_pause(monkeypatch, cooldown: float, grace: float | None 
     wall = [1_000.0]
     slept: list[float] = []
     monkeypatch.setattr(http_factory, "VENDOR_COOLDOWNS", {"workable": cooldown})
-    monkeypatch.setattr(http_factory, "VendorBudget", functools.partial(VendorBudget, clock=lambda: wall[0]))
+    monkeypatch.setattr(http_factory, "StagedVendorBudget",
+                        functools.partial(http_factory.StagedVendorBudget, clock=lambda: wall[0]))
 
     def sleep(seconds):
         slept.append(seconds)

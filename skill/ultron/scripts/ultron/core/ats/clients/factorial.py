@@ -89,12 +89,16 @@ def _careers_site_postings(url: str, fetch_text, timeout: int) -> list[AtsPostin
     """The careers site's postings when it answered with a company page, else ``None`` (try the legacy board).
 
     A company page that lists nothing is a board with no open postings (issue #201): the legacy endpoints are not
-    asked then, since they answer 404 for current boards."""
+    asked then, since they answer 404 for current boards. Nor are they for a slug with no careers site (HTTP 404 or
+    410, raised): a guessed slug cost three requests that way, and in a balanced run 19 guesses spent 57 Factorial
+    requests and got the vendor rate-limited (HTTP 429 from the legacy host) and blocked for the rest of the run."""
     try:
         html = fetch_text(url, timeout=timeout)
     except UNCHECKED_ERRORS:
         raise
     except Exception as exc:
+        if isinstance(exc, HttpError) and exc.status_code in (404, 410):
+            raise
         logger.debug("factorial careers site fetch failed url=%s err=%s", url, exc)
         return None
     postings = parse_careers_site(html)

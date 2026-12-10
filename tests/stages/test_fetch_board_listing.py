@@ -77,12 +77,28 @@ def test_a_greenhouse_hosted_listing_without_a_usable_text_carries_only_its_url_
 @pytest.mark.parametrize(("vendor", "posting"), [
     ("lever", _posting()),  # only Greenhouse rows are built without a request
     ("lever", _posting(text="")),
-    ("greenhouse", _posting(url="https://acme.com/careers?gh_jid=42")),  # its company page may publish JSON-LD
-    ("greenhouse", _posting(url="http://job-boards.greenhouse.io/acme/jobs/42")),
-    ("greenhouse", _posting(url="https://greenhouse.io.evil.example/acme/jobs/42")),
 ])
 def test_other_listings_carry_nothing(vendor, posting):
     assert board_listing_fields(vendor, posting) == {}
+
+
+@pytest.mark.parametrize("url", [
+    "https://acme.com/careers?gh_jid=42",  # a board whose postings live on the company's own site
+    "http://job-boards.greenhouse.io/acme/jobs/42",
+    "https://greenhouse.io.evil.example/acme/jobs/42",
+])
+def test_a_listing_off_greenhouse_carries_its_text_under_the_greenhouse_job_url(url):
+    """Live balanced run: 48 postings of company-site Greenhouse boards went unfetched once their pages (a job URL,
+    its redirect and often the per-job API each) had spent Greenhouse's cap; the listing already had their text."""
+    fields = board_listing_fields("greenhouse", _posting(url=url))
+    assert fields["board_text"] == TEXT
+    assert fields["board_posting_url"] == "https://boards.greenhouse.io/acme/jobs/42"  # never the listed URL
+
+
+def test_a_listing_with_no_greenhouse_url_carries_nothing():
+    posting = _posting(url="https://acme.com/careers?gh_jid=42")
+    posting.apply_url = "https://acme.com/careers?gh_jid=42"
+    assert board_listing_fields("greenhouse", posting) == {}
 
 
 def test_the_listed_job_has_the_fields_of_the_per_job_api_fallback():

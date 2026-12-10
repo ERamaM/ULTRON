@@ -295,7 +295,7 @@ def test_discover_verifies_and_queries_search_proposals_without_refetch(tmp_path
                 {"id": 123, "title": "Senior AI Engineer", "absolute_url": "https://boards.greenhouse.io/newco/jobs/123",
                  "location": {"name": "Remote Europe"}},
                 {"id": 456, "title": "Senior ML Engineer", "absolute_url": "https://boards.greenhouse.io/newco/jobs/456",
-                 "location": {"name": "Remote EU"}},
+                 "location": {"name": "Remote EU"}, "content": "&lt;p&gt;Own the ML platform and its model serving for teams across Europe, fully remote.&lt;/p&gt;"},
             ]})
         return _handler(request)
 
@@ -310,9 +310,13 @@ def test_discover_verifies_and_queries_search_proposals_without_refetch(tmp_path
     assert res["search_proposals_verified"] == 1
     assert res["search_proposals_added"] == 1
     assert len(calls) == 1 and "/newco/" in calls[0]
+    # Listed with the postings' text (a live run's DoiT board): fetch then builds them with no per-job API read.
+    assert calls[0].endswith("content=true")
     assert any(s.seed_id == "greenhouse:newco" for s in seeds.load_inventory(profiles.EXAMPLE_SLUG))
     rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
-    assert any(r["source_type"] == "ats_api" and r["source_url"] == "https://boards.greenhouse.io/newco/jobs/456" for r in rows)
+    [listed] = [r for r in rows if r["source_type"] == "ats_api"
+                and r["source_url"] == "https://boards.greenhouse.io/newco/jobs/456"]
+    assert listed["board_text"].startswith("Own the ML platform")
     assert any(r["source_type"] == "web_search" and r["source_url"] == "https://boards.greenhouse.io/newco/jobs/123" for r in rows)
 
     # A second discover_ats on the same run skips re-verifying the already-saved seed.

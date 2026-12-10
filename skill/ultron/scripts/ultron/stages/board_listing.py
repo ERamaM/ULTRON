@@ -1,14 +1,15 @@
 """Greenhouse postings read from their board listing, so ``fetch`` needs no request for them.
 
-The Greenhouse board API used by ``discover`` returns each posting's text, publication and update dates. A posting
-hosted on Greenhouse's own job board carries them on its candidate row, and ``fetch`` builds the job from them
-instead of re-reading the posting page and the per-job API.
+The Greenhouse board API used by ``discover`` returns each posting's text, publication and update dates. A Greenhouse
+board posting carries them on its candidate row, and ``fetch`` builds the job from them instead of re-reading the
+posting page and the per-job API. The listing itself is the evidence that the posting is open.
 
-Only Greenhouse-hosted postings (``absolute_url`` on ``greenhouse.io``) qualify: their page adds nothing the listing
-lacks (no JSON-LD, so no ``validThrough`` deadline or ``applicantLocationRequirements``), and the listing itself is
-the evidence that the posting is open. A board whose postings live on the company's own site (``?gh_jid=`` URLs) is
-still fetched page by page, because that site may publish JSON-LD geography and deadlines. A Greenhouse-hosted
-posting whose listing had no text (a board too large to list with it) is read from the per-job API in one request.
+This holds for a board whose postings live on the company's own site (``?gh_jid=`` URLs) too: its candidate links the
+Greenhouse job URL, which only redirects there. Reading those pages cost two or three Greenhouse requests per posting
+(the job URL, its ``job-boards`` redirect and often the per-job API behind a script-rendered page): in a balanced run
+they spent most of Greenhouse's fetch share and 48 postings of such boards went unfetched. The company page's JSON-LD
+(a ``validThrough`` deadline, ``applicantLocationRequirements``) is given up for them; the listing's location stays.
+A posting whose listing had no text (a board too large to list with it) is read from the per-job API in one request.
 """
 
 from __future__ import annotations
@@ -38,12 +39,22 @@ def _greenhouse_hosted(url: str) -> bool:
     return parsed.scheme == "https" and domain_matches(host, "greenhouse.io")
 
 
+def _listing_posting_url(posting: AtsPosting) -> str:
+    """The posting's Greenhouse URL: its listed ``absolute_url`` when Greenhouse hosts it, else the job URL the client
+    built from its id (a company-site ``absolute_url`` is never followed); ``""`` when neither is on Greenhouse."""
+    listed = str((posting.raw_payload or {}).get("absolute_url") or "").strip()
+    for url in (listed, str(posting.apply_url or "").strip()):
+        if _greenhouse_hosted(url):
+            return url
+    return ""
+
+
 def board_listing_fields(vendor: str, posting: AtsPosting) -> dict[str, str]:
-    """The candidate fields that let ``fetch`` build a Greenhouse-hosted posting without a request ({} otherwise)."""
+    """The candidate fields that let ``fetch`` build a Greenhouse board posting without a request ({} otherwise)."""
     raw = posting.raw_payload or {}
-    posting_url = str(raw.get("absolute_url") or "").strip()
+    posting_url = _listing_posting_url(posting) if vendor == "greenhouse" else ""
     text = (posting.description or "").strip()
-    if vendor != "greenhouse" or not _greenhouse_hosted(posting_url):
+    if not posting_url:
         return {}
     fields = {
         "board_posting_url": posting_url,
@@ -51,16 +62,16 @@ def board_listing_fields(vendor: str, posting: AtsPosting) -> dict[str, str]:
         "board_published_at": str(raw.get("first_published") or "").strip(),
         "board_updated_at": str(raw.get("updated_at") or "").strip(),
     }
-    # A listing without a usable text (a board too large to list with it) still marks the posting as hosted on
-    # Greenhouse: ``fetch`` then reads it from the per-job API (``reads_job_api``).
+    # A listing without a usable text (a board too large to list with it) still names the posting's Greenhouse URL:
+    # ``fetch`` then reads it from the per-job API (``reads_job_api``).
     return {"board_text": text[:MAX_BOARD_TEXT_CHARS], **fields} if len(text) >= MIN_BOARD_TEXT_CHARS else fields
 
 
 def reads_job_api(candidate: CandidateUrl) -> bool:
     """Whether ``fetch`` reads a Greenhouse board candidate from the per-job API instead of its page.
 
-    The board listed the posting as hosted on Greenhouse but gave no usable text: one API call returns what the
-    listing with text would have carried, where the posting link costs a redirect and a page.
+    The board listed the posting but gave no usable text: one API call returns what the listing with text would have
+    carried, where the posting link costs a redirect and a page.
     """
     return (candidate.source_type == "ats_api" and candidate.source_key.lower().startswith("greenhouse:")
             and len((candidate.board_text or "").strip()) < MIN_BOARD_TEXT_CHARS
@@ -91,8 +102,7 @@ def listed_job(
 def board_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     """The job of a Greenhouse board candidate whose listing carried a usable text, built without a request.
 
-    ``None`` for any other candidate (web finds, other vendors, custom-domain boards, listings without text):
-    those are fetched page by page.
+    ``None`` for any other candidate (web finds, other vendors, listings without text): those are fetched.
     """
     text = (candidate.board_text or "").strip()
     if (candidate.source_type != "ats_api" or not candidate.source_key.lower().startswith("greenhouse:")

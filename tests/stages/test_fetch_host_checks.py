@@ -20,7 +20,7 @@ def _candidate(url: str, source_key: str = "") -> CandidateUrl:
                         source_key=source_key)
 
 
-def test_greenhouse_fallback_uses_eu_api_only_for_eu_greenhouse_hosts():
+def test_greenhouse_fallback_reads_every_board_from_the_main_api_host():
     client = RecordingClient()
     lookalike = "https://jobs.eu.greenhouse.io.example.com/careers?gh_jid=123"
     _greenhouse_api_fallback(_candidate(lookalike, "greenhouse:acme"), client)
@@ -28,4 +28,5 @@ def test_greenhouse_fallback_uses_eu_api_only_for_eu_greenhouse_hosts():
 
     client = RecordingClient()
     _greenhouse_api_fallback(_candidate("https://job-boards.eu.greenhouse.io/acme/jobs/123"), client)
-    assert client.calls and client.calls[0].startswith("https://boards-api.eu.greenhouse.io/")
+    # boards-api.eu.greenhouse.io does not resolve: the main API host serves EU boards' jobs too.
+    assert client.calls == ["https://boards-api.greenhouse.io/v1/boards/acme/jobs/123"]

@@ -177,11 +177,13 @@ def _doubt_rank(verdict: Ownership, hinted: bool, domain_match: bool) -> tuple[b
 def verify_proposal(
     p: Proposal, *, client: HttpClient, timeout: int, verify_only: bool = False, page_hops: PageHopBudget | None = None,
     excluded_vendors: frozenset[str] = frozenset(), excluded_seed_ids: frozenset[str] = frozenset(),
-    guesses: list[tuple[str, str]] | None = None,
+    guesses: list[tuple[str, str]] | None = None, include_content: bool = False,
 ) -> VerifyResult:
     """Probe a proposed company/URL to verify a supported ATS board seed.
 
     ``guesses`` replaces the ``(vendor, slug)`` pairs guessed for a company named without a board.
+    ``include_content`` lists a Greenhouse board with its postings' text, for a caller that hands the verified
+    board's postings on to ``discover`` (``VerifyResult.jobs``) instead of having it listed again.
     """
     def unresolved(reason: str) -> VerifyResult:
         return VerifyResult(p, "unresolved", None, 0, reason)
@@ -251,10 +253,8 @@ def verify_proposal(
                     continue
                 else:
                     seen.add(key)
-                    if verify_only:
-                        jobs = fetch_vendor_jobs(ats, board, client=client, timeout=timeout, verify_only=True)
-                    else:
-                        jobs = fetch_vendor_jobs(ats, board, client=client, timeout=timeout)
+                    jobs = fetch_vendor_jobs(ats, board, client=client, timeout=timeout, verify_only=verify_only,
+                                             include_content=include_content)
                     answered[key] = jobs
             except RequestBudgetExceeded as exc:
                 scope = getattr(exc, "scope", "global")

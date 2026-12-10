@@ -115,3 +115,21 @@ def test_new_mexico_is_a_us_state_not_mexico(location, remote_job):
 
 def test_mexico_itself_still_limits():
     assert other_country_restriction("Monterrey, Mexico", "", _crit("United States"), "", remote_job=False) == "mexico"
+
+
+@pytest.mark.parametrize("location", ["Sydney, New South Wales", "Boston, New England"])
+def test_foreign_places_holding_a_constituent_name_are_no_uk_home(location):
+    assert names_home_place(location, "", _crit("United Kingdom")) is False
+
+
+def test_new_south_wales_limits_a_uk_profile_to_australia():
+    assert other_country_restriction("Sydney, New South Wales", "", _crit("United Kingdom"), "",
+                                     remote_job=False) == "australia"
+
+
+def test_a_profile_naming_new_south_wales_keeps_it_as_home():
+    assert names_home_place("Sydney, New South Wales", "", _crit("New South Wales")) is True
+
+
+def test_wales_itself_still_names_a_uk_home():
+    assert names_home_place("Cardiff, Wales", "", _crit("United Kingdom")) is True

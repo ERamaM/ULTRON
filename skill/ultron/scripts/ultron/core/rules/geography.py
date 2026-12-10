@@ -354,9 +354,12 @@ _US_CODE = re.compile(r"(?<![\w.])US(?![\w.])")
 _NORTHERN_IRELAND = re.compile(r"\bnorthern\s+ireland\b")
 
 
-# Places whose name holds a country's ("New Mexico"), read as the country they lie in.
-_LOOKALIKE_PLACES = {"new mexico": "united states"}
-_LOOKALIKE_PLACE_RE = re.compile(r"\bnew\s+mexico\b")
+# Places whose name holds a country's ("New Mexico") or a constituent country's ("New South Wales"), read as the
+# country they lie in. "New England" (a US region, and one of Australia) and "Prince of Wales" (an island, a hospital)
+# name no single country, so they are only removed.
+_LOOKALIKE_PLACES = {"new mexico": "united states", "new south wales": "australia", "new england": "",
+                     "prince of wales": ""}
+_LOOKALIKE_PLACE_RE = re.compile(r"\bnew\s+(?:mexico|england|south\s+wales)\b|\bprince\s+of\s+wales\b")
 
 
 def _rename_lookalike_places(normalized: str, keep: Iterable[str] = ()) -> str:
@@ -372,7 +375,7 @@ def _rename_lookalike_places(normalized: str, keep: Iterable[str] = ()) -> str:
 
 def _place_text(text: str, keep: Iterable[str] = ()) -> str:
     """Normalized text with "US" spelled out, "Northern Ireland" read as the United Kingdom and a place whose name
-    holds a country's ("New Mexico") read as its own country, unless that place is in ``keep``."""
+    holds a country's ("New Mexico", "New South Wales") read as its own country, unless that place is in ``keep``."""
     normalized = normalize_text(_US_CODE.sub("United States", text or ""))
     return _NORTHERN_IRELAND.sub("united kingdom", _rename_lookalike_places(normalized, keep))
 

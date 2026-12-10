@@ -126,3 +126,37 @@ def test_resolve_cname_rejects_indirect_dns_alias_without_cname_rrset(monkeypatc
     monkeypatch.setattr(sf.dns.resolver, "resolve", lambda *_args, **_kwargs: answer)
     with pytest.raises(ValueError, match="unexpected CNAME answer"):
         sf.resolve_cname("jobs.example.com")
+
+
+# Session ab-mat1 (Windows): dnspython read nameservers of idle network adapters first, which refused or timed out
+# within the 2 s lifetime, so no SAP career site could ever be proved and a proposed SAP board became
+# ``no_board_found``. When no nameserver answers, the system resolver's alias chain is the proof.
+@pytest.mark.parametrize("failure", [dns.resolver.LifetimeTimeout(timeout=2.0, errors={}), dns.resolver.NoNameservers()])
+@pytest.mark.parametrize(("system", "expected"), [
+    (("customer.jobs2web.com", ["jobs.example.com"], ["192.0.2.1"]), True),
+    (("edge.jobs2web.com", ["jobs.example.com", "customer.jobs2web.com"], ["192.0.2.1"]), True),
+    (("jobs.example.com", [], ["192.0.2.1"]), False),
+    (("customer.jobs2web.com.example.net", ["jobs.example.com"], ["192.0.2.1"]), False),
+    (("jobs2web.com", ["jobs.example.com"], ["192.0.2.1"]), False),
+    (OSError("no address"), False),
+])
+def test_dns_proof_falls_back_to_the_system_resolver_when_no_nameserver_answers(monkeypatch, failure, system, expected):
+    def cname(_host):
+        raise failure
+
+    def system_lookup(host):
+        assert host == "jobs.example.com"
+        if isinstance(system, Exception):
+            raise system
+        return system
+
+    monkeypatch.setattr(sf, "resolve_cname", cname)
+    monkeypatch.setattr(sf.socket, "gethostbyname_ex", system_lookup)
+    assert sf.proves_successfactors_host("jobs.example.com") is expected
+
+
+def test_dns_proof_does_not_fall_back_on_a_dns_answer(monkeypatch):
+    # NXDOMAIN or a malformed answer is the DNS's own answer: the system resolver is not asked.
+    monkeypatch.setattr(sf, "resolve_cname", lambda _host: (_ for _ in ()).throw(dns.resolver.NXDOMAIN()))
+    monkeypatch.setattr(sf.socket, "gethostbyname_ex", lambda _host: pytest.fail("system resolver asked"))
+    assert not sf.proves_successfactors_host("jobs.example.com")

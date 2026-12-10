@@ -69,6 +69,20 @@ def test_fit_signals_allow_one_plural_s():
     assert _fit_signals(["LLMs", "Agent", "CSS", "Go"], "Build LLM agents with CSS in Go.") == ["LLMs", "Agent", "CSS"]
 
 
-def test_fit_signals_long_stems_match_word_starts_only():
+def test_fit_signals_keep_eval_and_multilingual_plural_matches():
     assert _fit_signals(["eval", "agents"], "Own model evaluation with agentes.") == ["eval", "agents"]
     assert _fit_signals(["eval", "RAG"], "Retrieval and model storage.") == []
+
+
+def test_fit_signals_ignore_unrelated_specialty_prefixes():
+    specialties = ["Scala", "Java", "Ruby", "Spark"]
+    assert _fit_signals(specialties, "Build scalable JavaScript projects with RubyGems and sparkling visuals.") == []
+    assert _fit_signals(specialties, "Use Scala, Java, Ruby and Spark in production.") == specialties[:3]
+    assert _fit_signals(["Spark"], "Use Spark in production.") == ["Spark"]
+
+
+def test_fit_signals_accept_explicit_eval_forms_and_regular_plurals():
+    specialties = ["eval", "agents", "pipeline"]
+    assert _fit_signals(specialties, "Evaluating interactive agentes and maintaining two pipelines.") == specialties
+    assert _fit_signals(["eval"], "Evaluaci\u00f3n y evaluaciones de modelos.") == ["eval"]
+    assert _fit_signals(["eval"], "This operation is not equivalent to previous work.") == []

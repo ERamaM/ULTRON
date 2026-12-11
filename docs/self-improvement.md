@@ -285,6 +285,14 @@ The diff counts transitions such as `keep->discard` and lists each changed ident
 agent evaluations are reused only for identities still in the filter output, as finalize does.
 An identity that newly becomes ambiguous falls back to its heuristic verdict.
 
+The per-identity `recorded_filter_route` and `filter_route` describe the archived and replayed
+filter outputs. Either field is null when its route is unknown. A kept or ambiguous copy proves
+admission even if another row with the same identity was discarded. If either archived admission
+file is missing, a lone discard cannot establish rejection. The `admission_vs_recorded` summary
+compares these two routes, and the `admission` summary in `diff` compares the two replayed filters.
+Each reports the number of identities with known routes on both sides and the identities newly or
+no longer admitted. The final decision changes remain separate.
+
 Replay reports name a run's postings by identity key and reason only. They are still run
 artifacts: keep them out of the repository, PRs and issues. The reports folder is outside the
 repository for this reason.

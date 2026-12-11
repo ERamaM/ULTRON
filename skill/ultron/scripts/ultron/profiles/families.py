@@ -102,19 +102,18 @@ def related_profiles_by_role_word(profile_slug: str, profile: dict, saved: dict[
 # Titles of a board that ``family_title_hits`` confirms with the profile's full title matcher, at most: that matcher
 # is precise but slow (about 10 ms a title), so titles are first narrowed by the profile's distinctive role words.
 FAMILY_CHECKS_PER_BOARD = 3
+_FAMILY_FINGERPRINT_VERSION = 2
 
 
-def family_fingerprint(profile: dict) -> str:
-    """A short hash of what decides which titles belong to the profile's role family.
-
-    Cached per-board family counts are stored under it, so editing the profile's role terms recounts them.
-    """
+def family_fingerprint(profile: dict, *, legacy: bool = False) -> str:
+    """A versioned key for the profile's role terms, or the pre-version hash for legacy cache reads."""
     criteria = profile.get("criteria") if isinstance(profile, dict) else None
     criteria = criteria if isinstance(criteria, dict) else {}
     keys = ("role_family_label", "role_focus_terms", "target_titles", "role_signal_terms", "specialties",
             "vocabulary_packs")
     payload = json.dumps({key: criteria.get(key) for key in keys}, sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return digest if legacy else f"v{_FAMILY_FINGERPRINT_VERSION}:{digest}"
 
 
 def title_words(title: str) -> frozenset[str]:

@@ -320,6 +320,7 @@ outcomes are:
 - an exact recorded search result omitted from candidate submission (`search_result_not_ingested`);
 - a queried board with the title in its sampled listings and no candidate with that title on that
   board (`board_title_seen_not_candidate:by_title`);
+- a recorded attempt on the same ATS board without a listing report (`employer_board_attempted_without_listings`);
 - an employer queried without a matching job;
 - an employer the run saw (a search hit, feed posting or proposal naming it) whose board it never queried;
 - an employer never queried.

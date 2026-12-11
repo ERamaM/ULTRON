@@ -88,3 +88,53 @@ def test_remove_report(tmp_path, monkeypatch):
     safe_paths.write_report("gone.yaml", "x")
     assert safe_paths.remove_report("gone.yaml") is True
     assert safe_paths.remove_report("gone.yaml") is False
+
+
+def test_failed_redaction_preserves_existing_report(tmp_path, monkeypatch):
+    import pytest
+    import safe_paths
+
+    monkeypatch.setattr(safe_paths, "REPORTS_DIR", str(tmp_path))
+    safe_paths.write_report("s1.state.json", '{"previous": true}')
+
+    def fail_redaction(_text):
+        raise ValueError("report conversion failed")
+
+    monkeypatch.setattr(safe_paths, "_redacted", fail_redaction)
+    with pytest.raises(ValueError, match="report conversion failed"):
+        safe_paths.write_report("s1.state.json", '{"previous": false}')
+    assert safe_paths.read_report("s1.state.json") == '{\n  "previous": true\n}\n'
+
+
+def test_failed_publication_preserves_existing_report(tmp_path, monkeypatch):
+    import os
+
+    import pytest
+    import safe_paths
+
+    monkeypatch.setattr(safe_paths, "REPORTS_DIR", str(tmp_path))
+    path = safe_paths.write_report("s1.labels.yaml", "first label set")
+
+    def fail_replace(_source, _target):
+        assert path.read_text(encoding="utf-8") == "first label set"
+        raise OSError("publication interrupted")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError, match="publication interrupted"):
+        safe_paths.write_report("s1.labels.yaml", "second label set")
+    assert path.read_text(encoding="utf-8") == "first label set"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_long_existing_report_can_be_replaced(tmp_path, monkeypatch):
+    import pytest
+    import safe_paths
+
+    monkeypatch.setattr(safe_paths, "REPORTS_DIR", str(tmp_path))
+    path = tmp_path / ("r" * 250 + ".json")
+    try:
+        path.write_text("old", encoding="utf-8")
+    except OSError:
+        pytest.skip("filesystem does not allow this test path")
+    assert safe_paths.write_report(path.name, "new") == path
+    assert path.read_text(encoding="utf-8") == "new"

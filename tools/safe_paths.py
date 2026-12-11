@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ultron.core.privacy import redact
+from ultron.infra.fs import atomic_write_text
 
 
 def _user_tag() -> str:
@@ -46,7 +47,7 @@ def _report_name(raw: str | os.PathLike[str]) -> str:
     return name
 
 
-def _check_target(path: str) -> None:
+def _check_target(path: str | Path) -> None:
     """An existing report target must be a regular file in the reports folder, never a symlink."""
     if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path) or not inside(path, REPORTS_DIR)):
         raise UnsafePathError(f"{os.path.basename(path)}: existing report target is not a regular file")
@@ -105,16 +106,13 @@ def _redacted(text: str) -> str:
 
 
 def write_report(raw_name: str | os.PathLike[str], text: str) -> Path:
-    """Write redacted ``text`` to ``REPORTS_DIR/<name>`` (0600, never through a symlink); return the path."""
+    """Atomically publish a private, redacted report and return its path."""
     name = _report_name(raw_name)
     folder = _private_reports_dir()
-    path = os.path.join(folder, name)
+    path = Path(folder) / name
     _check_target(path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_redacted(text))
-    return Path(path)
+    atomic_write_text(path, _redacted(text))
+    return path
 
 
 def read_report(raw_name: str | os.PathLike[str]) -> str:
@@ -138,7 +136,7 @@ def remove_report(raw_name: str | os.PathLike[str]) -> bool:
     return True
 
 
-def inside(path: str, folder: str) -> bool:
+def inside(path: str | Path, folder: str) -> bool:
     """Whether ``path`` resolves (symlinks included) inside ``folder``."""
     resolved = os.path.normcase(os.path.realpath(path))
     root = os.path.normcase(os.path.realpath(folder))

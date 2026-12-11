@@ -20,7 +20,8 @@ def is_link(path: Path) -> bool:
 def atomic_write_bytes(path: Path, content: bytes) -> None:
     """Atomically write ``content`` bytes to ``path``, cleaning up the temp file on failure."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    # Keep room for the random suffix even when the target uses a full-length basename.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name[:32] + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(content)

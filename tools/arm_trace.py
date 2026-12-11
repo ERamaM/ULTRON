@@ -5,8 +5,9 @@ run folder is searched for the job, from the last stage back to the first. The f
 outcome: exported below the cut, discarded (with stage and reason), not evaluated, rejected by the agent,
 fetched with an error, capped by ``max_pages`` before its fetch, a candidate that never became a posting,
 an exact search result that was not submitted, a title in the queried board's sample with no matching
-candidate title on that board, an employer that was queried without a matching job, an employer that the
-run saw without querying its board, or an employer the run never saw.
+candidate title on that board, an employer that was queried without a matching job, a recorded attempt on
+the same board without a listing report, an employer that the run saw without querying its board, or an
+employer the run never saw.
 
 A job is matched by the canonical identity of its pooled URLs and also by its company and title, because a run
 often holds a job under another URL (a feed page instead of the employer's board). Companies match only as whole
@@ -225,6 +226,10 @@ class RunView:
         queried = boards or [c for c in candidates if c.get("source_type") == "ats_api"]
         self.companies = {company_key(_company_of(row)) for row in queried if not row.get("skipped")} - {""}
         self.boards = {str(r["seed_key"]) for r in boards if r.get("seed_key") and not r.get("skipped")}
+        reported_boards = {str(r["seed_key"]) for r in boards if r.get("seed_key")}
+        self.attempted_boards = {
+            str(r["seed_key"]) for r in rows["seed_attempts.jsonl"] if r.get("seed_key") and not r.get("skipped")
+        } - reported_boards
         self.listed_titles = _board_titles(rows[LISTINGS_FILE], self.boards)
         self.candidates_by_title = _index_candidate_titles(candidates) if self.listed_titles else {}
         submitted = {canonical_job_identity(url).canonical_url for r in rows["agent_web.jsonl"] if (url := _url_of(r))}
@@ -275,11 +280,15 @@ class RunView:
             return stage + BY_TITLE
         if self.not_submitted and any(canonical_job_identity(url).canonical_url in self.not_submitted for url in urls):
             return "search_result_not_ingested"
-        boards = {_board_key(url) for url in urls} & self.boards if self.boards else set()
+        boards = {_board_key(url) for url in urls} if self.boards or self.attempted_boards else set()
         if self._saw_board_title_without_candidate(title, boards):
             return "board_title_seen_not_candidate" + BY_TITLE
+        if boards & self.boards:
+            return "employer_queried_job_missing"
+        if boards & self.attempted_boards:
+            return "employer_board_attempted_without_listings"
         name = company_key(company)
-        if name in self.companies or boards:
+        if name in self.companies:
             return "employer_queried_job_missing"
         return "employer_seen_board_not_queried" if name in self.seen else "employer_never_queried"
 

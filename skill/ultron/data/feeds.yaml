@@ -45,7 +45,7 @@ sources:
   - {id: github_awesome, kind: text, url: "https://raw.githubusercontent.com/remoteintech/remote-jobs/master/README.md", parser: github_awesome, enabled: true, company_list: true}
   - id: hn_who_is_hiring
     kind: json
-    url: "https://hn.algolia.com/api/v1/search?query=%22Who%20is%20Hiring%22&tags=story&hitsPerPage=1"
+    url: "https://hn.algolia.com/api/v1/search_by_date?query=%22Who%20is%20hiring%22&tags=story,author_whoishiring&hitsPerPage=5"
     items_url: "https://hn.algolia.com/api/v1/items"
     parser: hn_who_is_hiring
     enabled: true

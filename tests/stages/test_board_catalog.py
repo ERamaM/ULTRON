@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from types import SimpleNamespace
 
@@ -125,7 +126,8 @@ def test_count_missing_families_skips_counted_boards_and_respects_the_budget():
     out = count_missing_families(listings, {"greenhouse:b0": 1}, words, never, budget=4)
     assert "greenhouse:b0" not in out
     assert len(calls) == 4  # largest boards first, stopped at the budget
-    assert set(out) == {"greenhouse:b1", "greenhouse:b2"}
+    # b2 got one check of the three it needs: its miss is not certain, so it is left for a later call.
+    assert set(out) == {"greenhouse:b1"}
     # A board without a candidate title costs no check.
     assert count_missing_families({"greenhouse:eng": listings["greenhouse:eng"]}, {}, words, never,
                                   budget=1) == {"greenhouse:eng": (0, 0)}
@@ -389,3 +391,39 @@ def test_boards_of_a_profile_of_the_same_declared_family_still_fit_without_evide
     run = runs.load_run(runs.new_run(LAB, "balanced", {}))
     assert rounds.fitting_seeds(run)[0] == 3
     assert set(_groups(_select_seeds(LAB, [], 50, 50, profile=lab)[0]).values()) == {"related"}
+
+
+def test_a_board_checked_when_the_budget_runs_out_is_not_saved_as_a_miss():
+    listings = {
+        "greenhouse:full": BoardListing("greenhouse:full", "Full", 10, ("Financial Analyst",) * 3),
+        "greenhouse:target": BoardListing("greenhouse:target", "Target", 5,
+                                          ("Financial Analyst", "Financial Controller")),
+    }
+    words = distinctive_role_words(_finance_profile())
+
+    def controller(title: str) -> bool:
+        return "Controller" in title
+
+    out = count_missing_families(listings, {}, words, controller, budget=4)
+    assert out == {"greenhouse:full": (3, 0)}
+    assert count_missing_families(listings, out, words, controller, budget=4) == {"greenhouse:target": (2, 1)}
+
+
+def test_the_sweep_digest_reads_the_catalog_offer_without_counting(empty_packs, monkeypatch):
+    from ultron.stages import sweep
+    from ultron.storage import runs
+
+    finance = _catalog_home({"finboard": FINANCE_TITLES})
+    run_id = runs.new_run(FINANCE, "balanced")
+    run = runs.load_run(run_id)
+    run["profile_snapshot"] = finance
+    runs._write_run(run_id, run)
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("the digest counted catalog boards")
+
+    monkeypatch.setattr(catalog, "count_missing_families", fail)
+    offer = json.loads(sweep._inventory_input(run_id).splitlines()[0])
+    assert offer == [[], [], [], []]
+    with closing(ledger.connect()) as conn:
+        assert board_catalog.read_family_counts(conn, FINANCE, family_fingerprint(finance)) == {}

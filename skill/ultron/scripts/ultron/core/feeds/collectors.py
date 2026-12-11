@@ -154,6 +154,27 @@ def collect_github_awesome_companies(timeout: int, *, url: str, request_text) ->
     return rows[:200], discards
 
 
+def _hiring_thread_id(search_data: object) -> str:
+    """The id of the first search hit that is a "Who is hiring" thread, or ``""``."""
+    hits = search_data.get("hits") if isinstance(search_data, dict) else None
+    for hit in hits if isinstance(hits, list) else []:
+        if isinstance(hit, dict) and hit.get("objectID") and "who is hiring" in str(hit.get("title") or "").lower():
+            return str(hit["objectID"])
+    return ""
+
+
+_HN_WORK_MODES = frozenset({"remote", "fully remote", "remote-first", "hybrid", "on-site", "onsite", "in-office"})
+
+
+def _hn_role_title(parts: list[str]) -> str:
+    """Read the role beside the company, skipping a standalone work mode before it."""
+    if len(parts) < 2:
+        return ""
+    if len(parts) > 2 and " ".join(parts[1].casefold().split()) in _HN_WORK_MODES:
+        return parts[2]
+    return parts[1]
+
+
 def collect_hn_who_is_hiring(
     timeout: int, *, max_comments: int, request_json, search_url: str, items_url: str
 ) -> tuple[list[dict], list[dict]]:
@@ -166,10 +187,10 @@ def collect_hn_who_is_hiring(
         return [], [
             {"url": search_url, "reason": "ats_seed_discovery_api_error", "detail": f"hn_who_is_hiring_search:{exc}"}
         ]
-    hits = search_data.get("hits", []) if isinstance(search_data, dict) else []
-    if not hits or not hits[0].get("objectID"):
+    thread_id = _hiring_thread_id(search_data)
+    if not thread_id:
         return [], []
-    item_url = f"{items_url.rstrip('/')}/{hits[0]['objectID']}"
+    item_url = f"{items_url.rstrip('/')}/{thread_id}"
     try:
         item_data = request_json(item_url, timeout=timeout)
     except RequestBudgetExceeded:
@@ -194,7 +215,7 @@ def collect_hn_who_is_hiring(
         if company_name or url:
             rows.append(
                 {
-                    "title": parts[2] if len(parts) > 2 else "",
+                    "title": _hn_role_title(parts),
                     "company_name": company_name,
                     "url": url,
                     "source": "hn_who_is_hiring",

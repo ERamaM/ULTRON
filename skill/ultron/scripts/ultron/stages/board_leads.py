@@ -154,7 +154,8 @@ def _run_rows(run_id: str) -> Iterable[object]:
     for name in (seed_store.SEARCH_PROPOSALS_FILE, seed_store.FEED_PROPOSALS_FILE, "candidates.jsonl"):
         path = folder / name
         if path.is_file():
-            yield from runs.read_jsonl(path)
+            # Another run's file may end in a line cut off mid-append: skip it rather than fail every discover.
+            yield from runs.read_jsonl_skipping_damaged(path)
 
 
 def harvest_board_leads(run_ids: Iterable[str], *, known_boards: frozenset[str], known_companies: frozenset[str],

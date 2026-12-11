@@ -144,6 +144,20 @@ def test_related_feed_seeds_do_not_crowd_out_the_profiles_curated_seeds(pack_dir
     assert groups["related"]["queried"] == 0
 
 
+def test_seed_rounds_exclude_boards_that_are_already_selected_from_related_profiles(pack_dir):
+    _home([_seed("mine", profiles.EXAMPLE_SLUG)],
+          [_seed("shared", SIBLING), _seed("unconfirmed", SIBLING, "guessed_unconfirmed")],
+          [_seed("hospital", STRANGER)])
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "deep", {}))
+
+    assert rounds.fitting_seeds(run)[0] == 2
+    companies, boards, names = rounds.tried(run, [])
+
+    assert companies == {"mine", "shared"}
+    assert boards == {"greenhouse:mine", "greenhouse:shared"}
+    assert sorted(names) == ["Mine", "Shared"]
+
+
 def test_discover_queries_related_seeds_and_reports_their_group(pack_dir):
     _home([_seed("mine", profiles.EXAMPLE_SLUG)], [_seed("shared", SIBLING)], [_seed("hospital", STRANGER)])
     log: list = []

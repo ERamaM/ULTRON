@@ -139,3 +139,26 @@ exit $code
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "caller still running" in result.stderr
     assert json.loads(result.stdout) == {"error": "bootstrap_failed", "detail": "synthetic download failure"}
+
+
+def test_native_uv_failure_before_install_py_emits_json(tmp_path):
+    bootstrap = tmp_path / "install.ps1"
+    shutil.copyfile(ROOT / "install.ps1", bootstrap)
+    skill = tmp_path / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (tmp_path / "install.py").touch()
+    (tmp_path / "uv.cmd").write_text("@echo off\necho synthetic uv failure 1>&2\nexit /b 31\n", encoding="ascii")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "UV_OFFLINE": "1",
+           "PATH": os.pathsep.join([str(tmp_path), os.environ.get("PATH", "")])}
+
+    result = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(bootstrap), "--dry-run"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30, check=False,
+    )
+
+    assert result.returncode == 31
+    assert "synthetic uv failure" in result.stderr
+    assert json.loads(result.stdout)["error"] == "bootstrap_failed"

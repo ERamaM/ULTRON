@@ -144,14 +144,20 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 --project D:\my-project
             $installPy = Join-Path $sourceDir 'install.py'
             $uvCmd = Find-UvExecutable
             if ($uvCmd) {
-                & $uvCmd.Source run --python '>=3.12' --no-project $installPy @argsToPass
+                $report = & $uvCmd.Source run --python '>=3.12' --no-project $installPy @argsToPass
             } elseif ($py = Find-WorkingPython) {
-                & $py.Executable @($py.ExtraArgs) $installPy @argsToPass
+                $report = & $py.Executable @($py.ExtraArgs) $installPy @argsToPass
             } else {
                 $uvCmd = Install-StandaloneUv
-                & $uvCmd.Source run --python '3.12' --no-project $installPy @argsToPass
+                $report = & $uvCmd.Source run --python '3.12' --no-project $installPy @argsToPass
             }
             $code = $LASTEXITCODE
+            if ($code -ne 0 -and [string]::IsNullOrWhiteSpace(($report -join [Environment]::NewLine))) {
+                @{ error = 'bootstrap_failed'; detail = "Installer exited with code $code before writing a report." } |
+                    ConvertTo-Json -Compress
+            } else {
+                $report
+            }
         }
     } catch {
         @{ error = 'bootstrap_failed'; detail = $_.Exception.Message } | ConvertTo-Json -Compress

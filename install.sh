@@ -171,7 +171,7 @@ run_installer() {
     if [ "$INSTALLER_SIGNALED" -eq 1 ]; then
         stop_bootstrap 143
     fi
-    { "$@" <&3 3<&- & } 3<&0
+    { "$@" <&3 3<&- >"$INSTALLER_REPORT" & } 3<&0
     INSTALLER_PID=$!
     if [ "$INSTALLER_SIGNALED" -eq 1 ]; then
         forward_signal TERM  # the signal arrived before INSTALLER_PID was known
@@ -196,6 +196,8 @@ run_installer() {
 # shell read the whole tail before running anything, so under `curl | sh` a child that reads stdin cannot
 # swallow the final `exit` and turn a failure into exit 0.
 {
+    ensure_tmp_dir
+    INSTALLER_REPORT="$TMP_DIR/install-report"
     rc=0
     if command -v uv >/dev/null 2>&1; then
         run_installer uv run --python ">=3.12" --no-project "$SRC_DIR/install.py" "$@" || rc=$?
@@ -204,6 +206,11 @@ run_installer() {
     else
         install_uv
         run_installer uv run --python 3.12 --no-project "$SRC_DIR/install.py" "$@" || rc=$?
+    fi
+    if [ -s "$INSTALLER_REPORT" ]; then
+        cat -- "$INSTALLER_REPORT"
+    elif [ "$rc" -ne 0 ]; then
+        printf '{"error":"bootstrap_failed","detail":"Installer exited with code %s before writing a report."}\n' "$rc"
     fi
     exit "$rc"
 }

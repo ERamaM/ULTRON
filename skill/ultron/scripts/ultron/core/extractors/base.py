@@ -31,6 +31,7 @@ from ultron.core.rules.hard_filters_signals import has_closed_status_phrase, has
 from ultron.core.rules.term_matching import normalize_text
 
 _LOCATION_MARKER_RE = re.compile(r"\b(?:location|based in|located in|" + "|".join(EXTRACTOR_LOCATION_MARKERS) + r")\b")
+_RELOCATION_BENEFIT_RE = re.compile(r"^(?:a |an )?relocation (?:package|assistance|support|benefits?)\b")
 APPLY_HINT_TERMS = ("apply", "submit application", "apply now", "send application", "accepting applications")
 LOCATION_LABEL_TERMS = ("location", "ubicación", "ubicacion", "where", "location:")
 GENERIC_COMPANY_TERMS = (
@@ -269,7 +270,7 @@ def _is_location_like_line(line: str) -> bool:
     if len(clean) > 80 or is_location_label(clean) or clean.endswith(":"):
         return False
     low = clean.lower()
-    if any(token in low for token in LOCATION_VERB_HINTS):
+    if _RELOCATION_BENEFIT_RE.match(low) or any(token in low for token in LOCATION_VERB_HINTS):
         return False
     if clean.count(".") >= 2:
         return False

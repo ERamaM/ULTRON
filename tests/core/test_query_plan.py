@@ -178,3 +178,53 @@ def test_regional_denials_apply_to_profile_scopes_and_user_search_overrides():
         assert any(f"site:{allowed}" in query for query in plan)
         assert not any(scope in query for scope in denied for query in plan)
     assert build_queries(profile, 10, query='engineer site:"jobs.indeed.co.nz:443"') == []
+
+
+@pytest.mark.parametrize("cap", [20, 40, 120])
+def test_sweep_searches_distinctive_local_specialties_and_core_roles_in_primary_market(cap):
+    profile = _profile(
+        ["Supply Chain Analyst", "Demand Planner", "Inventory Analyst"], ["Mexico", "Monterrey"],
+        specialties=["Forecasting"], remote_policy={"required": "full_remote"},
+    )
+    profile["query_templates"] = {
+        "regions": ["Ciudad de México", "Monterrey", "México"],
+        "localized_titles": ["Analista de Inventarios", "Planeador de Demanda"],
+        "specialties": ["Planeador de Demanda", "Planeación de demanda", "Control de inventarios"],
+        "site_scopes": ["myworkdayjobs.com", "jobs.lever.co", "boards.greenhouse.io"],
+        "languages": ["es"],
+    }
+
+    plan = build_query_plan(profile, cap)
+
+    assert len(plan) <= cap
+    assert len(plan) == len(set(plan))
+    first_pass = plan[:12]
+    assert any(query.startswith('"Demand Planner" Ciudad de México remote ') for query in first_pass)
+    assert any(query.startswith('"Planeación de demanda" Ciudad de México remoto ') for query in first_pass)
+    assert any(query.startswith("site:") for query in first_pass)
+
+
+def test_sweep_uses_profile_specialties_when_no_search_template_specialties_exist():
+    profile = _profile(
+        ["Mechanical Design Engineer"], ["Germany"], specialties=["Sondermaschinenbau"],
+    )
+    profile["query_templates"] = {"regions": ["Bayern", "Deutschland"], "languages": ["de"]}
+
+    assert any(
+        query.startswith('"Sondermaschinenbau" Bayern ')
+        for query in build_query_plan(profile, 40)[:12]
+    )
+
+
+@pytest.mark.parametrize(("regions", "primary"), [(["Berlin", "Spain"], "Berlin"), (["Bayern", "Spain"], "España")])
+def test_sweep_uses_distinct_specialties_with_market_language(regions, primary):
+    profile = _profile(["Mechanical Design Engineer", "Materials Engineer"], ["Germany", "Spain"])
+    profile["query_templates"] = {"regions": regions, "specialties": ["Process automation", "Precision tooling"]}
+
+    first_pass = build_query_plan(profile, 40)[:12]
+    intent = "stellenangebote" if primary == "Berlin" else "empleo"
+
+    assert any(query.startswith(f'"Process automation" {primary} ({intent} ') for query in first_pass)
+    assert any(query.startswith(f'"Precision tooling" {primary} ({intent} ') for query in first_pass)
+    assert not any('"Process automation" Berlin (empleo ' in query for query in first_pass)
+    assert not any('"Process automation" Bayern (empleo ' in query for query in first_pass)

@@ -9,14 +9,15 @@ from urllib.parse import SplitResult, parse_qs, urlsplit
 from ultron.core.extractors.posting_date import iso_vacancy_date
 from ultron.core.extractors.text import html_to_text
 from ultron.core.text_clean import clean_text
-from ultron.infra.http_errors import HttpError
+from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
 from ultron.infra.net import URLRejected
 
 HOST = "teaching-vacancies.service.gov.uk"
 SOURCE_ID = "teaching_vacancies"
 _API_PATH = "/api/v1/jobs.json"
 _API_URL = f"https://{HOST}{_API_PATH}"
-_MAX_PAGES = 6
+_DEFAULT_PAGES = 6
+_MAX_PAGES = 20
 _PAGE_SIZE = 100
 _MAX_URL_CHARS = 2048
 _MAX_DESCRIPTION_CHARS = 150_000
@@ -92,12 +93,12 @@ def _row(item: object) -> dict | None:
 
 
 def collect_teaching_vacancies(client, source: dict, timeout: int) -> tuple[list[dict], list[dict]]:
-    """Collect at most six same-endpoint pages, preserving completed pages when a later one fails."""
+    """Collect bounded same-endpoint pages, preserving completed pages when a later one fails."""
     if source.get("url") != _API_URL:
         raise ValueError("unexpected Teaching Vacancies API endpoint")
     rows: list[dict] = []
     page = 1
-    for _ in range(max(1, min(int(source.get("max_pages", _MAX_PAGES)), _MAX_PAGES))):
+    for _ in range(max(1, min(int(source.get("max_pages", _DEFAULT_PAGES)), _MAX_PAGES))):
         url = _API_URL if page == 1 else f"{_API_URL}?page={page}"
         try:
             text = client.request_text(url, timeout=timeout, exact_host=HOST, follow_redirects=False, require_complete=True)
@@ -105,6 +106,12 @@ def collect_teaching_vacancies(client, source: dict, timeout: int) -> tuple[list
             data = payload.get("data") if isinstance(payload, dict) else None
             if not isinstance(data, list):
                 raise TypeError("missing job list")
+        except RequestBudgetExceeded as exc:
+            if not rows:
+                raise
+            return rows, [{
+                "url": url, "reason": "teaching_vacancies_budget_exhausted", "budget_scope": exc.scope,
+            }]
         except (HttpError, URLRejected, TypeError, ValueError):
             return rows, [{"url": url, "reason": "teaching_vacancies_api_error"}]
         rows.extend(row for item in data[:_PAGE_SIZE] if (row := _row(item)) is not None)

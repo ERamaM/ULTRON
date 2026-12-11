@@ -41,8 +41,8 @@ def test_pagination_and_job_mapping_are_bounded():
 
     rows, errors = collect_teaching_vacancies(_client(reply), SOURCE, 3)
 
-    assert asked == [API, *(f"{API}?page={n}" for n in range(2, 7))]
-    assert len(rows) == 6 and not errors
+    assert asked == [API, *(f"{API}?page={n}" for n in range(2, 21))]
+    assert len(rows) == 20 and not errors
     first = rows[0]
     assert first["source"] == SOURCE_ID
     assert first["company_name"] == "Example School"

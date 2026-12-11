@@ -10,6 +10,7 @@ from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries, phrase_query
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
+from ultron.core.rules.term_matching import find_terms
 from ultron.core.sectors import SECTOR_LABELS, Sector
 
 # A bare role title finds dictionaries and encyclopedias: every query carries these job words.
@@ -124,7 +125,19 @@ def build_query_plan(profile: dict, max_queries: int) -> list[str]:
         profile, _base_plan(profile, max_queries), max_queries,
         titles=planned_query_titles(profile), regions=_plan_regions(profile), mode=mode,
     )
-    return without_blocked_sites(interleave_localized_queries(profile, english, max_queries, mode=mode))
+    return without_blocked_sites(interleave_localized_queries(
+        profile, english, max_queries, mode=mode, specialties=_discovery_specialties(profile),
+        specialty_region=next(iter(_template_regions(profile)), ""),
+    ))
+
+
+def _discovery_specialties(profile: dict) -> list[str]:
+    templates = profile.get("query_templates") or {}
+    criteria = profile.get("criteria") or {}
+    configured = _clean(templates.get("specialties"))
+    values = configured or _clean(criteria.get("specialties"))
+    role_titles = " ".join([*planned_query_titles(profile), *_clean(templates.get("localized_titles"))])
+    return sorted(values, key=lambda value: bool(find_terms(role_titles, (value,))))
 
 
 def planned_query_titles(profile: dict) -> list[str]:
@@ -139,7 +152,11 @@ def planned_query_titles(profile: dict) -> list[str]:
 
 def _plan_regions(profile: dict) -> list[str]:
     """The query regions: ``query_templates.regions``, else the profile's preferred locations."""
-    return _clean((profile.get("query_templates") or {}).get("regions")) or _clean(location_scope(profile)["preferred"])
+    return _template_regions(profile) or _clean(location_scope(profile)["preferred"])
+
+
+def _template_regions(profile: dict) -> list[str]:
+    return _clean((profile.get("query_templates") or {}).get("regions"))
 
 
 def _broad_queries(profile: dict) -> list[str]:
@@ -148,7 +165,12 @@ def _broad_queries(profile: dict) -> list[str]:
     mode = work_mode_term(profile)
     pairs = ((title, regions[(index + offset) % len(regions)])
              for offset in range(len(regions)) for index, title in enumerate(titles))
-    return list(dict.fromkeys(phrase_query(title, region, mode, _JOB_INTENT) for title, region in pairs))
+    # An explicit first market gets early coverage across core roles before rotating the market.
+    primary = (phrase_query(title, regions[0], mode, _JOB_INTENT) for title in titles[:3]) if (
+        len(regions) > 1 and _template_regions(profile)
+    ) else ()
+    rotated = (phrase_query(title, region, mode, _JOB_INTENT) for title, region in pairs)
+    return list(dict.fromkeys((*primary, *rotated)))
 
 
 def _base_plan(profile: dict, max_queries: int) -> list[str]:

@@ -39,7 +39,7 @@ from ultron.core.rules.geo_eu import (
 )
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint, title_states_remote
 from ultron.core.rules.term_matching import find_terms, normalize_text
-from ultron.core.rules.text_patterns import contains_any_substring, word_boundary_pattern
+from ultron.core.rules.text_patterns import contains_any_substring
 
 __all__ = [
     "EUROPEAN_SCOPE_TOKENS",
@@ -274,11 +274,15 @@ _WORK_PLACE_WORDS = frozenset({
 _CONTEXT_WORDS = 5
 
 
+def _scope_suffix_words(text: str, match: re.Match[str]) -> list[str]:
+    window_end = match.end() + 80
+    clause_end = _CLAUSE_BREAK.search(text, match.end(), window_end)
+    return _WORD.findall(normalize_text(text[match.end():clause_end.start() if clause_end else window_end]))
+
+
 def _scope_word_opens(low: str, match: re.Match[str]) -> bool:
     """A scope word that does not describe the company and sits in a sentence about where people work."""
-    window_end = match.end() + 80
-    clause_end = _CLAUSE_BREAK.search(low, match.end(), window_end)  # the window stops at its sentence
-    after = _WORD.findall(low, match.end(), clause_end.start() if clause_end else window_end)
+    after = _scope_suffix_words(low, match)
     if _modifies_company_noun(after[:2]):
         return False
     window_start = max(0, match.start() - 80)
@@ -863,6 +867,11 @@ class GeoAssessment:
     conflict: bool
 
 
+_BODY_JOB_LOCATION_RE = re.compile(r"^[ \t]*(?:(?:job|work)[ \t]+)?location[ \t]*:", re.IGNORECASE)
+_SCOPE_COUNTRY_RE = re.compile(
+    r"(?<!\w)(?:" + "|".join(re.escape(name) for name in sorted(_COUNTRY_NAMES, key=lambda n: (-len(n), n))) + r")(?!\w)",
+    re.IGNORECASE,
+)
 _CONCISE_REMOTE_SCOPE_PREFIX_RE = re.compile(r"^(?:(?:fully )?remote(?: work)?)[\s:\-\u2013\u2014]+")
 
 
@@ -876,7 +885,7 @@ def _body_eligibility_requirements(text: str) -> str:
     for sentence in sentences:
         place, only, suffix = normalize_text(sentence).strip().rstrip(".!").rpartition(" only")
         place = _CONCISE_REMOTE_SCOPE_PREFIX_RE.sub("", place)
-        if only and not suffix and place in _COUNTRY_NAMES:
+        if _BODY_JOB_LOCATION_RE.match(sentence) or (only and not suffix and place in _COUNTRY_NAMES):
             concise.append(sentence.strip())
     # These are complete requirement sentences. Remove their terminators before using location-field matchers.
     return "\n".join(dict.fromkeys(requirement.rstrip(".!?") for requirement in (*quotes, *concise)))
@@ -884,17 +893,16 @@ def _body_eligibility_requirements(text: str) -> str:
 
 def _explicit_scope_conflict(remote_text: str, body_text: str, homes: tuple[str, ...]) -> bool:
     requirements = _body_eligibility_requirements(_bounded_body(body_text))
+    # A country name modifying a company noun ("Germany team") cannot expand an applicant's scope.
+    requirements = _SCOPE_COUNTRY_RE.sub(
+        lambda match: " " if _modifies_company_noun(_scope_suffix_words(match.string, match)[:2]) else match.group(),
+        requirements,
+    )
     scope_text = f"{remote_text}\n{requirements}"
     if not has_region_red_flags(scope_text, homes):
         return False
     home_spellings = tuple(alias for place in homes for alias in _country_spellings(place) if alias != "us")
-    # A home-country name modifying a company noun ("UK team") says nothing about eligibility.
-    eligibility_text = normalize_text(scope_text)
-    for spelling in home_spellings:
-        eligibility_text = word_boundary_pattern(spelling).sub(
-            lambda match: match.group() if _scope_word_opens(match.string, match) else " ", eligibility_text,
-        )
-    return classify_eu_eligibility(eligibility_text, home_spellings) is None
+    return classify_eu_eligibility(scope_text, home_spellings) is None
 
 
 def assess_geography(

@@ -8,12 +8,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 from xml.parsers import expat
+
+from ultron.infra.office_process import run_isolated_converter
 
 MAX_PDF_BYTES = 25_000_000
 _MAX_PACKAGE_BYTES = 50_000_000
@@ -270,6 +274,33 @@ def _command(
     return [executable, "-e", _WORD_MAC, str(source), str(output)]
 
 
+@contextmanager
+def _render_directory() -> Iterator[Path]:
+    folder = tempfile.TemporaryDirectory(prefix="ultron-docx-")
+    try:
+        yield Path(folder.name).resolve()
+    finally:
+        # A renderer can briefly retain input.docx while it exits. Retry only this private directory.
+        for attempt in range(3):
+            try:
+                folder.cleanup()
+                break
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.1)
+
+
+def _run_converter(backend: str, command: list[str], cwd: Path, env: dict[str, str], timeout: float) -> int:
+    if backend == "libreoffice":
+        return run_isolated_converter(command, env=env, cwd=cwd, timeout=timeout)
+    # Word's COM server or AppleScript target can belong to a user session. Only the script is ours to stop.
+    return subprocess.run(
+        command, env=env, cwd=cwd, timeout=timeout, shell=False, check=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode
+
+
 def render_docx_to_pdf_bytes(
     docx_bytes: bytes, *, timeout: float = 25.0, env: Mapping[str, str] | None = None,
 ) -> tuple[bytes, str] | None:
@@ -281,16 +312,12 @@ def render_docx_to_pdf_bytes(
             return None
         _check_static_package(docx_bytes)
         backend, executable = converter
-        with tempfile.TemporaryDirectory(prefix="ultron-docx-") as folder:
-            source = Path(folder).resolve() / "input.docx"
+        with _render_directory() as folder:
+            source = folder / "input.docx"
             output = source.with_suffix(".pdf")
             source.write_bytes(docx_bytes)
-            completed = subprocess.run(
-                _command(backend, executable, source, output, settings),
-                env=settings, cwd=source.parent, timeout=timeout, shell=False, check=False,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            if completed.returncode or output.stat().st_size > MAX_PDF_BYTES:
+            command = _command(backend, executable, source, output, settings)
+            if _run_converter(backend, command, folder, settings, timeout) or output.stat().st_size > MAX_PDF_BYTES:
                 return None
             with output.open("rb") as stream:
                 pdf = stream.read(MAX_PDF_BYTES + 1)

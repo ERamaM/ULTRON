@@ -15,7 +15,6 @@ from ultron.core.models import Eligibility, GeoScope, RemotePolicy
 from ultron.core.rules import hard_filters_data as rules_data
 from ultron.core.rules.city_countries import (
     CITY_COUNTRIES,
-    STATE_COUNTRIES,
     coded_countries,
     region_code_countries,
     region_code_limit,
@@ -32,11 +31,12 @@ from ultron.core.rules.geo_eu import (
     classify_eu_eligibility,
     classify_eu_remote_policy,
     has_region_red_flags,
-    home_locality_signal_terms,
     home_locality_terms,
     reads_spain_as_home,
 )
 from ultron.core.rules.hard_filters_signals import has_remote_work_hint, title_states_remote
+from ultron.core.rules.structured_places import PLACE_LIST_SEPARATOR
+from ultron.core.rules.structured_places import bare_city_countries as _bare_city_countries
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.text_patterns import contains_any_substring
 
@@ -46,7 +46,6 @@ __all__ = [
     "assess_geography",
     "build_geo_body_excerpt",
     "geo_scope",
-    "home_locality_evidence",
     "is_european_scope",
     "location_scope",
     "scoped_eligibility_terms",
@@ -686,7 +685,7 @@ def home_match_rank(location: str, title: str, criteria: Mapping[str, Any] | Non
     countries that are no home the location and title name. Of the copies "Remote - Germany" (location "Germany")
     and "Remote - Austria" (location "Germany; Austria"), the Germany copy ranks first for a Germany profile.
     """
-    first = _PLACE_LIST_SPLIT.split(location or "", maxsplit=1)[0]
+    first = PLACE_LIST_SEPARATOR.split(location or "", maxsplit=1)[0]
     foreign = [country for country in listed_countries(location, title) if not names_home_place(country, "", criteria)]
     return (int(not names_home_place(location, "", criteria)), int(not names_home_place(first, "", criteria)),
             len(foreign))
@@ -782,9 +781,6 @@ def fields_limited_outside_europe(location: str, remote_text: str, body_text: st
     return not _body_names_region(_place_text(_bounded_body(body_text)))
 
 
-_PLACE_LIST_SPLIT = re.compile(r"[;|/\n]")
-
-
 def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str | None:
     """The country of the major cities the location fields name ("Milan" -> its country), unless one is in a home.
 
@@ -803,106 +799,6 @@ def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str
     if not countries or home.intersection(countries):
         return None
     return countries[0]
-
-
-def _bare_city_countries(fields: str, *, strict: bool = False) -> list[str]:
-    """The countries of the list entries that are a bare major city ("Milan; Dublin") or end in one after a
-    locality ("St Leonards, Sydney"), in order. "London, Ontario" ends in a region the table cannot vouch for; an
-    entry ending in a city counts each city among its pieces ("Dublin, Milan" names both countries).
-    Strict confirmation requires a fully resolved list and leaves coded prefixes to the country checks.
-    """
-    countries: list[str] = []
-    entry_words = _without_locality_mode if strict else _entry_words
-    for entry in _PLACE_LIST_SPLIT.split(fields):
-        if strict and any(_CODE_PREFIXED_CITY_RE.match(entry_words(part)) for part in entry.split(",")):
-            continue
-        if (city := _entry_city(entry_words(entry))) is not None:
-            countries.append(CITY_COUNTRIES[city])
-            continue
-        raw_pieces = entry[:300].split(",") if "," in entry else []
-        pieces = [_entry_city(entry_words(piece)) for piece in raw_pieces]
-        if pieces and pieces[-1] is not None and (not strict or all(pieces)):
-            countries.extend(CITY_COUNTRIES[city] for city in pieces if city is not None)
-        elif pieces and pieces[0] is not None and _states_of(raw_pieces[1:], CITY_COUNTRIES[pieces[0]]):
-            countries.append(CITY_COUNTRIES[pieces[0]])  # "Chennai, Tamil Nadu": the city and its own state
-    return countries
-
-
-def _states_of(pieces: list[str], country: str) -> bool:
-    """Whether every piece names a state of ``country`` (``STATE_COUNTRIES``): "London, Ontario" names none of the
-    United Kingdom's, so its city is left alone."""
-    return bool(pieces) and all(STATE_COUNTRIES.get(_entry_words(piece)) == country for piece in pieces)
-
-
-# A note in brackets after a place that gives a former or other name ("Chennai (ex Madras)") is not part of its name.
-# Any other bracket keeps its words: "London (Ontario)" or "London (ON)" names a region the table cannot vouch for,
-# and "Stockholm (HQ)" an office word. Matched on folded text; bounded and linear.
-_BRACKETED_NOTE = re.compile(
-    r"\([ \t]{0,3}(?:ex|formerly|former|previously|aka|also known as|antes|antiguo|antigua|ehemals|fruher"
-    r"|anciennement)\b[^()]{0,100}\)"
-)
-
-
-def _entry_words(entry: str) -> str:
-    return " ".join(re.findall(r"[\w-]+", _BRACKETED_NOTE.sub(" ", normalize_text(entry[:300]))))
-
-
-# An office word after the city ("Stockholm HQ") or a country-code prefix before it ("PL-Warsaw-Lixa C",
-# "DE-Berlin-Trion Building") still names only that city (campaign E15).
-_OFFICE_WORDS = frozenset({"hq", "office", "offices", "campus", "headquarters", "hub"})
-_CODE_PREFIXED_CITY_RE = re.compile(r"[a-z]{2}-([a-z]+)-")
-
-
-def _office_place_words(entry: str) -> list[str]:
-    words = entry.split()
-    while words and words[-1] in _OFFICE_WORDS:
-        words.pop()
-    return words
-
-
-def _entry_city(entry: str) -> str | None:
-    words = _office_place_words(entry)
-    bare = " ".join(words)
-    if bare in CITY_COUNTRIES:
-        return bare
-    # "Taipei City" names Taipei; "Mexico City" is a key of its own, read above.
-    if len(words) > 1 and words[-1] == "city" and (city := " ".join(words[:-1])) in CITY_COUNTRIES:
-        return city
-    coded = _CODE_PREFIXED_CITY_RE.match(entry)
-    return coded.group(1) if coded and coded.group(1) in CITY_COUNTRIES else None
-
-
-
-_LOCALITY_WORK_MODES = tuple(sorted((*rules_data.ONSITE_TERMS, "hybrid"), key=lambda mode: (-len(mode), mode)))
-
-
-def _without_locality_mode(part: str) -> str:
-    words = _entry_words(part)
-    for mode in _LOCALITY_WORK_MODES:
-        if words.endswith(f" {mode}"):
-            return words.removesuffix(f" {mode}").removesuffix(" -")
-        if words.startswith(f"{mode} "):
-            return words.removeprefix(f"{mode} ").removeprefix("- ")
-    return words
-
-
-def home_locality_evidence(
-    location: str, remote_text: str, home_countries: Iterable[str], *, include_city_table: bool = True,
-) -> str:
-    """Return a structured locality entry that places a job in a home country."""
-    homes = set(home_countries)
-    legacy = set(home_locality_signal_terms(homes))
-    for raw_entry in _PLACE_LIST_SPLIT.split(f"{location}\n{remote_text}"):
-        entry = raw_entry.strip()
-        if len(entry) > 300:
-            continue
-        if include_city_table and homes.intersection(_bare_city_countries(entry, strict=True)):
-            return entry
-        if legacy:
-            parts = {" ".join(_office_place_words(_without_locality_mode(part))) for part in entry.split(",")}
-            if parts & legacy and parts <= legacy | homes:
-                return entry
-    return ""
 
 
 def geo_scope(profile: Mapping[str, Any] | None) -> GeoScope:

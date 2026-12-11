@@ -407,17 +407,25 @@ def _registry_path() -> Path:
     return ultron_home() / REGISTRY
 
 
-def _read_registry_file() -> dict:
+def _read_registry_file(*, strict_links: bool = False) -> dict:
     """``installs.json``: ``links`` (``--dev`` link -> source) and ``installs`` (target path -> install record).
 
-    Older files hold only ``links``; a missing or unreadable file reads as empty.
+    Older files hold only ``links``. Strict reads distinguish an unreadable link registry from an empty one.
     """
     try:
         data = json.loads(_registry_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        if strict_links:
+            raise
         return {}
     if not isinstance(data, dict):
+        if strict_links:
+            raise ValueError("invalid install registry")
         return {}
+    if strict_links and not isinstance(data.get("links", {}), dict):
+        raise ValueError("invalid install link registry")
     # No assignment expression: the file must still compile on old Pythons so main() can report python_too_old.
     return {key: data[key] for key in ("links", "installs") if isinstance(data.get(key), dict)}
 
@@ -709,20 +717,61 @@ def _stage_skill(src: Path, staged: Path, dst: Path, runtime: dict) -> bool:
     return linked
 
 
-def _rollback_skill_swap(old: Path, dst: Path, linked: bool, error: BaseException) -> bool:
-    """Restore a previous install if possible and return whether the staging folder can be discarded."""
-    if not os.path.lexists(old):
+def _matches_staged_link(path: Path, identity: tuple[os.stat_result, str]) -> bool:
+    expected_stat, expected_target = identity
+    actual_stat = path.lstat()
+    return (
+        os.path.samestat(expected_stat, actual_stat)
+        and expected_stat.st_mtime_ns == actual_stat.st_mtime_ns
+        and path.is_symlink()
+        and os.readlink(path) == expected_target
+    )
+
+
+def _rollback_dev_activation(
+    dst: Path, staged: Path, src: Path, identity: tuple[os.stat_result, str]
+) -> bool:
+    """Return whether the active dev link's registration is already committed."""
+    if not _matches_staged_link(dst, identity):
+        raise OSError(f"{dst} changed during dev link activation")
+    links = _read_registry_file(strict_links=True).get("links", {})
+    if links.get(str(_real_location(dst))) == str(src):
         return True
-    if os.path.lexists(dst):
-        # A dev link may be in place without its registry entry. Keep the old install for recovery.
-        if linked and isinstance(error, OSError):
-            raise InstallError(f"could not finish installing {dst}; previous install kept in {old}") from error
-        return not linked
+
+    # Move the failed link back into staging before cleanup. If the destination changed during the
+    # move, put that object back when possible and keep the staging folder out of recursive cleanup.
+    dst.rename(staged)
+    if not _matches_staged_link(staged, identity):
+        if not os.path.lexists(dst):
+            staged.rename(dst)
+        raise OSError(f"{dst} changed during rollback")
+    return False
+
+
+def _rollback_skill_swap(
+    old: Path, dst: Path, staged: Path, src: Path, link_identity: tuple[os.stat_result, str] | None
+) -> None:
+    """Restore a previous install when dev activation or the staged move did not commit."""
     try:
-        old.rename(dst)
-    except OSError:
-        raise InstallError(f"could not finish installing {dst}; previous install kept in {old}") from error
-    return True
+        if (
+            link_identity is not None
+            and not os.path.lexists(staged)
+            and os.path.lexists(dst)
+            and _rollback_dev_activation(dst, staged, src, link_identity)
+        ):
+            return
+        if not os.path.lexists(old):
+            return
+        if not os.path.lexists(dst):
+            old.rename(dst)
+        elif link_identity is not None or os.path.lexists(staged):
+            # A staged copy that never moved cannot account for the occupied destination.
+            raise OSError(f"{dst} became occupied during rollback")
+    except (OSError, ValueError) as exc:
+        recovery = f"; staging kept in {old.parent}"
+        if os.path.lexists(old):
+            recovery = f"; previous install kept in {old}"
+        raise InstallError(f"could not finish installing {dst}: {exc}{recovery}") from exc
 
 
 def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = None, info: dict | None = None) -> str:
@@ -732,7 +781,7 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
     ``$ULTRON_HOME/backups/legacy-skill-<label>-<timestamp>`` (its path goes to ``info["backup"]``);
     anything else (or a destination inside the source tree) raises ``InstallError``. Links are unlinked, never
     followed. The new copy is staged in ``.ultron-new-*`` next to ``dst``; the old one is moved into the staging
-    folder, the new one renamed into place (old one restored if that fails), and only then is the old one deleted.
+    folder, then the new one is renamed into place. A failed move or dev link registration rolls back when safe.
     ``runtime["mode"] == "dev"`` tries a symlink to ``src`` first.
     """
     src, dst = Path(src).resolve(), Path(dst)
@@ -751,6 +800,7 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
     staged, old = staging / "ultron", staging / "old"
     try:
         linked = _stage_skill(src, staged, dst, runtime)
+        link_identity = (staged.lstat(), os.readlink(staged)) if linked else None
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)  # holds only the partial new copy or link
         raise
@@ -760,9 +810,9 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
         staged.rename(dst)
         if linked:
             _register_link(dst, src)
-    except BaseException as exc:  # an interrupt can land after a rename already moved the old install
-        if _rollback_skill_swap(old, dst, linked, exc):
-            shutil.rmtree(staging, ignore_errors=True)
+    except BaseException:  # an interrupt can land after a move or registry write has committed
+        _rollback_skill_swap(old, dst, staged, src, link_identity)
+        shutil.rmtree(staging, ignore_errors=True)
         raise
     if state == "link":
         _unlink(old)

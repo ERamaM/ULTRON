@@ -281,3 +281,19 @@ def test_title_only_listing_evidence_tracks_board_and_yields_to_exact_job_stages
         {at._identity(title_url)}, "Example", top_n=25, title="Mechanical Engineer", locations=("Berlin",),
         urls=(title_url,),
     ) == expected
+
+@pytest.mark.parametrize(("attempt", "reports", "expected"), [
+    ("recruitee:sample", [], "employer_board_attempted_without_listings"),
+    ("recruitee:other", [], "employer_never_queried"),
+    ("recruitee:sample", [{"seed_key": "recruitee:sample", "listed": 0}], "employer_queried_job_missing"),
+    ("recruitee:sample", [{"seed_key": "recruitee:sample", "skipped": True}], "employer_never_queried"),
+    ("recruitee:sample", [{"seed_key": "recruitee:other", "company": "Example GmbH", "listed": 0}],
+     "employer_board_attempted_without_listings"),
+])
+def test_recorded_board_attempt_without_listings_requires_same_tenant(attempt, reports, expected):
+    url = "https://sample.recruitee.com/o/wanted"
+    view = at.RunView({
+        "seed_attempts.jsonl": _jsonl([{"seed_key": attempt}]),
+        "board_report.jsonl": _jsonl(reports),
+    })
+    assert view.outcome({at._identity(url)}, "Example GmbH", top_n=25, urls=(url,)) == expected

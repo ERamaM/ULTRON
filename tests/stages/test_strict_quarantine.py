@@ -12,9 +12,10 @@ import httpx
 import pytest
 
 from ultron.infra.host_quarantine import HostQuarantine
-from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded, SourceChallenge
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
+from ultron.stages.fetch import _strict_challenge_html
 from ultron.storage import runs
 
 
@@ -25,10 +26,10 @@ def strict_run(monkeypatch):
     return runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
 
 
-def _client(run, handle):
+def _client(run, handle, **overrides):
     return http_factory.client_for_run(
         run, transport=httpx.MockTransport(handle), resolver=lambda *_: ["93.184.216.34"],
-        sleep=lambda _: None, min_interval_per_host=0,
+        sleep=lambda _: None, min_interval_per_host=0, **overrides,
     )
 
 
@@ -55,7 +56,8 @@ def test_stale_client_never_revisits_denied_host(strict_run, status):
     assert hits == [blocked, sibling]
 
 
-def test_host_with_pending_attempt_is_refused_by_another_client(strict_run):
+@pytest.mark.parametrize("challenge", [False, True])
+def test_host_with_pending_attempt_is_refused_by_another_client(strict_run, challenge, monkeypatch):
     started, finish = Event(), Event()
     hits = []
     url = "https://example.com/vacancies/123"
@@ -65,11 +67,16 @@ def test_host_with_pending_attempt_is_refused_by_another_client(strict_run):
         if len(hits) == 1:
             started.set()
             assert finish.wait(5)
+            if challenge:
+                return httpx.Response(200, text="<html><head><title>Attention required</title></head><body>Please verify you are human.</body></html>")
         return httpx.Response(200, json={"ok": True})
 
-    with (_client(strict_run, handle) as first, _client(strict_run, handle) as second,
+    with (_client(strict_run, handle, challenge_detector=_strict_challenge_html) as first,
+          _client(strict_run, handle) as second,
           ThreadPoolExecutor(max_workers=1) as executor):
-        pending = executor.submit(first.request_json, url)
+        if challenge:
+            monkeypatch.setattr(http_factory, "_save_state", lambda *_: None)
+        pending = executor.submit(first.get_text, url)
         try:
             assert started.wait(5)
             with pytest.raises(HostBlocked):
@@ -77,9 +84,16 @@ def test_host_with_pending_attempt_is_refused_by_another_client(strict_run):
             assert second.requests_made == 0
         finally:
             finish.set()
-        assert pending.result(5) == {"ok": True}
-        assert second.request_json(url) == {"ok": True}
-    assert hits == [url, url]
+        if challenge:
+            with pytest.raises(SourceChallenge):
+                pending.result(5)
+            with pytest.raises(HostBlocked):
+                second.request_json(url)
+            assert second.requests_made == 0
+        else:
+            assert pending.result(5)[0] == 200
+            assert second.request_json(url) == {"ok": True}
+    assert hits == ([url] if challenge else [url, url])
 
 
 def test_strict_quarantine_survives_failed_telemetry_save(strict_run, monkeypatch):

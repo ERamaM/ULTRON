@@ -9,6 +9,7 @@ import pytest
 
 from ultron import seeds
 from ultron.core.models import CandidateUrl
+from ultron.infra.home import ultron_home
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.stages.fetch import fetch
@@ -88,10 +89,85 @@ def _fetch_single(html: str, url: str = "https://careers.example.org/jobs/42") -
 @pytest.mark.parametrize(
     "html", [CAPTCHA_PAGE, JUST_A_MOMENT_PAGE, SPLIT_CHALLENGE_PAGE, SECURITY_CHECK_CHALLENGE_PAGE, CLIENT_CHALLENGE_PAGE]
 )
-def test_challenge_page_recorded_as_blocked(html):
+@pytest.mark.parametrize("strict", [False, True])
+def test_challenge_page_recorded_as_blocked(html, strict, monkeypatch):
+    if strict:
+        monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
     postings, errors = _fetch_single(html)
     assert postings == []
     assert errors == [{"url": "https://careers.example.org/jobs/42", "error": "blocked", "status": 200}]
+    run_folder, = (ultron_home() / "runs").iterdir()
+    budget = http_factory.load_vendor_budget(runs.load_run(run_folder.name))
+    assert set(budget.host_blocks) == ({"careers.example.org"} if strict else set())
+
+
+
+def test_strict_fetch_quarantines_redirected_challenge_before_vendor_enrichment(monkeypatch):
+    profiles.install_example()
+    monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    workday = "tenant.wd1.myworkdayjobs.com"
+    origin = "careers.example.org"
+    sibling = "careers.example.net"
+    first_url = f"https://{origin}/jobs/42"
+    later_url = f"https://{workday}/External/job/Spain/ML_R-2"
+    sibling_url = f"https://{sibling}/jobs/1"
+    hits = []
+
+    def handler(request):
+        hits.append((request.url.host, request.url.path))
+        if request.url.host == origin:
+            return httpx.Response(302, headers={"location": f"https://{workday}/External/job/Spain/ML_R-1"})
+        if request.url.host == workday:
+            return httpx.Response(200, text=CAPTCHA_PAGE)
+        return httpx.Response(200, text=SHORT_REAL_POSTING)
+
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+        sleep=lambda s: None, min_interval_per_host=0.0, min_interval_per_vendor=0.0,
+    )
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    folder = runs.run_dir(run_id)
+    runs.mark_stage(run_id, "discover_ats")
+    http_factory.load_vendor_budget(runs.load_run(run_id)).record("workday", 403)
+
+    def record_candidates(*urls):
+        runs.write_jsonl(folder / "candidates.jsonl", [
+            CandidateUrl(query_id=f"web:{i}", query="", source_url=url, normalized_url=url,
+                         domain=urlsplit(url).hostname, source_type="web_search", source_key="web_search")
+            for i, url in enumerate(urls)
+        ])
+
+    record_candidates(first_url)
+    fetch(run_id)
+    assert hits == [(origin, "/jobs/42"), (workday, "/External/job/Spain/ML_R-1")]
+    error = runs.read_jsonl(folder / "fetch_errors.jsonl")[0]
+    assert error["error"] == "blocked" and error["status"] == 200
+    budget = http_factory.load_vendor_budget(runs.load_run(run_id))
+    assert set(budget.host_blocks) == {workday}
+    assert budget.host_blocks[workday]["status"] == 200
+    assert budget.strikes("workday") == 1
+
+    monkeypatch.delenv("ULTRON_STRICT_SOURCE_QUARANTINE")
+    record_candidates(later_url, sibling_url)
+    fetch(run_id)
+    assert hits == [(origin, "/jobs/42"), (workday, "/External/job/Spain/ML_R-1"), (sibling, "/jobs/1")]
+    assert [row["error"] for row in runs.read_jsonl(folder / "fetch_errors.jsonl")] == ["host_blocked"]
+    assert len(runs.read_jsonl(folder / "postings.jsonl")) == 1
+
+
+@pytest.mark.parametrize("html, posted, error", [
+    (_short_posting("Our forms are protected by reCAPTCHA."), True, ""),
+    (_short_posting("You will improve captchas in browser sessions."), False, "blocked"),
+    (JS_SHELL_PAGE, False, "js_shell"),
+])
+def test_strict_fetch_distinguishes_challenge_from_job_text_or_js_shell(monkeypatch, html, posted, error):
+    monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    postings, errors = _fetch_single(html)
+    assert bool(postings) is posted
+    assert [row["error"] for row in errors] == ([error] if error else [])
+    run_folder, = (ultron_home() / "runs").iterdir()
+    budget = http_factory.load_vendor_budget(runs.load_run(run_folder.name))
+    assert not budget.host_blocks
 
 
 def test_js_only_shell_recorded():

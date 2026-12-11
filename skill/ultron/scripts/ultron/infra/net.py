@@ -25,7 +25,7 @@ from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
 from ultron.infra.host_quarantine import HostAttempt, HostQuarantine
 from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder
-from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import (
     Resolver,
@@ -284,6 +284,7 @@ class HttpClient:
         denied_domains: Collection[str] = (),
         request_gate: Callable[[str], None] | None = None,
         host_quarantine: HostQuarantine | None = None,
+        challenge_detector: Callable[[str], bool] | None = None,
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
@@ -294,6 +295,7 @@ class HttpClient:
         # it may raise to refuse the attempt (per-source request limits kept outside this module).
         self._request_gate = request_gate
         self._host_quarantine = host_quarantine
+        self._challenge_detector = challenge_detector
         self.max_requests = max_requests
         self.max_requests_per_host = max_requests_per_host
         self.max_bytes = max_bytes
@@ -419,7 +421,7 @@ class HttpClient:
 
     @property
     def strict_source_quarantine(self) -> bool:
-        """Whether an HTTP 403 or 429 ends access to the exact host for this run."""
+        """Whether an access denial or a confirmed challenge quarantines the exact host for this run."""
         return self.vendor_budget is not None and self.vendor_budget.strict_source_quarantine
 
     def vendor_for(self, host: str) -> str | None:
@@ -620,12 +622,13 @@ class HttpClient:
                 response_started = True
                 status = response.status_code
                 blocked = status in (403, 429)
+                detector = self._challenge_detector if status == 200 and self.strict_source_quarantine else None
                 if blocked:
                     self._adapt_response_delays(host, vendor, status)
                     if self._host_budget is not None:
                         retry_after = _retry_after(response, self._wall_clock(), cap=86_400)
                         self._host_budget.block_host(host, method, url, status, retry_after)
-                if vendor is not None:
+                if vendor is not None and detector is None:
                     self.vendor_budget.record(vendor, status)
                 if blocked and self.strict_source_quarantine:
                     return status, response.headers, ""
@@ -651,12 +654,19 @@ class HttpClient:
             if attempt is not None and not response_started and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
                 attempt.dispatched = False
             raise HttpError(f"request failed: {type(exc).__name__}") from exc
+        text = "" if exceeded_limit else _decode_body(bytes(body), encoding)
+        if detector is not None and not exceeded_limit:
+            # This still holds the exact-host lock. No other request can pass the shared budget first.
+            if detector(text):
+                self._host_budget.block_host(host, method, url, status, None)
+                raise SourceChallenge(host)
+            if vendor is not None:
+                self.vendor_budget.record(vendor, status)
         if not blocked:
             self._adapt_response_delays(host, vendor, status)
         if exceeded_limit:
             raise HttpError("response body exceeds byte limit")
-        raw = bytes(body)
-        return status, headers, _decode_body(raw, encoding)
+        return status, headers, text
 
     def _resolve(self, host: str, port: int) -> tuple[str, ...]:
         def resolve() -> tuple[str, ...]:

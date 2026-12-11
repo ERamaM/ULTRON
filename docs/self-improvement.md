@@ -60,13 +60,15 @@ failure and it does not consume fix attempts:
 - Set `ULTRON_STRICT_SOURCE_QUARANTINE=1` before the first network stage of each
   sweep. In strict mode, the run reserves each exact host on disk before sending a request.
   Another stage process skips a host with a pending reservation without charging its request
-  budget. HTTP 403 and 429 retain that reservation for the rest of the run. A request that
-  finishes with a permitted response, or fails before dispatch, releases its reservation.
-  If a process stops or a request fails after dispatch, the reservation stays in place. If the
-  reservation store is unavailable, the client refuses the attempt before sending it.
-  The strict setting and host reservations persist across stages independently of the
-  vendor budget file. The vendor-wide limits and cooldowns still apply. Keep manual
-  lookups away from quarantined hosts and stop manual access after a challenge page.
+  budget. HTTP 403, HTTP 429 and a confirmed browser challenge on an HTTP 200 posting page
+  retain that reservation for the rest of the run. Posting fetch stops on a confirmed
+  challenge before any API enrichment. A permitted response or a confirmed unsent attempt
+  releases the reservation. When a process stops or a request fails after dispatch, the
+  reservation stays in place. If the reservation store is unavailable, the client refuses
+  the attempt before sending it. The strict setting and host reservations persist across
+  stages independently of the vendor budget file. The vendor-wide limits and cooldowns
+  still apply. Keep manual lookups away from quarantined hosts and stop manual access
+  after a challenge page.
 - When an upstream search engine behind the web-search provider (such as Brave or Google behind
   SearXNG) rate-limits that provider, SearXNG falls back to its remaining engines; record it as
   EXTERNAL and continue.
@@ -326,6 +328,7 @@ outcomes are:
 - an exact recorded search result omitted from candidate submission (`search_result_not_ingested`);
 - a queried board with the title in its sampled listings and no candidate with that title on that
   board (`board_title_seen_not_candidate:by_title`);
+- a recorded attempt on the same ATS board without a listing report (`employer_board_attempted_without_listings`);
 - an employer queried without a matching job;
 - an employer the run saw (a search hit, feed posting or proposal naming it) whose board it never queried;
 - an employer never queried.

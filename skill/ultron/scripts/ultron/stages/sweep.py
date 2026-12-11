@@ -18,13 +18,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from collections.abc import Callable
-from contextlib import closing
 from pathlib import Path
 
 from ultron import seeds
-from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.board_catalog import load_catalog_offer
@@ -38,7 +35,6 @@ from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE
 from ultron.storage import runs
 
 SWEEP_STATE_FILE = "sweep_state.json"
-_LOCK_FILE = ".sweep.lock"
 _SKIPPED = {"skipped": "already_done"}
 _FEED_COMPANIES = "feed_companies"
 _AGGREGATOR_TRIED = "aggregator_employers_tried"  # case-folded names, in the sweep fingerprint
@@ -46,7 +42,7 @@ _LOCATOR_FIELDS = ("domain", "ats", "board", "careers_url", "source_url")
 
 
 class SweepRunning(RuntimeError):
-    """Another sweep of the same run holds its lock."""
+    """Another command holds the sweep inputs for the same run."""
 
 
 def verify_feed_companies(run_id: str, *, aggregator_rows: list[dict] | None = None, feeds: bool = True) -> dict:
@@ -147,7 +143,8 @@ def _inventory_input(run_id: str) -> bytes:
     run = runs.load_run(run_id)
     slug = run["profile_slug"]
     profile = run.get("profile_snapshot") or {}
-    offer = load_catalog_offer(slug, profile)
+    # Read-only: counting more catalog boards here would change the digest on every call.
+    offer = load_catalog_offer(slug, profile, count_missing=False)
     rows = seeds.inventory_rows(slug, related_profile_slugs(slug, profile), extra=offer.keys)
     return "\n".join([
         json.dumps([sorted(offer.family), sorted(offer.broad), sorted(offer.misses), sorted(offer.unnamed)]),
@@ -251,30 +248,27 @@ def run_deterministic_stages(run_id: str) -> dict[str, dict]:
 
     Each stage's output is keyed by stage; a stage that did not need to run is ``{"skipped": "already_done"}``.
     """
-    sweep = _Sweep(run_id)
-    sweep.step("discover_feeds", "discover_feeds", discover_feeds)
-    sweep.feed_companies()
-    # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
-    sweep.stages["seed_coverage"] = seed_rounds.coverage(runs.load_run(run_id))
-    sweep.step("discover", "discover_ats", discover_ats, _discover_input)
-    sweep.fetch()
-    sweep.step("filter", "filter", filter_run)
-    return sweep.stages
+    with runs.lock_candidate_inputs(run_id):
+        sweep = _Sweep(run_id)
+        sweep.step("discover_feeds", "discover_feeds", discover_feeds)
+        sweep.feed_companies()
+        # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
+        sweep.stages["seed_coverage"] = seed_rounds.coverage(runs.load_run(run_id))
+        sweep.step("discover", "discover_ats", discover_ats, _discover_input)
+        sweep.fetch()
+        sweep.step("filter", "filter", filter_run)
+        return sweep.stages
 
 
 def sweep_run(run_id: str) -> dict:
     """Run every deterministic stage of ``run_id`` that is due, then report the evaluation queue.
 
-    Raises ``SweepRunning`` when another sweep of the run is in progress.
+    Raises ``SweepRunning`` when another command holds the run's candidate inputs.
     """
-    out_dir = runs.run_dir(run_id)
-    runs.load_run(run_id)  # RunNotFoundError before any lock file is created
     try:
-        lock = open_file_lock(out_dir / _LOCK_FILE, exclusive=True, timeout=0.1)
-    except sqlite3.OperationalError as exc:
-        raise SweepRunning(f"a sweep of run {run_id} is already running") from exc
-    with closing(lock):
         stages = run_deterministic_stages(run_id)
+    except runs.RunInputBusy as exc:
+        raise SweepRunning(str(exc)) from exc
     pending = pending_batch(run_id, limit=0)["pending"]
     return {
         "run_id": run_id,

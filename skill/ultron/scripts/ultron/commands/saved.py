@@ -7,6 +7,7 @@ import json
 
 from ultron.commands.output import emit, fail, fail_stage_order
 from ultron.core import presets
+from ultron.profiles.store import ProfileInvalidError
 from ultron.storage import runs, saved
 
 
@@ -28,6 +29,8 @@ def _create(args: argparse.Namespace) -> int:
         saved.create(args.name, args.profile, args.preset, args.prompt, _parse_overrides(args.override))
     except FileNotFoundError as exc:
         return fail("profile_not_found", str(exc))
+    except ProfileInvalidError:
+        raise
     except ValueError as exc:
         return fail("invalid_value", str(exc))
     emit({"created": args.name})
@@ -55,6 +58,8 @@ def _run(args: argparse.Namespace) -> int:
         return fail_stage_order(exc)
     except presets.PresetOverrideError as exc:  # a stored override outside the current bounds
         return fail("invalid_value", str(exc))
+    except ProfileInvalidError:
+        raise
     except (OSError, ValueError) as exc:
         return fail("stage_failed", str(exc))
     return 0

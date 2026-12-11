@@ -117,12 +117,17 @@ def stable_split(case_id: str) -> str:
     return "dev" if bucket < 70 else "test"
 
 
+def _is_member(value: Any, allowed: set[str]) -> bool:
+    """Whether ``value`` is one of the ``allowed`` strings; unhashable YAML values are never members."""
+    return isinstance(value, str) and value in allowed
+
+
 def _label_errors(labels: Any) -> list[str]:
     if not isinstance(labels, dict) or set(labels) != LABEL_KEYS:
         return [f"labels must have exactly {sorted(LABEL_KEYS)}"]
     errors = [f"labels.{key} must be true, false or null" for key in sorted(LABEL_KEYS - {"eligibility"})
-              if labels[key] not in (True, False, None)]
-    if labels["eligibility"] not in ENUMS["eligibility_label"]:
+              if not (labels[key] is None or isinstance(labels[key], bool))]
+    if not _is_member(labels["eligibility"], ENUMS["eligibility_label"]):
         errors.append("labels.eligibility is invalid")
     return errors
 
@@ -142,7 +147,7 @@ def _check_case(case: Any, path: Path) -> list[str]:
         (bool(str(case["notes"]).strip()), "notes must not be empty"),
         (group is None or bool(TOKEN_RE.fullmatch(str(group))), "duplicate_group must be a lowercase token"),
     ]
-    checks += [(case[key] in allowed, f"{key}={case[key]!r} is not one of {sorted(allowed)}")
+    checks += [(_is_member(case[key], allowed), f"{key}={case[key]!r} is not one of {sorted(allowed)}")
                for key, allowed in ENUMS.items()]
     problems = [message for ok, message in checks if not ok] + _label_errors(case["labels"])
     return [f"{path.name}: {message}" for message in problems]

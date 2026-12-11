@@ -96,5 +96,6 @@ class VendorScopedClient:
         """Admit ``url`` against vendor domains and delegate a text request."""
         extra = self._admit(url)
         if extra and self.exact_host:
-            extra.update(follow_redirects=False, max_bytes=max_bytes, require_complete=True, exact_host=self.exact_host)
+            extra.update(follow_redirects=False, max_bytes=max_bytes, require_complete=True,
+                         exact_host=self.exact_host, retry_rate_limited=False)
         return self._client.request_text(url, timeout=timeout, **extra)

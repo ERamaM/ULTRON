@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded
 
 # Errors raised before any request (a spent budget, a blocked host or vendor): clients re-raise them untouched, never
 # as a board failure and never followed by a fallback request, so callers can report the board as unchecked.
@@ -56,6 +56,18 @@ class AtsHTTPClient(Protocol):
         """GET ``url`` and return the response body as text."""
 
 
+def regional_failure(failures: list[Exception]) -> Exception:
+    """The failure to raise when every regional host of a board failed, tried in order (primary host first).
+
+    A 404 only says the board is not on that host: another host's error status (a 503 outage) wins over it, so a
+    live board with a transient outage is never reported as removed. Otherwise the primary host's failure is kept.
+    """
+    return next(
+        (exc for exc in failures if isinstance(exc, HttpError) and exc.status_code != 404),
+        failures[0],
+    )
+
+
 def refuse_browser_fallback() -> NoReturn:
     """ULTRON has no headless browser: where MARK III rendered a page in one, fail the board."""
     raise AtsClientError("browser_fallback_unavailable")
@@ -96,6 +108,21 @@ def location_text(value: object) -> str:
     return str(value or "").strip()
 
 
+def _card_location(title_el, title_class: str, location_class: str) -> str:
+    """The location text of a title's own card: the climb stops where an ancestor holds another card's title."""
+    scope = title_el.parent
+    for _ in range(6):
+        if scope is None or not hasattr(scope, "select_one"):
+            return ""
+        if len(scope.select(f'[class*="{title_class}"]', limit=2)) > 1:
+            return ""  # the list container: any location below it may belong to another card
+        loc_el = scope.select_one(f'[class*="{location_class}"]')
+        if loc_el is not None:
+            return loc_el.get_text(" ", strip=True)
+        scope = scope.parent
+    return ""
+
+
 def parse_card_listings(
     html: str,
     title_class: str,
@@ -127,17 +154,7 @@ def parse_card_listings(
         href = str(anchor.get("href") or "").strip() if anchor is not None else ""
         if not href:
             continue
-        location = ""
-        if location_class:
-            scope = title_el.parent
-            for _ in range(6):
-                if scope is None or not hasattr(scope, "select_one"):
-                    break
-                loc_el = scope.select_one(f'[class*="{location_class}"]')
-                if loc_el is not None:
-                    location = loc_el.get_text(" ", strip=True)
-                    break
-                scope = scope.parent
+        location = _card_location(title_el, title_class, location_class) if location_class else ""
         key = (title, href)
         if key in seen:
             continue

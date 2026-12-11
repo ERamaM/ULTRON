@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
+from itertools import chain
 from math import ceil
 from typing import get_args
 from urllib.parse import urlsplit, urlunsplit
@@ -23,6 +24,7 @@ from ultron import seeds
 from ultron.core import presets
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.vendors import AtsVendorName
+from ultron.core.models import AtsBoardSeed
 from ultron.core.rules.geography import geo_scope
 from ultron.core.sectors import profile_sector_values
 from ultron.stages.discover import (
@@ -128,9 +130,7 @@ def _counts(seed) -> bool:
     return (seed.verification or {}).get("postings") != 0
 
 
-def fitting_seeds(run: dict) -> tuple[int, list[str]]:
-    """Seeds this run would query that count toward the target, measured like ``discover ats`` selects them
-    (the preset's seed cap and ``discover_host_cap``), and the request hosts already at that cap."""
+def _fitting_selection(run: dict) -> tuple[list[tuple[AtsBoardSeed, str]], int]:
     profile = run.get("profile_snapshot") or {}
     settings = run_settings(run)
     per_host = discover_host_cap(settings)
@@ -140,12 +140,21 @@ def fitting_seeds(run: dict) -> tuple[int, list[str]]:
         profile=profile, wide_scope=False,  # boards stored for another region never count toward the target
         tail_reserve=False,  # nor do the tail seeds discover explores: they would hide a deficit
     )
+    return selected, per_host
+
+
+def _fitting_counts(selected: list[tuple[AtsBoardSeed, str]], per_host: int) -> tuple[int, list[str]]:
     host_counts: dict[str, int] = {}
     for seed, _group in selected:
         host = seed_request_host(seed)
         host_counts[host] = host_counts.get(host, 0) + 1
     full = sorted(h for h, n in host_counts.items() if n >= per_host)
     return sum(1 for seed, _group in selected if _counts(seed)), full
+
+
+def fitting_seeds(run: dict) -> tuple[int, list[str]]:
+    """Count fitting seeds and report hosts at the request cap using the discover-stage selection."""
+    return _fitting_counts(*_fitting_selection(run))
 
 
 def has_fitting_pack(run: dict) -> bool:
@@ -199,7 +208,9 @@ def board_keys(row: dict) -> list[str]:
     return keys
 
 
-def tried(run: dict, rounds: list[dict]) -> tuple[set[str], set[str], list[str]]:
+def tried(
+    run: dict, rounds: list[dict], *, selected: list[tuple[AtsBoardSeed, str]] | None = None,
+) -> tuple[set[str], set[str], list[str]]:
     """What a round proposal may not repeat, and the company names to show the agent.
 
     A company is excluded wholesale only when one of its seeds counts toward the target (``_counts``). A board
@@ -215,10 +226,12 @@ def tried(run: dict, rounds: list[dict]) -> tuple[set[str], set[str], list[str]]
     boards: set[str] = set()
     names: list[str] = []
     shown: set[str] = set()
-    for seed in seeds.load_inventory(run["profile_slug"]):
-        # A board stored for another region is not held: the agent may propose it for this profile's own region.
-        if _rank(seed, run["profile_slug"], sectors, geo, region_text)[0] >= WIDE_SCOPE_RANK:
-            continue
+    # Keep the existing inventory exclusions and include related or catalog boards already selected for this run.
+    if selected is None:
+        selected = _fitting_selection(run)[0]
+    inventory = (seed for seed in seeds.load_inventory(run["profile_slug"])
+                 if _rank(seed, run["profile_slug"], sectors, geo, region_text)[0] < WIDE_SCOPE_RANK)
+    for seed in chain(inventory, (seed for seed, _group in selected)):
         if not seeds.is_unconfirmed(seed):
             boards.add(seed_key(seed))
         key = seeds.company_key(seed.company)
@@ -261,13 +274,14 @@ def plan(run_id: str) -> dict:
     run = runs.load_run(run_id)
     settings = run_settings(run)
     rounds = load_rounds(run_id)
-    fitting, full_hosts = fitting_seeds(run)
+    selected, per_host = _fitting_selection(run)
+    fitting, full_hosts = _fitting_counts(selected, per_host)
     target = seed_target(run)
     deficit = max(0, target - fitting)
     status = round_status(run, rounds, fitting, target)
     rate = observed_yield(rounds)
     ask = min(target, ceil(deficit / rate)) if status == "open" else 0
-    _companies, _boards, names = tried(run, rounds)
+    _companies, _boards, names = tried(run, rounds, selected=selected)
     number = len(rounds) + 1
     out = {
         "round": number if status == "open" else len(rounds),

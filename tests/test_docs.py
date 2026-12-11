@@ -219,3 +219,14 @@ def test_check_needs_no_writable_temp_directory(monkeypatch, capsys):
     assert "Validated 8 guide pages" in capsys.readouterr().out
     with pytest.raises(FileNotFoundError, match="no writable temporary directory"):
         module.main(["--export"])
+
+
+def test_sync_wiki_rewrites_links_whose_label_is_a_code_span(tmp_path: Path):
+    rendered = sync_wiki.transform_markdown(
+        "See [`README.md`](../../README.md) and `[`x`](skip.md)` here.\n"
+    )
+    assert f"[`README.md`]({sync_wiki.DEFAULT_BLOB_BASE}/README.md)" in rendered
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "docs" / "guide").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="broken relative link"):
+        sync_wiki.transform_markdown("[`missing.md`](missing.md)\n", repo_root=fake_repo)

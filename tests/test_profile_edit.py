@@ -162,6 +162,22 @@ def test_edit_terms_compare_ignoring_case_and_accents(tmp_path, capsys):
     assert len(profiles.history(SLUG)) == 1
 
 
+@pytest.mark.parametrize("path_value", [["name"], {"field": "name"}])
+def test_edit_from_operations_file_rejects_non_string_paths(tmp_path, capsys, path_value):
+    saved = _save_draft(tmp_path, capsys)
+    original = saved.read_bytes()
+    operations = tmp_path / "ops.json"
+    operations.write_text(json.dumps({"operations": [{"op": "set", "path": path_value, "value": "New name"}]}),
+                          encoding="utf-8")
+
+    code, output = _run(capsys, "profile", "edit", SLUG, "--from", str(operations))
+
+    assert code == 2
+    assert output["error"] == "edit_invalid"
+    assert "not editable" in output["errors"][0]
+    assert saved.read_bytes() == original
+
+
 def test_edit_from_operations_file_with_non_ascii_terms(tmp_path, capsys):
     _save_draft(tmp_path, capsys)
     ops = tmp_path / "ops.json"

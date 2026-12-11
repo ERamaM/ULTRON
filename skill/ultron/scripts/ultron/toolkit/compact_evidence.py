@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
+from ultron.core.extractors.text import BODY_SCAN_LIMIT, evidence_sentences
 from ultron.core.ranker.lexical import role_evidence_terms
 from ultron.core.rules.eligibility_evidence import eligibility_quotes
 from ultron.core.rules.term_matching import find_terms
-from ultron.toolkit.dossier import BODY_SCAN_LIMIT, evidence_sentences
 
 ROLE_HEAD = 360
 ROLE_TAIL = 150

@@ -72,6 +72,21 @@ def test_old_python_is_rejected_with_json(installer, capsys, monkeypatch):
     assert out["error"] == "python_too_old"
 
 
+def test_installer_parses_on_python_36_and_stops_before_newer_annotations(monkeypatch, capsys):
+    import ast
+    import runpy
+
+    installer_path = REPO / "install.py"
+    ast.parse(installer_path.read_text(encoding="utf-8"), feature_version=(3, 6))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "version_info", (3, 6, 9))
+        with pytest.raises(SystemExit) as exc_info:
+            runpy.run_path(str(installer_path), run_name="__main__")
+    assert exc_info.value.code == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "python_too_old"
+
+
 def _fake_popen(record):
     """A stand-in for subprocess.Popen whose steps succeed at once; ``record(cmd, kwargs)`` sees each call."""
 
@@ -505,6 +520,46 @@ def test_non_editable_venv_install_commands(inst, tmp_path, monkeypatch):
         assert "-e" in calls[-1]
 
 
+
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "shared"])
+def test_pip_fallback_only_repairs_dangling_links_in_owned_venvs(inst, monkeypatch, owned):
+    home = inst.ultron_home()
+    if owned:
+        inst._mark_home(home)
+    venv = home / "venv"
+    python = inst._venv_python(venv)
+    python.parent.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = removed runner\n", encoding="utf-8")
+    alias = python.parent / "python3.13"
+    unrelated = python.parent / "entrypoint"
+    valid = python.parent / "python3.12"
+    retained = python.parent / "retained.txt"
+    retained.write_text("keep", encoding="utf-8")
+    try:
+        for link in (python, alias, unrelated):
+            link.symlink_to(home / "missing-python", target_is_directory=False)
+        valid.symlink_to(retained, target_is_directory=False)
+    except OSError as exc:
+        pytest.skip(f"file symlinks unavailable: {exc}")
+
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        if cmd[:3] == [sys.executable, "-m", "venv"]:
+            assert python.is_symlink() is not owned
+            assert alias.is_symlink() is not owned
+            if owned:
+                python.touch()
+
+    monkeypatch.setattr(inst, "find_on_path", lambda name: None)
+    monkeypatch.setattr(inst, "_run", fake_run)
+    assert inst.create_venv(venv, home / "scripts") == "venv+pip"
+    assert calls[-1][:3] == [str(python), "-m", "pip"]
+    assert unrelated.is_symlink() and valid.is_symlink()
+    assert retained.read_text(encoding="utf-8") == "keep"
+
+
 def test_non_editable_wheel_bundles_data(tmp_path):
     """Non-dev installs are regular installs: the wheel must carry ``ultron/_data`` (phase-1 ruling R6)."""
     uv = shutil.which("uv")
@@ -680,6 +735,138 @@ def test_swap_failure_restores_previous_install(inst, fake_home, tmp_path, monke
     assert (dest / "old-only.md").read_text(encoding="utf-8") == "old"
     assert (dest / ".ultron-install.json").is_file()
     assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+def test_interrupt_after_moving_previous_install_aside_restores_it(inst, fake_home, tmp_path, monkeypatch):
+    src = _fake_source(tmp_path)
+    dest = fake_home / "skills" / "ultron"
+    runtime = inst.runtime_info()
+    inst.install_copy(src, dest, runtime)
+    (dest / "old-only.md").write_text("old", encoding="utf-8")
+    real_rename = Path.rename
+
+    def interrupted_rename(self, target):
+        result = real_rename(self, target)
+        if Path(target).name == "old":  # Ctrl+C lands once the old copy is already moved
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(Path, "rename", interrupted_rename)
+    with pytest.raises(KeyboardInterrupt):
+        inst.install_copy(src, dest, runtime)
+    monkeypatch.setattr(Path, "rename", real_rename)
+    assert (dest / "old-only.md").read_text(encoding="utf-8") == "old"
+    assert inst._has_marker(dest)
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+
+@pytest.mark.parametrize(("dev", "interrupt_at"), [(False, "move"), (True, "stage"), (True, "move")])
+def test_interrupted_cli_update_keeps_the_previous_install(inst, tmp_path, monkeypatch, capsys, dev, interrupt_at):
+    src = _fake_source(tmp_path)
+    init = src / "scripts" / "ultron" / "__init__.py"
+    init.parent.mkdir(parents=True)
+    init.write_text('__version__ = "1.0.0"\n', encoding="utf-8")
+    project = tmp_path / "synthetic project"
+    project.mkdir()
+    dest = project / ".claude" / "skills" / "ultron"
+    monkeypatch.setattr(inst, "SKILL_SOURCE", src)
+    args = ["--project", str(project), "--platforms", "claude"]
+    code, report = _run_main(inst, capsys, *args)
+    assert code == 0, report
+    before = (dest / "SKILL.md").read_bytes()
+    marker = dest / "old-only.md"
+    marker.write_text("before update", encoding="utf-8")
+
+    original_rename = Path.rename
+
+    def interrupt_after_move(path, target):
+        result = original_rename(path, target)
+        if path == dest and Path(target).name == "old":
+            raise KeyboardInterrupt
+        return result
+
+    def interrupt_dev_activation(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "rename", interrupt_after_move)
+    if dev:
+        args.append("--dev")
+    if interrupt_at == "stage":
+        monkeypatch.setattr(inst.os, "symlink", interrupt_dev_activation)
+    code, report = _run_main(inst, capsys, *args, "--update")
+
+    assert code == 130 and report["error"] == "terminated"
+    assert marker.read_text(encoding="utf-8") == "before update"
+    assert (dest / "SKILL.md").read_bytes() == before
+    assert inst._has_marker(dest)
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+def test_dev_link_registration_failure_keeps_previous_copy_for_recovery(inst, tmp_path, monkeypatch):
+    src = _fake_source(tmp_path)
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+    (dest / "old-only.md").write_text("recover me", encoding="utf-8")
+
+    def fail(_dest, _source):
+        raise OSError("synthetic registry error")
+
+    # Probe symlink support on the fixture volume, then let install_copy create its own isolated staged link.
+    probe = tmp_path / "probe-link"
+    try:
+        probe.symlink_to(src, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {exc}")
+    probe.unlink()
+    monkeypatch.setattr(inst, "_register_link", fail)
+    with pytest.raises(inst.InstallError, match="previous install kept"):
+        inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
+
+    [old] = dest.parent.glob(".ultron-new-*/old/old-only.md")
+    assert old.read_text(encoding="utf-8") == "recover me"
+    assert dest.is_symlink() and dest.resolve() == src
+
+
+@pytest.mark.parametrize("stage", ["interrupted", "completed"])
+def test_copy_update_of_registered_link_retains_source(inst, fake_home, tmp_path, monkeypatch, stage):
+    src = _fake_source(tmp_path)
+    dest = fake_home / "skills" / "ultron"
+    dest.parent.mkdir()
+    try:
+        dest.symlink_to(src, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {exc}")
+    inst._register_link(dest, src)
+    original_rename = Path.rename
+
+    def rename(path, destination):
+        result = original_rename(path, destination)
+        if path == dest and stage == "interrupted":
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename)
+    if stage == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            inst.install_copy(src, dest, inst.runtime_info())
+        assert dest.is_symlink() and dest.resolve() == src
+        assert inst._has_marker(dest)
+    else:
+        assert inst.install_copy(src, dest, inst.runtime_info()) == "updated"
+        assert not dest.is_symlink() and inst._has_marker(dest)
+        assert not inst._read_registry()
+    assert (src / "SKILL.md").is_file()
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+def test_installer_reports_ctrl_c_as_one_json_object(inst, monkeypatch, capsys):
+    def interrupted(**kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(inst, "run_install", interrupted)
+    code, report = _run_main(inst, capsys, "--platforms", "claude")
+    assert code == 130 and report["error"] == "terminated"
 
 
 def _inherited_everyone_read(path: Path) -> bool:

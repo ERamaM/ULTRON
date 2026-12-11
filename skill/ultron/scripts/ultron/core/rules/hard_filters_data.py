@@ -285,13 +285,18 @@ ONSITE_BENEFIT_CONTEXT_TERMS = {
     "wellness",
     "childcare",
     "nursery",
+    "nurseries",
     "gym",
+    "gyms",
     "fitness",
     "catering",
     "cafeteria",
+    "cafeterias",
     "meals",
     "lunch",
+    "lunches",
     "massage",
+    "massages",
     "parking",
     "perks",  # campaign E14: "onsite perks, including catered lunches" (Upstart)
 }

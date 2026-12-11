@@ -28,9 +28,9 @@ def test_listing_sites_seen_in_quick_search_are_aggregators(host):
 def test_listing_pages_of_these_sites_are_not_employer_pages():
     from ultron.stages.scout_resolve import classify_find
 
-    for url in ("https://dailyremote.com/remote-ai-engineer-jobs",
-                "https://www.glassdoor.co.in/Job/remote-senior-llm-engineer-jobs-SRCH_IL.0,6_IS12563_KO7,26.htm"):
-        assert classify_find(url).outcome == "aggregator"
+    assert classify_find("https://dailyremote.com/remote-ai-engineer-jobs").outcome == "aggregator"
+    excluded = classify_find("https://www.glassdoor.co.in/Job/remote-senior-llm-engineer-jobs.htm")
+    assert (excluded.outcome, excluded.reason) == ("rejected", "blocked_source")
 
 
 @pytest.mark.parametrize(("url", "expected"), [
@@ -101,3 +101,8 @@ def test_a_site_reposting_other_employers_postings_is_an_aggregator():
 
     assert is_aggregator_host("www.dreamworkhq.com")
     assert is_aggregator_host("dreamworkhq.com")
+
+
+@pytest.mark.parametrize("host", ["arc.net", "startup.com", "join.de", "hiring.com", "reed.com", "jobs.bosch", "web3.com"])
+def test_ordinary_labels_do_not_mark_other_hosts_as_aggregators(host):
+    assert not is_aggregator_host(host)

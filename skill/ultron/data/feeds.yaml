@@ -2,10 +2,20 @@
 # seed discovery. Fields: id (source label, becomes source_type "feed:<id>"), kind (json | rss | text),
 # url, parser (key of ultron.core.feeds.collectors.COLLECTORS), enabled, and per-parser options
 # (max_pages, max_items, max_comments, max_companies, urls, items_url, exclude_names).
+# scope_locations: explicit preferred locations for a regional source; absent means unrestricted.
+# company_hints: false -> use listings without proposing the employers for ATS verification.
 # company_list: true  -> rows are company names (or board links), not job postings: every named
 #                        company without a recognised ATS board becomes a seed proposal.
 sources:
   - {id: arbeitnow, kind: json, url: "https://www.arbeitnow.com/api/job-board-api", parser: arbeitnow, enabled: true, max_pages: 3}
+  - id: teaching_vacancies
+    kind: json
+    url: "https://teaching-vacancies.service.gov.uk/api/v1/jobs.json"
+    parser: teaching_vacancies
+    enabled: true
+    max_pages: 6
+    scope_locations: [united kingdom, uk, england, great britain, britain]
+    company_hints: false
   - {id: himalayas, kind: json, url: "https://himalayas.app/jobs/api", parser: himalayas, enabled: true, max_pages: 3}
   - {id: remotive, kind: json, url: "https://remotive.com/api/remote-jobs", parser: remotive, enabled: true}
   - {id: remoteok, kind: json, url: "https://remoteok.com/api", parser: remoteok, enabled: true}
@@ -35,7 +45,7 @@ sources:
   - {id: github_awesome, kind: text, url: "https://raw.githubusercontent.com/remoteintech/remote-jobs/master/README.md", parser: github_awesome, enabled: true, company_list: true}
   - id: hn_who_is_hiring
     kind: json
-    url: "https://hn.algolia.com/api/v1/search?query=%22Who%20is%20Hiring%22&tags=story&hitsPerPage=1"
+    url: "https://hn.algolia.com/api/v1/search_by_date?query=%22Who%20is%20hiring%22&tags=story,author_whoishiring&hitsPerPage=5"
     items_url: "https://hn.algolia.com/api/v1/items"
     parser: hn_who_is_hiring
     enabled: true

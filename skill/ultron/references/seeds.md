@@ -15,22 +15,21 @@ this profile, so later runs reuse them.
   (`linked: true` = already verified for this profile) and `companies`, every company already in the
   inventory (boards of related profiles included). Use the samples as examples of the kind of company
   that fits, and never propose a company listed in `companies`.
-- Pick companies that **hire for this profile's roles in its region and sector**: read the profile's
-  `criteria` (target titles, `sectors`, `location_scope.preferred`, `specialties`) and
-  `query_templates.technologies`. Mix well-known employers with smaller and mid-size companies;
-  the goal is coverage beyond the obvious names.
-- Sources: your own knowledge, your web search tool (e.g. "<sector> companies hiring remote <region>",
-  "<technology> startups <country>", lists of top employers in the sector), and any careers pages you
-  come across while searching.
-- Prefer companies that hire through a supported ATS (see below); when you already know the board,
-  say so in the proposal. For a non-European profile (e.g. LATAM), pick companies that hire in the
-  profile's own regions (regional tech employers, international companies hiring remotely there),
-  not European ones.
-- Outside technology (healthcare, public sector, retail...) many employers use careers systems outside
-  the 21 supported vendors, so fewer proposals verify. Still propose the full number: large employers
-  (hospital groups, universities, retailers) often use Workday or iCIMS, which you can propose with
-  their careers URL. Search by sector and place ("<role> jobs <city> <employer type>", "<employer> careers")
-  rather than by remote or technology terms.
+- Pick companies that **hire for this profile's roles in its region and sector**. Use
+  `criteria.target_titles`, `role_focus_terms`, `sectors` and `location_scope`, then use
+  `query_templates.regions` and `localized_titles` for the names employers use in that market.
+- In each proposal batch, include sizeable employers that recruit for the function in the target
+  market, plus a mix of smaller and mid-size employers. For a role that spans industries, include
+  in-house teams at established employers in the sectors the profile permits. Consider company size
+  and local hiring presence separately. A regional employer or the local operation of an
+  international employer can fit when it hires in the requested region and work mode.
+- Within the existing search and proposal budgets, look for the local role title and place together
+  with the industry or employer type. Use official careers links or in-scope postings already found
+  in the run as evidence. Where sector is open, look for the role on company careers pages across
+  several industries. Use technology terms when they describe the role.
+- Prefer boards linked from employers? official careers pages where available. Larger employers may use an enterprise
+  ATS or run their own careers site. When a board uses an unsupported system, use any individual
+  posting found on the employer's careers site through the normal web-search workflow.
 
 ## Seed rounds (profiles with a seed deficit)
 

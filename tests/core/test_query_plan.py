@@ -1,5 +1,8 @@
+import pytest
+
 from ultron.core.discovery.localized_queries import localized_role_titles
 from ultron.core.discovery.query_plan import build_query_plan, work_mode_term
+from ultron.core.web_search.query_builder import build_queries
 
 INTENT = "(jobs OR careers OR apply)"
 
@@ -46,6 +49,72 @@ def test_work_mode_term():
     assert work_mode_term({}) == ""
 
 
+@pytest.mark.parametrize("builder", [build_query_plan, build_queries])
+def test_local_sector_queries_use_the_existing_plan_slots(builder):
+    profile = _profile(
+        ["Senior Brand Strategist", "Campaign Manager"], ["Ontario", "Quebec"],
+        sectors=["consumer_retail", "finance_insurance"], remote_policy={"required": "full_remote"},
+    )
+    profile["query_templates"] = {"site_scopes": ["boards.greenhouse.io", "jobs.lever.co", "jobs.ashbyhq.com"]}
+    cap = 12
+
+    plan = builder(profile, cap)
+
+    assert len(plan) == len(set(plan)) == cap
+    assert any(query.startswith("site:") for query in plan)
+    assert any(query.startswith('"Senior Brand Strategist" Ontario remote ') and query.endswith(INTENT)
+               for query in plan)
+    assert any(query.startswith('"Senior Brand Strategist" Ontario remote careers ') and '"retail"' in query
+               for query in plan[:6])
+    assert any(query.startswith('"Campaign Manager" Quebec remote careers ') and '"insurance"' in query
+               for query in plan[:6])
+
+
+@pytest.mark.parametrize("builder", [build_query_plan, build_queries])
+def test_local_sector_queries_keep_the_local_language_share(builder):
+    profile = _profile(["Process Engineer", "Quality Engineer"], ["Spain"], sectors=["manufacturing_industrial"])
+    profile["query_templates"] = {"site_scopes": ["boards.greenhouse.io", "jobs.lever.co", "jobs.ashbyhq.com"]}
+
+    plan = builder(profile, 12)
+
+    assert len(plan) == len(set(plan)) == 12
+    assert len([query for query in plan if "vacantes" in query]) == 4
+    assert any(query.startswith('"Process Engineer" Spain careers') and '"manufacturing"' in query
+               for query in plan[:6])
+
+
+@pytest.mark.parametrize("builder", [build_query_plan, build_queries])
+def test_profiles_without_a_sector_still_search_direct_careers(builder):
+    profile = _profile(["Campaign Manager", "Brand Strategist"], ["Ontario"])
+    profile["query_templates"] = {"site_scopes": ["boards.greenhouse.io", "jobs.lever.co", "jobs.ashbyhq.com"]}
+
+    plan = builder(profile, 8)
+
+    assert len(plan) <= 8
+    assert '"Campaign Manager" Ontario careers' in plan[:5]
+    assert len([query for query in plan if query.endswith(" careers")]) == 1
+
+
+def test_sweep_uses_focus_terms_when_the_profile_has_no_target_titles():
+    profile = _profile([], ["Mexico"], role_focus_terms=["Process Engineer"])
+
+    plan = build_query_plan(profile, 12)
+
+    assert len(plan) <= 12
+    assert any(query.startswith('"Process Engineer" Mexico ') for query in plan)
+    assert len([query for query in plan if "vacantes" in query]) == 4
+    assert any('"Ingeniero de Procesos"' in query for query in plan)
+
+
+def test_quick_explicit_override_never_injects_profile_sector_queries():
+    profile = _profile(["Brand Strategist"], ["Ontario"], sectors=["consumer_retail"])
+
+    plan = build_queries(profile, 12, query="advertising openings")
+
+    assert plan and all("advertising openings" in query for query in plan)
+    assert not any('"retail"' in query for query in plan)
+
+
 def test_controller_translation_is_not_the_device_word():
     profile = _profile(["Financial Controller"], ["Madrid", "Lisboa"])
     titles = localized_role_titles(profile, ("es", "pt"))
@@ -68,7 +137,6 @@ def test_plans_never_carry_a_site_scope_on_a_blocked_host():
     # Session ab-mat1: a profile's site_scopes listed a vendor host that blocked_final_domains names.
     from ultron.core.discovery.blocked_sources import blocked_source_domains
     from ultron.core.discovery.query_plan import blocked_site_scopes
-    from ultron.core.web_search.query_builder import build_queries
 
     blocked = f"jobs.{blocked_source_domains()[0]}"
     profile = _scoped_profile(["jobs.lever.co", blocked, f"site:{blocked.upper()}/careers", "teamtailor.com"])
@@ -96,3 +164,17 @@ def test_bundled_profiles_and_default_hosts_name_no_blocked_site_scope():
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         if isinstance(document, dict) and isinstance(document.get("query_templates"), dict):
             assert blocked_site_scopes(document) == [], path.name
+
+
+def test_regional_denials_apply_to_profile_scopes_and_user_search_overrides():
+    from ultron.core.discovery.query_plan import blocked_site_scopes
+    from ultron.core.web_search.query_builder import build_queries
+
+    denied = ["jobs.indeed.co.nz", "https://employers.glassdoor.co.in:443/jobs", "jp.michaelpage.co.jp", "remote.es"]
+    allowed = "indeed.example.com"
+    profile = _scoped_profile([*denied, allowed])
+    assert blocked_site_scopes(profile) == denied
+    for plan in (build_query_plan(profile, 40), build_queries(profile, 40)):
+        assert any(f"site:{allowed}" in query for query in plan)
+        assert not any(scope in query for scope in denied for query in plan)
+    assert build_queries(profile, 10, query='engineer site:"jobs.indeed.co.nz:443"') == []

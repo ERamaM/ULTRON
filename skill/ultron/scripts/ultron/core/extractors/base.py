@@ -12,6 +12,7 @@ from ultron.core.ats.vendors import canonical_domain_for_vendor, match_vendor_by
 from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired
 from ultron.core.extractors.location_labels import (
     is_location_label,
+    postal_location_after_hybrid,
     reads_as_place_name,
     value_after_location_label,
 )
@@ -31,6 +32,7 @@ from ultron.core.rules.hard_filters_signals import has_closed_status_phrase, has
 from ultron.core.rules.term_matching import normalize_text
 
 _LOCATION_MARKER_RE = re.compile(r"\b(?:location|based in|located in|" + "|".join(EXTRACTOR_LOCATION_MARKERS) + r")\b")
+_RELOCATION_BENEFIT_RE = re.compile(r"^(?:a |an )?relocation (?:package|assistance|support|benefits?)\b")
 APPLY_HINT_TERMS = ("apply", "submit application", "apply now", "send application", "accepting applications")
 LOCATION_LABEL_TERMS = ("location", "ubicación", "ubicacion", "where", "location:")
 GENERIC_COMPANY_TERMS = (
@@ -269,7 +271,7 @@ def _is_location_like_line(line: str) -> bool:
     if len(clean) > 80 or is_location_label(clean) or clean.endswith(":"):
         return False
     low = clean.lower()
-    if any(token in low for token in LOCATION_VERB_HINTS):
+    if _RELOCATION_BENEFIT_RE.match(low) or any(token in low for token in LOCATION_VERB_HINTS):
         return False
     if clean.count(".") >= 2:
         return False
@@ -503,7 +505,8 @@ def _parse_generic_with_provenance(
     location, location_source = _pick_best_candidate_with_source(
         location_candidates, page_url=page.final_url, field="location"
     )
-    location = clean_text(location)
+    if location.casefold() == "hybrid" and (postal_location := postal_location_after_hybrid(lines)):
+        location, location_source = postal_location, "line_heuristic"
 
     remote_candidates = [
         (structured.get("remote_text", ""), "jsonld"),

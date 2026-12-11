@@ -66,6 +66,17 @@ def _split_inline_code(line: str) -> list[tuple[str, bool]]:
     return parts
 
 
+def _code_span_ranges(line: str) -> list[tuple[int, int]]:
+    """Return the ``[start, end)`` offsets of the inline code spans in ``line``."""
+    ranges: list[tuple[int, int]] = []
+    pos = 0
+    for segment, is_code in _split_inline_code(line):
+        if is_code:
+            ranges.append((pos, pos + len(segment)))
+        pos += len(segment)
+    return ranges
+
+
 def _rewrite_target(
     raw_target: str,
     *,
@@ -135,13 +146,18 @@ def transform_markdown(
             out_lines.append(line)
             continue
 
-        rebuilt: list[str] = []
-        for segment, is_code in _split_inline_code(line):
-            if is_code:
-                rebuilt.append(segment)
-            else:
-                rebuilt.append(_MD_LINK_RE.sub(_replace_match, segment))
-        out_lines.append("".join(rebuilt))
+        # Match links on the whole line so a code-span label like [`path`](target) is still seen as one link,
+        # then leave alone any link that starts in a code span or whose target lies in one.
+        spans = _code_span_ranges(line)
+
+        def _replace_outside_code(match: re.Match[str], spans: list[tuple[int, int]] = spans) -> str:
+            target_start, target_end = match.span(2)
+            in_code = any(
+                start <= match.start() < end or (target_start < end and start < target_end) for start, end in spans
+            )
+            return match.group(0) if in_code else _replace_match(match)
+
+        out_lines.append(_MD_LINK_RE.sub(_replace_outside_code, line))
 
     return "".join(out_lines)
 

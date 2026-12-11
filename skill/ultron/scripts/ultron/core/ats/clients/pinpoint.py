@@ -6,6 +6,7 @@ import logging
 
 from ultron.core.ats.clients.base import (
     UNCHECKED_ERRORS,
+    AtsClientError,
     AtsHTTPClient,
     AtsPosting,
     locator_url,
@@ -47,21 +48,22 @@ def fetch_pinpoint_jobs(
     host = f"{board_identifier}.pinpointhq.com"
     # ``/api/jobs`` answers 404 on every board now; ``postings.json`` serves ``{"data": [...]}`` (issue #176).
     api_url = locator_url(host, "postings.json")
+    api_error = None
     try:
         payload = client.request_json(api_url, timeout=timeout)
     except UNCHECKED_ERRORS:
         raise
-    except HttpError as exc:
-        if exc.status_code == 404:
-            raise
-        logger.warning("pinpoint api fetch failed board=%s err=%s; falling back to HTML scraping",
-                       board_identifier, exc)
-        payload = None
     except Exception as exc:
-        logger.warning("pinpoint api fetch failed board=%s err=%s; falling back to HTML scraping",
-                       board_identifier, exc)
+        if isinstance(exc, HttpError) and exc.status_code == 404:
+            raise
+        logger.warning("pinpoint api fetch failed for board=%s (%s); trying the board page",
+                       board_identifier, type(exc).__name__)
+        api_error = exc
         payload = None
     if isinstance(payload, dict):
+        # The current API envelope is authoritative when its data array is empty.
+        if payload.get("data") == []:
+            return []
         jobs = payload.get("data", payload.get("jobs"))
     else:
         jobs = payload
@@ -82,4 +84,8 @@ def fetch_pinpoint_jobs(
                 apply_url=apply_url,
             )
         )
-    return out
+    if out or (isinstance(jobs, list) and not jobs):
+        return out
+    if api_error is not None:
+        raise api_error
+    raise AtsClientError("unparseable_board")

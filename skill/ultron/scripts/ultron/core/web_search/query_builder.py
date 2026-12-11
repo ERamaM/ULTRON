@@ -4,7 +4,12 @@ from itertools import product
 
 from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries
-from ultron.core.discovery.query_plan import allowed_site_scopes, without_blocked_sites, work_mode_term
+from ultron.core.discovery.query_plan import (
+    allowed_site_scopes,
+    mix_employer_queries,
+    without_blocked_sites,
+    work_mode_term,
+)
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
 
@@ -118,6 +123,7 @@ def build_queries(profile: dict, max_queries: int, *, query: str | None = None) 
     # Keep the first exact-title searches and give specialties a share of the same budget.
     specialty_queries = _specialty_queries(profile, regions, mode, hosts, limit)
     final = list(dict.fromkeys([*plan[:2], *specialty_queries, *plan[2:]]))[:limit]
+    final = mix_employer_queries(profile, final, limit, titles=titles, regions=regions, mode=mode)
     # Preserve the Workday role rotation when localization reserves some of the Quick budget.
     return without_blocked_sites(interleave_localized_queries(
         profile, final, limit, mode=mode, priority_scope=f"site:{_WORKDAY_HOST} ", specialties=local_specialties,

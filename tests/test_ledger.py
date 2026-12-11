@@ -42,6 +42,29 @@ def test_record_run_upsert():
         assert conn.execute("SELECT COUNT(*), roles_kept FROM runs").fetchone() == (1, 5)
 
 
+def test_backfilling_an_earlier_run_does_not_replace_the_latest_observation():
+    earlier = datetime(2026, 8, 1, tzinfo=UTC)
+    later = datetime(2026, 9, 1, tzinfo=UTC)
+    job = _row()
+    latest = job.model_copy(update={"title": "Data Platform Engineer"})
+
+    with closing(ledger.connect()) as conn:
+        for run_id, started, row in (("later", later, latest), ("earlier", earlier, job)):
+            summary = RunSummary(run_id=run_id, started_at=started, ended_at=started, ats_pages_opened=1,
+                                 roles_kept=1, discard_counts={}, full_query_log=[])
+            ledger.record_run(conn, run_id, summary, "profile", "fast")
+            ledger.record_occurrences(conn, run_id, [row])
+
+        query = "SELECT first_seen_run_id, last_seen_run_id, title, first_seen, last_seen, times_seen FROM jobs"
+        assert conn.execute(query).fetchone() == (
+            "earlier", "later", latest.title, earlier.isoformat(), later.isoformat(), 2,
+        )
+        ledger.record_occurrences(conn, "later", [])
+        assert conn.execute(query).fetchone() == (
+            "earlier", "earlier", job.title, earlier.isoformat(), earlier.isoformat(), 1,
+        )
+
+
 def test_removal_restores_previous_details_and_preserves_review():
     from ultron.storage import review
 

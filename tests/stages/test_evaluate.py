@@ -109,6 +109,7 @@ def test_pending_batch_is_compact(tmp_path, capsys):
     assert len(out["items"]) == 2
     assert all(len(i["body_excerpt"]) <= 1500 for i in out["items"])
     assert all("geo_excerpt" in i for i in out["items"])
+    assert all("decision_evidence" not in i for i in out["items"])
     assert out["items"][0]["identity_key"] == rows[0]["identity_key"]
     # recorded ones drop out of pending
     p = _write(tmp_path, [{"identity_key": rows[0]["identity_key"], "evaluation": _ev()}])
@@ -302,3 +303,71 @@ def test_a_covered_region_missing_the_profiles_country_says_none_is_in_scope():
     out = compact_place_list(places, ("Germany",))
     assert "covering most of Europe, none in the profile's scope (e.g." in out
     assert "Germany" not in out.split("(e.g.")[0]
+
+
+def test_pending_includes_decision_evidence_from_beyond_preview(capsys):
+    run_id = _filtered(capsys)
+    run = runs.load_run(run_id)
+    run["profile_snapshot"]["prompt"] = (
+        "Exclude care homes, outpatient facilities and gambling. No people management. Salary floor USD 90000. "
+        "Snowmobile operator licence required. A private note never copied."
+    )
+    runs._write_run(run_id, run)
+    out_dir = runs.run_dir(run_id)
+    row = runs.read_jsonl(out_dir / "ambiguous.jsonl")[0]
+    filler = "We coordinate care with regional providers. " * 55
+    restrictions = "Candidates must reside in California."
+    hiring = "We cannot hire in New York or Nevada."
+    setting = "This position is in one of our care homes."
+    sector = "The employer operates gambling venues."
+    management = "You will oversee six direct reports."
+    qualification = "A snowmobile operator licence is required."
+    salary = "Base salary for California: USD 55,000 - 65,000 per year (gross)."
+    row["job"]["body_text"] = (
+        f"{filler}\n{restrictions}\n{hiring}\n{setting}\n{sector}\n{management}\n{qualification}\n{salary}"
+    )
+    runs.write_jsonl(out_dir / "ambiguous.jsonl", [row])
+
+    assert main(["evaluate", "pending", "--run", run_id, "--limit", "1"]) == 0
+    item, = json.loads(capsys.readouterr().out)["items"]
+    assert item["body_excerpt"] == filler[:1500]
+    assert "A private note" not in json.dumps(item)
+    evidence = item["decision_evidence"]
+    assert evidence["eligibility_quotes"] == [restrictions]
+    assert {hiring, setting, sector, management, qualification} <= set(evidence["requirement_quotes"])
+    pay, = evidence["salary_disclosures"]
+    assert (pay["low"], pay["high"], pay["currency"], pay["period"]) == (55000, 65000, "USD", "annual")
+    assert (pay["compensation_type"], pay["gross_or_net"]) == ("base", "gross")
+    assert "California" in pay["snippet"]
+
+
+def test_pending_bounds_decision_evidence_for_larger_posting(capsys):
+    run_id = _filtered(capsys)
+    out_dir = runs.run_dir(run_id)
+    row = runs.read_jsonl(out_dir / "ambiguous.jsonl")[0]
+    preview = "This position involves technical discovery. " * 55
+    requirements = [f"Requirement {i}: You must document operational procedures before launch." for i in range(50)]
+    salaries = [f"Annual salary: USD {58000 + 1000 * i:,} per year." for i in range(8)]
+    row["job"]["body_text"] = "\n".join((preview, *requirements, *salaries))
+    runs.write_jsonl(out_dir / "ambiguous.jsonl", [row])
+
+    assert main(["evaluate", "pending", "--run", run_id, "--limit", "1"]) == 0
+    item, = json.loads(capsys.readouterr().out)["items"]
+    evidence = item["decision_evidence"]
+    assert evidence["quotes_omitted"] is True
+    assert 0 < sum(map(len, evidence["requirement_quotes"])) <= 800
+    assert all(quote in requirements for quote in evidence["requirement_quotes"])
+    assert evidence["salary_disclosures_omitted"] is True
+    assert len(evidence["salary_disclosures"]) == 4
+
+
+
+def test_salary_evidence_omits_a_range_cut_at_the_scan_boundary():
+    from ultron.salary.display import SALARY_SCAN_CHARS, evaluation_salary_evidence
+
+    completed = "Annual base salary: USD 130,000 - 150,000 per year. "
+    partial = "Annual base salary: USD 90,000"
+    text = completed + " " * (SALARY_SCAN_CHARS - len(completed) - len(partial)) + partial + " - 120,000 per year."
+    evidence = evaluation_salary_evidence(text)
+    assert evidence["salary_disclosures_omitted"] is True
+    assert [(item["low"], item["high"]) for item in evidence["salary_disclosures"]] == [(130_000, 150_000)]

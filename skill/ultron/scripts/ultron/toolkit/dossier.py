@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ultron.core.ats.registry import extract_seed_from_url
-from ultron.core.extractors.text import collapse_whitespace
+from ultron.core.extractors.text import BODY_SCAN_LIMIT, EVIDENCE_SENTENCE_BREAK, collapse_whitespace
 from ultron.core.models import ExtractedJob
 from ultron.core.ranker.lexical import role_evidence_terms
 from ultron.core.rules.geography import build_geo_body_excerpt
@@ -78,46 +78,6 @@ _ROLE_CLAUSES = (
     "responsibilities", "you will", "you'll", "requirements", "years of experience", "years of professional",
     "what you bring", "what you will do", "what you'll do", "we are looking for", "required qualifications",
 )
-_SENTENCE = re.compile(r"[\r\n]+|(?<=[.!?]) (?=[A-Z])")
-
-
-BODY_SCAN_LIMIT = 80_000
-_CONTINUATION = re.compile(r"(?:unless|except|provided)\b", re.IGNORECASE)
-_DANGLING = re.compile(r"\b(?:is|are|be|must|not|in|from|within|of|to|and|or|es|de|en|desde|est|pas)\Z", re.IGNORECASE)
-_SENTENCE_END = ".!?"
-_INLINE_PUNCTUATION = ".,;:!?"
-
-
-def _append_fragment(lines: list[list[str]], fragment: str) -> None:
-    if not lines or not lines[-1][-1] or not fragment:
-        lines.append([fragment])
-        return
-    previous = lines[-1][-1]
-    if fragment[0] in _INLINE_PUNCTUATION or _CONTINUATION.match(fragment) or (
-        previous[-1] not in _SENTENCE_END and (fragment[0].islower() or _DANGLING.search(previous))
-    ):
-        lines[-1].append(fragment)
-    else:
-        lines.append([fragment])
-
-
-def evidence_sentences(body: str) -> list[str]:
-    """Split bounded source text while retaining wrapped clauses and inline punctuation."""
-    lines: list[list[str]] = []
-    for line in body[:BODY_SCAN_LIMIT].splitlines():
-        # ATS text may use newlines between inline HTML nodes as well as paragraphs.
-        for fragment in _SENTENCE.split(line.strip()):
-            _append_fragment(lines, fragment)
-    sentences = [
-        group[0] + "".join(part if part[0] in _INLINE_PUNCTUATION else f" {part}" for part in group[1:])
-        for group in lines
-    ]
-    # When the scan stops mid-body, the final line may be a partial sentence.
-    if len(body) > BODY_SCAN_LIMIT and sentences:
-        sentences.pop()
-    return list(dict.fromkeys(" ".join(line.split()) for line in sentences if line.strip()))
-
-
 def role_excerpt(body_text: str, *, detail: bool, profile: dict | None = None) -> str:
     """Extract posting responsibilities and qualifications within the response budget."""
     limit = DETAIL_ROLE_EXCERPT if detail else ROLE_EXCERPT
@@ -127,7 +87,7 @@ def role_excerpt(body_text: str, *, detail: bool, profile: dict | None = None) -
     signals = role_evidence_terms(profile or {})
     text = text[:BODY_SCAN_LIMIT]
     present_signals = find_terms(text, signals)
-    sentences = [sentence.strip() for sentence in _SENTENCE.split(text) if sentence.strip()]
+    sentences = [sentence.strip() for sentence in EVIDENCE_SENTENCE_BREAK.split(text) if sentence.strip()]
     def priority(sentence: str) -> int:
         return 2 * len(find_terms(sentence, present_signals)) + bool(find_terms(sentence, _ROLE_CLAUSES))
     scored = [(priority(sentence), sentence) for sentence in dict.fromkeys(sentences)]

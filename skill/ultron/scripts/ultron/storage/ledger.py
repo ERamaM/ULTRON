@@ -15,7 +15,7 @@ from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
 from ultron.storage.board_catalog import create_tables as create_catalog_tables
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -307,6 +307,13 @@ def _apply_v10(conn: sqlite3.Connection) -> None:
     create_catalog_tables(conn)
 
 
+def _apply_v11(conn: sqlite3.Connection) -> None:
+    """Preserve watchlist locators separately from normalized ledger keys."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(watchlist)")}
+    if "board_identifier" not in columns:
+        conn.execute("ALTER TABLE watchlist ADD COLUMN board_identifier TEXT NOT NULL DEFAULT ''")
+
+
 def migrate(conn: sqlite3.Connection) -> int:
     """Upgrade the ledger in one locked transaction, retaining foreign-key enforcement."""
     conn.commit()
@@ -374,6 +381,9 @@ def _migrate_locked(conn: sqlite3.Connection, check_foreign_keys: bool) -> int:
             if version == 9:
                 _apply_v10(conn)
                 version = 10
+            if version == 10:
+                _apply_v11(conn)
+                version = 11
                 conn.execute(f"PRAGMA user_version = {version}")
             if check_foreign_keys and conn.execute("PRAGMA foreign_key_check").fetchone():
                 raise sqlite3.IntegrityError("ledger migration failed foreign key validation")
@@ -446,32 +456,32 @@ def occurrence_details(payload: str | None) -> dict:
     return dict(zip(fields, json.loads(payload), strict=False))
 
 
+def _occurrence_at_edge(conn: sqlite3.Connection, key: str, *, latest: bool = False) -> tuple | None:
+    direction = "DESC" if latest else "ASC"
+    return conn.execute(
+        "SELECT o.run_id, COALESCE(s.created_at, o.seen_at), o.details_json FROM job_occurrences o"
+        " LEFT JOIN run_scopes s ON s.run_id = o.run_id WHERE o.identity_key = ?"
+        f" ORDER BY COALESCE(julianday(s.created_at), julianday(o.seen_at)) {direction}, o.rowid {direction} LIMIT 1",
+        (key,),
+    ).fetchone()
+
+
+def _refresh_job_observations(conn: sqlite3.Connection, key: str) -> None:
+    first_run, first_seen, _ = _occurrence_at_edge(conn, key) or (None, None, None)
+    last_run, last_seen, details = _occurrence_at_edge(conn, key, latest=True) or (None, None, None)
+    if details is not None:
+        conn.execute(f"UPDATE jobs SET {_SET_DETAILS} WHERE identity_key = ?", (*_expand_snapshot(details), key))
+    conn.execute(
+        "UPDATE jobs SET first_seen = COALESCE(?, first_seen), last_seen = COALESCE(?, last_seen),"
+        " first_seen_run_id = ?, last_seen_run_id = ? WHERE identity_key = ?",
+        (first_seen, last_seen, first_run, last_run, key),
+    )
+
+
 def _remove_occurrence(conn: sqlite3.Connection, run_id: str, key: str) -> None:
     conn.execute("DELETE FROM job_occurrences WHERE run_id = ? AND identity_key = ?", (run_id, key))
-    first = conn.execute(
-        "SELECT run_id, seen_at FROM job_occurrences WHERE identity_key = ? ORDER BY rowid LIMIT 1",
-        (key,),
-    ).fetchone()
-    last = conn.execute(
-        "SELECT run_id, seen_at, details_json FROM job_occurrences WHERE identity_key = ? ORDER BY rowid DESC LIMIT 1",
-        (key,),
-    ).fetchone()
-    first_run, first_seen = first or (None, None)
-    last_run, last_seen, details = last or (None, None, None)
-    if details is not None:
-        conn.execute(
-            f"UPDATE jobs SET {_SET_DETAILS} WHERE identity_key = ? AND last_seen_run_id = ?",
-            (*_expand_snapshot(details), key, run_id),
-        )
-    conn.execute(
-        "UPDATE jobs SET times_seen = MAX(0, times_seen - 1),"
-        " first_seen = CASE WHEN first_seen_run_id = ? THEN COALESCE(?, first_seen) ELSE first_seen END,"
-        " last_seen = CASE WHEN last_seen_run_id = ? THEN COALESCE(?, last_seen) ELSE last_seen END,"
-        " first_seen_run_id = CASE WHEN first_seen_run_id = ? THEN ? ELSE first_seen_run_id END,"
-        " last_seen_run_id = CASE WHEN last_seen_run_id = ? THEN ? ELSE last_seen_run_id END"
-        " WHERE identity_key = ?",
-        (run_id, first_seen, run_id, last_seen, run_id, first_run, run_id, last_run, key),
-    )
+    conn.execute("UPDATE jobs SET times_seen = MAX(0, times_seen - 1) WHERE identity_key = ?", (key,))
+    _refresh_job_observations(conn, key)
     conn.execute(
         "DELETE FROM jobs WHERE identity_key = ? AND times_seen = 0 AND review_state = 'unreviewed'"
         " AND review_changed_at IS NULL AND notes = ''"
@@ -505,10 +515,7 @@ def _record_occurrences(
                 "UPDATE job_occurrences SET details_json = ? WHERE identity_key = ? AND run_id = ?",
                 (snapshot, key, run_id),
             )
-            conn.execute(
-                f"UPDATE jobs SET {_SET_DETAILS} WHERE identity_key = ? AND last_seen_run_id = ?",
-                (*details, key, run_id),
-            )
+            _refresh_job_observations(conn, key)
             continue
 
         result[key] = conn.execute(
@@ -520,17 +527,13 @@ def _record_occurrences(
         )
         columns = ", ".join(_JOB_DETAILS)
         placeholders = ", ".join("?" for _ in details)
-        updates = ", ".join(f"{column} = excluded.{column}" for column in _JOB_DETAILS)
         conn.execute(
             f"INSERT INTO jobs (identity_key, first_seen, last_seen, times_seen, first_seen_run_id, last_seen_run_id, {columns})"
             f" VALUES (?, ?, ?, 1, ?, ?, {placeholders})"
-            " ON CONFLICT(identity_key) DO UPDATE SET times_seen = times_seen + 1, last_seen = excluded.last_seen,"
-            " first_seen = CASE WHEN jobs.times_seen = 0 THEN excluded.first_seen ELSE jobs.first_seen END,"
-            " last_seen_run_id = excluded.last_seen_run_id,"
-            " first_seen_run_id = COALESCE(jobs.first_seen_run_id, excluded.first_seen_run_id),"
-            f" {updates}",
+            " ON CONFLICT(identity_key) DO UPDATE SET times_seen = times_seen + 1",
             (key, now, now, run_id, run_id, *details),
         )
+        _refresh_job_observations(conn, key)
     for key in previous.keys() - result.keys():
         _remove_occurrence(conn, run_id, key)
     return result

@@ -74,12 +74,12 @@ def test_parse_generic_finds_date_via_regex_when_no_structured_date():
 def test_parse_generic_prefers_posted_date_over_earlier_updated_date():
     html = "<html><body><p>Last updated: 1 January 2023</p><p>Posted on 14 March 2026</p></body></html>"
     job = base.parse_generic(_page(html))
-    assert job.posting_date == "14 March 2026"
+    assert job.posting_date == "2026-03-14"
 
 
 def test_parse_generic_uses_posted_date_and_returns_none_without_dates():
     posted = base.parse_generic(_page("<html><body><p>Posted on 14 March 2026</p></body></html>"))
-    assert posted.posting_date == "14 March 2026"
+    assert posted.posting_date == "2026-03-14"
     empty = base.parse_generic(_page("<html><body><p>No calendar here.</p></body></html>"))
     assert empty.posting_date is None
 
@@ -736,3 +736,29 @@ def test_parse_generic_preserves_countries_after_twentieth_applicant_location():
     html = f'<script type="application/ld+json">{json.dumps(structured)}</script>'
     extracted = base.parse_generic(_page(html))
     assert extracted.applicant_locations.split(" | ") == countries
+
+
+def _jsonld_location(job_location: object) -> str:
+    from bs4 import BeautifulSoup
+
+    payload = json.dumps({"@type": "JobPosting", "title": "Engineer", "jobLocation": job_location})
+    soup = BeautifulSoup(f'<script type="application/ld+json">{payload}</script>', "html.parser")
+    return jsonld.extract_structured_fields(soup)["location"]
+
+
+def test_jsonld_address_as_text_or_list_gives_the_location():
+    assert _jsonld_location({"@type": "Place", "address": "Berlin, Germany"}) == "Berlin, Germany"
+    listed = {"@type": "Place", "address": [{"addressLocality": "Berlin", "addressCountry": "DE"}]}
+    assert _jsonld_location(listed) == "Berlin | DE"
+
+
+def test_jsonld_offices_each_keep_their_country():
+    offices = [
+        {"address": {"addressLocality": "Madrid", "addressRegion": "Madrid", "addressCountry": "ES"}},
+        {"address": {"addressLocality": "Lisbon", "addressRegion": "Lisboa", "addressCountry": "PT"}},
+        {"address": {"addressLocality": "Berlin", "addressCountry": "DE"}},
+    ]
+    assert _jsonld_location(offices) == "Madrid | ES | Lisbon | Lisboa | PT | Berlin | DE"
+    single = {"address": {"addressLocality": "Madrid", "addressRegion": "Comunidad", "addressCountry": "ES",
+                          "streetAddress": "Calle 1"}}
+    assert _jsonld_location(single) == "Madrid | Comunidad | ES"

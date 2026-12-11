@@ -26,7 +26,7 @@ def _watch(args: argparse.Namespace) -> int:
         presets.resolve(args.preset)
     except KeyError as exc:
         return fail("unknown_preset", str(exc.args[0]))
-    if _profile(args.profile) is None:
+    if profile_store.profile_origin(args.profile) is None:
         return fail("profile_not_found", f"profile not found: {args.profile}")
     emit(watch(args.profile, args.preset))
     return 0
@@ -49,12 +49,13 @@ def _change(args: argparse.Namespace) -> int:
     board = resolve_board_key(args.board)
     if board is None:
         return fail("invalid_board", "give a board URL on a supported ATS or a <vendor>:<board> key")
+    seed_key, company, locator = board
     with closing(ledger.connect()) as conn:
         if args.watchlist_command == "add":
-            watchlist.add(conn, args.profile, board[0], board[1])
+            watchlist.add(conn, args.profile, seed_key, company, board_identifier=locator)
         else:
-            watchlist.remove(conn, args.profile, board[0])
-    emit({"profile": args.profile, args.watchlist_command: board[0]})
+            watchlist.remove(conn, args.profile, seed_key)
+    emit({"profile": args.profile, args.watchlist_command: seed_key})
     return 0
 
 

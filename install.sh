@@ -9,6 +9,12 @@ set -eu
 ULTRON_REPO="${ULTRON_REPO:-https://github.com/ERamaM/ULTRON}"
 ULTRON_REF="${ULTRON_REF:-main}"
 
+fail() {
+    # All callers pass fixed messages without JSON metacharacters.
+    printf '{"error":"bootstrap_failed","detail":"%s"}\n' "$1"
+    exit 1
+}
+
 prepend_path() {
     for bin_dir in "$HOME/.local/bin" "$HOME/.cargo/bin"; do
         case ":$PATH:" in
@@ -43,50 +49,75 @@ download_to() {
     elif command -v wget >/dev/null 2>&1; then
         wget -qO "$dest" "$url"
     else
-        echo "[ultron] Error: curl or wget is required to download ULTRON." >&2
-        exit 1
+        fail "curl or wget is required to download ULTRON."
     fi
 }
 
 install_uv() {
     echo "[ultron] Python 3.12+ with venv not found; bootstrapping standalone uv + Python 3.12..." >&2
+    ensure_tmp_dir
+    uv_installer="$TMP_DIR/install-uv.sh"
     if command -v curl >/dev/null 2>&1; then
-        curl -LsSf --proto '=https' --tlsv1.2 https://astral.sh/uv/install.sh | sh >&2
+        curl -LsSf --proto '=https' --tlsv1.2 https://astral.sh/uv/install.sh -o "$uv_installer" ||
+            fail "Could not download the standalone uv installer."
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO- --https-only --max-redirect=0 https://releases.astral.sh/installers/uv/latest/uv-installer.sh | sh >&2
+        wget -qO "$uv_installer" --https-only --max-redirect=0 https://releases.astral.sh/installers/uv/latest/uv-installer.sh ||
+            fail "Could not download the standalone uv installer."
     else
-        echo "[ultron] Error: curl or wget is required to install uv." >&2
-        exit 1
+        fail "curl or wget is required to install uv."
     fi
+    sh "$uv_installer" >&2 || fail "The standalone uv installer failed."
     PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     export PATH
     if ! command -v uv >/dev/null 2>&1; then
-        echo "[ultron] Error: uv installed, but 'uv' executable was not found on PATH ($HOME/.local/bin)." >&2
-        exit 1
+        fail "Standalone uv installed but was not found on PATH."
     fi
 }
 
 TMP_DIR=""
+ensure_tmp_dir() {
+    if [ -z "$TMP_DIR" ]; then
+        TMP_DIR=$(mktemp -d) || fail "Could not create a temporary directory for ULTRON."
+    fi
+}
+
 # shellcheck disable=SC2329 # invoked from a trap
 cleanup() {
     if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
         rm -rf "$TMP_DIR"
     fi
 }
-trap cleanup EXIT INT TERM
+
+# shellcheck disable=SC2329 # invoked from a trap
+stop_bootstrap() {
+    printf '%s\n' '{"error":"terminated","detail":"ULTRON bootstrap was interrupted."}'
+    exit "$1"
+}
+
+trap_bootstrap_signals() {
+    trap 'stop_bootstrap 130' INT
+    trap 'stop_bootstrap 143' TERM
+    trap 'stop_bootstrap 129' HUP
+}
+
+trap cleanup EXIT
+trap_bootstrap_signals
 
 prepend_path
 
 SRC_DIR=""
-if [ -n "${0:-}" ] && [ -f "$0" ]; then
-    SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-    if is_source_dir "$SCRIPT_DIR"; then
-        SRC_DIR="$SCRIPT_DIR"
-    fi
-fi
-if [ -z "$SRC_DIR" ] && is_source_dir "$PWD"; then
-    SRC_DIR="$PWD"
-fi
+# A piped invocation has the shell's name as $0. Only an invoked file can select local sources.
+case "$0" in
+    */*|install.sh)
+        if [ -f "$0" ]; then
+            SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) ||
+                fail "Could not locate the directory containing install.sh."
+            if is_source_dir "$SCRIPT_DIR"; then
+                SRC_DIR="$SCRIPT_DIR"
+            fi
+        fi
+        ;;
+esac
 
 if [ -z "$SRC_DIR" ]; then
     # --dev links the skill and an editable runtime to the source folder, but a downloaded source is removed
@@ -100,15 +131,14 @@ if [ -z "$SRC_DIR" ]; then
         esac
     done
     if ! command -v tar >/dev/null 2>&1; then
-        echo "[ultron] Error: 'tar' is required to unpack the ULTRON archive." >&2
-        exit 1
+        fail "tar is required to unpack the ULTRON archive."
     fi
-    TMP_DIR=$(mktemp -d)
+    ensure_tmp_dir
     ARCHIVE="$TMP_DIR/ultron.tar.gz"
     ARCHIVE_URL="${ULTRON_REPO}/archive/refs/heads/${ULTRON_REF}.tar.gz"
     echo "[ultron] Downloading ULTRON (${ULTRON_REF}) from ${ULTRON_REPO}..." >&2
-    download_to "$ARCHIVE_URL" "$ARCHIVE"
-    tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+    download_to "$ARCHIVE_URL" "$ARCHIVE" || fail "Could not download the ULTRON archive."
+    tar -xzf "$ARCHIVE" -C "$TMP_DIR" || fail "Could not unpack the ULTRON archive."
     for dir in "$TMP_DIR"/*; do
         if [ -d "$dir" ] && is_source_dir "$dir"; then
             SRC_DIR="$dir"
@@ -116,8 +146,7 @@ if [ -z "$SRC_DIR" ]; then
         fi
     done
     if [ -z "$SRC_DIR" ]; then
-        echo "[ultron] Error: extracted archive did not contain install.py and skill/ultron/SKILL.md." >&2
-        exit 1
+        fail "The ULTRON archive did not contain install.py and skill/ultron/SKILL.md."
     fi
 fi
 
@@ -140,11 +169,9 @@ run_installer() {
     INSTALLER_SIGNALED=0
     trap 'forward_signal TERM' INT TERM HUP
     if [ "$INSTALLER_SIGNALED" -eq 1 ]; then
-        trap cleanup INT TERM
-        trap - HUP
-        return 143  # cancelled before the installer started
+        stop_bootstrap 143
     fi
-    { "$@" <&3 3<&- & } 3<&0
+    { "$@" <&3 3<&- >"$INSTALLER_REPORT" & } 3<&0
     INSTALLER_PID=$!
     if [ "$INSTALLER_SIGNALED" -eq 1 ]; then
         forward_signal TERM  # the signal arrived before INSTALLER_PID was known
@@ -161,8 +188,7 @@ run_installer() {
         fi
     done
     INSTALLER_PID=""
-    trap cleanup INT TERM
-    trap - HUP
+    trap_bootstrap_signals
     return "$status"
 }
 
@@ -170,6 +196,8 @@ run_installer() {
 # shell read the whole tail before running anything, so under `curl | sh` a child that reads stdin cannot
 # swallow the final `exit` and turn a failure into exit 0.
 {
+    ensure_tmp_dir
+    INSTALLER_REPORT="$TMP_DIR/install-report"
     rc=0
     if command -v uv >/dev/null 2>&1; then
         run_installer uv run --python ">=3.12" --no-project "$SRC_DIR/install.py" "$@" || rc=$?
@@ -178,6 +206,11 @@ run_installer() {
     else
         install_uv
         run_installer uv run --python 3.12 --no-project "$SRC_DIR/install.py" "$@" || rc=$?
+    fi
+    if [ -s "$INSTALLER_REPORT" ]; then
+        cat -- "$INSTALLER_REPORT"
+    elif [ "$rc" -ne 0 ]; then
+        printf '{"error":"bootstrap_failed","detail":"Installer exited with code %s before writing a report."}\n' "$rc"
     fi
     exit "$rc"
 }

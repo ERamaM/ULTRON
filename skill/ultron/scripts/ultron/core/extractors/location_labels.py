@@ -81,3 +81,43 @@ def value_after_location_label(lines: list[str]) -> str:
             if _plausible_value(clean):
                 return clean
     return ""
+
+
+
+_POSTAL_STREET_RE = re.compile(r"[^\W\d_][\w .'-]{0,60} [0-9]{1,5}[a-z]?", re.IGNORECASE)
+_MAX_POSTAL_HEADER_LINES = 12
+
+
+def postal_location_after_hybrid(lines: list[str]) -> str:
+    """Read the locality from a street and postal code directly after a header's Hybrid badge."""
+    for label, address in pairwise(lines[:_MAX_POSTAL_HEADER_LINES]):
+        if label.casefold() != "hybrid":
+            continue
+        street, comma, postal = collapse_whitespace(address[:_MAX_VALUE_CHARS + 1]).partition(",")
+        postcode, _, locality = postal.strip().partition(" ")
+        if (
+            len(address) <= _MAX_VALUE_CHARS
+            and comma
+            and _POSTAL_STREET_RE.fullmatch(street)
+            and len(postcode) == 5 and postcode.isascii() and postcode.isdigit()
+            and locality[:1].isupper() and locality.replace(" ", "").replace("-", "").isalpha()
+        ):
+            return locality
+    return ""
+
+
+_WORK_LOCATION_FIELD_RE = re.compile(r"(?:primary |job |work )?location")
+
+
+def explicit_work_location(text: str) -> str:
+    """Read an unambiguous inline job-location field from a posting description."""
+    locations: dict[str, str] = {}
+    for line in text.splitlines():
+        label, separator, value = line.partition(":")
+        if not separator or not _WORK_LOCATION_FIELD_RE.fullmatch(collapse_whitespace(label).casefold()):
+            continue
+        place = collapse_whitespace(value)
+        # A labelled country can end in a field word, as in "United States".
+        if _plausible_value(place) or (len(place) <= _MAX_VALUE_CHARS and reads_as_place_name(place)):
+            locations.setdefault(place.casefold(), place)
+    return next(iter(locations.values())) if len(locations) == 1 else ""

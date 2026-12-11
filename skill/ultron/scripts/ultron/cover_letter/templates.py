@@ -654,6 +654,8 @@ def _substitute_xml_part(
                 if p_node.parentNode is not None:
                     p_node.parentNode.removeChild(p_node)
                 continue
+        if inline_multi := next((match for match in matches if match.group(1) in _MULTI_PLACEHOLDERS), None):
+            raise ValueError(f"{inline_multi.group(0)} must be alone in its paragraph")
         _replace_spans_in_runs(dom, runs, matches, values)
 
     return dom.toxml(encoding="utf-8")

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from urllib.parse import urlsplit
+
 from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.discovery.localization_data import SEARCH_TERMS
 from ultron.core.discovery.localized_queries import interleave_localized_queries, phrase_query
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
+from ultron.core.sectors import SECTOR_LABELS, Sector
 
 # A bare role title finds dictionaries and encyclopedias: every query carries these job words.
 _JOB_INTENT = SEARCH_TERMS["en"][1]
+_MAX_EMPLOYER_QUERIES = 3
+_MIN_UNSECTORED_PLAN = 8
 
 
 def _clean(values: object) -> list[str]:
@@ -39,9 +45,12 @@ def work_mode_term(profile: dict) -> str:
 
 def scope_host(scope: object) -> str:
     """The host a ``site:`` scope names, lowercased, without ``site:``, scheme, path or trailing dot."""
-    text = str(scope or "").strip().casefold().removeprefix("site:").strip()
-    text = text.split("://", 1)[-1]
-    return text.split("/", 1)[0].rstrip(".")
+    text = str(scope or "").strip().casefold().removeprefix("site:").strip().strip("\"'()")
+    try:
+        parsed = urlsplit(text if "://" in text or text.startswith("//") else f"//{text}")
+    except ValueError:
+        return ""
+    return (parsed.hostname or "").rstrip(".")
 
 
 def _profile_scopes(profile: dict) -> list[str]:
@@ -66,9 +75,43 @@ def allowed_site_scopes(scopes: list[str]) -> list[str]:
 
 def without_blocked_sites(queries: list[str]) -> list[str]:
     """``queries`` without any query that carries a ``site:`` operator on a blocked host."""
-    return [query for query in queries
-            if not any(word.casefold().startswith("site:") and is_blocked_host(scope_host(word))
-                       for word in query.split())]
+    return [
+        query for query in queries
+        if not any(is_blocked_host(scope_host(word)) for token in query.split()
+                   if (word := token.lstrip("(")).casefold().startswith("site:"))
+    ]
+
+
+def _employer_intent(sector: str) -> str:
+    label = SECTOR_LABELS.get(sector.casefold(), sector).lower()
+    terms = " OR ".join(f'"{term}"' for term in label.split(" and "))
+    return f"careers ({terms})"
+
+
+def mix_employer_queries(
+    profile: dict, queries: list[str], limit: int, *, titles: Sequence[str], regions: Sequence[str], mode: str,
+) -> list[str]:
+    """Give direct employer searches a few early slots in the existing query budget."""
+    if not titles or not regions or not any(regions):
+        return queries
+    criteria = profile.get("criteria") or {}
+    sectors = [value for value in _clean(criteria.get("sectors")) if value.casefold() != Sector.OTHER]
+    quota = min(_MAX_EMPLOYER_QUERIES, limit // 5) if sectors else int(len(queries) >= _MIN_UNSECTORED_PLAN)
+    intents = [_employer_intent(sector) for sector in sectors[:quota]] or ["careers"]
+    variants = dict.fromkeys(
+        phrase_query(titles[index % len(titles)], regions[index % len(regions)], mode, intents[index % len(intents)])
+        for index in range(quota)
+    )
+    existing = set(queries)
+    additions = [query for query in variants if query not in existing]
+    if not additions:
+        return queries
+    # Keep the first role queries. Make room by dropping later ATS-scoped variants before general searches.
+    tail = queries[2:]
+    overflow = max(0, len(queries) + len(additions) - limit)
+    drop = set(sorted(range(len(tail)), key=lambda index: (tail[index].startswith("site:"), index),
+                      reverse=True)[:overflow])
+    return [*queries[:2], *additions, *(query for index, query in enumerate(tail) if index not in drop)]
 
 
 def build_query_plan(profile: dict, max_queries: int) -> list[str]:
@@ -76,16 +119,22 @@ def build_query_plan(profile: dict, max_queries: int) -> list[str]:
 
     A site scope on a blocked host (``blocked_site_scopes``) never reaches the plan.
     """
-    return without_blocked_sites(interleave_localized_queries(
-        profile, _base_plan(profile, max_queries), max_queries, mode=work_mode_term(profile),
-    ))
+    mode = work_mode_term(profile)
+    english = mix_employer_queries(
+        profile, _base_plan(profile, max_queries), max_queries,
+        titles=planned_query_titles(profile), regions=_plan_regions(profile), mode=mode,
+    )
+    return without_blocked_sites(interleave_localized_queries(profile, english, max_queries, mode=mode))
 
 
-def _plan_titles(profile: dict) -> list[str]:
+def planned_query_titles(profile: dict) -> list[str]:
+    """The bounded core and supplementary titles, falling back to role focus terms when needed."""
     templates = profile.get("query_templates") or {}
     criteria = profile.get("criteria") or {}
     supplementary = templates.get("titles") if isinstance(templates.get("titles"), list) else []
-    return _clean([*(templates.get("core_titles") or criteria.get("target_titles") or []), *supplementary])
+    primary = (_clean(templates.get("core_titles")) or _clean(criteria.get("target_titles"))
+               or _clean(criteria.get("role_focus_terms")))
+    return _clean([*primary, *supplementary])
 
 
 def _plan_regions(profile: dict) -> list[str]:
@@ -95,7 +144,7 @@ def _plan_regions(profile: dict) -> list[str]:
 
 def _broad_queries(profile: dict) -> list[str]:
     """One job-intent query per title and region, rotating regions so the first queries cover every title."""
-    titles, regions = _plan_titles(profile), _plan_regions(profile) or [""]
+    titles, regions = planned_query_titles(profile), _plan_regions(profile) or [""]
     mode = work_mode_term(profile)
     pairs = ((title, regions[(index + offset) % len(regions)])
              for offset in range(len(regions)) for index, title in enumerate(titles))

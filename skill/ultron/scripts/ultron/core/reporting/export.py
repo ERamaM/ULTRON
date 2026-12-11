@@ -7,6 +7,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ultron.core.feeds.attribution import OPEN_GOVERNMENT_LICENCE, licence_url
 from ultron.core.models import DiscardRecord, FinalRow, RunSummary
 
 TABLE_HEADER = "| title | company | apply_url | location | remote_policy | eligibility | eligibility_evidence | fit_signals | freshness | match_score | match_band | matched | missing | uncertain | published | updated | first seen | source |"
@@ -60,8 +61,10 @@ def source_cell(row: FinalRow) -> str:
     label = escape_markdown_cell(row.source_label)
     target = markdown_link_target(row.listing_url)
     source = f"[{label}]({target})" if label and target else label
+    licence = licence_url(row.listing_url)
+    credit = f"Licensed under the [{OPEN_GOVERNMENT_LICENCE}]({licence})" if licence else ""
     warning = UNVERIFIED_EMPLOYER_LABEL if row.unverified_employer else ""
-    return " / ".join(part for part in (source, warning) if part)
+    return " / ".join(part for part in (source, credit, warning) if part)
 
 
 def render_results_markdown(rows: list[FinalRow]) -> str:
@@ -192,6 +195,13 @@ def render_summary_markdown(summary: RunSummary, discards: list[DiscardRecord]) 
     return "\n".join(lines) + "\n"
 
 
+def _result_row(row: FinalRow) -> dict:
+    data = row.model_dump()
+    if link := licence_url(row.listing_url):
+        data.update(source_licence=OPEN_GOVERNMENT_LICENCE, source_licence_url=link)
+    return data
+
+
 def write_outputs(
     output_dir: str,
     run_id: str,
@@ -216,7 +226,7 @@ def write_outputs(
         json.dumps(
             {
                 "run_id": run_id,
-                "rows": [redact(row.model_dump()) for row in rows],
+                "rows": [redact(_result_row(row)) for row in rows],
                 "summary": redact(summary.model_dump(mode="json")),
                 "discards": [redact(d.model_dump()) for d in discards],
             },

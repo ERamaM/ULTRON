@@ -387,13 +387,16 @@ Protocol:
      and wall-clock seconds. Use the same source for both arms. ULTRON's cost covers its whole
      run, including the postings it processed beyond the top N: that is the price of its
      shortlist.
-3. **Label blind.** `pool` clusters the scored rows into jobs. Two rows are the same job when
-   their canonical posting identity matches, or when company, normalized title and location are
-   all equal and none is empty or a placeholder such as `Confidential` or ULTRON's
-   `company_not_found` and `title_not_found`.
-   - Job ids are stored in the session, so labels survive later ingestions in any order. When a
-     new row merges jobs, or a discarded repetition splits one, every cluster still gets its own
-     id. `pool` resets the labels of the jobs involved and lists them under `relabel_ids`.
+3. **Label blind.** `pool` clusters the scored rows into jobs by canonical posting identity.
+   For rows without explicit Greenhouse identities, it also uses matching company, normalized title
+   and location when all three are present and none is a placeholder such as `Confidential`.
+   An employer-domain `gh_jid` joins a Greenhouse posting only when there is one matching board
+   and hosting region, one corroborated employer domain, and agreement on employer and title.
+   The group keeps every recorded location variant.
+   - The session stores job IDs so labels survive later ingestions. When a cluster splits or a
+     merge lacks corroboration, `pool` archives the prior labels, lists the affected IDs under
+     `relabel_ids`, and asks for fresh judgments. A corroborated Greenhouse merge keeps compatible
+     judgments. Conflicting judgments require a fresh label.
    - `<session>.labels.yaml` is shuffled and shows no arm. Each entry lists every URL and location
      variant of its job. The URL hosts can still hint at the source, ATS board or aggregator,
      so the blinding is imperfect. The report says so.
@@ -534,6 +537,20 @@ Known limits of the corpus:
 - The added profiles have 20 to 32 labelled cases each, so one case moves a profile's recall by
   5 to 10 points.
 
+## Board title admission follow-up
+
+An offline Workday board reproduces the fifth dry page discarding a grade-only title that names a
+profile's own role noun. The role then never reaches the candidate stage and the board stops
+before a later exact title. Use full title aliases from the existing query plan or a configured
+ambiguity cue corroborated by the profile's role nouns. These aliases can keep a selected listing
+open and fill spare candidate slots. Employer demand and final role evaluation use their existing
+criteria. The regression test checks that unrelated and excluded titles still fail admission.
+
+The next live comparison needs to measure relevant postings restored, the proportion that pass
+final evaluation, and Workday requests per board. Changes to query wording, broader translations
+of unconfigured titles and changes to Workday's dry-page threshold remain separate hypotheses.
+
+
 ## Open quality hypotheses
 
 Self-improvement session 8 (2026-11-20) closed the live passes for this cycle. It ran six live
@@ -576,12 +593,16 @@ are unaffected.
 
 | Vendor | Decision | Main reason |
 |---|---|---|
-| SAP SuccessFactors | not added | No stable public endpoint and no permissive terms |
+| SAP SuccessFactors search API | not added | No stable public endpoint and no permissive terms for this route |
 | Workday keyword search | not added | No stable public contract; restrictive terms |
 | Taleo pagination | not added | No permissive terms; may require a login; limited HTML coverage |
 | Oracle Recruiting Cloud | not added | Its REST endpoint is documented for Oracle's internal use only |
 | iCIMS search | not added | No public unauthenticated API and no permissive terms |
 | Rezoomo | not added (2026-11-20) | Its terms of use forbid any systematic or automated data scraping, extraction or collection |
+
+The existing SuccessFactors source reads robots-permitted sitemaps on exact, DNS-verified employer careers
+hosts. It can recover a board from an employer's careers URL during seed verification. The feasibility
+decision above applies to a public search API.
 
 The Rezoomo row is a terms decision from self-improvement session 6, not part of the MARK II review: its public
 company boards would be technically simple to read.

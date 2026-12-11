@@ -21,6 +21,9 @@ def _parse(body: str):
     ("<h1>Analyst</h1><p>Date:</p><p>Nov 27, 2026</p><p>Location:</p><p>Laem Chabang, 20, TH</p>",
      "Laem Chabang, 20, TH"),
     ("<h1>Analyst</h1><p>City:</p><p>Kuala Lumpur</p><p>We are a global team.</p>", "Kuala Lumpur"),
+    ("<h1>Analyst</h1><p>Relocation package adjusted to your current location.</p><p>Location: Glasgow, UK</p>",
+     "Location: Glasgow, UK"),
+    ("<h1>Analyst</h1><p>Relocation support depends on your current location.</p>", ""),
     ("<h1>Analyst</h1><p>Location</p><p>All</p><p>Location: Hershey, PA</p>", "Location: Hershey, PA"),
     (("<h1>Analyst</h1><p>Function</p><p>Location</p><p>Req ID:</p><p>99218</p><p>Location:</p>"
      "<p>London, LND, GB</p>"), "London, LND, GB"),
@@ -35,6 +38,32 @@ def test_a_page_with_only_a_search_caption_has_no_location():
     location = _parse("<h1>Analyst</h1><p>Join us to build things.</p>").location
     assert not is_location_label(location)
     assert location == ""
+
+
+_HYBRID_ADDRESS = (
+    "<h1>Mechanical Design Engineer</h1><p>Vollzeit</p><p>Hybrid</p>"
+    "<p>Example-Strasse 10, 79219 Staufen im Breisgau</p>"
+)
+
+
+@pytest.mark.parametrize(("structured_location", "expected"), [
+    ("", "Staufen im Breisgau"),
+    ("Hybrid", "Staufen im Breisgau"),
+    ("Freiburg im Breisgau", "Freiburg im Breisgau"),
+])
+def test_generic_parser_keeps_hybrid_and_postal_location_separate(structured_location, expected):
+    schema = (
+        '<script type="application/ld+json">{"@type":"JobPosting",'
+        f'"jobLocation":{{"name":"{structured_location}"}}}}</script>'
+    )
+    job = _parse(schema + _HYBRID_ADDRESS)
+    assert job.location == expected
+    assert job.remote_text == "Hybrid"
+
+
+def test_generic_parser_does_not_read_a_nonadjacent_postal_address_as_the_location():
+    job = _parse(_HYBRID_ADDRESS.replace("</p><p>Example-Strasse", "</p><p>Contact us</p><p>Example-Strasse"))
+    assert job.location == "Hybrid"
 
 
 @pytest.mark.parametrize("text", [

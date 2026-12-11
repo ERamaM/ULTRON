@@ -8,10 +8,12 @@ from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import urlparse
 
-from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
+from ultron.core.ats.board_policy import VendorScopedClient
+from ultron.core.ats.clients import AtsClientError, fetch_successfactors_jobs, fetch_vendor_jobs
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url
-from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
+from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
+from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.feeds.urls import fetch_page_links
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
@@ -58,6 +60,7 @@ from ultron.seeds.page_hops import (
     page_hop_target,
 )
 from ultron.seeds.proposal import Proposal
+from ultron.storage import runs
 
 # Verification outcomes that never checked the board: the company may be proposed again unchanged. ``vendor_paused``:
 # the vendor's rate-limit pause (Workday, Workable) was running, so the board got no request in this call.
@@ -159,8 +162,8 @@ def _build_seed(p: Proposal, ats: str, board: str, postings: int, *, method: str
     )
 
 
+SEARCH_PROPOSALS_FILE = runs.SEARCH_PROPOSALS_FILE
 FEED_PROPOSALS_FILE = "seed_proposals_from_feeds.jsonl"
-SEARCH_PROPOSALS_FILE = "seed_proposals_from_search.jsonl"
 
 
 FEED_HINT_SOURCE_TYPE = "feed_hint"
@@ -204,6 +207,40 @@ def _guess_stops(p: Proposal, *, explicit: bool) -> frozenset[str]:
 def _doubt_rank(verdict: Ownership, hinted: bool, domain_match: bool) -> tuple[bool, bool, int]:
     compatible = verdict != "wrong_tenant"
     return compatible and hinted, compatible and domain_match, _DOUBT_RANK[verdict]
+
+
+def _verify_successfactors_careers(
+    p: Proposal, url: str, *, client: HttpClient, timeout: int,
+    excluded_seed_ids: frozenset[str],
+) -> VerifyResult | None:
+    """Check a first-party careers origin through SuccessFactors, or fall back if its DNS does not prove the vendor."""
+    try:
+        board = successfactors_host(admit_url(url, allowed_ports=(443,)).hostname)
+    except URLRejected:
+        return None
+    if board is None or make_seed_id(SUCCESSFACTORS_VENDOR, board) in excluded_seed_ids:
+        return None
+    try:
+        scoped = VendorScopedClient(client, SUCCESSFACTORS_VENDOR, board=board)
+        jobs = fetch_successfactors_jobs(board, timeout, client=scoped)
+    except URLRejected as exc:
+        if exc.reason == "unverified_successfactors_host":
+            return None
+        reason = exc.reason
+    except RequestBudgetExceeded as exc:
+        reason = "budget_exhausted" if exc.scope == "global" else f"{exc.scope}_budget_exhausted"
+    except HostBlocked as exc:
+        reason = blocked_reason(client, exc)
+    except HttpError as exc:
+        reason = ("host_blocked" if exc.status_code in {403, 429} else "board_not_found"
+                  if _answers_missing_board(exc) else "successfactors_board_unavailable")
+    except AtsClientError as exc:
+        reason = str(exc)
+    else:
+        seed = _build_seed(p, SUCCESSFACTORS_VENDOR, board, len(jobs), method="successfactors_dns")
+        seed.source_url = url
+        return VerifyResult(p, "verified", seed, len(jobs), "", tuple(jobs))
+    return VerifyResult(p, "unresolved", None, 0, reason)
 
 
 def verify_proposal(
@@ -382,9 +419,18 @@ def verify_proposal(
     if target is not None:
         url, reg, kind = target
         hops: PageHopBudget = page_hops if page_hops is not None else PageHops()
-        page_skipped = not hops.take((urlparse(url).hostname or "").lower())
+        host = (urlparse(url).hostname or "").lower()
+        if is_blocked_host(host):
+            return unresolved("blocked_source")
+        page_skipped = not hops.take(host)
         if not page_skipped:
             first_party = kind == "company"
+            if first_party and p.careers_url.strip() and SUCCESSFACTORS_VENDOR not in skipped_vendors:
+                recovered = _verify_successfactors_careers(
+                    p, url, client=client, timeout=timeout, excluded_seed_ids=excluded_seed_ids,
+                )
+                if recovered is not None:
+                    return budget_exhausted() if recovered.reason == "budget_exhausted" else recovered
             pages = DomainScopedPages(client, reg, first_party=first_party)
             try:
                 links = fetch_page_links(url, timeout, client=pages, literal_only=first_party)

@@ -101,13 +101,17 @@ it as `source_url`, or that page as `careers_url` (`references/seeds.md`).
 
 In an interactive sweep, your own web search tool, if you have one, is the main web discovery. Run
 two passes and keep a search log of every query you submit, its pass and the URLs it returned.
+If the provider returns batches without per-query attribution, submit one query per call from
+the start. If you receive a shared response, log its queries and allowed URLs together and
+count every submitted query. Leave `query` unset for hits whose source query is unknown.
+Continue with new queries one at a time to preserve the remaining budget.
 
 **Planned pass (about 12–15 queries).** Read the plan with `ultron runs show <run_id>` (`run.query_plan`);
 do not retype it from the `run new` output. Submit the first 12–15 strings in order. The plan rotates
 target titles and regions from the top, so this slice spreads across them. Keep each string's
-quotes, spelling, region, job-search words and `site:` operator intact, and copy it unchanged into
-the hit's `query` field: `candidates add` marks a hit as planned only when its `query` matches a plan
-string exactly.
+quotes, spelling, region, job-search words and `site:` operator intact. If a hit can be attributed
+to that query, copy the string unchanged into the hit's `query` field. `candidates add` marks a
+hit as planned only when its `query` matches a plan string exactly.
 
 **Adaptive pass (about 10–15 queries).** Then write follow-up queries from what you have found so far:
 
@@ -116,11 +120,16 @@ string exactly.
   a seniority variant or another common wording. Use the role, region and sector together in some
   queries without a `site:` restriction to reach employer-hosted postings outside the ATSs already
   searched.
+- First-party material without a confirmed opening, such as a job-description PDF on an allowed
+  site, can identify a promising employer even if the target vacancy is absent. Use at most one
+  focused query per such employer within the existing adaptive budget. Search for current
+  openings using its name or verified careers host, a role term and the region. Leave expired
+  PDFs and PDFs of unknown status out of the hit file.
 
 Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
 query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
-such a result: submit every hit through `candidates add`, which drops those sites. Add every hit before the
-sweep (step 4).
+such a result. Pass the collected posting links through `candidates add`, which drops those sites,
+before the sweep (step 4).
 
 **No web search tool?** Use local SearXNG as the fallback. Run `ultron searxng status`; if
 `json_healthy` is not true, run `ultron searxng up` (ask before installing Docker). When it is healthy,
@@ -139,7 +148,7 @@ verifies and keeps for later runs, so this is the quickest way to grow a small i
 Collect **individual job-posting URLs** (one opening per URL). For an index with several openings,
 collect the individual posting links. Skip aggregator home pages. Check all three passes for
 in-scope first-party postings before the sweep. Write them as JSONL with the required `url`, plus
-`title`, `company` and the exact submitted `query`.
+`title`, `company` and the exact submitted `query` when attribution is available.
 
 If you inspected a permitted employer page at a generic path such as `/careers` and it publishes
 exactly one specific opening, give its title and set `"posting_confirmed": true`. The flag applies

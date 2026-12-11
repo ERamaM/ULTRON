@@ -85,7 +85,9 @@ def _host_is(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
-def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[ExtractedJob, str] | None:
+def _greenhouse_api_fallback(
+    candidate: CandidateUrl, client, *, stop_on_block: bool = False,
+) -> tuple[ExtractedJob, str] | None:
     parsed = urlsplit(candidate.normalized_url)
     host = (parsed.hostname or "").lower()
     board, job_id = "", ""
@@ -105,7 +107,11 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
     api_url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}"
     try:
         payload = client.request_json(api_url, allowed_domains=("greenhouse.io",))
-    except (RequestBudgetExceeded, HttpError, URLRejected, ValueError, TypeError):
+    except HttpError as exc:
+        if stop_on_block and (isinstance(exc, HostBlocked) or exc.status_code in (403, 429)):
+            raise
+        return None
+    except (RequestBudgetExceeded, URLRejected, ValueError, TypeError):
         return None
     if not isinstance(payload, dict) or not payload.get("title"):
         return None
@@ -123,7 +129,15 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
 
 def _job_api_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -> PostingFetch | None:
     """A Greenhouse board posting read from the per-job API, or ``None`` to read its page instead."""
-    fallback = _greenhouse_api_fallback(candidate, client)
+    try:
+        strict = getattr(client, "strict_source_quarantine", False) is True
+        fallback = _greenhouse_api_fallback(candidate, client, stop_on_block=strict)
+    except VendorBlocked:
+        raise
+    except HostBlocked:
+        return PostingFetch(error={"url": candidate.normalized_url, "error": "host_blocked"}, sent=False)
+    except HttpError as exc:
+        return PostingFetch(error={"url": candidate.normalized_url, "error": "inaccessible", "status": exc.status_code})
     if fallback is None or len((fallback[0].body_text or "").strip()) < MIN_BOARD_TEXT_CHARS:
         return None
     job = fallback[0]
@@ -528,7 +542,10 @@ def posting_status(result: PostingFetch) -> str:
 
 
 def _fallback_or(candidate: CandidateUrl, client, error: dict, **flags) -> PostingFetch:
-    """The Greenhouse API copy of the posting when it has one, else ``error``."""
+    """The Greenhouse API copy of the posting when policy allows it, else ``error``."""
+    denied = error.get("status") in (403, 429) or error.get("error") == "host_blocked"
+    if denied and getattr(client, "strict_source_quarantine", False) is True:
+        return PostingFetch(error=error, **flags)
     fallback = _greenhouse_api_fallback(candidate, client)
     if fallback is not None:
         return PostingFetch(job=fallback[0], ats_fingerprint=True, **{k: v for k, v in flags.items() if k == "sent"})

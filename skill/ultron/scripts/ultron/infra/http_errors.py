@@ -26,7 +26,7 @@ class HttpError(RuntimeError):
 
 
 class HostBlocked(HttpError):
-    """The host answered 403/429 ``block_threshold`` times in a row; no further request is sent to it."""
+    """A 403/429 response crossed the active host quarantine threshold."""
 
     def __init__(self, host: str, message: str = "") -> None:
         super().__init__(message or f"host_blocked: {host}")

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -161,3 +162,31 @@ def test_failed_new_search_keeps_the_requests_it_made(tmp_path, monkeypatch):
         _fail_after_request(budget)
     with cli_search_budget(SLUG, "balanced") as (budget, _):
         assert budget.requests == {"greenhouse": 1}
+
+
+@pytest.mark.parametrize("error,new_search", [
+    (PermissionError("output locked"), False),
+    (FileNotFoundError("gone"), False),
+    (sqlite3.OperationalError("database is locked"), True),
+])
+def test_command_errors_inside_the_budget_are_not_reported_as_budget_errors(tmp_path, monkeypatch, error, new_search):
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
+
+    def fail():
+        raise error
+
+    with pytest.raises(type(error)), cli_search_budget(SLUG, "balanced", new_search=new_search):
+        fail()
+    with cli_search_budget(SLUG, "balanced") as (budget, _):
+        assert not budget.requests
+
+
+def test_budget_state_write_failure_is_a_budget_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("ULTRON_HOME", str(tmp_path))
+
+    def refuse(*_args):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr("ultron.toolkit.search_budget.atomic_write_text", refuse)
+    with pytest.raises(SearchBudgetError), cli_search_budget(SLUG, "balanced") as (budget, _):
+        budget.charge("workday")

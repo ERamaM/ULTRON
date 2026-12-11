@@ -534,6 +534,20 @@ Known limits of the corpus:
 - The added profiles have 20 to 32 labelled cases each, so one case moves a profile's recall by
   5 to 10 points.
 
+## Board title admission follow-up
+
+An offline Workday board reproduces the fifth dry page discarding a grade-only title that names a
+profile's own role noun. The role then never reaches the candidate stage and the board stops
+before a later exact title. Use full title aliases from the existing query plan or a configured
+ambiguity cue corroborated by the profile's role nouns. These aliases can keep a selected listing
+open and fill spare candidate slots. Employer demand and final role evaluation use their existing
+criteria. The regression test checks that unrelated and excluded titles still fail admission.
+
+The next live comparison needs to measure relevant postings restored, the proportion that pass
+final evaluation, and Workday requests per board. Changes to query wording, broader translations
+of unconfigured titles and changes to Workday's dry-page threshold remain separate hypotheses.
+
+
 ## Open quality hypotheses
 
 Self-improvement session 8 (2026-11-20) closed the live passes for this cycle. It ran six live

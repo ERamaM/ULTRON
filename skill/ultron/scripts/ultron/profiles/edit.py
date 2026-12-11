@@ -147,7 +147,7 @@ def _apply_one(profile: dict, index: int, operation: dict, errors: list[str]) ->
         errors.append(f"{where}: op must be one of {', '.join(OPS)}")
         return []
     if not isinstance(path, str) or path not in EDITABLE:
-        hint = " (slug and source_cv cannot be edited)" if path in {"slug", "source_cv"} else ""
+        hint = " (slug and source_cv cannot be edited)" if path in ("slug", "source_cv") else ""
         errors.append(f"{where}: field {path!r} is not editable{hint}; see `ultron profile edit --help`")
         return []
     if unknown:

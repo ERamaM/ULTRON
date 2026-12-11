@@ -24,12 +24,13 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from eval_harness import assign_ranks, final_status, replay
+from eval_harness import REPLAY_CREATED_AT, assign_ranks, final_status, replay
 from safe_paths import UnsafePathError, inside, read_report, write_report
 
 from ultron.storage import runs
@@ -134,6 +135,8 @@ def replay_run(run_id: str, *, use_evaluations: bool = True) -> dict[str, Any]:
         postings = _jsonl(texts["postings.jsonl"])
         evaluations = _jsonl(texts["evaluations.jsonl"]) if use_evaluations else []
         recorded = _recorded(texts)
+        created_at = run.get("created_at") or REPLAY_CREATED_AT
+        datetime.fromisoformat(created_at)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ReplayError(f"{run_id}: malformed run files: {exc}") from exc
     replayed = replay(
@@ -143,6 +146,7 @@ def replay_run(run_id: str, *, use_evaluations: bool = True) -> dict[str, Any]:
         evaluations=evaluations,
         profile_slug=str(run.get("profile_slug") or "replay"),
         preset=str(run.get("preset") or "replay"),
+        created_at=created_at,
     )
     identities = {}
     for key, outcome in replayed["identities"].items():

@@ -297,3 +297,19 @@ def test_recorded_board_attempt_without_listings_requires_same_tenant(attempt, r
         "board_report.jsonl": _jsonl(reports),
     })
     assert view.outcome({at._identity(url)}, "Example GmbH", top_n=25, urls=(url,)) == expected
+
+
+@pytest.mark.parametrize(("exports", "expected"), [
+    (["https://boards.greenhouse.io/acme/jobs/4001234567"], "exported"),
+    (["https://boards.eu.greenhouse.io/acme/jobs/4001234567"], "exported_with_other_greenhouse_region"),
+    (["https://boards.eu.greenhouse.io/acme/jobs/4001234567",
+      "https://boards.greenhouse.io/acme/jobs/4001234567"], "exported_below_top_n"),
+    (["https://boards.greenhouse.io/acme/jobs/4001234567",
+      "https://boards.eu.greenhouse.io/acme/jobs/4001234567"], "exported"),
+])
+def test_export_trace_preserves_pooled_greenhouse_region(exports, expected):
+    url = "https://job-boards.greenhouse.io/acme/jobs/4001234567"
+    view = at.RunView({"results.json": json.dumps({"rows": [{"apply_url": item} for item in exports]})})
+    pooled = {"jobs": {"j1": {"title": "Engineer", "company": "Acme", "variants": [{"apply_url": url}]}}, "rows": {}}
+    result = at.trace_arm({"top_n": 1}, "ultron", pooled, {"j1": {"relevant": True}}, {"1": view})
+    assert result["outcome_counts"] == {expected: 1}

@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from arm_inputs import ComparisonError
+from arm_pool_identity import row_identity
 from replay_run import ReplayError, read_run_files
 
 from ultron.core.ats.identity import seed_identity
@@ -52,6 +53,13 @@ _REMOTE_ONLY_WORDS = frozenset({"remote", "fully", "anywhere", "worldwide", "glo
 
 def _identity(url: str) -> str:
     return canonical_job_identity(url or "").identity_key
+
+
+def _greenhouse_region(url: str, key: str) -> str:
+    if not key.startswith("greenhouse:"):
+        return ""
+    identity = row_identity({"apply_url": url, "title": ""})
+    return identity.key if identity.legacy_key else ""
 
 
 def company_key(text: Any) -> str:
@@ -197,8 +205,11 @@ class RunView:
                                                            "postings.jsonl")}
         results = json.loads(texts.get("results.json") or "{}")
         exported_rows = results.get("rows") or []
-        self.exported = {_identity(str(r.get("apply_url") or "")): rank
-                         for rank, r in enumerate(exported_rows, start=1)}
+        self.exported: dict[str, list[tuple[int, str]]] = {}
+        for rank, row in enumerate(exported_rows, start=1):
+            url = str(row.get("apply_url") or "")
+            key = _identity(url)
+            self.exported.setdefault(key, []).append((rank, _greenhouse_region(url, key)))
         self.discards: dict[str, str] = {}
         for name in ("discarded.jsonl", "finalize_discards.jsonl"):
             for row in rows[name]:
@@ -242,10 +253,23 @@ class RunView:
         return {identity for location, identities in self.by_job.get(job_key(company, title), ())
                 if any(locations_compatible(location, wanted) for wanted in locations) for identity in identities}
 
-    def _stage(self, keys: set[str], top_n: int) -> str | None:
-        if any(key in self.exported for key in keys):
-            return "exported_below_top_n" if min(self.exported[k] for k in keys if k in self.exported) > top_n \
-                else "exported"
+    def _export_status(self, keys: set[str], top_n: int, regions: dict[str, set[str]]) -> str | None:
+        ranks: list[int] = []
+        different_region = False
+        for key in keys:
+            expected = regions.get(key)
+            for rank, region in self.exported.get(key, ()):
+                if expected and region and region not in expected:
+                    different_region = True
+                else:
+                    ranks.append(rank)
+        if ranks:
+            return "exported_below_top_n" if min(ranks) > top_n else "exported"
+        return "exported_with_other_greenhouse_region" if different_region else None
+
+    def _stage(self, keys: set[str], top_n: int, regions: dict[str, set[str]] | None = None) -> str | None:
+        if (export_status := self._export_status(keys, top_n, regions or {})) is not None:
+            return export_status
         for key in sorted(keys):
             if key in self.discards:
                 return self.discards[key]
@@ -274,7 +298,12 @@ class RunView:
     def outcome(self, keys: set[str], company: str, top_n: int, title: str = "",
                 locations: tuple[str, ...] = ("",), *, urls: tuple[str, ...] = ()) -> str:
         """The furthest stage reached, checking pooled URLs for exact search and board evidence when needed."""
-        if (stage := self._stage(keys, top_n)) is not None:
+        regions: dict[str, set[str]] = {}
+        for url in urls:
+            key = _identity(url)
+            if region := _greenhouse_region(url, key):
+                regions.setdefault(key, set()).add(region)
+        if (stage := self._stage(keys, top_n, regions)) is not None:
             return stage
         if title and (stage := self._stage(self.title_keys(company, title, locations) - keys, top_n)) is not None:
             return stage + BY_TITLE

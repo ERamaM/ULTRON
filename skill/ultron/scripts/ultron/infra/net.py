@@ -737,15 +737,18 @@ class HttpClient:
         self, url: str, timeout: float | None = None, *,
         allowed_domains: tuple[str, ...] = (), follow_redirects: bool = True,
         max_bytes: int | None = None, require_complete: bool = False, exact_host: str = "",
+        retry_rate_limited: bool = True,
     ) -> str:
         """Fetch text with an optional byte limit and host suffix scope.
 
         The suffix scope and optional exact host apply to every hop. Disable redirects to raise on a 3xx
         response without visiting its target. Set require_complete to reject an oversized body.
+        Set retry_rate_limited to False to handle a 429 immediately.
         """
         status, final_url, text = self._fetch(
             "GET", url, timeout, allowed_domains=allowed_domains, follow_redirects=follow_redirects,
             max_bytes=max_bytes, require_complete=require_complete, exact_host=exact_host,
+            retry_rate_limited=retry_rate_limited,
         )
         if status >= 300:
             raise HttpError(f"HTTP {status} for {urlsplit(final_url).netloc}", status_code=status)

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 
@@ -26,3 +28,14 @@ def _no_source_request_limits(monkeypatch):
     from ultron.stages import request_limits
 
     monkeypatch.setattr(request_limits, "REQUEST_LIMITS", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_live_successfactors_dns(monkeypatch):
+    """Provide an empty CNAME answer unless a test supplies its own DNS fixture."""
+    import dns.resolver
+
+    def empty_answer(name, *_args, **_kwargs):
+        return SimpleNamespace(canonical_name=name, rrset=None)
+
+    monkeypatch.setattr(dns.resolver, "resolve", empty_answer)

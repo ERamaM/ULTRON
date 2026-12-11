@@ -40,6 +40,32 @@ def test_a_page_with_only_a_search_caption_has_no_location():
     assert location == ""
 
 
+_HYBRID_ADDRESS = (
+    "<h1>Mechanical Design Engineer</h1><p>Vollzeit</p><p>Hybrid</p>"
+    "<p>Example-Strasse 10, 79219 Staufen im Breisgau</p>"
+)
+
+
+@pytest.mark.parametrize(("structured_location", "expected"), [
+    ("", "Staufen im Breisgau"),
+    ("Hybrid", "Staufen im Breisgau"),
+    ("Freiburg im Breisgau", "Freiburg im Breisgau"),
+])
+def test_generic_parser_keeps_hybrid_and_postal_location_separate(structured_location, expected):
+    schema = (
+        '<script type="application/ld+json">{"@type":"JobPosting",'
+        f'"jobLocation":{{"name":"{structured_location}"}}}}</script>'
+    )
+    job = _parse(schema + _HYBRID_ADDRESS)
+    assert job.location == expected
+    assert job.remote_text == "Hybrid"
+
+
+def test_generic_parser_does_not_read_a_nonadjacent_postal_address_as_the_location():
+    job = _parse(_HYBRID_ADDRESS.replace("</p><p>Example-Strasse", "</p><p>Contact us</p><p>Example-Strasse"))
+    assert job.location == "Hybrid"
+
+
 @pytest.mark.parametrize("text", [
     "Search by Location", "Location", "Location:", "Primary Location", "City:", "Job Location", "Ubicación:",
     "filter by city", "Jobs by Location", "Locations", "Additional Locations", "  LOCATION :  ",

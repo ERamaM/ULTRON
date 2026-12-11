@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import yaml
 
+from ultron.core.discovery.query_plan import planned_query_titles
 from ultron.core.feeds.collectors import COLLECTORS
 from ultron.core.rules.geography import location_scope, profile_home_places
-from ultron.core.rules.term_matching import normalize_text
+from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.infra import home
 
 ROLE_SOURCE_PREFIX = "role_"
@@ -32,3 +33,15 @@ def source_matches_profile(source: dict, criteria: dict) -> bool:
     raw_places = location_scope({"criteria": criteria})["preferred"]
     pieces = (normalize_text(piece).strip() for place in raw_places for piece in place.split(","))
     return any(place in allowed for place in profile_home_places(criteria)) or any(piece in allowed for piece in pieces)
+
+
+def feed_for_search(source: dict, profile: dict, per_host_limit: int) -> dict:
+    """Use a feed's optional deeper page window when the profile targets its roles."""
+    extended = source.get("extended_paging")
+    if not extended:
+        return source
+    criteria = profile.get("criteria") or {}
+    titles = (*planned_query_titles(profile), *(criteria.get("target_titles") or ()))
+    if any(find_terms(title, extended["role_terms"]) for title in titles):
+        return {**source, "max_pages": min(extended["max_pages"], per_host_limit)}
+    return source

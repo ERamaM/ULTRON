@@ -244,16 +244,20 @@ def _interleave(english: list[str], local: list[str]) -> list[str]:
 
 def _localized_specialties(
     languages: Sequence[str], specialties: Sequence[str], regions: Sequence[str], remote: bool,
+    explicit_region: str,
 ) -> Iterator[str]:
-    for specialty, lang in product(specialties, languages):
+    # Spend the small quota on distinct specialties before repeating one in another language.
+    # An explicitly ordered market belongs to the first local language selected for the search.
+    for index, lang in enumerate(languages):
         local, mode, intent = localized_region_and_mode(lang, regions, remote)
-        if local:
-            yield collapse_whitespace(f'"{specialty}" {local[0]} {mode} {intent}')
+        market = (explicit_region if index == 0 else "") or next(iter(local), "")
+        if market:
+            yield from (phrase_query(specialty, market, mode, intent) for specialty in specialties)
 
 
 def interleave_localized_queries(
     profile: dict, english: list[str], limit: int, *, mode: str = "", priority_scope: str = "",
-    specialties: Sequence[str] = (),
+    specialties: Sequence[str] = (), specialty_region: str = "",
 ) -> list[str]:
     """Reserve roughly 35% of the existing budget for distinct localized queries."""
     languages = infer_search_languages(profile)
@@ -274,9 +278,9 @@ def interleave_localized_queries(
     local = list(islice((query for query in _expand(titles, regions, remote, hosts) if query not in known), quota))
     known.update(local)
     specialist_quota = min(2, quota // 3)
-    specialists = (query for query in _localized_specialties(languages[1:], specialties, regions, remote)
+    specialists = (query for query in _localized_specialties(languages[1:], specialties, regions, remote, specialty_region)
                    if query not in known)
-    # Use empty slots first, then replace redundant scoped variants while preserving the first ATS query.
+    # Keep one scope among the local queries, using spare slots before replacing scoped copies.
     additions = list(islice(specialists, specialist_quota))
     scoped = [i for i, query in enumerate(local) if query.startswith("site:") and query.partition(" ")[2] in known]
     spare = min(quota - len(local), len(additions))
@@ -287,4 +291,10 @@ def interleave_localized_queries(
     if not local:
         return english
     base = _english_share(profile, english, regions, limit - len(local), mode or ("remote" if remote else ""), priority_scope)
-    return _interleave(base, local)
+    plan = _interleave(base, local)
+    early = [query for query in additions if query in local]
+    if not early:
+        return plan
+    # The full sweep submits a prefix of this plan. Keep its opening role queries, then search specialties.
+    remaining = [query for query in plan if query not in early]
+    return [*remaining[:3], *early, *remaining[3:]]

@@ -53,7 +53,7 @@ from ultron.stages import request_limits, role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_listing import listing_fields
-from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, load_sources, source_matches_profile
+from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, feed_for_search, load_sources, source_matches_profile
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -259,6 +259,8 @@ def _collect(client, source: dict, timeout: int, errors: list[dict]) -> tuple[li
     for discard in discards:
         detail = str(discard.get("detail") or discard.get("reason"))
         errors.append(_error(source, detail, url=discard.get("url"), partial=not failed))
+    if any(discard.get("budget_scope") == "global" for discard in discards):
+        return rows, "budget_spent"
     return rows, "failed" if failed else "ok"
 
 
@@ -341,15 +343,15 @@ def discover_feeds(run_id: str) -> dict:
                 errors.append(_error(feed, "request_budget_exhausted", skipped=True))
                 yield feed, [], "skipped"
                 continue
-            yield feed, *_collect(client, feed, timeout, errors)
+            scoped_feed = feed_for_search(feed, profile, settings["max_requests_per_host"])
+            yield scoped_feed, *_collect(client, scoped_feed, timeout, errors)
         if not budget_spent:
             yield from _role_search_batches(client, profile, timeout, errors)
 
     for source, rows, status in batches():
         if status == "budget_spent":
             budget_spent = True
-            counts["skipped"] += 1
-            continue
+            status = "ok" if rows else "skipped"
         counts[status] += 1
         company_list = bool(source.get("company_list"))
         for row in rows:

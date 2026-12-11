@@ -61,12 +61,12 @@ Output:
  "eligible_seeds": 40, "cold_start": false, "seed_target": 75, "fitting_seeds": 40, "seed_deficit": 35}
 ```
 
-- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 3 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set; a scope on a site whose terms forbid automated access is left out and listed in `dropped_site_scopes`). Each query carries the quoted role title, the profile's region or remote scope and job-search words.
+- `query_plan`: the planned web-search queries, stored in the run's `run.json` (already capped to the preset; step 3 submits its first 12–15; includes `site:` ATS queries when `query_templates.site_scopes` is set; a scope on a site whose terms forbid automated access is left out and listed in `dropped_site_scopes`). Queries carry a quoted role title or local specialty, the profile's region or remote scope and job-search words.
 - `profile_seeds`: verified companies already linked to this profile (reused automatically).
 - `new_companies_target`: how many new companies to propose in step 2.
 - `eligible_seeds`: inventory boards that fit this profile (its own seeds plus bundled packs for its
-  sectors and region). `cold_start: true` means fewer than 15: add the extra ATS `site:` searches of
-  step 3 (see "Cold start" there).
+  sectors and region). `cold_start: true` means fewer than 15: use the local-market and selected
+  ATS searches of step 3 (see "Cold start" there).
 - `fitting_seeds`: the boards that count toward the preset's `seed_target`, counted the way step 4b selects
   them (seed and per-host limits). Feed seeds, guessed boards of unknown ownership and boards with no openings
   do not count, nor do boards of a profile that shares only a role word with this one unless their titles list
@@ -100,7 +100,10 @@ it as `source_url`, or that page as `careers_url` (`references/seeds.md`).
 ## 3. Web search
 
 In an interactive sweep, your own web search tool, if you have one, is the main web discovery. Run
-two passes and keep a search log of every query you submit, its pass and the URLs it returned.
+planned and adaptive passes and keep a search log of every query you submit, its pass and the
+URLs it returned. Count all planned, adaptive and cold-start queries against one limit from
+`run.settings.max_search_queries` or the user's lower limit. Reserve room for adaptive follow-ups
+before the planned pass. With a small budget, use fewer queries per pass.
 If the provider returns batches without per-query attribution, submit one query per call from
 the start. If you receive a shared response, log its queries and allowed URLs together and
 count every submitted query. Leave `query` unset for hits whose source query is unknown.
@@ -108,7 +111,8 @@ Continue with new queries one at a time to preserve the remaining budget.
 
 **Planned pass (about 12–15 queries).** Read the plan with `ultron runs show <run_id>` (`run.query_plan`);
 do not retype it from the `run new` output. Submit the first 12–15 strings in order. The plan rotates
-target titles and regions from the top, so this slice spreads across them. Keep each string's
+target titles and regions from the top and includes distinct local specialties when available.
+Keep each string's
 quotes, spelling, region, job-search words and `site:` operator intact. If a hit can be attributed
 to that query, copy the string unchanged into the hit's `query` field. `candidates add` marks a
 hit as planned only when its `query` matches a plan string exactly.
@@ -139,11 +143,13 @@ skip this section, continue with the sweep (step 4) and say so in the final summ
 
 Record how many planned and adaptive queries you submitted, and which provider ran them.
 
-**Cold start** (`cold_start: true` in `run new`): after the planned pass, also search the profile's two or three
-main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <region>`, then
-`site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:apply.workable.com` and
-`site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that the sweep
-verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
+**Cold start** (`cold_start: true` in `run new`): use up to 10 queries within the run's web
+budget to find new hiring employers. Start with role-family and specialty terms in the local
+market language, without `site:`, to find employer career pages and authorized public sources
+outside the supported ATSs. Use at most four ATS-scoped queries in this block and choose distinct
+ATS hosts based on the planned results or the profile's allowed scopes. If a sector hires mainly
+on its own sites or through a dedicated public source, use the slots for those leads. Any
+posting URL on a new supported ATS board still becomes a seed proposal for the sweep to verify.
 
 Collect **individual job-posting URLs** (one opening per URL). For an index with several openings,
 collect the individual posting links. Skip aggregator home pages. Check all three passes for

@@ -103,13 +103,14 @@ def test_localized_budget_reaches_multiple_titles_and_secondary_markets(builder)
     assert any("Madrid" in query for query in spanish)
 
 
+@pytest.mark.parametrize("builder", [build_queries, build_query_plan])
 @pytest.mark.parametrize("cap, count", [(4, 0), (12, 1), (20, 2), (40, 2)])
-def test_quick_reserves_local_specialty_queries_without_requiring_the_title(cap, count):
+def test_reserves_local_specialty_queries_without_requiring_the_title(builder, cap, count):
     data = profile(
         ["Spain"], ["Product Development Engineer", "Materials Engineer", "Process Engineer"],
         languages=["es"], specialties=["pol\u00edmeros", "envases"],
     )
-    queries = build_queries(data, cap)
+    queries = builder(data, cap)
     local = [query for query in queries if "vacantes" in query]
     specialties = [query for query in local if query.startswith(('"pol\u00edmeros"', '"envases"'))]
 
@@ -121,7 +122,6 @@ def test_quick_reserves_local_specialty_queries_without_requiring_the_title(cap,
         assert specialties[0].startswith('"pol\u00edmeros"')
     assert any('"Ingeniero de Desarrollo de Producto"' in query for query in local)
     assert all("vacantes" not in q for q in build_queries(data, cap, query="explicit query"))
-    assert all('"pol\u00edmeros"' not in q for q in build_query_plan(data, cap) if "vacantes" in q)
 
 
 def test_quick_local_specialties_can_search_without_a_localized_title():

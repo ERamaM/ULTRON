@@ -49,10 +49,12 @@ The viewer's `exports/web_static/` assets use ES modules with no build step. `ap
 
 ### Teaching Vacancies
 
-`discover feeds` reads up to six pages from the Department for Education's
+`discover feeds` uses the Department for Education's
 [Teaching Vacancies listing API](https://teaching-vacancies.service.gov.uk/api/v1/jobs.json)
-for profiles that explicitly prefer the United Kingdom or England. The API supplies the description,
-location, publication date, and application deadline. Vacancy links lead back to the official listing.
+for profiles that explicitly prefer the United Kingdom or England. For matching education roles,
+discovery reads up to 20 pages within the preset's per-host limit. Other profiles and the watch
+use the six-page window. The API supplies the description, location, publication date, and
+application deadline. Vacancy links lead back to the official listing.
 
 Contains public sector information from the Department for Education's Teaching Vacancies service,
 licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).

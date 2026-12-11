@@ -1012,3 +1012,100 @@ def test_legacy_feed_demand_requires_preserved_posting_and_same_confirmed_board(
     assert runs.read_jsonl(path / DEMAND_BOARDS_FILE) == ([{"board": "greenhouse:late"}] if expected_demand else [])
     if recovered:
         assert discover_ats(run_id)["demand_boards"] == 1
+
+
+@pytest.mark.parametrize(("evidence", "recovered"), [
+    ("matching", True),
+    ("report_other_group", False),
+    ("report_zero_matches", False),
+    ("report_skipped", False),
+    ("report_other_board", False),
+    ("report_unreadable", False),
+    ("different_board_on_same_tenant", False),
+    ("different_requisition", False),
+    ("different_snapshot_requisition", False),
+    ("missing_snapshot_candidate", False),
+    ("unverified_snapshot_candidate", False),
+    ("unverified_current_candidate", False),
+    ("unrelated_fetched_title", False),
+    ("unrelated_current_title", False),
+    ("missing_profile_snapshot", False),
+    ("not_fetched", False),
+    ("already_migrated", False),
+])
+def test_legacy_board_report_demand_requires_exact_confirmed_family_posting(evidence, recovered, monkeypatch):
+    from ultron.stages.candidates import candidate_identity
+    from ultron.stages.discover import BOARD_REPORT_FILE, DEMAND_BOARDS_FILE, discover_ats
+
+    title = "Senior ML Engineer"
+    run_id = _setup(
+        _board_handler({"acme": "Office Manager"}),
+        [_seed("greenhouse", "acme", priority=1)],
+        overrides={"max_seeds_per_run": 1},
+    )
+    path = runs.run_dir(run_id)
+    board = "workday:employer.wd3.myworkdayjobs.com/Careers"
+    url = "https://employer.wd3.myworkdayjobs.com/Careers/job/Spain/ML-Engineer_R001234"
+    candidate = {
+        "source_type": "ats_api", "source_key": board, "source_url": url, "normalized_url": url,
+        "ats_title": title, "unverified_employer": False,
+    }
+    current = dict(candidate)
+    if evidence == "unverified_current_candidate":
+        current["unverified_employer"] = True
+    if evidence == "unrelated_current_title":
+        current["ats_title"] = "Office Manager"
+    runs.write_jsonl(path / "candidates.jsonl", [current])
+    report = {
+        "seed_key": board if evidence != "report_other_board" else board.lower(),
+        "group": "other" if evidence == "report_other_group" else "demand",
+        "listed": 5,
+        "matched": 0 if evidence == "report_zero_matches" else 1,
+        "skipped": evidence == "report_skipped",
+    }
+    runs.write_jsonl(path / BOARD_REPORT_FILE, [report])
+    if evidence == "report_unreadable":
+        old_read_jsonl = runs.read_jsonl_skipping_damaged
+
+        def read_with_unreadable_report(document):
+            if document == path / BOARD_REPORT_FILE:
+                raise OSError("old board report is unreadable")
+            return old_read_jsonl(document)
+
+        monkeypatch.setattr(runs, "read_jsonl_skipping_damaged", read_with_unreadable_report)
+    runs.mark_stage(run_id, "discover_ats")
+    if evidence != "not_fetched":
+        runs.mark_stage(run_id, "fetch")
+    if evidence == "missing_profile_snapshot":
+        load_run = runs.load_run
+
+        def run_without_snapshot(requested_id):
+            return {**load_run(requested_id), "profile_snapshot": None}
+
+        monkeypatch.setattr(runs, "load_run", run_without_snapshot)
+    if evidence == "already_migrated":
+        runs.write_jsonl(path / DEMAND_BOARDS_FILE, [])
+    posting_url = {
+        "different_board_on_same_tenant": url.replace("/Careers/", "/careers/"),
+        "different_requisition": url.replace("_R001234", "_R001235"),
+    }.get(evidence, url)
+    posting = {
+        "candidate": candidate,
+        "job": {
+            "apply_url": posting_url,
+            "title": "Office Manager" if evidence == "unrelated_fetched_title" else title,
+        },
+        "identity_key": candidate_identity(candidate),
+    }
+    if evidence == "different_snapshot_requisition":
+        posting["identity_key"] = candidate_identity({**candidate, "source_url": url.replace("_R001234", "_R001235")})
+    if evidence == "missing_snapshot_candidate":
+        posting.pop("candidate")
+    if evidence == "unverified_snapshot_candidate":
+        posting["candidate"]["unverified_employer"] = True
+    runs.write_jsonl(path / "postings.jsonl", [posting])
+
+    assert discover_ats(run_id)["demand_boards"] == int(recovered)
+    assert runs.read_jsonl(path / DEMAND_BOARDS_FILE) == ([{"board": board}] if recovered else [])
+    if recovered:
+        assert discover_ats(run_id)["demand_boards"] == 1

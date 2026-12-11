@@ -120,19 +120,28 @@ _SEGMENT_SPLIT_RE = re.compile(r"\s[-–—|]\s|[,()\[\]:;]")
 
 
 def names_inverted_phrase(text: str, phrase: str, trailing_words: Iterable[str] = ()) -> bool:
-    """Whether ``text`` writes a multi-word ``phrase`` as "<noun>, <qualifier>": its main segment ends with the
-    phrase's last word (after dropping ``trailing_words`` such as level words) and the next segment is exactly the
-    phrase's other words ("Senior Software Engineer, Backend" and "Engineer (Backend) - Payments" name
-    "backend engineer"; "Software Engineer, Platform Systems" does not name "platform engineer").
+    """Match a role and its exact qualifier in inverted title order.
+
+    A punctuation-delimited field can follow a main segment with the role noun at its end,
+    as in "Senior Software Engineer, Backend". With "of", the main segment must contain just
+    the role (plus optional level words) and the complete field, as in "Teacher of Physics".
     """
     target = _TITLE_WORD.findall(normalize_text(phrase))
     if len(target) < 2:
         return False
     segments = _SEGMENT_SPLIT_RE.split(normalize_text(text)[: _MAX_SPREAD_WORDS * 10], maxsplit=2)
-    if len(segments) < 2:
+    head = _TITLE_WORD.findall(segments[0])
+    prepositional = "of" in head
+    if len(segments) < 2 and not prepositional:
         return False
     trailing = {normalize_text(word) for word in trailing_words}
-    head = _TITLE_WORD.findall(segments[0])
+    if prepositional:
+        split = head.index("of")
+        role = [word for word in head[:split] if word == target[-1] or word not in trailing]
+        if role == target[-1:] and head[split + 1:] == target[:-1]:
+            return True
+    if len(segments) < 2:
+        return False
     while len(head) > 1 and head[-1] in trailing:
         head.pop()
     tail = _TITLE_WORD.findall(segments[1])

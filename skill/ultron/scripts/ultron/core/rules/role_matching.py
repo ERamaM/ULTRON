@@ -294,7 +294,8 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
 def reordered_title_hits(title: str, role_terms: Iterable[str], signal_terms: Iterable[str] | None = None) -> list[str]:
     """Multi-word role terms a title writes in another word order: with one filler word inside ("Backend Software
     Engineer", "Backend Node Developer" for a profile signalling "node.js") or inverted ("Software Engineer,
-    Backend"). Fillers are the generic ``ROLE_TERM_FILLER_WORDS`` and the words of the profile's signal terms.
+    Backend", "Teacher of Physics"). Fillers are the generic ``ROLE_TERM_FILLER_WORDS`` and the words of the
+    profile's signal terms.
     """
     fillers = set(rules_data.ROLE_TERM_FILLER_WORDS)
     fillers.update(

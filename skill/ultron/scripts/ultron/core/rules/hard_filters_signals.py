@@ -20,9 +20,10 @@ from ultron.core.rules.hard_filters_data import (
 from ultron.core.rules.term_matching import normalize_text
 
 _REMOTE_HINT_NEGATION = re.compile(r"(?:\bnot-|\bnon-|\bisn't\b|\bnot\b|\bno\b)\s*$")
-_REMOTE_BENEFIT_SUFFIX = re.compile(
-    r"^[ \t]+(?:work[ \t]+)?(?:reimbursement|stipend|allowance|budget|equipment"
-    r"|(?:option[ \t]+)?during[ \t]+(?:pregnancy|parental leave|maternity leave|paternity leave))\b",
+_REMOTE_NON_WORK_SUFFIX = re.compile(
+    r"^[ \t]+(?:access|sensing|desktop|procedure[ \t]+calls?|control|servers?"
+    r"|(?:work[ \t]+)?(?:reimbursement|stipend|allowance|budget|equipment"
+    r"|(?:option[ \t]+)?during[ \t]+(?:pregnancy|parental leave|maternity leave|paternity leave)))\b",
     re.IGNORECASE,
 )
 _DISTRIBUTED_TEAM_HINT = re.compile(r"\bdistributed teams?\b", re.IGNORECASE)
@@ -54,6 +55,50 @@ _PROVIDED_WITH_AFTER_RE = re.compile(r"\s+(?:d'|de\b|du\b|des\b)")
 @lru_cache(maxsize=64)
 def _term_pattern(term: str) -> re.Pattern[str]:
     return re.compile(r"\b" + re.escape(term) + r"\b", re.IGNORECASE)
+
+
+_REMOTE_OR_REMOTELY = re.compile(r"\bremote(?:ly)?\b", re.IGNORECASE)
+# Match an explicit work-mode denial, excluding technical nouns ("no remote access/sensing") and hiring
+# qualifications ("no remote work experience required"). Horizontal spacing keeps the denial in one clause.
+_REMOTE_WORK_MODE = r"(?:(?:fully|entirely|100%)[ \t-]+)?remote"
+_REMOTE_DENIED_BEFORE_RE = re.compile(
+    r"\b(?:not|no|never|non|isn't|aren't)[ \t-]+" + _REMOTE_WORK_MODE
+    + r"\b(?:[ \t]*(?=$|[.,:;!?)\n\u2013\u2014])"
+    r"|[ \t]+(?:and|but|for|only)\b"
+    r"|[ \t]+(?:options?|roles?|positions?|jobs?|arrangements?|work(?:ing)?)\b"
+    r"(?![ \t]+(?:(?:is|are)[ \t]+)?(?:experience|requirements?|restrictions?|limits?|limitations?|authorization|required|needed|mandatory|necessary)\b))"
+)
+_REMOTE_DENIED_AFTER_RE = re.compile(
+    r"\b(?:" + _REMOTE_WORK_MODE + r"(?:[ \t]+(?:work(?:ing)?|options?))?|working[ \t]+remotely)[ \t]+"
+    r"(?:(?:is|are)[ \t]+)?"
+    r"(?:(?:not|never)[ \t]+(?:allowed|available|offered|permitted|an[ \t]+option)"
+    r"|unavailable|prohibited)\b"
+)
+_REMOTE_DENIED_ABILITY_RE = re.compile(
+    r"\b(?:cannot|can't|can[ \t]+not|may[ \t]+not|must[ \t]+not|not[ \t]+(?:allowed|permitted)[ \t]+to)"
+    r"[ \t]+(?:work|be[ \t]+(?:based|located))[ \t]+(?:(?:fully|entirely)[ \t]+)?remotely\b"
+)
+_REMOTE_DENIED_LABEL_RE = re.compile(
+    r"\bremote(?:[ \t-]+eligible)?[ \t]*[?:][ \t]*(?:no|false)[ \t]*(?=$|[.,;!?)\n\u2013\u2014])"
+)
+
+
+# Restrictions on cross-border work are separate from blanket bans.
+_REMOTE_GEOGRAPHIC_DENIAL_SUFFIX_RE = re.compile(
+    r"[ \t]+(?:from[ \t]+)?(?:outside(?:[ \t]+of)?|beyond)[ \t]+"
+)
+
+
+def explicitly_denies_full_remote(text: str) -> bool:
+    """Whether a posting or work-mode label explicitly denies a fully remote arrangement."""
+    low = normalize_text(text).translate(_TYPOGRAPHIC_APOSTROPHES)
+    return any(
+        not _REMOTE_GEOGRAPHIC_DENIAL_SUFFIX_RE.match(low, match.end())
+        for pattern in (
+            _REMOTE_DENIED_BEFORE_RE, _REMOTE_DENIED_AFTER_RE, _REMOTE_DENIED_ABILITY_RE, _REMOTE_DENIED_LABEL_RE,
+        )
+        for match in pattern.finditer(low)
+    )
 
 
 def georgia_window_is_us_state(window: str) -> bool:
@@ -89,17 +134,26 @@ def title_states_remote(title: str) -> bool:
     return _TITLE_REMOTE_RE.search(low) is not None and not any(term in low for term in DISALLOWED_REMOTE_TERMS)
 
 
-def has_remote_work_hint(text: str) -> bool:
-    """True when the text names remote work, ignoring "not remote" and bare "distributed"."""
+def has_remote_work_hint(text: str, *, adverb: bool = False) -> bool:
+    """True when the text names remote work, ignoring "not remote" and bare "distributed".
+
+    With ``adverb``, "remotely" counts too ("Work remotely from anywhere", "100% remotely based"); the work-mode
+    decision reads it so, while a board header such as "we're hiring remotely" is no remote field on its own.
+    """
     for term in REMOTE_HINT_TERMS:
-        pattern = _DISTRIBUTED_TEAM_HINT if term == "distributed team" else _term_pattern(term)
+        if term == "distributed team":
+            pattern = _DISTRIBUTED_TEAM_HINT
+        elif term == "remote" and adverb:
+            pattern = _REMOTE_OR_REMOTELY
+        else:
+            pattern = _term_pattern(term)
         for match in pattern.finditer(text):
             if term == "remote":
                 prefix = text[max(0, match.start() - 24) : match.start()]
                 if _REMOTE_HINT_NEGATION.search(prefix):
                     continue
                 suffix = text[match.end() : match.end() + 40]
-                if _REMOTE_BENEFIT_SUFFIX.search(suffix):
+                if _REMOTE_NON_WORK_SUFFIX.search(suffix):
                     continue
             return True
     return False

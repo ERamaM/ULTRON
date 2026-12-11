@@ -26,7 +26,8 @@ INTENTIONAL_DEVIATIONS = {
     # Specialties no longer match in the middle of a word: "eval" inside "retrieval", "RAG" inside "storage".
     "en-positive-shape-02": {"heuristic_evaluator": {"fit_signals": ["LLM", "retrieval"]}},
     "es-positive-shape-02": {"heuristic_evaluator": {"fit_signals": ["LLM", "retrieval"]}},
-    "q-cet-substring": {"heuristic_evaluator": {"fit_signals": []}},
+    # Role signal terms match whole words too: "RAG" inside "storage" no longer adds a body signal to the role score.
+    "q-cet-substring": {"heuristic_evaluator": {"fit_signals": []}, "classification_signals": {"role_score": 4}},
     # Explicit closed-status phrases ("the previous research role has been filled"; ES "la oferta esta cerrada",
     # "la plaza ya ha sido cubierta") now reject the posting as expired_or_closed. Both cases are labelled
     # not_relevant (closed) in the quality labels, and MARK III kept them open only because its phrase list

@@ -99,8 +99,8 @@ def compute_match_score(
 ) -> MatchScore:
     """Score an evaluation without inventing evidence or compensating hard failures.
 
-    ``eligibility`` is the row's resolved eligibility (geography rules first, then the evaluator), which grades a
-    matched eligibility; without it the evaluator's rating does.
+    ``eligibility`` is the row's resolved result and determines the eligibility dimension's state and grade.
+    When it is absent, use the evaluator's rating.
     """
 
     criteria = dict(criteria or {})
@@ -122,6 +122,7 @@ def compute_match_score(
         else ()
     )
 
+    resolved_eligibility = eligibility if eligibility is not None else _field(evaluation, "eligibility")
     closed_confirmed = _field(evaluation, "discard_category") == "closed_or_invalid"
     contradiction_allowed = _field(evaluation, "verdict") != "unsure"
     dimensions = {
@@ -155,7 +156,7 @@ def compute_match_score(
         ),
         "eligibility": _dimension(
             name="eligibility",
-            value=(True if _field(evaluation, "eligibility") in {"confirmed", "high"} else None),
+            value=True if resolved_eligibility in {"confirmed", "high"} else None,
             evidence=str(_field(evaluation, "eligibility_evidence", "") or ""),
             required=eligibility_required,
             weight=_WEIGHTS["eligibility"],
@@ -205,7 +206,7 @@ def compute_match_score(
         if term_hits.location_eligibility:
             dimensions["eligibility"].evidence += " | Location keywords: " + ", ".join(term_hits.location_eligibility)
 
-    _grade_evidence(dimensions, eligibility or _field(evaluation, "eligibility"), source, preferred)
+    _grade_evidence(dimensions, resolved_eligibility, source, preferred)
     matched = [name for name, item in dimensions.items() if item.state == "matched"]
     missing = [name for name, item in dimensions.items() if item.state in {"missing", "penalized"}]
     uncertain = [name for name, item in dimensions.items() if item.state == "unknown"]

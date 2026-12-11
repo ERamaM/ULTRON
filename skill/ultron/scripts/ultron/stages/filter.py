@@ -248,13 +248,18 @@ def rescue_group(job: ExtractedJob) -> tuple[str, str] | None:
     return company, title
 
 
-def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple[list[dict], list[dict]]:
+type _RescueCandidate = tuple[int, float, int, dict, dict]
+
+
+def _take_rescues(
+    candidates: list[_RescueCandidate], *, deferred: Iterable[_RescueCandidate] = (),
+) -> tuple[list[dict], list[dict]]:
     """``(rescued entries, discards)``: one candidate per ``rescue_group``, best first, at most the caps.
 
     An employer takes at most ``RESCUES_PER_EMPLOYER`` slots while other employers' candidates wait: campaign C27
-    gave 11 of 20 slots to one employer's office roles. Slots still free after every candidate was seen go to the
-    employers' further candidates, in the same order, so an employer with several good roles still gets them when
-    few others compete. Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``,
+    gave 11 of 20 slots to one employer's office roles. Spare slots go to that tier's waiting candidates in order
+    before the deferred tier starts. Both tiers share the caps and rescue groups.
+    Rows naming none of the profile's home places take at most ``MAX_RESCUED_AWAY_FROM_HOME``,
     except web finds on employer sites (``outside_ats_allowlist``): they passed every check but the allowlist, while
     that share bounds the evaluator's mostly off-family discards (session ab-mat1 lost an employer's own "Process
     Engineer" page, whose place the page did not show, to five such rows).
@@ -263,11 +268,10 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
     away = [0]  # rescued rows that name no home place
     groups: set[tuple[str, str]] = set()
     per_employer: Counter[str] = Counter()
-    waiting: list[tuple[int, tuple[str, str]]] = []
     left: list[tuple[int, dict]] = []
 
-    def take(position: int, group: tuple[str, str] | None) -> None:
-        place, _score, order, entry, discard = candidates[position]
+    def take(position: int, candidate: _RescueCandidate, group: tuple[str, str] | None) -> None:
+        place, _score, order, entry, discard = candidate
         counted = bool(place) and (entry.get("rescued_discard") or {}).get("reason") != "outside_ats_allowlist"
         if group in groups or len(rescued) >= MAX_RESCUED_DISCARDS or (counted and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
             left.append((order, discard))
@@ -278,14 +282,16 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
             groups.add(group)
             per_employer[group[0]] += 1
 
-    for position, (_place, _score, _order, entry, _discard) in enumerate(candidates):
-        group = rescue_group(ExtractedJob(**entry["job"]))
-        if group is not None and group not in groups and per_employer[group[0]] >= RESCUES_PER_EMPLOYER:
-            waiting.append((position, group))
-        else:
-            take(position, group)
-    for position, group in waiting:
-        take(position, group)
+    for tier in (enumerate(candidates), enumerate(deferred, start=len(candidates))):
+        waiting: list[tuple[int, _RescueCandidate, tuple[str, str]]] = []
+        for position, candidate in tier:
+            group = rescue_group(ExtractedJob(**candidate[3]["job"]))
+            if group is not None and group not in groups and per_employer[group[0]] >= RESCUES_PER_EMPLOYER:
+                waiting.append((position, candidate, group))
+            else:
+                take(position, candidate, group)
+        for position, candidate, group in waiting:
+            take(position, candidate, group)
     rescued.sort(key=lambda item: item[0])
     left.sort(key=lambda item: item[0])
     return [entry for _position, entry in rescued], [discard for _order, discard in left]
@@ -467,7 +473,8 @@ def classify_postings(
     kept: list[dict] = []
     ambiguous: list[dict] = []
     discarded: list[dict] = []
-    rescue_candidates: list[tuple[int, float, int, dict, dict]] = []
+    rescue_candidates: list[_RescueCandidate] = []
+    weak_role_rescues: list[_RescueCandidate] = []
     role_discards: list[_RoleDiscard] = []
     titles: list[str] = []
     reasons: Counter[str] = Counter()
@@ -534,8 +541,10 @@ def classify_postings(
                         "ambiguity": score,
                         "rescued_discard": {"reason": reason, "stage": decision["stage"]},
                     }
-                    rescue_candidates.append((location_order(job, profile.get("criteria")),
-                                              score, order, entry, discard))
+                    queue = rescue_candidates
+                    if evaluation.discard_category == "role_family" and result["_signals"].role_score <= 0:
+                        queue = weak_role_rescues
+                    queue.append((location_order(job, profile.get("criteria")), score, order, entry, discard))
                     continue
             discarded.append(discard)
             reasons[reason] += 1
@@ -564,12 +573,11 @@ def classify_postings(
         else:
             kept.append(entry)
 
-    # Borderline evaluator-stage discards go to the agent, at most MAX_RESCUED_DISCARDS (MAX_RESCUED_AWAY_FROM_HOME
-    # without a home place) and one per role: rows open
-    # to the profile's homes first (issue #177), then highest ambiguity; the rest stay discarded in their original
-    # order.
-    rescue_candidates.sort(key=lambda item: (item[0], -item[1], item[2]))
-    rescued, left = _take_rescues(rescue_candidates)
+    # A role-family discard without positive role evidence can use spare capacity. Within each tier,
+    # prioritize home places, then higher ambiguity, and keep source order for ties (issue #177).
+    for queue in (rescue_candidates, weak_role_rescues):
+        queue.sort(key=lambda item: (item[0], -item[1], item[2]))
+    rescued, left = _take_rescues(rescue_candidates, deferred=weak_role_rescues)
     ambiguous.extend(rescued)
     for discard in left:
         discarded.append(discard)

@@ -225,12 +225,23 @@ def test_body_evidence_of_a_home_place_or_a_wide_region_is_not_a_country_restric
 @pytest.mark.parametrize(
     "title",
     ["Internship Coordinator", "Senior Apprenticeship Programme Manager", "Apprenticeship Recruiter",
-     "Trainee Program Lead"],
+     "Trainee Program Lead", "Internship Program - Coordinator", "Internship Programme \u2013 Manager"],
 )
 def test_a_programme_role_is_not_an_intern_level(title):
     profile = _stage_profile(role_focus_terms=["coordinator", "manager", "recruiter", "lead"],
                              target_titles=[title], role_signal_terms=["programme", "program", "hiring"])
     assert _outcome(_job(title, body="Run the early-careers programme and hiring."), profile) == "keep"
+
+
+@pytest.mark.parametrize("title", [
+    "Software Engineering Internship Program",
+    "Data Science Internship Program - Summer 2026",
+    "Internship Programme (Finance)",
+])
+def test_an_internship_programme_without_an_operator_role_is_a_student_level(title):
+    from ultron.core.rules.seniority_levels import names_excluded_student_level
+
+    assert names_excluded_student_level(title, ("intern", "junior"))
 
 
 def test_a_profile_role_term_with_a_student_word_is_never_an_intern_level():

@@ -26,7 +26,7 @@ STUDENT_LEVEL_TITLE_TERMS = (
 # ("Internship Coordinator", "Apprenticeship Programme Manager"), not the level of the role.
 STUDENT_PROGRAMME_ROLE_NOUNS = (
     "coordinator", "manager", "lead", "officer", "recruiter", "specialist", "director", "advisor", "adviser",
-    "partner", "program", "programme", "administrator", "consultant", "head", "coach", "mentor",
+    "partner", "administrator", "consultant", "head", "coach", "mentor",
 )
 # Student words that can name a programme ("Internship Coordinator"); "working student" or "trainee" never do.
 STUDENT_PROGRAMME_WORDS = frozenset({
@@ -271,8 +271,12 @@ WORK_FROM_HOME_TERMS = (
 )
 ONSITE_TERMS = {"on-site", "onsite", "in-office", "office presence", "in office"}
 # ONSITE_TERMS match as whole terms; an office-suite product right after an "office" term on the same line
-# ("in Office 365") is not a work mode. "on-site\nSuite 200" (an address) still counts.
-ONSITE_TERM_PRODUCT_SUFFIX_PATTERN = r"[ \t]*(?:365|suite)\b"
+# ("in Office 365", "in Office applications", "in Office (Excel, Word)") is not a work mode. "on-site\nSuite 200"
+# (an address) still counts, and so does "in office (2 days a week)".
+ONSITE_TERM_PRODUCT_SUFFIX_PATTERN = (
+    r"[ \t]*(?:365|suites?|applications?|apps?|tools?|programs?|packages?|products?|productivity|software"
+    r"|\([ \t]*(?:ms\b|microsoft|excel|word|outlook|powerpoint|access|teams))\b"
+)
 ONSITE_BENEFIT_CONTEXT_TERMS = {
     "therapy",
     "counseling",
@@ -352,7 +356,10 @@ ONSITE_BODY_CONFLICT_PATTERNS = (
     r"\b\d+\s+days?\s+in\s+office\b",
     r"\boffice\s+\d+\s+days?\b",
     # Part-time home working (one to four days) is a hybrid job: "the freedom to work from home two days a week".
-    r"\b(?:work(?:ing)?\s+from\s+home|wfh)\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
+    (
+        r"\b(?:work(?:ing)?\s+from\s+home|wfh|work(?:ing)?\s+remotely)\s+(?:[1-4]|one|two|three|four)"
+        r"\s+days?\s+(?:a|per)\s+week\b"
+    ),
     r"\b(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\s+(?:from\s+home|remotely|in\s+(?:the\s+)?office)\b",
     r"\bin\s+(?:the\s+)?office\s+(?:[1-4]|one|two|three|four)\s+days?\s+(?:a|per)\s+week\b",
     # Spanish and Portuguese work-mode labels, read on accent-folded text (session ab-bk1: "Modalidad: Híbrida").
@@ -385,7 +392,8 @@ HYBRID_NEGATION_TERMS = {
     "remote or hybrid",
     "hybrid or remote",
 }
-HYBRID_TECH_CONTEXT_TERMS = {"hybrid cloud", "hybrid search", "hybrid model", "hybrid approach"}
+HYBRID_TECH_CONTEXT_TERMS = ("hybrid cloud", "hybrid search", "hybrid ai",
+                             "hybrid model architecture", "hybrid model training")
 # Narrower context for "closed"/"expired": generic words like "hiring" made
 # "recently closed funding round, we're hiring" kill live jobs.
 CLOSED_STATUS_POSITION_CONTEXT_TERMS = {
@@ -402,6 +410,7 @@ CLOSED_STATUS_EXEMPT_TERMS = {
     "round closed",
     "closed round",
     "deal",
+    "deals",
     "closed-source",
     "closed source",
     "closed beta",

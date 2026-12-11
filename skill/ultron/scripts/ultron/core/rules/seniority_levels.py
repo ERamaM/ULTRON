@@ -14,11 +14,14 @@ from ultron.core.rules.hard_filters_data import (
     STUDENT_PROGRAMME_WORDS,
 )
 from ultron.core.rules.term_matching import find_terms, normalize_text, with_hyphen_space_variants
+from ultron.core.rules.text_patterns import term_boundary_pattern
 
 # A stated experience requirement: "3+ years", "3-5 years", "4 years", "2 to 4 años", "entre 3 y 5 años",
 # "between 3 and 5 years".
+_YEAR_COUNT = r"\d{1,2}(?:[.,]\d+)?"
 _YEARS_REQUIREMENT_RE = re.compile(
-    r"(?<![\d\-–—])\b(\d{1,2})\s?(?:(\+)|\s?(?:-|–|—|to|a|y|and)\s?(\d{1,2}))?\+?\s+(?:years?|a[ñn]os)\b"
+    rf"(?<!\d[.,])(?<![\d\-–—])\b({_YEAR_COUNT})\s?"
+    rf"(?:(\+)|\s?(?:-|–|—|to|a|y|and)\s?({_YEAR_COUNT}))?\+?\s+(?:years?|a[ñn]os)\b"
 )
 
 
@@ -32,8 +35,8 @@ def asks_only_mid_level_years(text: str) -> bool:
     """
     found = False
     for match in _YEARS_REQUIREMENT_RE.finditer(text):
-        low = int(match.group(1))
-        high = int(match.group(3)) if match.group(3) else None
+        low = _year_count(match.group(1))
+        high = _year_count(match.group(3)) if match.group(3) else None
         if low == 0 or (high is not None and high <= low):
             continue  # not a requirement ("0 years", a malformed range)
         if (high is None and low >= 5) or (high is not None and (low > 3 or high > 6)):
@@ -59,11 +62,15 @@ def _is_experience_context(text: str, match: re.Match[str]) -> bool:
                 or _EXPERIENCE_BEFORE_RE.search(text, max(0, match.start() - 30), match.start()))
 
 
-def max_experience_years(text: str) -> int | None:
+def _year_count(value: str) -> float:
+    return float(value.replace(",", "."))
+
+
+def max_experience_years(text: str) -> float | None:
     """The highest lower bound of the experience requirements in ``text`` ("3-5 years of experience" gives 3)."""
-    found = [int(match.group(1)) for match in _YEARS_REQUIREMENT_RE.finditer(text)
-             if int(match.group(1)) > 0 and _is_experience_context(text, match)]
-    return max(found) if found else None
+    requirements = (_year_count(match.group(1)) for match in _YEARS_REQUIREMENT_RE.finditer(text)
+                    if _is_experience_context(text, match))
+    return max((years for years in requirements if years > 0), default=None)
 
 
 # Experienced and mid levels, in several languages, never junior: "Développeur Java confirmé", "Développeur/euse
@@ -110,6 +117,33 @@ OPEN_TO_JUNIOR_TERMS = ("engineers at all levels", "candidates of all levels", "
                         "don't require any formal experience, certifications", "no formal experience required")
 
 
+# Recognize denials within the invitation clause, without treating "not only entry-level" or the
+# negation inside "no experience required" as a denial.
+_INVITE_DENIED_BEFORE_RE = re.compile(
+    r"\b(?:not|no|never|isn't|aren't|don't|doesn't|won't|cannot)[ \t]+"
+    r"(?:(?:longer|currently|be|a|an|the|for|open|to|accept(?:ing)?|consider(?:ing)?|welcome|hire|hiring)[ \t]+){0,5}$"
+)
+_INVITE_DENIED_AFTER_RE = re.compile(
+    r"(?:[ \t]+(?:applicants?|candidates?|engineers?))?[ \t]+"
+    r"(?:(?:is|are|will|can|may)[ \t]+)?(?:not|never)[ \t]+(?:be[ \t]+)?"
+    r"(?:considered|eligible|accepted|welcome(?:d)?|hired)\b"
+)
+
+
+def _junior_invitation(text: str, terms: Iterable[str]) -> bool | None:
+    low = normalize_text(text).replace("\u2019", "'")
+    denied = False
+    for term in terms:
+        for match in term_boundary_pattern(term).finditer(low):
+            if not (
+                _INVITE_DENIED_BEFORE_RE.search(low, max(0, match.start() - 70), match.start())
+                or _INVITE_DENIED_AFTER_RE.match(low, match.end())
+            ):
+                return True
+            denied = True
+    return False if denied else None
+
+
 # A sentence that marks a qualification as optional ("Solid experience with Django is a nice-to-have").
 OPTIONAL_TERMS = ("nice to have", "nice-to-have", "a plus", "bonus", "preferred", "not a requirement", "not required",
                   "valorable", "deseable", "se valorara", "un plus", "von vorteil", "wunschenswert", "un atout")
@@ -117,13 +151,14 @@ _SENTENCE_RE = re.compile(r"[^.!?;\n]{1,2000}")
 
 
 def asks_experienced_level(title: str, body: str) -> bool:
-    """Whether a posting asks for an experienced engineer in its wording and never opens itself to juniors.
+    """Whether a posting excludes early-career applicants or asks for experience without inviting juniors.
 
     Only a required qualification counts: a sentence that marks it optional ("a nice-to-have") is skipped.
     """
-    text = f"{title} {body}"
-    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
-        return False
+    text = f"{title}\n{body}"
+    invitation = _junior_invitation(text, OPEN_TO_JUNIOR_TERMS)
+    if invitation is not None:
+        return not invitation
     return any(find_terms(sentence, EXPERIENCED_BODY_PHRASES) and not find_terms(sentence, OPTIONAL_TERMS)
                for sentence in _SENTENCE_RE.findall(text))
 
@@ -135,7 +170,7 @@ GRADUATE_INVITE_TERMS = ("new grad", "new graduates", "recent grad", "recent gra
                          "recien graduados", "jeunes diplomes", "berufseinsteiger")
 # A zero-year requirement ("0 years", "0+ years") or a zero-based range ("0-2 years", "0 – 1 años", "0 to 2 years"),
 # which ``max_experience_years`` skips, or a one-year requirement in words.
-_ZERO_BASED_RANGE_RE = re.compile(r"(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a|y|and)\s?[12])?\s+(?:years?|a[ñn]os)\b")
+_ZERO_BASED_RANGE_RE = re.compile(r"(?<!\d[.,])(?<![\d\-–—])0\s?(?:\+|(?:-|–|—|to|a|y|and)\s?[12])?\s+(?:years?|a[ñn]os)\b")
 LOW_EXPERIENCE_TERMS = ("un ano de experiencia", "one year of experience")
 
 
@@ -147,18 +182,22 @@ def shows_early_career_signal(title: str, body: str) -> bool:
     shows none: "1 year of experience with Kubernetes" next to "5 years of professional experience" is no invitation,
     and graduate wording counts only after those checks ("graduates required" may name a degree).
     """
-    if find_terms(title, JUNIOR_LEVEL_TERMS):
+    if _junior_invitation(title, JUNIOR_LEVEL_TERMS):
         return True
-    text = f"{title} {body}"
-    if find_terms(text, OPEN_TO_JUNIOR_TERMS):
-        return True
+    text = f"{title}\n{body}"
+    invitation = _junior_invitation(text, OPEN_TO_JUNIOR_TERMS)
+    if invitation is not None:
+        return invitation
     if asks_experienced_level(title, body):
         return False
     years = max_experience_years(text.lower())
     if years is not None:
         return years < 2
-    return bool(find_terms(text, (*GRADUATE_INVITE_TERMS, *LOW_EXPERIENCE_TERMS))
-                or _ZERO_BASED_RANGE_RE.search(text.lower()))
+    return bool(
+        _junior_invitation(text, GRADUATE_INVITE_TERMS)
+        or find_terms(text, LOW_EXPERIENCE_TERMS)
+        or _ZERO_BASED_RANGE_RE.search(text.lower())
+    )
 
 
 # Mid levels a profile may target ("mid", "intermediate"): a profile naming one is not senior-only.
@@ -239,7 +278,7 @@ _LEADING_STAGE = re.compile(
 # Store Manager"). Bounded and linear.
 _TRAILING_CO_OP = re.compile(r"\sco-?ops?(?=\s*(?:$|[-–—:|,(/]))", re.IGNORECASE)
 _MAX_TITLE_CHARS = 300
-_PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)\s+)?(\w+)")
+_PROGRAMME_TAIL = re.compile(r"\s*((?:programmes?|programs?|scheme)(?:\s*[-\u2013\u2014:|]\s*|\s+))?(\w+)")
 # Trainee and graduate levels can name the programme in "Trainee Program Lead" or "Graduate Programme Coordinator".
 # Require the programme noun so "Trainee Manager" still means a manager in training.
 _PROGRAMME_ONLY_WITH_NOUN = frozenset({"trainee", "trainees", "graduate", "new grad"})

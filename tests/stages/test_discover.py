@@ -136,6 +136,57 @@ def test_add_candidates_dedups_and_proposes_seed(tmp_path):
     assert any(r["source_type"] == "web_search" for r in rows)
 
 
+def test_add_candidates_requires_confirmation_for_single_opening_employer_pages(tmp_path, capsys):
+    def no_requests(request):
+        pytest.fail(f"Candidate ingestion made an HTTP request to {request.url}")
+
+    run_id = _setup(no_requests, [])
+    src = tmp_path / "hits.jsonl"
+    confirmed = {"posting_confirmed": True, "title": "Mechanical Design Engineer"}
+    rows = [
+        {"url": "https://employer.example/careers", **confirmed},
+        {"url": "https://unconfirmed.example/careers", "title": confirmed["title"]},
+        {"url": "https://false.example/careers", **confirmed, "posting_confirmed": False},
+        {"url": "https://string.example/careers", **confirmed, "posting_confirmed": "true"},
+        {"url": "https://integer.example/careers", **confirmed, "posting_confirmed": 1},
+        {"url": "https://untitled.example/careers", "posting_confirmed": True},
+        {"url": "https://employer.example/", **confirmed},
+        {"url": "https://jobs.lever.co/employer", **confirmed},
+        {"url": "https://remotive.com/careers", **confirmed},
+        {"url": "https://www.linkedin.com/careers", **confirmed},
+        {"url": "file:///careers", **confirmed},
+    ]
+    runs.write_jsonl(src, rows)
+
+    assert main(["candidates", "add", "--run", run_id, "--from", str(src)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == {"added": 1, "duplicates": 0, "rejected": 1, "listings": 7, "blocked": 1, "seed_proposals": 1,
+                      "aggregator_listings": 1, "aggregator_companies": []}
+    candidates = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert [row["source_url"] for row in candidates] == ["https://employer.example/careers"]
+    assert candidates[0]["source_type"] == "web_search"
+
+
+@pytest.mark.parametrize("confirmed_first", [False, True])
+def test_add_candidates_confirmation_promotes_a_listing_in_either_order(tmp_path, confirmed_first):
+    from ultron.stages.candidates import add_candidates
+
+    run_id = _setup(_handler, [])
+    src = tmp_path / "hits.jsonl"
+    listing = {"url": "https://employer.example/careers"}
+    posting = {**listing, "posting_confirmed": True, "title": "Mechanical Design Engineer"}
+    rows = [posting, listing, listing] if confirmed_first else [listing, listing, posting]
+    runs.write_jsonl(src, rows)
+
+    result = add_candidates(run_id, src)
+    assert result["added"] == 1
+    assert result["duplicates"] == (2 if confirmed_first else 1)
+    assert result["listings"] == (0 if confirmed_first else 1)
+    replay = add_candidates(run_id, src)
+    assert replay["added"] == 0 and replay["duplicates"] == 3
+    assert len(runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")) == 1
+
+
 def test_add_candidates_drops_aggregator_listings_without_fetching_them(tmp_path):
     from ultron.stages.candidates import add_candidates
 

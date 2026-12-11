@@ -50,6 +50,19 @@ def _env(tmp_path, monkeypatch):
     return home
 
 
+@pytest.mark.parametrize("quote", ["'", "\u2018", "\u2019", "\u201a", "\u201b"])
+def test_powershell_update_display_quotes_paths_and_environment(monkeypatch, quote):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(update_installer, "os", SimpleNamespace(name="nt"))
+    path = f"A Folder{quote}Name"
+    doubled = quote * 2
+
+    command = update_installer._display(["installer.exe", "--project", path], {"ULTRON_HOME": path})
+
+    assert command == f"$env:ULTRON_HOME = 'A Folder{doubled}Name'; & 'installer.exe' '--project' 'A Folder{doubled}Name'"
+
+
 def _no_network(request):
     raise AssertionError(f"unexpected download {request.url}")
 

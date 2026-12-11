@@ -8,6 +8,7 @@ import re
 import secrets
 import tempfile
 from collections.abc import Iterable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -85,7 +86,8 @@ def new_run(
     ``mode`` is ``sweep`` (the planned search over stored boards) or ``scout`` (a shortlist the agent judged and
     saved). It raises ``ValueError`` for an unknown mode. ``saved_search_id`` ties the run to the saved search
     that started it. A sweep run stores its web-search ``query_plan`` so later steps can read it back, and the
-    profile's site scopes on a blocked host that the plan left out (``dropped_site_scopes``).
+    profile's site scopes on a blocked host that the plan left out (``dropped_site_scopes``). A profile that fails
+    validation raises ``ProfileInvalidError`` before any run folder is created.
     """
     if mode not in MODES:
         raise ValueError(f"unknown mode: {mode!r} (choose from {', '.join(MODES)})")
@@ -94,11 +96,10 @@ def new_run(
         settings.update(presets.validate_overrides(overrides, settings))
         # Lowering only max_roles keeps the settings consistent (min_roles is not read by any stage).
         settings["min_roles"] = min(settings["min_roles"], settings["max_roles"])
-    snapshot = profiles.load_profile(profile_slug)
+    snapshot = profiles.load_search_profile(profile_slug)
     now = datetime.now(UTC)
     run_id = f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
-    run_dir(run_id).mkdir(parents=True)
-    _write_run(run_id, {
+    record = {
         "run_id": run_id,
         "profile_slug": profile_slug,
         "preset": preset,
@@ -110,7 +111,16 @@ def new_run(
         **({"saved_search_id": saved_search_id} if saved_search_id is not None else {}),
         **({"query_plan": build_query_plan(snapshot, settings["max_search_queries"])} if mode == "sweep" else {}),
         **({"dropped_site_scopes": dropped} if mode == "sweep" and (dropped := blocked_site_scopes(snapshot)) else {}),
-    })
+    }
+    text = json.dumps(record, ensure_ascii=False, indent=2)  # fails here, before the run folder exists
+    folder = run_dir(run_id)
+    folder.mkdir(parents=True)
+    try:
+        _atomic_write(folder / "run.json", text)
+    except BaseException:
+        with suppress(OSError):
+            folder.rmdir()
+        raise
     return run_id
 
 

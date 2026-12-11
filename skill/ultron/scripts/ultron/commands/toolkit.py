@@ -27,7 +27,7 @@ def _check(profile: str, preset: str) -> int | None:
     except KeyError as exc:
         return fail("unknown_preset", str(exc.args[0]))
     try:
-        profile_store.load_profile(profile)
+        profile_store.load_search_profile(profile)
     except FileNotFoundError:
         return fail("profile_not_found", f"profile not found: {profile}")
     return None
@@ -108,6 +108,8 @@ def _gather(args: argparse.Namespace) -> int:
         emit({"error": "searxng_unavailable", "detail": error.detail, "user_confirmation_required": True,
               "web_search": error.web_search})
         return 2
+    except profile_store.ProfileInvalidError:
+        raise
     except ValueError as error:
         return fail("invalid_input", str(error))
     emit(result)

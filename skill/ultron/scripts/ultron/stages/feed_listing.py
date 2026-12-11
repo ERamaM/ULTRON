@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.extractors.jsonld import valid_through_expired
+from ultron.core.extractors.location_labels import explicit_work_location
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.feeds.himalayas import WORK_MODE
 from ultron.core.feeds.teaching_vacancies import HOST as TEACHING_VACANCIES_HOST
@@ -29,6 +30,7 @@ from ultron.core.feeds.teaching_vacancies import SOURCE_ID as TEACHING_VACANCIES
 from ultron.core.feeds.teaching_vacancies import is_teaching_vacancy_url
 from ultron.core.models import CandidateUrl, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from ultron.core.rules.geography import listed_countries
 from ultron.seeds.naming import core_company_words
 from ultron.stages.board_listing import MAX_BOARD_TEXT_CHARS, MIN_BOARD_TEXT_CHARS, listed_job
 
@@ -100,6 +102,12 @@ def feed_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     job.domain = domain_of(job.apply_url)
     # Himalayas lists only remote jobs: its place list is where the job is open to (the location), not a work mode.
     job.remote_text = WORK_MODE if himalayas else candidate.ats_remote_hint
+    if (
+        himalayas and (location := explicit_work_location(text[:MAX_BOARD_TEXT_CHARS]))
+        and location.casefold() != job.location.casefold() and listed_countries(location)
+    ):
+        job.applicant_locations = job.location
+        job.location = location
     if teaching:
         job.valid_through_expired = valid_through_expired(candidate.feed_valid_through)
     job.apply_available = not job.valid_through_expired

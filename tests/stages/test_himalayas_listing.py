@@ -205,3 +205,23 @@ def test_a_feed_listing_job_is_remote_because_himalayas_lists_only_remote_jobs()
     assert job is not None and job.location == places
     assert places not in job.remote_text
     assert is_full_remote_only(job.remote_text, job.body_text)
+
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    ("Location: United States", "United States"),
+    ("Job location: Canada", "Canada"),
+    ("Office location: Canada", "Spain"),
+    ("Location: Remote", "Spain"),
+    ("Location: Canada\nWork location: France", "Spain"),
+])
+def test_feed_uses_a_specific_work_location_in_the_posting(description, expected):
+    candidate = CandidateUrl(
+        query_id="feed", query="analyst", normalized_url=LISTING, source_url=LISTING, domain="himalayas.app",
+        source_type="feed:role_himalayas", board_posting_url=LISTING, ats_title="Senior Financial Analyst",
+        ats_company="Example", ats_location="Spain", board_text=description + "\n" + "Finance duties. " * 25,
+    )
+    job = feed_listing.feed_listing_job(candidate)
+    assert job is not None
+    assert job.location == expected
+    assert job.applicant_locations == ("Spain" if expected != "Spain" else "")

@@ -98,7 +98,7 @@ def _run(profile: dict, snapshot: dict, *, limit: int, query: str, detail: bool)
     with tempfile.TemporaryDirectory(prefix="ultron-quick-replay-") as work:
         profiles = Path(work) / "profiles"
         profiles.mkdir()
-        (profiles / f"{SLUG}.yaml").write_text(yaml.safe_dump(profile, allow_unicode=True), encoding="utf-8")
+        (profiles / f"{SLUG}.yaml").write_text(yaml.safe_dump({"slug": SLUG, **profile}, allow_unicode=True), encoding="utf-8")
         with (
             patch.dict(os.environ, {"ULTRON_HOME": work, "ULTRON_SEARXNG_AUTO_START": "0"}),
             patch.object(search, "search_seeds", lambda _run: (seeds, 0, len(seeds))),
@@ -146,13 +146,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["freeze", "replay"])
     args = parser.parse_args()
-    payload = json.load(sys.stdin)
+    # Snapshots are UTF-8 JSON; the locale code page (cp1252 on a Windows pipe) would garble or crash on them.
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
     if args.operation == "freeze":
         report = freeze(payload["boards"], as_of=payload.get("as_of"))
     else:
         report = replay(payload["profile"], payload["snapshot"], payload["labels"],
                         limit=payload.get("limit", 60), query=payload.get("query", ""), detail=payload.get("detail", False))
-    print(_encode(report))
+    sys.stdout.flush()
+    sys.stdout.buffer.write((_encode(report) + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

@@ -34,20 +34,25 @@ def _fake_tool(bin_dir: Path, name: str, body: str) -> None:
 
 
 @pytest.mark.parametrize("rc", [0, 3])
-def test_piped_install_removes_downloaded_source_and_keeps_exit_code(tmp_path, rc):
+@pytest.mark.parametrize("checkout", [False, True])
+def test_piped_install_removes_downloaded_source_and_keeps_exit_code(tmp_path, rc, checkout):
     tmp_root = tmp_path / "tmp"
     bin_dir = tmp_path / "bin"
     work = tmp_path / "work"
     for folder in (tmp_root, bin_dir, work):
         folder.mkdir()
+    if checkout:
+        (work / "skill" / "ultron").mkdir(parents=True)
+        (work / "skill" / "ultron" / "SKILL.md").touch()
+        (work / "install.py").touch()
     archive = tmp_path / "ultron.tar.gz"
     _archive(archive)
     # curl copies the prepared archive to the -o target; uv proves it ran from the extracted source.
     _fake_tool(bin_dir, "curl", f'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && cp "{archive.as_posix()}" "$2"; '
                                 'shift; done')
     # The fake installer drains stdin, as a prompt would: the rest of a piped script must not be consumed.
-    _fake_tool(bin_dir, "uv", f'cat >/dev/null; for a in "$@"; do case "$a" in *install.py) [ -f "$a" ] || exit 99;; esac; done; '
-                              f'echo ran >&2; exit {rc}')
+    _fake_tool(bin_dir, "uv", f'cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
+                              f'[ "$found" = 1 ] || exit 99; echo ran >&2; exit {rc}')
     env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": tmp_root.as_posix(),
            "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
     script = (REPO / "install.sh").read_bytes()
@@ -109,3 +114,45 @@ def test_piped_install_refuses_dev_before_downloading(tmp_path, flag):
     report = json.loads(proc.stdout)
     assert report["error"] == "usage" and "--dev" in report["detail"]
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("curl", "error", "status"),
+    [
+        ("exit 22", "bootstrap_failed", 1),
+        ('kill -TERM "$PPID"; exit 0', "terminated", 143),
+        ('kill -HUP "$PPID"; exit 0', "terminated", 129),
+    ],
+)
+def test_bootstrap_failures_and_signals_emit_one_report_and_stop(tmp_path, curl, error, status):
+    tmp_root = tmp_path / "tmp"
+    bin_dir = tmp_path / "bin"
+    tmp_root.mkdir()
+    bin_dir.mkdir()
+    _fake_tool(bin_dir, "curl", curl)
+    _fake_tool(bin_dir, "tar", "echo 'tar ran after failure' >&2; exit 97")
+    _fake_tool(bin_dir, "uv", "echo 'uv ran after failure' >&2; exit 98")
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": tmp_root.as_posix(),
+           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    proc = subprocess.run([SH], input=(REPO / "install.sh").read_bytes(), cwd=tmp_path, env=env,
+                          capture_output=True, timeout=60, check=False)
+    assert proc.returncode == status, (proc.stdout, proc.stderr)
+    report = json.loads(proc.stdout)
+    assert report["error"] == error and report["detail"]
+    assert b"ran after failure" not in proc.stderr
+    assert list(tmp_root.iterdir()) == []
+
+
+def test_bad_archive_reports_bootstrap_error(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _fake_tool(bin_dir, "curl", 'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && echo invalid > "$2"; shift; done')
+    _fake_tool(bin_dir, "uv", "exit 98")
+    env = {**os.environ, "HOME": str(tmp_path / "home"),
+           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    proc = subprocess.run([SH], input=(REPO / "install.sh").read_bytes(), cwd=tmp_path, env=env,
+                          capture_output=True, timeout=60, check=False)
+    assert proc.returncode == 1, (proc.stdout, proc.stderr)
+    assert json.loads(proc.stdout) == {
+        "error": "bootstrap_failed", "detail": "Could not unpack the ULTRON archive.",
+    }

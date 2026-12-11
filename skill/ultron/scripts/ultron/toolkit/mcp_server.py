@@ -18,6 +18,7 @@ from ultron import __version__
 from ultron.core import presets
 from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.infra.vendor_budget import VendorBudget
+from ultron.profiles.store import ProfileInvalidError
 from ultron.stages.http_factory import load_vendor_budget
 from ultron.stages.scout_verified import ELIGIBILITIES, REMOTE_POLICIES
 from ultron.toolkit.gather import DEFAULT_QUERIES, MAX_LIMIT, MAX_QUERIES, SearxngUnavailableError, gather_candidates
@@ -210,6 +211,22 @@ def _text_result(payload: dict, *, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": encode_inline(payload)}], "isError": error}
 
 
+def _call_with_budget(handler: Callable[[dict, VendorBudget | None], dict], arguments: dict,
+                      profile: str, budgets: dict[str, VendorBudget]) -> dict:
+    if (budget := budgets.get(profile)) is not None:
+        return handler(arguments, budget)
+    budget = load_vendor_budget({"preset": presets.DEFAULT_PRESET})
+    initial = budget.to_dict()
+    try:
+        payload = handler(arguments, budget)
+    except Exception:
+        if budget.to_dict() != initial:
+            budgets[profile] = budget
+        raise
+    budgets[profile] = budget
+    return payload
+
+
 def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | None = None) -> dict:
     """Run one tool; argument and domain errors come back as a tool result with ``isError``."""
     handler = HANDLERS.get(name)
@@ -226,13 +243,13 @@ def call_tool(name: str, arguments: Any, *, budgets: dict[str, VendorBudget] | N
             if any(payload["saved"].values()):
                 budgets.pop(profile, None)
         else:
-            budget = budgets.get(profile) or load_vendor_budget({"preset": presets.DEFAULT_PRESET})
-            payload = handler(arguments, budget)
-            budgets[profile] = budget
+            payload = _call_with_budget(handler, arguments, profile, budgets)
         return _text_result(payload)
     except SearxngUnavailableError as exc:
         return _text_result({"error": "searxng_unavailable", "message": str(exc),
                              "user_confirmation_required": True, "web_search": exc.web_search}, error=True)
+    except ProfileInvalidError as exc:
+        return _text_result({"error": "profile_invalid", "message": str(exc), "errors": exc.errors}, error=True)
     except FileNotFoundError:
         return _text_result({"error": "profile_not_found", "message": "profile not found"}, error=True)
     except (ToolInputError, ValueError, KeyError) as exc:

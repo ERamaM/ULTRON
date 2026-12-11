@@ -26,6 +26,7 @@ from ultron.infra.fs import atomic_write_text as _atomic_write_text
 from ultron.profiles import edit as profile_edit
 from ultron.profiles import store as profiles
 from ultron.salary.disclosure import SalaryPeriod, extract_salaries_from_text
+from ultron.salary.display import format_amount
 from ultron.salary.observations import mine_run_salaries
 
 __all__ = [
@@ -55,7 +56,7 @@ class SalaryEstimate(BaseModel):
     methodology: str = ""
     assumptions: list[str] = Field(default_factory=list)
     sources: list[dict[str, str]] = Field(default_factory=list)
-    updated_at: str = ""
+    updated_at: str = Field(default="", validate_default=True)
 
     @field_validator("currency")
     @classmethod
@@ -191,11 +192,12 @@ def infer_target_currencies(profile: dict | None, cv_text: str = "") -> list[str
         chunks.extend(str(v) for v in (qt.get("regions") or []))
     if cv_text:
         chunks.extend(cv_text.splitlines()[:12])
-    blob = normalize_text(" ".join(chunks))
     found: list[str] = []
-    for keywords, currency in _CURRENCY_GEO_RULES:
-        if any(re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", blob) for kw in keywords) and currency not in found:
-            found.append(currency)
+    for chunk in chunks:
+        folded = normalize_text(chunk)
+        for keywords, currency in _CURRENCY_GEO_RULES:
+            if currency not in found and any(re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", folded) for kw in keywords):
+                found.append(currency)
     return found or ["EUR", "USD"]
 
 
@@ -331,7 +333,8 @@ def render_salary_report_markdown(estimate: SalaryEstimate, *, profile_slug: str
         f"- **Updated:** {estimate.updated_at}",
         (
             f"- **Range ({estimate.period}, {estimate.gross_or_net}, {estimate.compensation_type}):** "
-            f"{estimate.currency} {estimate.low:,.0f} – {estimate.high:,.0f} (median {estimate.currency} {estimate.median:,.0f})"
+            f"{estimate.currency} {format_amount(estimate.low)} – {format_amount(estimate.high)} "
+            f"(median {estimate.currency} {format_amount(estimate.median)})"
         ),
         f"- **Confidence:** {estimate.confidence}",
     ])

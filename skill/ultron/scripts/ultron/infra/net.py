@@ -23,6 +23,7 @@ import httpx
 
 from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
+from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import (
@@ -46,6 +47,7 @@ MAX_RETRY_AFTER = 10.0
 HOST_BACKOFF_MIN = 5.0
 HOST_BACKOFF_MAX = 15.0
 HOST_BACKOFF_DECAY = 0.5
+BODY_TIME_FACTOR = 3  # wall-clock allowance for one attempt, in multiples of its timeout
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DNS_SLOTS = threading.BoundedSemaphore(16)
 
@@ -125,7 +127,8 @@ def _proxy_http_client(
         if proxy_addresses:
             transport._pool._network_backend = _PinnedProxyBackend(host, proxy_addresses)
         return httpx.Client(
-            transport=transport, trust_env=False, follow_redirects=False, headers={"User-Agent": USER_AGENT},
+            transport=transport, trust_env=False, follow_redirects=False,
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": ACCEPT_ENCODING},
         )
     except (ValueError, OSError, httpx.InvalidURL):
         # Do not expose a proxy URL which may contain a password.
@@ -170,6 +173,17 @@ def _is_transient(exc: HttpError, method: str) -> bool:
     if isinstance(cause, (httpx.ConnectError, httpx.ConnectTimeout)):
         return True
     return isinstance(cause, httpx.ReadTimeout) and method in {"GET", "HEAD"}
+
+
+def _body_source(response: httpx.Response) -> tuple[BoundedBodyDecoder, Iterable[bytes]]:
+    """Raw body chunks and the decoder that bounds their decompressed size.
+
+    A response built from in-memory bytes (a mock transport) was already read and decoded by httpx, so its content
+    is passed through as is; a network response is read raw and decoded here under the byte cap.
+    """
+    if response.is_stream_consumed:
+        return BoundedBodyDecoder("identity"), (response.content,)
+    return BoundedBodyDecoder(response.headers.get("content-encoding", "")), response.iter_raw()
 
 
 def _retry_after(response: httpx.Response, now: float, *, cap: float = MAX_RETRY_AFTER) -> float | None:
@@ -329,7 +343,7 @@ class HttpClient:
             transport=PinnedTransport() if transport is None else transport,
             follow_redirects=False,
             trust_env=False,
-            headers={"User-Agent": USER_AGENT},
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": ACCEPT_ENCODING},
             timeout=timeout,
         )
 
@@ -363,6 +377,11 @@ class HttpClient:
         if remaining <= 0:
             raise RequestBudgetExceeded("request time budget exhausted")
         return min(remaining, maximum)
+
+    def _check_read_time(self, timeout: float, stop: float) -> None:
+        self._remaining(timeout)
+        if self._clock() > stop:
+            raise HttpError("response body took longer than the request timeout")
 
     def wait(self, seconds: float) -> None:
         """Sleep ``seconds`` with this client's sleep function (tests replace it), e.g. until a vendor pause ends."""
@@ -576,6 +595,8 @@ class HttpClient:
             kwargs["json"] = json_body
         if headers:
             kwargs["headers"] = dict(headers)
+        # httpx bounds each socket read only; this bounds the whole attempt, so a slow-drip body cannot stall it.
+        read_stop = self._clock() + timeout * BODY_TIME_FACTOR
         try:
             if self._gate is not None:
                 self._gate.mark_sent(keys, self._clock())
@@ -591,14 +612,15 @@ class HttpClient:
                     self.vendor_budget.record(vendor, status)
                 body = bytearray()
                 exceeded_limit = False
-                for chunk in response.iter_bytes():
-                    self._remaining(timeout)
-                    if require_complete and len(chunk) > max_bytes - len(body):
+                decoder, raw_chunks = _body_source(response)
+                for raw_chunk in raw_chunks:
+                    self._check_read_time(timeout, read_stop)
+                    chunk, over = decoder.decode(raw_chunk, max_bytes - len(body))
+                    if require_complete and over:
                         exceeded_limit = True
                         break
                     body.extend(chunk)
-                    if not require_complete and len(body) >= max_bytes:
-                        del body[max_bytes:]
+                    if not require_complete and (over or len(body) >= max_bytes):
                         break
                 encoding = response.charset_encoding
                 headers = response.headers

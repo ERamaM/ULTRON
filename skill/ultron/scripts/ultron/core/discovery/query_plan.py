@@ -88,7 +88,8 @@ def build_query_plan(profile: dict, max_queries: int) -> list[str]:
     ))
 
 
-def _plan_titles(profile: dict) -> list[str]:
+def planned_query_titles(profile: dict) -> list[str]:
+    """The bounded core and supplementary titles explicitly requested by the profile's query plan."""
     templates = profile.get("query_templates") or {}
     criteria = profile.get("criteria") or {}
     supplementary = templates.get("titles") if isinstance(templates.get("titles"), list) else []
@@ -102,7 +103,7 @@ def _plan_regions(profile: dict) -> list[str]:
 
 def _broad_queries(profile: dict) -> list[str]:
     """One job-intent query per title and region, rotating regions so the first queries cover every title."""
-    titles, regions = _plan_titles(profile), _plan_regions(profile) or [""]
+    titles, regions = planned_query_titles(profile), _plan_regions(profile) or [""]
     mode = work_mode_term(profile)
     pairs = ((title, regions[(index + offset) % len(regions)])
              for offset in range(len(regions)) for index, title in enumerate(titles))

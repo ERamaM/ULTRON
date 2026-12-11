@@ -65,3 +65,22 @@ def test_ndcg_lower_bound_accounts_for_unjudged_rows_beyond_the_limit():
     assert result["ranked"] == ["greenhouse:example:100"]
     assert result["ndcg_at_10_lower_bound"] == pytest.approx(0.613147)
     assert result["unjudged_returned"] == 0
+
+
+def test_main_reads_and_writes_utf8_whatever_the_locale(monkeypatch):
+    import io
+    import json
+    import sys
+
+    import quick_replay
+
+    payload = {"boards": [{"seed": SEED, "rows": [row(100, location="Łódź, Polska")]}], "as_of": "2026-01-01"}
+    stdin = io.TextIOWrapper(io.BytesIO(json.dumps(payload, ensure_ascii=False).encode("utf-8")), encoding="cp1252")
+    out = io.BytesIO()
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(out, encoding="cp1252"))
+    monkeypatch.setattr(sys, "argv", ["quick_replay.py", "freeze"])
+    quick_replay.main()
+    sys.stdout.flush()
+    report = json.loads(out.getvalue().decode("utf-8"))
+    assert report["boards"][0]["rows"][0]["posting"]["location"] == "Łódź, Polska"

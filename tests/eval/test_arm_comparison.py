@@ -598,6 +598,32 @@ def test_spotcheck_goes_stale_when_the_pool_changes(session, home, reports_dir):
     assert report["spotcheck"]["stale"] and any("no longer in the pool" in p for p in report["problems"])
 
 
+@pytest.mark.parametrize("suffix, stale", [("-second-requisition", True), ("?utm_source=campaign", False)])
+def test_spotcheck_covers_the_same_requisition_variants_after_discard(session, reports_dir, suffix, stale):
+    first = _row(1)
+    second = {**first, "apply_url": first["apply_url"] + suffix}
+    _write_jsonl(reports_dir, "b1.jsonl", [first])
+    _write_jsonl(reports_dir, "b2.jsonl", [second])
+    ac.ingest_agent(session, 1, "b1.jsonl")
+    ac.ingest_agent(session, 2, "b2.jsonl")
+    assert ac.pool(session)["jobs"] == 1
+    ac.spotcheck(session, 1)
+    sample = yaml.safe_load((reports_dir / "s1.spotcheck.yaml").read_text(encoding="utf-8"))
+    sampled = sample["jobs"][0]
+    assert len(sampled["variants"]) == 2
+    sampled["relevant"] = True
+    (reports_dir / "s1.spotcheck.yaml").write_text(yaml.safe_dump(sample), encoding="utf-8")
+    _label_all(reports_dir, session, {first["apply_url"]})
+
+    ac.discard(session, "baseline", 2)
+    ac.pool(session)
+
+    check = ac.spotcheck(session, 1)
+    assert check["stale"] == ([sampled["id"]] if stale else [])
+    assert check["compared"] == int(not stale)
+    assert check["size"] == 1
+
+
 def test_discard_drops_a_repetition(session, reports_dir):
     _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
     ac.ingest_agent(session, 1, "b1.jsonl")

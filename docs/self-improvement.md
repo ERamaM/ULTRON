@@ -315,8 +315,9 @@ uv run python tools/arm_comparison.py trace --session <name> --arm <ultron-arm> 
 `ingest-ultron` refuses a run whose preset or mode differs from its arm, and it records the
 `ULTRON_HOME` it read the run from. The report compares every pair of arms.
 
-**Miss trace.** `trace` reads the run folders of an ULTRON arm and reports, for each relevant job
-the arm did not export, the furthest stage the job reached in each repetition. The possible
+**Miss trace.** `trace` reports the furthest stage each relevant miss reached in an ULTRON arm's
+first-phase repetitions. It starts with relevant jobs that any first-phase arm shortlisted and
+excludes jobs that first appeared in the second phase. The possible
 outcomes are:
 - exported below the cut;
 - discarded, with its stage and reason;

@@ -32,6 +32,7 @@ from ultron.core.rules.geo_eu import (
     classify_eu_eligibility,
     classify_eu_remote_policy,
     has_region_red_flags,
+    home_locality_signal_terms,
     home_locality_terms,
     reads_spain_as_home,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "assess_geography",
     "build_geo_body_excerpt",
     "geo_scope",
+    "home_locality_evidence",
     "is_european_scope",
     "location_scope",
     "scoped_eligibility_terms",
@@ -803,18 +805,23 @@ def _city_country(fields: str, homes: Iterable[str], *, remote_job: bool) -> str
     return countries[0]
 
 
-def _bare_city_countries(fields: str) -> list[str]:
+def _bare_city_countries(fields: str, *, strict: bool = False) -> list[str]:
     """The countries of the list entries that are a bare major city ("Milan; Dublin") or end in one after a
     locality ("St Leonards, Sydney"), in order. "London, Ontario" ends in a region the table cannot vouch for; an
-    entry ending in a city counts each city among its pieces ("Dublin, Milan" names both countries)."""
+    entry ending in a city counts each city among its pieces ("Dublin, Milan" names both countries).
+    Strict confirmation requires a fully resolved list and leaves coded prefixes to the country checks.
+    """
     countries: list[str] = []
+    entry_words = _without_locality_mode if strict else _entry_words
     for entry in _PLACE_LIST_SPLIT.split(fields):
-        if (city := _entry_city(_entry_words(entry))) is not None:
+        if strict and any(_CODE_PREFIXED_CITY_RE.match(entry_words(part)) for part in entry.split(",")):
+            continue
+        if (city := _entry_city(entry_words(entry))) is not None:
             countries.append(CITY_COUNTRIES[city])
             continue
         raw_pieces = entry[:300].split(",") if "," in entry else []
-        pieces = [_entry_city(_entry_words(piece)) for piece in raw_pieces]
-        if pieces and pieces[-1] is not None:
+        pieces = [_entry_city(entry_words(piece)) for piece in raw_pieces]
+        if pieces and pieces[-1] is not None and (not strict or all(pieces)):
             countries.extend(CITY_COUNTRIES[city] for city in pieces if city is not None)
         elif pieces and pieces[0] is not None and _states_of(raw_pieces[1:], CITY_COUNTRIES[pieces[0]]):
             countries.append(CITY_COUNTRIES[pieces[0]])  # "Chennai, Tamil Nadu": the city and its own state
@@ -846,10 +853,15 @@ _OFFICE_WORDS = frozenset({"hq", "office", "offices", "campus", "headquarters", 
 _CODE_PREFIXED_CITY_RE = re.compile(r"[a-z]{2}-([a-z]+)-")
 
 
-def _entry_city(entry: str) -> str | None:
+def _office_place_words(entry: str) -> list[str]:
     words = entry.split()
     while words and words[-1] in _OFFICE_WORDS:
         words.pop()
+    return words
+
+
+def _entry_city(entry: str) -> str | None:
+    words = _office_place_words(entry)
     bare = " ".join(words)
     if bare in CITY_COUNTRIES:
         return bare
@@ -858,6 +870,39 @@ def _entry_city(entry: str) -> str | None:
         return city
     coded = _CODE_PREFIXED_CITY_RE.match(entry)
     return coded.group(1) if coded and coded.group(1) in CITY_COUNTRIES else None
+
+
+
+_LOCALITY_WORK_MODES = tuple(sorted((*rules_data.ONSITE_TERMS, "hybrid"), key=lambda mode: (-len(mode), mode)))
+
+
+def _without_locality_mode(part: str) -> str:
+    words = _entry_words(part)
+    for mode in _LOCALITY_WORK_MODES:
+        if words.endswith(f" {mode}"):
+            return words.removesuffix(f" {mode}").removesuffix(" -")
+        if words.startswith(f"{mode} "):
+            return words.removeprefix(f"{mode} ").removeprefix("- ")
+    return words
+
+
+def home_locality_evidence(
+    location: str, remote_text: str, home_countries: Iterable[str], *, include_city_table: bool = True,
+) -> str:
+    """Return a structured locality entry that places a job in a home country."""
+    homes = set(home_countries)
+    legacy = set(home_locality_signal_terms(homes))
+    for raw_entry in _PLACE_LIST_SPLIT.split(f"{location}\n{remote_text}"):
+        entry = raw_entry.strip()
+        if len(entry) > 300:
+            continue
+        if include_city_table and homes.intersection(_bare_city_countries(entry, strict=True)):
+            return entry
+        if legacy:
+            parts = {" ".join(_office_place_words(_without_locality_mode(part))) for part in entry.split(",")}
+            if parts & legacy and parts <= legacy | homes:
+                return entry
+    return ""
 
 
 def geo_scope(profile: Mapping[str, Any] | None) -> GeoScope:

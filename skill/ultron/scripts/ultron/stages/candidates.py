@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import urlparse
 
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
@@ -101,9 +102,23 @@ def _search_proposal(
     ))
 
 
+def _is_listing(candidate: CandidateUrl, posting_confirmed: bool) -> bool:
+    kind = feed_link_kind(candidate.source_url)
+    if kind != "company_page":
+        return kind == "board_root"
+    return not (
+        posting_confirmed
+        and candidate.ats_title
+        and urlparse(candidate.source_url).path.strip("/")
+        and not infer_vendor_from_host(candidate.domain)
+    )
+
+
 def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
     existing = runs.read_jsonl(out_dir / "candidates.jsonl")
-    seen = {candidate_identity(row) for row in existing}
+    seen_candidates = {candidate_identity(row) for row in existing}
+    # A later hit can confirm an opening at a URL initially seen as an index.
+    seen_listings: set[str] = set()
     known_seeds = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
     proposals_path = out_dir / runs.SEARCH_PROPOSALS_FILE
     previous_proposals = runs.read_jsonl(proposals_path)
@@ -142,15 +157,15 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
             company_hint=company,
         )
         identity = candidate_identity(candidate.model_dump())
-        # A board root or careers index supplies a proposal but is not a posting to fetch.
-        listing = feed_link_kind(url) in {"board_root", "company_page"}
-        if identity in seen:
+        listing = _is_listing(candidate, row.get("posting_confirmed") is True)
+        if identity in seen_candidates or (listing and identity in seen_listings):
             duplicates += 1
         elif listing:
+            seen_listings.add(identity)
             listings += 1
         else:
+            seen_candidates.add(identity)
             added.append(candidate)
-        seen.add(identity)
         # A retry can still owe the board proposal for a previously saved candidate.
         if proposal := _search_proposal(candidate, listing, known_seeds, proposed):
             new_proposals.append(proposal)

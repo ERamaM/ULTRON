@@ -112,8 +112,10 @@ string exactly.
 **Adaptive pass (about 10–15 queries).** Then write follow-up queries from what you have found so far:
 
 - Employer-scoped searches for the employers that appeared in the planned hits or the verified seeds, e.g. `"<employer>" "<target title>" careers` or `"<employer>" jobs <region>`.
-- Role-family variants the plan does not cover: another common wording, seniority or language of the
-  profile's target titles, still with the profile's region or remote scope.
+- Role-family variants the plan does not cover, such as a local compound title,
+  a seniority variant or another common wording. Use the role, region and sector together in some
+  queries without a `site:` restriction to reach employer-hosted postings outside the ATSs already
+  searched.
 
 Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
 query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
@@ -134,13 +136,21 @@ main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <re
 `site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that the sweep
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
-Collect **individual job-posting URLs** (one opening per URL), excluding portals and aggregator
-home pages. Write them as JSONL with the required `url`, plus `title`, `company` and the exact
-submitted `query`.
+Collect **individual job-posting URLs** (one opening per URL). For an index with several openings,
+collect the individual posting links. Skip aggregator home pages. Check all three passes for
+in-scope first-party postings before the sweep. Write them as JSONL with the required `url`, plus
+`title`, `company` and the exact submitted `query`.
+
+If you inspected a permitted employer page at a generic path such as `/careers` and it publishes
+exactly one specific opening, give its title and set `"posting_confirmed": true`. The flag applies
+only to employer paths. Home pages and ATS board roots still count as listings. The flag sends a
+page to fetch. Outside the ATS allowlist, an employer posting without recognized ATS evidence
+still needs agent review after the other checks pass.
 
 ```jsonl
 {"url": "https://jobs.lever.co/example/0b1c2d3e-4f50-6789-abcd-ef0123456789", "title": "Senior ML Engineer", "company": "Example", "query": "Senior ML Engineer Remote Europe"}
 {"url": "https://job-boards.greenhouse.io/sample/jobs/4012345678", "title": "Staff AI Engineer", "company": "Sample", "query": "site:job-boards.greenhouse.io Staff AI Engineer remote EU"}
+{"url": "https://employer.example/careers", "title": "Mechanical Design Engineer", "company": "Example", "query": "mechanical design engineer employer careers", "posting_confirmed": true}
 ```
 
 ```

@@ -242,9 +242,10 @@ class RunView:
 
     def title_keys(
         self, company: str, title: str, locations: tuple[str, ...] = ("",),
-        *, requisitions: frozenset[BoardRequisition] = frozenset(),
+        *, urls: tuple[str, ...] = (),
     ) -> set[str]:
         """Run identities with comparable title and location and no conflicting requisition."""
+        requisitions = {req for url in urls if (req := board_requisition(url)) is not None}
         boards = {req.board for req in requisitions}
         return {
             identity
@@ -311,11 +312,10 @@ class RunView:
                 return exact_stage
         elif stage is not None:
             return stage
-        elif title:
-            requisitions = frozenset(req for url in urls if (req := board_requisition(url)) is not None)
-            alias_keys = self.title_keys(company, title, locations, requisitions=requisitions) - keys
-            if (title_stage := self._stage(alias_keys, top_n)) is not None:
-                return title_stage + BY_TITLE
+        elif title and (
+            title_stage := self._stage(self.title_keys(company, title, locations, urls=urls) - keys, top_n)
+        ) is not None:
+            return title_stage + BY_TITLE
         if self.not_submitted and any(canonical_job_identity(url).canonical_url in self.not_submitted for url in urls):
             return "search_result_not_ingested"
         if stage is not None:

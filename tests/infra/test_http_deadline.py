@@ -218,7 +218,7 @@ def test_https_proxy_bounds_outer_io_in_stock_nested_tls(monkeypatch, finish_han
         return SimpleNamespace(
             do_handshake=(lambda: None) if finish_handshake else wants_record,
             selected_alpn_protocol=lambda: "http/1.1", read=wants_record,
-            write=lambda data: len(data),
+            write=len,
         )
 
     monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap_socket)

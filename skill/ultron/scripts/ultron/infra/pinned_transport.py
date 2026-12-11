@@ -18,6 +18,7 @@ from functools import lru_cache
 
 import httpx
 
+from ultron.infra.http_deadline import DeadlineBackend, set_wire_backend
 from ultron.infra.urlpolicy import URLRejected
 
 PINNED_ADDRESSES = "ultron.pinned_addresses"
@@ -35,7 +36,9 @@ def _shared_ssl_context() -> ssl.SSLContext:
 
 def default_wire() -> httpx.BaseTransport:
     """Create an ``httpx.HTTPTransport`` using system trust without proxy env vars."""
-    return httpx.HTTPTransport(verify=_shared_ssl_context(), trust_env=False, retries=0)
+    transport = httpx.HTTPTransport(verify=_shared_ssl_context(), trust_env=False, retries=0)
+    set_wire_backend(transport, DeadlineBackend())
+    return transport
 
 
 class _ReleasingStream(httpx.SyncByteStream):

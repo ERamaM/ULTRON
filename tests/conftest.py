@@ -39,3 +39,14 @@ def _no_live_successfactors_dns(monkeypatch):
         return SimpleNamespace(canonical_name=name, rrset=None)
 
     monkeypatch.setattr(dns.resolver, "resolve", empty_answer)
+
+
+@pytest.fixture
+def fixed_hn_datetime(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from ultron.core.feeds import collectors
+
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    monkeypatch.setattr(collectors, "datetime", SimpleNamespace(now=lambda _tz: now))

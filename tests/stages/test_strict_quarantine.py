@@ -191,6 +191,14 @@ def test_unusable_sidecar_refuses_before_charging(strict_run, monkeypatch):
         assert client.requests_made == 0
 
 
+def test_missing_run_store_refuses_before_charging(strict_run, tmp_path, monkeypatch):
+    monkeypatch.setattr(runs, "run_dir", lambda _: tmp_path / "missing-run")
+    with _client(strict_run, lambda _: pytest.fail("must not send a request")) as client:
+        with pytest.raises(RequestBudgetExceeded, match="strict host quarantine unavailable"):
+            client.request_json("https://example.com/vacancies/123")
+        assert client.requests_made == 0
+
+
 def test_known_unsent_failure_releases_host(strict_run):
     url = "https://example.com/vacancies/123"
     with _client(strict_run, lambda _: pytest.fail("must not send a request")) as limited:

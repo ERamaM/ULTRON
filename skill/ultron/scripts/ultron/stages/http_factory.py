@@ -116,7 +116,7 @@ def _state_path(run: dict) -> Path | None:
         folder = runs.run_dir(run_id)
     except runs.RunNotFoundError:
         return None
-    return folder / VENDOR_STATE_FILE if folder.is_dir() else None
+    return folder / VENDOR_STATE_FILE
 
 
 def _has_quarantine(path: Path | None) -> bool:
@@ -201,7 +201,7 @@ def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBu
     path = _state_path(run)
     state = None
     quarantine = path.with_name(HOST_QUARANTINE_FILE) if path is not None else None
-    if path is not None and path.is_file():
+    if path is not None:
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             state = saved if isinstance(saved, Mapping) else None

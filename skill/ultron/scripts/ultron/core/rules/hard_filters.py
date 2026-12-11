@@ -346,7 +346,12 @@ def body_offers_remote_option(body_text: str) -> bool:
 
 # A remote field that offers remote work as one alternative ("Remote or Hybrid", "Hybrid or Remote", "Remote, Hybrid,
 # or On-site"), as the body negation terms "remote or on-site" and "hybrid or remote" already read it.
-_LABEL_REMOTE_ALTERNATIVE_RE = re.compile(r"\bremote\b[^.;]{0,30}\bor\b|\bor\s+(?:fully\s+)?remote\b")
+_LABEL_NONREMOTE_MODE = r"(?:hybrid|on[ \t-]?site|in[ \t-]office|in[ \t-]person)"
+_LABEL_REMOTE_ALTERNATIVE_RE = re.compile(
+    rf"\bremote(?:,[ \t]*{_LABEL_NONREMOTE_MODE}){{0,3}},?[ \t]+or[ \t]+{_LABEL_NONREMOTE_MODE}\b"
+    rf"|\b{_LABEL_NONREMOTE_MODE}(?:,[ \t]*{_LABEL_NONREMOTE_MODE}){{0,3}},?[ \t]+or[ \t]+"
+    r"(?:(?:fully|100%)[ \t]+)?remote\b"
+)
 
 
 def remote_label_conflict(remote_text: str, body_text: str = "") -> bool:

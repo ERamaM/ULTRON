@@ -102,14 +102,17 @@ def test_required_office_attendance_still_conflicts(body):
 
 @pytest.mark.parametrize("label", [
     "Remote or Hybrid", "Remote or On-site", "Remote or Onsite (London)", "Hybrid or Remote",
-    "Remote, Hybrid, or On-site",
+    "Remote, Hybrid, or On-site", "Hybrid, On-site, or Fully Remote",
 ])
 def test_remote_offered_as_an_alternative_in_the_label_is_no_conflict(label):
     assert not h.remote_label_conflict(label, "Join us.")
     assert h.pre_filter_candidate(_job(label, "Join us."), ["boards.greenhouse.io"], ["analyst"]) == (True, None)
 
 
-@pytest.mark.parametrize("label", ["Hybrid", "On-site", "Hybrid (remote 2 days)", "Not remote, on-site"])
+@pytest.mark.parametrize("label", [
+    "Hybrid", "On-site", "Hybrid (remote 2 days)", "Not remote, on-site",
+    "Hybrid (remote on Mondays or Fridays)", "Hybrid (Mondays or remote on Fridays)",
+])
 def test_labels_without_a_remote_alternative_still_conflict(label):
     assert h.remote_label_conflict(label, "Join us.")
 

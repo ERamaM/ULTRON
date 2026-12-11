@@ -5,15 +5,18 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import stat
 import subprocess
 import time
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
 from ultron.infra.docker_runtime import docker_executable, install_hint, start_daemon, start_hint
+from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_create_bytes, atomic_write_bytes, is_link
 from ultron.infra.home import data_dir, ultron_home
 from ultron.infra.http_errors import HttpError, RequestBudgetExceeded
@@ -38,6 +41,7 @@ _ID = re.compile(r"[0-9a-f]{12,64}")
 _HEALTH_CHECK = "/search?format=json"
 _DAEMON_START_SECONDS = 50.0
 _SEARCH_START_SECONDS = 55.0
+_LIFECYCLE_LOCK_SECONDS = 185.0
 _RESOURCES = {"cpus": 1.0, "mem_limit": "512m", "pids_limit": 128}
 _CONTAINER_ENV = (
     _SECRET_VAR, "FORCE_OWNERSHIP=false", "GRANIAN_WORKERS=1", "GRANIAN_BLOCKING_THREADS=4",
@@ -411,6 +415,26 @@ def _bring_up(
         atomic_write_bytes(root / "port", f"{urlsplit(container['url']).port}\n".encode("ascii"))
     return container
 
+
+def _container_for_action(root: Path, action: str, port: int | None, endpoint: str, deadline: float | None) -> dict | None:
+    if action not in {"up", "restart", "down"}:
+        return _inspect(root, endpoint, deadline)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / "lifecycle.lock"
+    if is_link(path) or (path.exists() and not path.is_file()):
+        raise LifecycleError("The SearXNG lifecycle lock must be a regular file.")
+    try:
+        lease = open_file_lock(path, exclusive=True, timeout=_remaining(deadline, _LIFECYCLE_LOCK_SECONDS))
+    except sqlite3.Error as exc:
+        raise LifecycleError("Could not acquire the SearXNG lifecycle lock before the time limit.") from exc
+    with closing(lease):
+        container = _inspect(root, endpoint, deadline)
+        if action == "down":
+            _remove(container, endpoint, deadline)
+            return None
+        return _bring_up(root, container, action, port, endpoint, deadline)
+
+
 def manage(action: str, *, port: int | None = None, deadline: float | None = None) -> dict:
     """Report Docker and container state or perform a bounded lifecycle operation."""
     if not docker_available():
@@ -424,12 +448,7 @@ def manage(action: str, *, port: int | None = None, deadline: float | None = Non
         return {"docker_available": True, "daemon_running": False, "state": "unknown", "json_healthy": False,
                 "start_hint": start_hint()}
     root = _managed_root()
-    container = _inspect(root, endpoint, deadline)
-    if action == "down":
-        _remove(container, endpoint, deadline)
-        container = None
-    elif starting:
-        container = _bring_up(root, container, action, port, endpoint, deadline)
+    container = _container_for_action(root, action, port, endpoint, deadline)
     payload = {"docker_available": True, "daemon_running": True, "state": "absent", "json_healthy": False}
     if container:
         healthy = container["state"] == "running" and (

@@ -27,6 +27,7 @@ from ultron.commands import toolkit as toolkit_cmd
 from ultron.commands import update as update_cmd
 from ultron.commands import watch as watch_cmd
 from ultron.commands.output import emit, fail
+from ultron.profiles.store import ProfileInvalidError
 
 __all__ = ["COMMAND_MODULES", "build_parser", "emit", "fail", "main"]
 
@@ -76,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
         return fail("usage", str(exc))
     try:
         return args.func(args)
+    except ProfileInvalidError as exc:
+        detail = f"{exc}; check it with `ultron profile validate {exc.slug}`" if exc.slug else str(exc)
+        emit({"error": "profile_invalid", "detail": detail, "errors": exc.errors})
+        return 1
     except Exception as exc:  # noqa: BLE001 - stdout must stay one JSON object even on a bug or bad input
         traceback.print_exc(file=sys.stderr)
         return fail("internal_error", f"{type(exc).__name__}: {exc}", code=1)

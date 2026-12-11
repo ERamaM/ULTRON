@@ -7,6 +7,7 @@ import argparse
 from ultron import seeds
 from ultron.commands.output import emit, fail, fail_stage_order
 from ultron.core import presets
+from ultron.profiles.store import ProfileInvalidError
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import COLD_START_SEEDS, eligible_seed_count
 from ultron.stages.sweep import SweepRunning, sweep_run
@@ -58,6 +59,8 @@ def _run_default(args: argparse.Namespace) -> int:
         return fail("unknown_preset", str(exc.args[0]))
     try:
         payload = run_unattended(args.unattended_profile, args.unattended_preset)
+    except ProfileInvalidError:
+        raise
     except FileNotFoundError as exc:
         return fail("profile_not_found", str(exc))
     except runs.StageOrderError as exc:

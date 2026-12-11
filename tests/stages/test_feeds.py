@@ -18,6 +18,8 @@ from ultron.stages.sweep import verify_feed_companies
 from ultron.stages.unattended import run_unattended
 from ultron.storage import runs
 
+pytestmark = pytest.mark.usefixtures("fixed_hn_datetime")
+
 
 @pytest.fixture(autouse=True)
 def _no_role_search(monkeypatch):

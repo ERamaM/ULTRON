@@ -761,6 +761,73 @@ def test_interrupt_after_moving_previous_install_aside_restores_it(inst, fake_ho
 
 
 
+@pytest.mark.parametrize(("dev", "interrupt_at"), [(False, "move"), (True, "stage"), (True, "move")])
+def test_interrupted_cli_update_keeps_the_previous_install(inst, tmp_path, monkeypatch, capsys, dev, interrupt_at):
+    src = _fake_source(tmp_path)
+    init = src / "scripts" / "ultron" / "__init__.py"
+    init.parent.mkdir(parents=True)
+    init.write_text('__version__ = "1.0.0"\n', encoding="utf-8")
+    project = tmp_path / "synthetic project"
+    project.mkdir()
+    dest = project / ".claude" / "skills" / "ultron"
+    monkeypatch.setattr(inst, "SKILL_SOURCE", src)
+    args = ["--project", str(project), "--platforms", "claude"]
+    code, report = _run_main(inst, capsys, *args)
+    assert code == 0, report
+    before = (dest / "SKILL.md").read_bytes()
+    marker = dest / "old-only.md"
+    marker.write_text("before update", encoding="utf-8")
+
+    original_rename = Path.rename
+
+    def interrupt_after_move(path, target):
+        result = original_rename(path, target)
+        if path == dest and Path(target).name == "old":
+            raise KeyboardInterrupt
+        return result
+
+    def interrupt_dev_activation(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "rename", interrupt_after_move)
+    if dev:
+        args.append("--dev")
+    if interrupt_at == "stage":
+        monkeypatch.setattr(inst.os, "symlink", interrupt_dev_activation)
+    code, report = _run_main(inst, capsys, *args, "--update")
+
+    assert code == 130 and report["error"] == "terminated"
+    assert marker.read_text(encoding="utf-8") == "before update"
+    assert (dest / "SKILL.md").read_bytes() == before
+    assert inst._has_marker(dest)
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
+def test_dev_link_registration_failure_keeps_previous_copy_for_recovery(inst, tmp_path, monkeypatch):
+    src = _fake_source(tmp_path)
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+    (dest / "old-only.md").write_text("recover me", encoding="utf-8")
+
+    def fail(_dest, _source):
+        raise OSError("synthetic registry error")
+
+    # Probe symlink support on the fixture volume, then let install_copy create its own isolated staged link.
+    probe = tmp_path / "probe-link"
+    try:
+        probe.symlink_to(src, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {exc}")
+    probe.unlink()
+    monkeypatch.setattr(inst, "_register_link", fail)
+    with pytest.raises(inst.InstallError, match="previous install kept"):
+        inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
+
+    [old] = dest.parent.glob(".ultron-new-*/old/old-only.md")
+    assert old.read_text(encoding="utf-8") == "recover me"
+    assert dest.is_symlink() and dest.resolve() == src
+
+
 @pytest.mark.parametrize("stage", ["interrupted", "completed"])
 def test_copy_update_of_registered_link_retains_source(inst, fake_home, tmp_path, monkeypatch, stage):
     src = _fake_source(tmp_path)

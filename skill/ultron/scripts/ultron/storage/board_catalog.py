@@ -149,11 +149,17 @@ def store_family_count(conn: sqlite3.Connection, seed_key: str, profile_slug: st
     )
 
 
-def read_family_counts(conn: sqlite3.Connection, profile_slug: str, fingerprint: str) -> dict[str, tuple[int, int]]:
-    """``{seed_key: (candidates, matched)}`` cached for the profile under its current role-terms ``fingerprint``."""
+def read_family_counts(conn: sqlite3.Connection, profile_slug: str, fingerprint: str, *,
+                       legacy_fingerprint: str | None = None) -> dict[str, tuple[int, int]]:
+    """Read counts under the current fingerprint and conclusive counts under the optional legacy fingerprint.
+
+    The legacy budget could record a partial miss. A positive result or a sample with at most one candidate
+    was conclusive because the matcher had at least one check left when it started a board.
+    """
     return {key: (_int(candidates), _int(matched)) for key, candidates, matched in conn.execute(
-        "SELECT seed_key, candidates, matched FROM board_family_counts WHERE profile_slug = ? AND fingerprint = ?",
-        (profile_slug, fingerprint),
+        "SELECT seed_key, candidates, matched FROM board_family_counts WHERE profile_slug = ?"
+        " AND (fingerprint = ? OR (fingerprint = ? AND (matched > 0 OR candidates <= 1)))",
+        (profile_slug, fingerprint, legacy_fingerprint),
     )}
 
 

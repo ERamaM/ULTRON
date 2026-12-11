@@ -19,6 +19,10 @@ distinctive role words it is no longer queried for the profile.
 The family of a title is decided from the titles ``storage.board_catalog`` recorded, never with a request: titles
 naming one of the profile's distinctive role words are confirmed with the profile's title matcher, at most
 ``FAMILY_CHECK_BUDGET`` checks per call, and the counts are cached in the ledger under the profile's fingerprint.
+After an upgrade, legacy misses with multiple candidate titles are checked again from the saved titles within
+that same budget.
+Boards still waiting for a check have no family count until a later call. Confirmed matches and misses with
+at most one candidate remain usable.
 """
 
 from __future__ import annotations
@@ -200,7 +204,8 @@ def load_catalog_offer(profile_slug: str, profile: dict | None, *, count_missing
             if not listings:
                 return build_offer({}, {}, sizes)
             fingerprint = family_fingerprint(profile)
-            counts = read_family_counts(conn, profile_slug, fingerprint)
+            counts = read_family_counts(conn, profile_slug, fingerprint,
+                                        legacy_fingerprint=family_fingerprint(profile, legacy=True))
             matcher = RoleFamilyTitles.from_profile(profile)
             fresh = (count_missing_families(listings, counts, family_words(matcher), matcher.matches)
                      if count_missing else {})

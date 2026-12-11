@@ -188,8 +188,7 @@ def reconcile_labels(
     return relabel, archive
 
 
-def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS) -> dict[str, dict[str, Any]]:
-    """Validated labels by job id from a labels or spot-check file of ``session``."""
+def _label_rows(text: str, session: str) -> list[Any]:
     try:
         data = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
@@ -200,8 +199,12 @@ def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS
         raise LabelError("expected a mapping with a 'jobs' list")
     if data.get("session") != session:
         raise LabelError(f"the file belongs to session {data.get('session')!r}, not {session!r}")
+    return data["jobs"]
+
+
+def _parse_label_rows(rows: list[Any], fields: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     labels: dict[str, dict[str, Any]] = {}
-    for job in data["jobs"]:
+    for job in rows:
         if not isinstance(job, dict) or not isinstance(job.get("id"), str):
             raise LabelError("every job needs an id")
         if job["id"] in labels:
@@ -213,6 +216,36 @@ def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS
         for job_id, label in labels.items():
             _check_consistent(job_id, label)
     return labels
+
+
+def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS) -> dict[str, dict[str, Any]]:
+    """Validated labels by job id from a labels or spot-check file of ``session``."""
+    return _parse_label_rows(_label_rows(text, session), fields)
+
+
+def _variant_keys(job: dict[str, Any]) -> set[str]:
+    variants = job.get("variants", [])
+    if not isinstance(variants, list) or any(
+        not isinstance(variant, dict) or not isinstance(variant.get("apply_url"), str)
+        or not variant["apply_url"] for variant in variants
+    ):
+        raise LabelError("job variants must be a list of application URLs")
+    return {row_identity({"apply_url": variant["apply_url"], "title": ""}).key for variant in variants}
+
+
+def parse_spotcheck(
+    text: str, session: str, jobs: dict[str, dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Return comparable judgments and IDs whose sampled requisition evidence no longer matches the pool."""
+    rows = _label_rows(text, session)
+    labels = _parse_label_rows(rows, ("relevant",))
+    stale = sorted(
+        row["id"] for row in rows
+        if row["id"] not in jobs or not _variant_keys(row) <= _variant_keys(jobs[row["id"]])
+    )
+    for job in stale:
+        del labels[job]
+    return labels, stale
 
 
 def scoring_labels(labels: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

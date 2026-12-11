@@ -56,6 +56,7 @@ from arm_pool import (
     assign_ids,
     labels_yaml,
     parse_labels,
+    parse_spotcheck,
     pending_jobs,
     reconcile_labels,
     scoring_labels,
@@ -324,18 +325,18 @@ def current_spotcheck(
     if text is None:
         return None
     try:
-        spot = parse_labels(text, session, fields=("relevant",))
+        spot, stale = parse_spotcheck(text, session, jobs)
     except LabelError as exc:
         raise ComparisonError(f"{name}: {exc}") from exc
     result = agreement(labels, spot, RELABEL_THRESHOLD)
-    return {**result, "size": len(spot), "stale": sorted(job for job in spot if job not in jobs)}
+    return {**result, "size": len(spot) + len(stale), "stale": stale}
 
 
 def _spotcheck_problems(spot: dict[str, Any] | None) -> list[str]:
     if not spot:
         return ["no spot check recorded: run spotcheck"]
     if spot["stale"]:
-        return [(f"the spot check sample has {len(spot['stale'])} jobs no longer in the pool: "
+        return [(f"the spot check sample has {len(spot['stale'])} jobs no longer in the pool as sampled: "
                 "delete the spot check file and run spotcheck again")]
     if spot["pending"]:
         return [f"the spot check has {spot['pending']} pending jobs"]

@@ -435,9 +435,9 @@ Protocol:
    user to label `relevant` without looking at the labels file. Run it again once the sample is
    filled in to get the disagreement rate on `relevant`. A sampled job stays pending until both
    the user and the main labels have judged it. `score` recomputes the agreement from the current
-   labels, so a later relabelling is always reflected. If the pool changed and the sample now
-   holds jobs that are gone, delete the spot-check file and draw a new one. A sample with no
-   `true`/`false` judgments does not count. Above 15% disagreement, relabel everything and run
+   labels, so a later relabelling is always reflected. If a sampled job or one of its canonical
+   URL variants leaves that job's pool entry, delete the spot-check file and draw a new one.
+   A sample with no `true`/`false` judgments does not count. Above 15% disagreement, relabel everything and run
    `spotcheck` again.
 5. **Score.** `score` refuses to run when the experiment is incomplete:
    - a label is pending;

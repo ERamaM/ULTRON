@@ -109,12 +109,18 @@ _TITLE_MARKERS = {
 }
 
 
+def _configured_titles(profile: dict) -> tuple[str, ...]:
+    templates = profile.get("query_templates") or {}
+    criteria = profile.get("criteria") or {}
+    titles = _unique((*_strings(templates.get("core_titles")), *_strings(criteria.get("target_titles")),
+                      *_strings(templates.get("titles"))))
+    return titles or _unique(_strings(criteria.get("role_focus_terms")))
+
+
 def localized_role_titles(profile: dict, languages: Sequence[str]) -> dict[str, tuple[str, ...]]:
     """Prefer explicit titles, then matching pack synonyms, then conservative translations."""
     templates = profile.get("query_templates") or {}
-    criteria = profile.get("criteria") or {}
-    targets = _unique((*_strings(templates.get("core_titles")), *_strings(criteria.get("target_titles")),
-                       *_strings(templates.get("titles"))))
+    targets = _configured_titles(profile)
     locales = tuple(lang for lang in languages if lang in _LOCAL)
     explicit = [(title, _title_languages(title)) for title in _strings(templates.get("localized_titles"))]
     target_keys = {normalize_text(title) for title in targets}
@@ -218,10 +224,7 @@ def _english_share(
         return base
 
     # Legacy sweeps without site scopes can have too few broad queries to fill the English share.
-    templates = profile.get("query_templates") or {}
-    criteria = profile.get("criteria") or {}
-    titles = _unique((*_strings(templates.get("core_titles")), *_strings(criteria.get("target_titles")),
-                      *_strings(templates.get("titles"))))
+    titles = _configured_titles(profile)
     seen = set(english)
     pairs = product(titles, regions or ("",))
     extras = (query for query in _queries(pairs, mode, SEARCH_TERMS["en"][1], search_ats_hosts(profile))

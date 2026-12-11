@@ -178,10 +178,12 @@ query_templates:
   regions: [Remote LATAM, Remote Brazil]
 ```
 
-`run new` combines the core titles with the regions first. It uses `criteria.target_titles` when
-`query_templates.core_titles` is empty, then adds combinations from `query_templates.titles`.
-The preset caps the plan. If `query_templates.site_scopes` is set, the plan interleaves general
-queries with `site:<domain>` queries.
+`run new` combines core titles with the regions first. It uses `criteria.target_titles` when
+`query_templates.core_titles` is empty and `criteria.role_focus_terms` when both title lists are
+empty. It also adds combinations from `query_templates.titles`. Within the preset's query cap,
+Quick search and Full sweep use a few early queries to find employer careers pages by role,
+region and `criteria.sectors` where supplied. The plan also uses general job searches and ATS site
+scopes when available.
 
 Quick search and Full sweep also include local-language queries when the preferred or eligible
 regions identify a supported market. Add authentic local role names to

@@ -1,6 +1,6 @@
 """Miss trace for an ULTRON arm: what its runs did with each relevant job the arm did not export.
 
-For every relevant pooled job that no first-phase repetition of the arm put in its top N, each repetition's
+For every relevant job in the first-phase pool that the arm missed, each first-phase repetition's
 run folder is searched for the job, from the last stage back to the first. The first match gives the
 outcome: exported below the cut, discarded (with stage and reason), not evaluated, rejected by the agent,
 fetched with an error, capped by ``max_pages`` before its fetch, a candidate that never became a posting,
@@ -26,6 +26,7 @@ import unicodedata
 from collections import Counter
 from typing import Any
 
+from arm_arms import split_key
 from arm_inputs import ComparisonError
 from arm_pool_identity import BoardRequisition, ats_board_key, board_requisition, row_identity
 from replay_run import ReplayError, read_run_files
@@ -345,13 +346,14 @@ def trace_arm(
     state: dict[str, Any], arm: str, pooled: dict[str, Any], labels: dict[str, dict[str, Any]],
     views: dict[str, RunView],
 ) -> dict[str, Any]:
-    """Outcomes of every relevant pooled job ``arm`` missed, per repetition of ``arm``.
+    """Outcomes of relevant jobs in first-phase shortlists that ``arm`` missed.
 
-    ``views`` maps the arm's repetitions to their run views; the arm's top-N rows come from ``pooled``.
+    ``views`` maps the arm's first-phase repetitions to their run views.
     """
     top_n = state["top_n"]
+    first_phase_jobs = {job for (key, _rep, _i), job in pooled["rows"].items() if split_key(key)[1] == 1}
     exported = {job for (key, _rep, _i), job in pooled["rows"].items() if key == arm}
-    relevant = {job for job, label in labels.items() if label.get("relevant") is True and job in pooled["jobs"]}
+    relevant = {job for job in first_phase_jobs if labels.get(job, {}).get("relevant") is True}
     totals: Counter[str] = Counter()
     jobs = []
     for job in sorted(relevant - exported):

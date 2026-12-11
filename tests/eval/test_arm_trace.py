@@ -58,7 +58,7 @@ def test_run_view_outcomes(n, company, expected):
 def test_trace_arm_counts_missed_relevant_jobs():
     jobs = {f"j{n}": {"title": f"T{n}", "company": "Unknown Co", "variants": [{"apply_url": _url(n), "location": ""}]}
             for n in (1, 3, 12)}
-    pooled = {"jobs": jobs, "rows": {("scout", "1", 0): "j1"}}
+    pooled = {"jobs": jobs, "rows": {("scout", "1", 0): "j1", ("baseline", "1", 0): "j3", ("baseline", "1", 1): "j12"}}
     labels = {"j1": {"relevant": True}, "j3": {"relevant": True}, "j12": {"relevant": False}}
     result = at.trace_arm({"top_n": 25}, "scout", pooled, labels, {"1": at.RunView(_texts())})
     assert result["relevant_missed"] == 1
@@ -130,7 +130,7 @@ def test_run_view_matches_company_and_title_across_urls(company, title, expected
 def test_trace_arm_passes_titles():
     jobs = {"j1": {"title": "Finance Lead", "company": "Acme",
                    "variants": [{"apply_url": "https://boards.example.test/jobs/1", "location": ""}]}}
-    result = at.trace_arm({"top_n": 25}, "ultron", {"jobs": jobs, "rows": {}}, {"j1": {"relevant": True}},
+    result = at.trace_arm({"top_n": 25}, "ultron", {"jobs": jobs, "rows": {("baseline", "1", 0): "j1"}}, {"j1": {"relevant": True}},
                           {"1": at.RunView(_feed_texts())})
     assert result["jobs"][0]["outcomes"] == {"1": "fetch_capped:by_title"}
 
@@ -180,7 +180,7 @@ def test_locations_compatible(first, second, expected):
 def test_trace_arm_passes_variant_locations():
     jobs = {"j1": {"title": "Finance Lead", "company": "Acme",
                    "variants": [{"apply_url": "https://boards.example.test/jobs/1", "location": "Madrid, Spain"}]}}
-    result = at.trace_arm({"top_n": 25}, "ultron", {"jobs": jobs, "rows": {}}, {"j1": {"relevant": True}},
+    result = at.trace_arm({"top_n": 25}, "ultron", {"jobs": jobs, "rows": {("baseline", "1", 0): "j1"}}, {"j1": {"relevant": True}},
                           {"1": at.RunView(_office_texts())})
     assert result["jobs"][0]["outcomes"] == {"1": "employer_queried_job_missing"}
 
@@ -191,7 +191,7 @@ def test_trace_arm_attributes_a_board_query_across_company_display_names():
     jobs = {"j1": {"title": "Engineer", "company": "Example GmbH",
                    "variants": [{"apply_url": url, "location": "Berlin"}]}}
     result = at.trace_arm(
-        {"top_n": 25}, "ultron", {"jobs": jobs, "rows": {}}, {"j1": {"relevant": True}},
+        {"top_n": 25}, "ultron", {"jobs": jobs, "rows": {("baseline", "1", 0): "j1"}}, {"j1": {"relevant": True}},
         {"1": at.RunView({"board_report.jsonl": _jsonl([
             {"seed_key": "recruitee:example-tenant", "company": "Example", "listed": 70},
         ])})},
@@ -326,7 +326,7 @@ def test_recorded_board_attempt_without_listings_requires_same_tenant(attempt, r
 def test_export_trace_preserves_pooled_greenhouse_region(exports, expected):
     url = "https://job-boards.greenhouse.io/acme/jobs/4001234567"
     view = at.RunView({"results.json": json.dumps({"rows": [{"apply_url": item} for item in exports]})})
-    pooled = {"jobs": {"j1": {"title": "Engineer", "company": "Acme", "variants": [{"apply_url": url}]}}, "rows": {}}
+    pooled = {"jobs": {"j1": {"title": "Engineer", "company": "Acme", "variants": [{"apply_url": url}]}}, "rows": {("baseline", "1", 0): "j1"}}
     result = at.trace_arm({"top_n": 1}, "ultron", pooled, {"j1": {"relevant": True}}, {"1": view})
     assert result["outcome_counts"] == {expected: 1}
 

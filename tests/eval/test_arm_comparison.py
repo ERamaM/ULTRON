@@ -721,6 +721,16 @@ def test_three_arm_report_with_a_second_phase(three_arms, home, reports_dir):
     assert "## Second phase" in markdown and "scout@2" in markdown
 
 
+def test_trace_excludes_jobs_first_found_in_the_second_phase(three_arms, home, reports_dir):
+    _three_arm_experiment(three_arms, home, reports_dir)
+
+    trace = ac.trace(three_arms, "ultron")
+
+    assert trace["relevant_missed"] == 2
+    assert {job["title"] for job in trace["jobs"]} == {_row(3)["title"], _row(4)["title"]}
+    assert sum(trace["outcome_counts"].values()) == 6
+
+
 def test_record_cost_and_discard_by_phase(three_arms, home, reports_dir):
     _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
     ac.ingest_agent(three_arms, 1, "b1.jsonl", phase=2)

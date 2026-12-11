@@ -17,7 +17,7 @@ from ultron.cli import main
 from ultron.core.models import FinalRow, RunSummary
 from ultron.exports import web_server
 from ultron.profiles.store import EXAMPLE_SLUG
-from ultron.storage import ledger, review
+from ultron.storage import ledger, review, watchlist
 
 
 @pytest.fixture
@@ -140,12 +140,23 @@ def test_authenticated_mutations_use_selected_ledger(db):
             "profile": EXAMPLE_SLUG, "seed_key": board["seed_key"],
         }) == {"removed": "greenhouse:acme"}
         snapshot = json.loads(_request(endpoint, "GET", "/api/ledger")[2])
-        assert snapshot["meta"]["editable"] and snapshot["meta"]["schema_version"] == 10
+        assert snapshot["meta"]["editable"] and snapshot["meta"]["schema_version"] == ledger.SCHEMA_VERSION
         [job] = snapshot["jobs"]
         assert job["review_state"] == "interview" and job["feedback_relevance"] == "relevant"
         assert "Contacted recruiter." in job["notes"]
         assert snapshot["watchlist"][0]["state"] == "blocked"
     assert not (db.parent / "other-home" / "ultron.sqlite3").exists()
+
+
+def test_watchlist_web_add_keeps_mixed_case_lever_locator(db):
+    with _running(db, editable=True) as endpoint:
+        token = _session(endpoint)
+        board = _submit(endpoint, token, "/api/watchlist/add", {
+            "profile": EXAMPLE_SLUG, "board": "https://jobs.lever.co/MixedCase",
+        })
+    assert board["seed_key"] == "lever:mixedcase"
+    with closing(ledger.connect(db)) as conn:
+        assert watchlist.board_identifiers(conn, EXAMPLE_SLUG) == {"lever:mixedcase": "MixedCase"}
 
 
 def test_assets_and_session_tokens(db):
@@ -177,7 +188,7 @@ def test_migration_preserves_v8_data_and_references(tmp_path):
                      " VALUES ('p1', 'k', 'keep', 'r1', '2026-11-02')")
         conn.commit()
         conn.execute("PRAGMA foreign_keys = ON")
-        assert ledger.migrate(conn) == 10
+        assert ledger.migrate(conn) == ledger.SCHEMA_VERSION
         assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("SELECT published_at FROM jobs WHERE identity_key='k'").fetchone() == ("2026-11-01",)

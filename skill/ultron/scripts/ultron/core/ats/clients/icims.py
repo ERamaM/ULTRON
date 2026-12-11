@@ -14,6 +14,8 @@ from ultron.core.ats.clients.base import (
     parse_card_listings,
     refuse_browser_fallback,
 )
+from ultron.infra.http_errors import HttpError
+from ultron.infra.urlpolicy import URLRejected
 
 _ICIMS_MAX_PAGES = 25  # Safety cap: ~20 rows per page
 # Markup only a listing page has (legacy table rows or current job cards, even with zero rows). A portal's
@@ -57,6 +59,11 @@ def fetch_icims_jobs(
         try:
             html = fetch_text(f"{board_url}?pr={page}&in_iframe=1", timeout=timeout)
         except UNCHECKED_ERRORS:
+            raise
+        except (HttpError, URLRejected):
+            # A transport failure keeps its status (404 offers recovery, 429 defers the board) on the first page.
+            if page > 0:
+                break
             raise
         except Exception:
             if page > 0:

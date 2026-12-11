@@ -15,7 +15,7 @@ from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
 from ultron.storage.board_catalog import create_tables as create_catalog_tables
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -307,6 +307,13 @@ def _apply_v10(conn: sqlite3.Connection) -> None:
     create_catalog_tables(conn)
 
 
+def _apply_v11(conn: sqlite3.Connection) -> None:
+    """Preserve watchlist locators separately from normalized ledger keys."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(watchlist)")}
+    if "board_identifier" not in columns:
+        conn.execute("ALTER TABLE watchlist ADD COLUMN board_identifier TEXT NOT NULL DEFAULT ''")
+
+
 def migrate(conn: sqlite3.Connection) -> int:
     """Upgrade the ledger in one locked transaction, retaining foreign-key enforcement."""
     conn.commit()
@@ -374,6 +381,9 @@ def _migrate_locked(conn: sqlite3.Connection, check_foreign_keys: bool) -> int:
             if version == 9:
                 _apply_v10(conn)
                 version = 10
+            if version == 10:
+                _apply_v11(conn)
+                version = 11
                 conn.execute(f"PRAGMA user_version = {version}")
             if check_foreign_keys and conn.execute("PRAGMA foreign_key_check").fetchone():
                 raise sqlite3.IntegrityError("ledger migration failed foreign key validation")

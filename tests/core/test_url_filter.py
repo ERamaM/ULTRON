@@ -71,7 +71,6 @@ def test_url_normalization_preserves_job_ids_and_removes_tracking():
     assert url_filter._extract_ats_board("Acme [greenhouse:acme]") == ("greenhouse", "acme")
     assert url_filter._extract_ats_board("plain query") is None
     assert url_filter.is_domain_allowed("jobs.example.com", ["example.com"])
-    assert url_filter._is_domain_blocked("jobs.example.com", {"example.com"})
 
 
 def test_url_normalization_keeps_job_identifying_query_params():
@@ -187,3 +186,21 @@ def test_is_aggregator_name_reads_aggregator_and_intermediary_board_names():
     assert not is_aggregator_name("Acme Jobgether Partners")
     assert not is_aggregator_name("")
     assert not is_aggregator_name("Acme Ledger")
+
+
+def test_denied_source_is_filtered_before_ats_canonicalization():
+    hit = _hit("https://jobs.indeed.co.nz:443/posting?gh_jid=123")
+    hit.query = "Company [greenhouse:acme]"
+    kept, discards = filter_candidates([hit], {"allowed_ats_domains": ["greenhouse.io"]})
+    assert not kept
+    assert [discard["reason"] for discard in discards] == ["blocked_domain"]
+
+
+def test_candidate_filter_keeps_custom_denials_after_canonicalizing_a_job():
+    hit = _hit("https://careers.example.org/posting?gh_jid=123")
+    hit.query = "Company [greenhouse:acme]"
+    kept, discards = filter_candidates(
+        [hit], {"allowed_ats_domains": ["greenhouse.io"], "blocked_final_domains": ["greenhouse.io"]},
+    )
+    assert not kept
+    assert [discard["reason"] for discard in discards] == ["blocked_domain"]

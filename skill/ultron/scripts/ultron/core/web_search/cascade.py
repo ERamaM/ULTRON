@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from ultron.core.discovery.query_plan import without_blocked_sites
 from ultron.core.web_search import ddg_html, ddgs_client, searxng
 from ultron.core.web_search.dedup import deduplicate_hits
 from ultron.core.web_search.models import ProviderUnavailable, SearchHit, WebSearchResult
@@ -31,7 +32,7 @@ def provider_mode(provider: str | None) -> str:
 def search_web(queries: list[str], provider: str | None = None, *, deadline: float | None = None) -> WebSearchResult:
     """Search with the configured provider or auto cascade, without requiring credentials."""
     mode = provider_mode(provider)
-    queries = queries[:40]
+    queries = without_blocked_sites(queries)[:40]
     if mode == "none" or not queries:
         return WebSearchResult("disabled", "none", 0, 0, ())
     if mode == "multi":

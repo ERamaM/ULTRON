@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, current_thread
 
 import arm_comparison as ac
 import arm_inputs as ai
@@ -12,6 +15,8 @@ import arm_report
 import pytest
 import safe_paths
 import yaml
+
+from ultron.infra.file_lock import open_file_lock
 
 PROFILE = {"slug": "synthetic", "name": "Synthetic ML", "source_cv": "/home/someone/cv.pdf", "enabled": True,
            "criteria": {"target_titles": ["ML Engineer"], "vocabulary_packs": ["ai-ml"]}}
@@ -178,6 +183,68 @@ def test_ingest_agent_and_validation(session, reports_dir):
         ac.ingest_agent(session, 1, "b1.jsonl", arm="other")
     with pytest.raises(ac.ComparisonError, match="plain file name"):
         ac.ingest_agent(session, 1, "../b1.jsonl")
+
+
+def test_parallel_ingestion_and_cost_keep_both_updates(session, reports_dir, monkeypatch):
+    _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
+    _write_jsonl(reports_dir, "b2.jsonl", [_row(2)])
+    ac.ingest_agent(session, 1, "b1.jsonl")
+
+    first_at_save = Event()
+    first_saved = Event()
+    second_at_lock_or_read = Event()
+    load_state, save_state, connect = ac.load_state, ac.save_state, sqlite3.connect
+
+    def hold_first_save(state):
+        if current_thread().name.startswith("ingester"):
+            first_at_save.set()
+            assert second_at_lock_or_read.wait(10)
+            save_state(state)
+            first_saved.set()
+            return
+        save_state(state)
+
+    def announce_second_read(name):
+        state = load_state(name)
+        if current_thread().name.startswith("cost_recorder"):
+            second_at_lock_or_read.set()
+            assert first_saved.wait(10)
+        return state
+
+    def announce_second_lock(*args, **kwargs):
+        if current_thread().name.startswith("cost_recorder"):
+            second_at_lock_or_read.set()
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(ac, "save_state", hold_first_save)
+    monkeypatch.setattr(ac, "load_state", announce_second_read)
+    monkeypatch.setattr(sqlite3, "connect", announce_second_lock)
+    with (ThreadPoolExecutor(1, thread_name_prefix="ingester") as ingester,
+          ThreadPoolExecutor(1, thread_name_prefix="cost_recorder") as cost_recorder):
+        ingest = ingester.submit(ac.ingest_agent, session, 2, "b2.jsonl")
+        assert first_at_save.wait(10)
+        cost = cost_recorder.submit(ac.record_cost, session, "baseline", 1, tokens=456)
+        assert ingest.result(timeout=10)["rows"] == 1
+        assert cost.result(timeout=10)["cost"] == {"tokens": 456}
+
+    repetitions = load_state(session)["arms"]["baseline"]
+    assert repetitions["1"]["cost"] == {"tokens": 456}
+    assert repetitions["2"]["rows"] == [_row(2)]
+
+
+def test_busy_session_fails_cleanly_and_remains_writable(session, reports_dir, monkeypatch):
+    _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
+
+    def without_wait(path, *, exclusive):
+        return open_file_lock(path, exclusive=exclusive, timeout=0)
+
+    monkeypatch.setattr(safe_paths, "open_file_lock", without_wait)
+    with ac.session_lock(session.upper()):
+        with pytest.raises(ac.ComparisonError, match="cannot lock comparison state"):
+            ac.ingest_agent(session, 1, "b1.jsonl")
+        assert ac.load_state(session)["arms"] == {}
+
+    assert ac.ingest_agent(session, 1, "b1.jsonl")["rows"] == 1
 
 
 def test_ingest_agent_refuses_the_same_file_twice(session, reports_dir):

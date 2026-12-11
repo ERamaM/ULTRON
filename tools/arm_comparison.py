@@ -19,7 +19,8 @@ Usage (from the repository root)::
 The tool never launches agents and never uses the network: the agents are run by hand following the
 protocol in ``docs/self-improvement.md``. Every file it reads or writes is a plain file name inside the
 private reports folder (``safe_paths.REPORTS_DIR``), so the profile and the shortlists stay out of the
-repository. Exit codes: ``0`` success, ``2`` invalid input or incomplete experiment.
+repository. Commands coordinate each session's state updates through a private file lock.
+Exit codes: ``0`` success, ``2`` invalid input or incomplete experiment.
 """
 
 from __future__ import annotations
@@ -70,6 +71,7 @@ from arm_session import (
     load_state,
     read_text,
     save_state,
+    session_lock,
     session_name,
     write_text,
 )
@@ -99,34 +101,35 @@ def prepare(
     expected = parse_arms(arms)
     if top_n < 1:
         raise ComparisonError("--top-n must be at least 1")
-    if not force and read_text(artifact(session, "state.json"), missing_ok=True) is not None:
-        raise ComparisonError(f"session {session} already exists: pick another name or pass --force")
-    try:
-        full = load_profile(profile_slug)
-    except (OSError, yaml.YAMLError) as exc:
-        raise ComparisonError(f"profile {profile_slug!r} cannot be loaded ({type(exc).__name__})") from exc
-    if not isinstance(full, dict):
-        raise ComparisonError(f"profile {profile_slug!r} is not a mapping")
-    profile = brief_profile(full)
-    state = {
-        "schema_version": SCHEMA_VERSION,
-        "session": session,
-        "profile_slug": profile_slug,
-        "profile_sha256": profile_hash(profile),
-        "profile_full_sha256": profile_hash(full),
-        "ultron_version": __version__,
-        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "top_n": top_n,
-        "expected_arms": expected,
-        "arms": {},
-        "job_ids": {},
-    }
-    check_report_names(artifact(session, "brief.md"), artifact(session, "state.json"))
-    for kind in ("labels.yaml", "spotcheck.yaml"):  # labels of a replaced session no longer apply
-        remove_report(artifact(session, kind))
-    brief_path = write_text(artifact(session, "brief.md"), brief_markdown(profile, top_n))
-    save_state(state)
-    return {"session": session, "brief": str(brief_path), "top_n": top_n, "arms": expected}
+    with session_lock(session):
+        if not force and read_text(artifact(session, "state.json"), missing_ok=True) is not None:
+            raise ComparisonError(f"session {session} already exists: pick another name or pass --force")
+        try:
+            full = load_profile(profile_slug)
+        except (OSError, yaml.YAMLError) as exc:
+            raise ComparisonError(f"profile {profile_slug!r} cannot be loaded ({type(exc).__name__})") from exc
+        if not isinstance(full, dict):
+            raise ComparisonError(f"profile {profile_slug!r} is not a mapping")
+        profile = brief_profile(full)
+        state = {
+            "schema_version": SCHEMA_VERSION,
+            "session": session,
+            "profile_slug": profile_slug,
+            "profile_sha256": profile_hash(profile),
+            "profile_full_sha256": profile_hash(full),
+            "ultron_version": __version__,
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "top_n": top_n,
+            "expected_arms": expected,
+            "arms": {},
+            "job_ids": {},
+        }
+        check_report_names(artifact(session, "brief.md"), artifact(session, "state.json"))
+        for kind in ("labels.yaml", "spotcheck.yaml"):  # labels of a replaced session no longer apply
+            remove_report(artifact(session, kind))
+        brief_path = write_text(artifact(session, "brief.md"), brief_markdown(profile, top_n))
+        save_state(state)
+        return {"session": session, "brief": str(brief_path), "top_n": top_n, "arms": expected}
 
 
 # --- ingest ---------------------------------------------------------------------------------------
@@ -145,10 +148,10 @@ def _check_source_unused(arms: dict[str, Any], arm: str, rep: str, source: str) 
                 raise ComparisonError(f"{source} is already repetition {other_rep} of {other_arm}")
 
 
-def store_rows(state: dict[str, Any], arm: str, rep: int, rows: list[Any], **extra: Any) -> dict[str, Any]:
+def _store_rows(state: dict[str, Any], arm: str, rep: int, rows: list[Any], **extra: Any) -> dict[str, Any]:
     """Replace the top N rows of one repetition (cost kept only when re-ingesting the same source).
 
-    Rows below the top N are never scored, so they are neither validated nor kept.
+    Call with the session lock held. Rows below the top N are neither validated nor kept.
     """
     key = _rep_key(rep)
     _check_source_unused(state["arms"], arm, key, extra["source"])
@@ -185,33 +188,38 @@ def ingest_ultron(
     session: str, rep: int, run_id: str, arm: str = ULTRON_ARM, phase: int = 1,
 ) -> dict[str, Any]:
     """Import a finalized ULTRON run of the session's profile as an ULTRON arm."""
-    state = load_state(session)
-    spec = arm_spec(state, arm)
-    if spec["kind"] != "ultron":
-        raise ComparisonError(f"arm {arm} is an agent arm: import it with ingest-agent")
-    try:
-        texts = read_run_files(run_id, require_postings=spec["mode"] == "sweep")
-    except ReplayError as exc:
-        raise ComparisonError(str(exc)) from exc
-    run = json_object(texts["run.json"], f"run {run_id}: run.json")
-    _check_run(state, run_id, run, spec)
-    if texts.get("results.json") is None:
-        raise ComparisonError(f"run {run_id} has no results.json: finalize it first")
-    results = json_object(texts["results.json"], f"run {run_id}: results.json")
-    if not isinstance(results.get("rows"), list):
-        raise ComparisonError(f"run {run_id}: results.json has no rows list")
-    summary = results.get("summary") if isinstance(results.get("summary"), dict) else {}
-    home = os.environ.get("ULTRON_HOME")
-    return store_rows(state, phase_key(arm, phase), rep, results["rows"], source=run_id,
-                      pipeline_seconds=run_seconds(summary), ultron_home=os.path.abspath(os.path.expanduser(home)) if home else None)
+    with session_lock(session):
+        state = load_state(session)
+        spec = arm_spec(state, arm)
+        if spec["kind"] != "ultron":
+            raise ComparisonError(f"arm {arm} is an agent arm: import it with ingest-agent")
+        try:
+            texts = read_run_files(run_id, require_postings=spec["mode"] == "sweep")
+        except ReplayError as exc:
+            raise ComparisonError(str(exc)) from exc
+        run = json_object(texts["run.json"], f"run {run_id}: run.json")
+        _check_run(state, run_id, run, spec)
+        if texts.get("results.json") is None:
+            raise ComparisonError(f"run {run_id} has no results.json: finalize it first")
+        results = json_object(texts["results.json"], f"run {run_id}: results.json")
+        if not isinstance(results.get("rows"), list):
+            raise ComparisonError(f"run {run_id}: results.json has no rows list")
+        summary = results.get("summary") if isinstance(results.get("summary"), dict) else {}
+        home = os.environ.get("ULTRON_HOME")
+        return _store_rows(
+            state, phase_key(arm, phase), rep, results["rows"], source=run_id,
+            pipeline_seconds=run_seconds(summary),
+            ultron_home=os.path.abspath(os.path.expanduser(home)) if home else None,
+        )
 
 
 def ingest_agent(session: str, rep: int, source: str, arm: str = BASELINE_ARM, phase: int = 1) -> dict[str, Any]:
     """Import an agent's JSONL shortlist (a file name in the reports folder) as ``arm``."""
-    state = load_state(session)
-    if arm_spec(state, arm)["kind"] != "agent":
-        raise ComparisonError(f"arm {arm} is an ULTRON arm: import it with ingest-ultron")
-    return store_rows(state, phase_key(arm, phase), rep, parse_jsonl(read_text(source) or ""), source=source)
+    with session_lock(session):
+        state = load_state(session)
+        if arm_spec(state, arm)["kind"] != "agent":
+            raise ComparisonError(f"arm {arm} is an ULTRON arm: import it with ingest-ultron")
+        return _store_rows(state, phase_key(arm, phase), rep, parse_jsonl(read_text(source) or ""), source=source)
 
 
 TOKEN_USAGE_FIELDS = ("uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")
@@ -235,28 +243,30 @@ def record_cost(session: str, arm: str, rep: int, phase: int = 1, **cost: float 
     known = {field: _check_cost(field, value) for field, value in cost.items() if value is not None}
     if not known:
         raise ComparisonError("give at least one cost or token usage field")
-    state = load_state(session)
-    arm_spec(state, arm)
-    entry = state["arms"].get(phase_key(arm, phase), {}).get(_rep_key(rep))
-    if entry is None:
-        raise ComparisonError(f"{arm} repetition {rep} is not ingested yet")
-    entry.setdefault("cost", {}).update(known)
-    save_state(state)
-    return {"session": session, "arm": arm, "rep": rep, "cost": entry["cost"]}
+    with session_lock(session):
+        state = load_state(session)
+        arm_spec(state, arm)
+        entry = state["arms"].get(phase_key(arm, phase), {}).get(_rep_key(rep))
+        if entry is None:
+            raise ComparisonError(f"{arm} repetition {rep} is not ingested yet")
+        entry.setdefault("cost", {}).update(known)
+        save_state(state)
+        return {"session": session, "arm": arm, "rep": rep, "cost": entry["cost"]}
 
 
 def discard(session: str, arm: str, rep: int, phase: int = 1) -> dict[str, Any]:
     """Drop one repetition (for example a baseline agent that used ULTRON); run ``pool`` again after."""
-    state = load_state(session)
-    arm_spec(state, arm)
-    key = phase_key(arm, phase)
-    reps = state["arms"].get(key, {})
-    if reps.pop(_rep_key(rep), None) is None:
-        raise ComparisonError(f"{arm} repetition {rep} is not ingested")
-    if not reps:
-        state["arms"].pop(key, None)
-    save_state(state)
-    return {"session": session, "discarded": {"arm": arm, "rep": rep}}
+    with session_lock(session):
+        state = load_state(session)
+        arm_spec(state, arm)
+        key = phase_key(arm, phase)
+        reps = state["arms"].get(key, {})
+        if reps.pop(_rep_key(rep), None) is None:
+            raise ComparisonError(f"{arm} repetition {rep} is not ingested")
+        if not reps:
+            state["arms"].pop(key, None)
+        save_state(state)
+        return {"session": session, "discarded": {"arm": arm, "rep": rep}}
 
 
 # --- pool, spot check and score -------------------------------------------------------------------
@@ -279,38 +289,40 @@ def pool(session: str) -> dict[str, Any]:
     Labels of jobs that left the pool (a discarded repetition, say) are kept in the state file and come back
     with their job id.
     """
-    state = load_state(session)
-    previous_ids = dict(state.get("job_ids", {}))
-    archived = state.get("inactive_labels", {})
-    existing = {**archived, **load_labels(session)}
-    pooled = assign_ids(state)
-    old_superseded = state.get("superseded_labels", {})
-    relabel, superseded = reconcile_labels(pooled, existing, old_superseded)
-    inactive = {job: label for job, label in existing.items() if job not in pooled["jobs"]}
-    retained = {**archived, **inactive}
-    if superseded:
-        state["superseded_labels"] = superseded
-    if retained != archived or superseded != old_superseded:
-        # Preserve original labels and IDs before replacing the YAML, so a failed final write is retryable.
-        save_state({**state, "job_ids": previous_ids, "inactive_labels": retained})
-    path = write_text(artifact(session, "labels.yaml"), labels_yaml(session, pooled["jobs"], existing))
-    state["inactive_labels"] = inactive
-    save_state(state)
-    return {"labels": str(path), "jobs": len(pooled["jobs"]),
-            "pending": len(pending_jobs(existing, pooled["jobs"])), "relabel_ids": relabel}
+    with session_lock(session):
+        state = load_state(session)
+        previous_ids = dict(state.get("job_ids", {}))
+        archived = state.get("inactive_labels", {})
+        existing = {**archived, **load_labels(session)}
+        pooled = assign_ids(state)
+        old_superseded = state.get("superseded_labels", {})
+        relabel, superseded = reconcile_labels(pooled, existing, old_superseded)
+        inactive = {job: label for job, label in existing.items() if job not in pooled["jobs"]}
+        retained = {**archived, **inactive}
+        if superseded:
+            state["superseded_labels"] = superseded
+        if retained != archived or superseded != old_superseded:
+            # Preserve original labels and IDs before replacing the YAML, so a failed final write is retryable.
+            save_state({**state, "job_ids": previous_ids, "inactive_labels": retained})
+        path = write_text(artifact(session, "labels.yaml"), labels_yaml(session, pooled["jobs"], existing))
+        state["inactive_labels"] = inactive
+        save_state(state)
+        return {"labels": str(path), "jobs": len(pooled["jobs"]),
+                "pending": len(pending_jobs(existing, pooled["jobs"])), "relabel_ids": relabel}
 
 
 def spotcheck(session: str, size: int) -> dict[str, Any]:
     """Write the user's blind sample, or, once it is filled in, report the agreement with the labels."""
     if size < 1:
         raise ComparisonError("--size must be at least 1")
-    name = artifact(session, "spotcheck.yaml")
-    text = read_text(name, missing_ok=True)
-    if text is None:
-        jobs = assign_ids(load_state(session))["jobs"]
-        return {"spotcheck": str(write_text(name, spotcheck_yaml(session, jobs, size))),
-                "jobs": min(size, len(jobs))}
-    return current_spotcheck(session, load_labels(session), assign_ids(load_state(session))["jobs"]) or {}
+    with session_lock(session):
+        name = artifact(session, "spotcheck.yaml")
+        text = read_text(name, missing_ok=True)
+        if text is None:
+            jobs = assign_ids(load_state(session))["jobs"]
+            return {"spotcheck": str(write_text(name, spotcheck_yaml(session, jobs, size))),
+                    "jobs": min(size, len(jobs))}
+        return current_spotcheck(session, load_labels(session), assign_ids(load_state(session))["jobs"]) or {}
 
 
 def current_spotcheck(
@@ -349,16 +361,17 @@ def _spotcheck_problems(spot: dict[str, Any] | None) -> list[str]:
 
 def build_report(session: str, *, allow_partial: bool = False) -> dict[str, Any]:
     """Metrics for every arm and repetition, cut to the session's top N."""
-    state = load_state(session)
-    labels = load_labels(session)
-    pooled = assign_ids(state)
-    missing = [job for job in pooled["jobs"] if job not in labels]
-    if state["arms"] and missing:
-        raise ComparisonError(f"{len(missing)} scored jobs are not in the labels file: run pool again")
-    if pooled["relabel"]:  # jobs merged or split since the last pool: their old labels no longer apply
-        raise ComparisonError(f"{len(pooled['relabel'])} jobs merged or split since the last pool: "
-                              "run pool again and judge them")
-    spot = current_spotcheck(session, labels, pooled["jobs"])
+    with session_lock(session, exclusive=False):
+        state = load_state(session)
+        labels = load_labels(session)
+        pooled = assign_ids(state)
+        missing = [job for job in pooled["jobs"] if job not in labels]
+        if state["arms"] and missing:
+            raise ComparisonError(f"{len(missing)} scored jobs are not in the labels file: run pool again")
+        if pooled["relabel"]:  # jobs merged or split since the last pool: their old labels no longer apply
+            raise ComparisonError(f"{len(pooled['relabel'])} jobs merged or split since the last pool: "
+                                  "run pool again and judge them")
+        spot = current_spotcheck(session, labels, pooled["jobs"])
     problems = check_complete(state) + _spotcheck_problems(spot)
     if problems and not allow_partial:
         raise ComparisonError("; ".join(problems) + " (pass --allow-partial to score anyway)")
@@ -410,14 +423,15 @@ def _resource_usage(state: dict[str, Any]) -> dict:
 
 def trace(session: str, arm: str, output: str | None = None) -> dict[str, Any]:
     """Outcome of every relevant job the first phase of ULTRON ``arm`` missed, per repetition."""
-    state = load_state(session)
-    spec = arm_spec(state, arm)
-    if spec["kind"] != "ultron":
-        raise ComparisonError(f"arm {arm} is an agent arm: only ULTRON arms have run folders to trace")
-    reps = state["arms"].get(arm) or {}
-    if not reps:
-        raise ComparisonError(f"arm {arm} has no repetitions to trace")
-    labels = scoring_labels(load_labels(session))
+    with session_lock(session, exclusive=False):
+        state = load_state(session)
+        spec = arm_spec(state, arm)
+        if spec["kind"] != "ultron":
+            raise ComparisonError(f"arm {arm} is an agent arm: only ULTRON arms have run folders to trace")
+        reps = state["arms"].get(arm) or {}
+        if not reps:
+            raise ComparisonError(f"arm {arm} has no repetitions to trace")
+        labels = scoring_labels(load_labels(session))
     pooled = assign_ids(state)
     views = {rep: load_run_view(entry["source"], entry.get("ultron_home"), require_postings=spec["mode"] == "sweep")
              for rep, entry in reps.items()}

@@ -13,13 +13,15 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import stat
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from ultron.core.privacy import redact
-from ultron.infra.fs import atomic_write_text
+from ultron.infra.file_lock import open_file_lock
+from ultron.infra.fs import atomic_write_text, is_link
 
 
 def _user_tag() -> str:
@@ -63,7 +65,7 @@ def _private_reports_dir() -> str:
     """Create the reports folder 0700; refuse one that is a symlink or belongs to another user."""
     os.makedirs(REPORTS_DIR, mode=0o700, exist_ok=True)
     info = os.lstat(REPORTS_DIR)
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+    if is_link(Path(REPORTS_DIR)) or not stat.S_ISDIR(info.st_mode):
         raise UnsafePathError(f"{REPORTS_DIR} is not a plain folder")
     if hasattr(os, "getuid"):
         if info.st_uid != os.getuid():
@@ -71,6 +73,16 @@ def _private_reports_dir() -> str:
         if stat.S_IMODE(info.st_mode) & 0o077:
             os.chmod(REPORTS_DIR, 0o700)
     return REPORTS_DIR
+
+
+def open_report_lock(raw_name: str, *, exclusive: bool) -> sqlite3.Connection:
+    """Acquire a lock in the private reports directory; the caller must close it."""
+    # A hidden sidecar is outside the namespace accepted from command-line report names.
+    # Case folding makes alternate spellings of a session share the lock on Windows.
+    name = _report_name(raw_name).casefold()
+    path = Path(_private_reports_dir()) / f".{name}.lock"
+    _check_target(path)
+    return open_file_lock(path, exclusive=exclusive)
 
 
 def _redact_string(text: str) -> str:

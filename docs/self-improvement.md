@@ -387,13 +387,16 @@ Protocol:
      and wall-clock seconds. Use the same source for both arms. ULTRON's cost covers its whole
      run, including the postings it processed beyond the top N: that is the price of its
      shortlist.
-3. **Label blind.** `pool` clusters the scored rows into jobs. Two rows are the same job when
-   their canonical posting identity matches, or when company, normalized title and location are
-   all equal and none is empty or a placeholder such as `Confidential` or ULTRON's
-   `company_not_found` and `title_not_found`.
-   - Job ids are stored in the session, so labels survive later ingestions in any order. When a
-     new row merges jobs, or a discarded repetition splits one, every cluster still gets its own
-     id. `pool` resets the labels of the jobs involved and lists them under `relabel_ids`.
+3. **Label blind.** `pool` clusters the scored rows into jobs by canonical posting identity.
+   For rows without explicit Greenhouse identities, it also uses matching company, normalized title
+   and location when all three are present and none is a placeholder such as `Confidential`.
+   An employer-domain `gh_jid` joins a Greenhouse posting only when there is one matching board
+   and hosting region, one corroborated employer domain, and agreement on employer and title.
+   The group keeps every recorded location variant.
+   - The session stores job IDs so labels survive later ingestions. When a cluster splits or a
+     merge lacks corroboration, `pool` archives the prior labels, lists the affected IDs under
+     `relabel_ids`, and asks for fresh judgments. A corroborated Greenhouse merge keeps compatible
+     judgments. Conflicting judgments require a fresh label.
    - `<session>.labels.yaml` is shuffled and shows no arm. Each entry lists every URL and location
      variant of its job. The URL hosts can still hint at the source, ATS board or aggregator,
      so the blinding is imperfect. The report says so.

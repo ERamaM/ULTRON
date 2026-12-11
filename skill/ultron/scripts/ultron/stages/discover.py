@@ -40,6 +40,7 @@ from ultron.stages.board_leads import LEAD_SOURCE_TYPE
 from ultron.stages.board_listing import board_listing_fields
 from ultron.stages.board_sweep import BoardFetch, sweep_boards
 from ultron.stages.candidates import candidate_identity as _identity
+from ultron.stages.demand_snapshot import DEMAND_BOARDS_FILE, recover_legacy_feed_demand
 from ultron.stages.expansion import first_party_proposals, verify_search_proposals
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
@@ -73,8 +74,6 @@ TAIL_RESERVE = 0.04
 SEED_ATTEMPTS_FILE = "seed_attempts.jsonl"
 # Per queried board: postings the vendor listed, those that matched the profile, and those the per-board cap cut.
 BOARD_REPORT_FILE = "board_report.jsonl"
-# Demand boards found by earlier discovers of the run: the feed rows that made them demand yield to ATS rows.
-DEMAND_BOARDS_FILE = "demand_boards.jsonl"
 # MARK III ``seed_request_host``: the host group protected by ``max_requests_per_host``.
 _VENDOR_HOSTS = {
     "greenhouse": "boards.greenhouse.io",
@@ -696,7 +695,8 @@ def discover_ats(run_id: str) -> dict:
     # swept first (demand-pull), ahead of speculative seeds.
     titles = RoleFamilyTitles.from_profile(profile)
     run_candidates = runs.read_jsonl(out_dir / "candidates.jsonl")
-    demand = demand_board_keys(run_candidates, titles) | _saved_demand(out_dir)
+    demand = (demand_board_keys(run_candidates, titles) | _saved_demand(out_dir)
+              | recover_legacy_feed_demand(out_dir, run, run_candidates))
     search = verify_search_proposals(
         run, out_dir, timeout=timeout, country_scope=profile_seed_scope(profile), demand=demand,
         first_party=first_party_proposals(run_candidates, titles),

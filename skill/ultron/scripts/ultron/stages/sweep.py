@@ -25,6 +25,7 @@ from ultron import seeds
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.board_catalog import load_catalog_offer
+from ultron.stages.demand_snapshot import recover_legacy_feed_demand
 from ultron.stages.discover import discover_ats, profile_seed_scope, related_profile_slugs
 from ultron.stages.evaluate import pending_batch
 from ultron.stages.expansion import aggregator_lead_rows, as_aggregator_lead, feed_hint_window, pending_board_leads
@@ -169,12 +170,13 @@ def _discover_input(run_id: str) -> str:
     itself are part of the recorded input: an unchanged re-run matches it.
     """
     out_dir = runs.run_dir(run_id)
-    upstream_rows = [
-        json.dumps(row, sort_keys=True) for row in runs.read_jsonl(out_dir / "candidates.jsonl")
-        if row.get("source_type") != "ats_api"
-    ]
-    return _digest(_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(upstream_rows).encode(),
-                   _inventory_input(run_id), _leads_input(run_id))
+    candidates = runs.read_jsonl(out_dir / "candidates.jsonl")
+    upstream_rows = [json.dumps(row, sort_keys=True) for row in candidates if row.get("source_type") != "ats_api"]
+    parts = (_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(upstream_rows).encode(),
+             _inventory_input(run_id), _leads_input(run_id))
+    if legacy_demand := recover_legacy_feed_demand(out_dir, runs.load_run(run_id), candidates):
+        return _digest(*parts, json.dumps(sorted(legacy_demand)).encode())
+    return _digest(*parts)
 
 
 def _fetch_input(run_id: str) -> str:

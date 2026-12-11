@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from ultron.infra.net import HttpClient
 from ultron.seeds import PageHops, Proposal, verify_proposal
@@ -243,7 +244,12 @@ def test_a_domain_that_is_not_a_public_registrable_domain_opens_no_page():
     assert res.status == "unresolved" and not any(httpx.URL(url).host == "localhost" for url in seen)
 
 
-def test_explicit_ashby_url_preserves_an_encoded_blank_in_the_board_name():
+@pytest.mark.parametrize("careers_url", [
+    "https://jobs.ashbyhq.com/Example%20Careers/01234567-abcd-0123-abcd-0123456789ab",
+    "https://api.ashbyhq.com/posting-api/job-board/Example%20Careers?includeCompensation=true",
+    "https://api.ashbyhq.com/posting-api/job-board/Example Careers",
+])
+def test_explicit_ashby_url_preserves_a_blank_in_the_board_name(careers_url):
     calls = []
 
     def handler(request):
@@ -256,7 +262,7 @@ def test_explicit_ashby_url_preserves_an_encoded_blank_in_the_board_name():
         return httpx.Response(404)
 
     result = verify_proposal(
-        Proposal("Example", careers_url="https://jobs.ashbyhq.com/Example%20Careers/01234567-abcd-0123-abcd-0123456789ab"),
+        Proposal("Example", careers_url=careers_url),
         client=make_client(handler),
         timeout=5,
     )

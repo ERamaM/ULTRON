@@ -6,6 +6,7 @@ import pytest
 
 from ultron.core.decision.unit import characterize_job
 from ultron.core.models import ExtractedJob
+from ultron.core.rules.city_countries import structured_postal_country
 from ultron.core.rules.geo_eu import has_region_red_flags
 from ultron.core.rules.geography import (
     assess_geography,
@@ -250,3 +251,45 @@ def test_contact_pronouns_do_not_read_as_us_only(text, expected):
 def test_explicit_job_location_line_can_use_a_us_state_code():
     job = _job("Remote", "Remote", "This is a remote role.\nLocation: Rochester, NY")
     assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (False, "non_eu_remote")
+
+
+@pytest.mark.parametrize("location", [
+    "Hartford, CT, US",
+    "Tucson, AZ, US, 85701",
+    "Aurora, CO, 80011-1001",
+    "Surat, IN, 395001",
+])
+def test_structured_postal_location_outside_europe_is_not_lifted_by_worldwide_duties(location):
+    job = _job(location, "", "Work with suppliers worldwide. Apply now.")
+
+    assert apply_hard_filters(job, ["greenhouse.io"], remote_required=False,
+                              target_regions=["Spain", "Europe"], home_countries=["spain"]) == (False, "non_eu_remote")
+
+
+@pytest.mark.parametrize(("location", "remote", "body", "homes"), [
+    ("Milano, MI, 20121", "", "Work with suppliers worldwide.", ["italy"]),
+    ("MULLINGAR, CO. WESTMEATH", "", "Work with suppliers worldwide.", ["ireland"]),
+    ("Hartford, CT, US; Dublin", "", "Work with suppliers worldwide.", ["ireland"]),
+    ("Hartford, CT, US", "Remote", "This role is fully remote worldwide.", ["spain"]),
+    ("Surat, IN, 395001", "", "Applicants can be based anywhere in the world.", ["spain"]),
+    ("Surat, IN, 395001", "", "Apply now.", ["india"]),
+])
+def test_structured_postal_location_preserves_eligibility_evidence(location, remote, body, homes):
+    result = assess_geography(location=location, remote_text=remote, body_text=body,
+                              target_regions=["Europe", *homes], home_countries=homes)
+
+    assert not result.conflict
+
+
+@pytest.mark.parametrize("location", [
+    "",
+    "11, CT, US",
+    "Except Hartford, CT, US",
+    "Hartford, CT, US, 9999",
+    "Hartford, ZQ, US",
+    "Hartford, CT, us",
+    "Milano, MI, 20121",
+    "Hartford, CT, US; Dublin",
+])
+def test_structured_postal_country_requires_a_complete_single_address(location):
+    assert structured_postal_country(location) is None

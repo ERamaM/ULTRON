@@ -1,7 +1,7 @@
 """Major employer cities and the country each lies in, for locations that name a city but no country, the
 countries of the upper-case three-letter codes that end a location entry ("Mohali, IND"), and the countries of the
 state and province codes that end or lead one ("Buderim, QLD", "WA-Murdoch"), and the US state codes that end one
-("Austin, TX").
+("Austin, TX"), plus country evidence from explicit postal formats.
 
 Only cities whose name points to one country in job postings are listed: names shared by well-known places in
 other countries (Valencia, Santiago, Athens, Vancouver, Melbourne, Cambridge) are left out. Keys and values
@@ -227,3 +227,28 @@ def _code_reads_as_us(code: str, has_zip: bool, homes: set[str], plausible: set[
     if code not in _US_STATE_CODES or readings & homes:
         return False
     return has_zip or bool(plausible and not readings & plausible)
+
+
+_US_ZIP = re.compile(r"[0-9]{5}(?:-[0-9]{4})?")
+_US_ZIP_PLUS_FOUR = re.compile(r"[0-9]{5}-[0-9]{4}")
+_INDIAN_PIN = re.compile(r"[1-9][0-9]{5}")
+_PLACE_EXCLUSION = re.compile(r"\b(?:except|exclud(?:e|es|ing)|outside)\b", re.IGNORECASE)
+
+
+def structured_postal_country(location: str) -> str | None:
+    """Read an unambiguous country from one comma-separated postal location."""
+    if len(location) > 300 or _ENTRY_SPLIT_RE.search(location):
+        return None
+    city, *parts = (part.strip() for part in location.split(","))
+    if not city or not any(char.isalpha() for char in city) or _PLACE_EXCLUSION.search(city):
+        return None
+    match parts:
+        case ["IN", pin] if _INDIAN_PIN.fullmatch(pin):
+            return "india"  # Indiana cannot have a six-digit PIN.
+        case [state, "US"] if state in _US_STATE_CODES:
+            return "united states"
+        case [state, "US", zip_code] if state in _US_STATE_CODES and _US_ZIP.fullmatch(zip_code):
+            return "united states"
+        case [state, zip_code] if state in _US_STATE_CODES and _US_ZIP_PLUS_FOUR.fullmatch(zip_code):
+            return "united states"  # An ordinary five-digit code can be European.
+    return None

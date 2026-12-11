@@ -19,6 +19,7 @@ from ultron.core.rules.city_countries import (
     region_code_countries,
     region_code_limit,
     region_code_readings,
+    structured_postal_country,
     us_state_code_matches,
 )
 from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
@@ -870,8 +871,16 @@ def assess_geography(
     geo_text = f"{fields}\n{excerpt}"
     state_code_text = f"{fields}\n{_body_eligibility_requirements(excerpt)}"
     scope = is_european_scope(target_regions)
+    postal_country = structured_postal_country(location)
+    postal_conflict = postal_country is not None and postal_country not in home_countries and not (
+        names_wide_region(remote_text)
+        or title_states_remote(title)
+        or has_remote_work_hint(f"{fields}\n{_bounded_body(body_text)}".lower(), adverb=True)
+        or body_states_open_eligibility(body_text, None)
+    )
     red_flags = (
-        has_region_red_flags(geo_text, home_countries, state_code_text=state_code_text)
+        postal_conflict
+        or has_region_red_flags(geo_text, home_countries, state_code_text=state_code_text)
         or bool(location and has_region_red_flags(f"Location: {location}", home_countries))
         or fields_limited_outside_europe(location, remote_text, body_text)
     )

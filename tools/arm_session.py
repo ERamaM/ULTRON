@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from arm_inputs import ComparisonError
-from safe_paths import UnsafePathError, read_report, write_report
+from safe_paths import UnsafePathError, open_report_lock, read_report, write_report
 
 SCHEMA_VERSION = 1
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
@@ -25,6 +27,16 @@ def session_name(raw: str) -> str:
 def artifact(session: str, kind: str) -> str:
     """The reports-folder file name of one session artifact (``state.json``, ``labels.yaml``...)."""
     return f"{session_name(session)}.{kind}"
+
+
+def session_lock(session: str, *, exclusive: bool = True) -> closing[sqlite3.Connection]:
+    """Hold the session lock until the enclosed update or snapshot read is complete."""
+    try:
+        return closing(open_report_lock(artifact(session, "state.json"), exclusive=exclusive))
+    except UnsafePathError as exc:
+        raise ComparisonError(str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise ComparisonError(f"{session}: cannot lock comparison state ({type(exc).__name__})") from exc
 
 
 def read_text(name: str, *, missing_ok: bool = False) -> str | None:
@@ -62,6 +74,6 @@ def load_state(session: str) -> dict[str, Any]:
 
 
 def save_state(state: dict[str, Any]) -> Path:
-    """Write ``state`` back to its session file."""
+    """Write ``state`` back to its file while the caller holds the session lock."""
     text = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False)
     return write_text(artifact(state["session"], "state.json"), text)

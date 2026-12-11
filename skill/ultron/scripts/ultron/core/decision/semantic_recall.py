@@ -104,7 +104,7 @@ class SemanticRecall:
             normalize_text(term.strip()) for term in criteria_strings(criteria, ("role_ambiguity_terms",))
         )
         self.body_signals = tuple(dict.fromkeys(
-            normalize_text(term.strip()) for term in criteria_strings(criteria, ("role_signal_terms",))
+            " ".join(normalize_text(term).split()) for term in criteria_strings(criteria, ("role_signal_terms",))
         ))
         seniority = criteria.get("seniority") if isinstance(criteria.get("seniority"), Mapping) else {}
         self.exclusions = tuple(criteria_strings(criteria, _EXCLUSION_SOURCES)
@@ -185,12 +185,16 @@ class SemanticRecall:
         noun = role_title_without_levels(title)
         if noun not in self.ambiguous_nouns:
             return None
-        hits = find_terms(body[:BODY_CHARS], self.body_signals)
+        hits = sorted(find_terms(body[:BODY_CHARS], self.body_signals), key=lambda term: (-len(term), term))
         # A long phrase and one of its words count as one signal.
-        distinct = tuple(sorted(term for term in hits if not any(
-            len(other) > len(term) and contains_term(other, term) for other in hits
-        )))
+        distinct: list[str] = []
+        for term in hits:
+            if any(contains_term(other, term) for other in distinct):
+                continue
+            distinct.append(term)
+            if len(distinct) == BODY_TERMS_CAP:
+                break
         if len(distinct) < MIN_BODY_TERMS_FOR_RELATED:
             return None
-        score = round((1 - TITLE_SHARE) * min(len(distinct), BODY_TERMS_CAP) / BODY_TERMS_CAP, 4)
-        return RecallMatch(score=score, title_words=(noun,), body_terms=distinct, bare_role=True)
+        score = round((1 - TITLE_SHARE) * len(distinct) / BODY_TERMS_CAP, 4)
+        return RecallMatch(score=score, title_words=(noun,), body_terms=tuple(sorted(distinct)), bare_role=True)

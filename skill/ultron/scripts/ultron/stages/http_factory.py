@@ -61,6 +61,7 @@ DISCOVER_VENDOR_LIMIT = 0.75
 VERIFY_VENDOR_SHARE = 0.5
 # Run-folder file with the vendor state, so a later stage or `seeds verify` process honours the same cap and breaker.
 VENDOR_STATE_FILE = "vendor_budget.json"
+STRICT_SOURCE_QUARANTINE_ENV = "ULTRON_STRICT_SOURCE_QUARANTINE"
 
 logger = logging.getLogger(__name__)
 
@@ -185,14 +186,18 @@ def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBu
     state = None
     if path is not None and path.is_file():
         try:
-            state = json.loads(path.read_text(encoding="utf-8"))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            state = saved if isinstance(saved, Mapping) else None
         except (OSError, ValueError):
             state = None
-    return StagedVendorBudget(
+    budget = StagedVendorBudget(
         stage=stage, max_requests=_vendor_cap(run), block_threshold=VENDOR_BLOCK_THRESHOLD, state=state,
-        cooldowns=VENDOR_COOLDOWNS,
+        cooldowns=VENDOR_COOLDOWNS, strict_source_quarantine=os.environ.get(STRICT_SOURCE_QUARANTINE_ENV) == "1",
         on_change=(lambda budget: _save_state(path, budget)) if path is not None else None,
     )
+    if path is not None and budget.strict_source_quarantine and (state or {}).get("strict_source_quarantine") is not True:
+        _save_state(path, budget)
+    return budget
 
 
 def discover_host_cap(settings: dict) -> int:

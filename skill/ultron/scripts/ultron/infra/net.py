@@ -320,8 +320,8 @@ class HttpClient:
         # that spend instead of from zero, never past ``vendor_limit`` of the cap.
         self._vendor_base = dict(vendor_base) if vendor_base is not None else None
         self.vendor_limit = vendor_limit
-        self._interactive_budget = (
-            vendor_budget if vendor_budget is not None and vendor_budget.max_requests_per_host is not None else None
+        self._host_budget = (
+            vendor_budget if vendor_budget is not None and vendor_budget.tracks_hosts else None
         )
         self.min_interval_per_vendor = min_interval_per_vendor
         self._vendor_intervals = dict(vendor_intervals or {})
@@ -402,17 +402,22 @@ class HttpClient:
             raise RequestBudgetExceeded("request time budget exhausted while waiting for the host")
 
     def _check_budget(self, host: str) -> None:
-        """Refuse an attempt this client's global, per-host or interactive host budget has no room for."""
+        """Refuse an attempt the client or shared host budget disallows."""
         if self.requests_made >= self.max_requests:
             raise RequestBudgetExceeded(f"global request budget of {self.max_requests} exhausted", scope="global")
         if self._per_host.get(host, 0) >= self.max_requests_per_host:
             raise RequestBudgetExceeded(f"request budget of {self.max_requests_per_host} exhausted for {host}", scope="host", host=host)
-        if self._interactive_budget is not None:
-            self._interactive_budget.check_host(host)
+        if self._host_budget is not None:
+            self._host_budget.check_host(host)
 
     def _charge(self, host: str) -> None:
         self.requests_made += 1
         self._per_host[host] = self._per_host.get(host, 0) + 1
+
+    @property
+    def strict_source_quarantine(self) -> bool:
+        """Whether an HTTP 403 or 429 ends access to the exact host for this run."""
+        return self.vendor_budget is not None and self.vendor_budget.strict_source_quarantine
 
     def vendor_for(self, host: str) -> str | None:
         """The ATS vendor ``host`` belongs to, when a vendor budget applies to this client."""
@@ -584,9 +589,9 @@ class HttpClient:
             if vendor is not None:
                 self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
         if vendor is not None:
-            self.vendor_budget.charge(vendor, host=host if self._interactive_budget is not None else None)
-        elif self._interactive_budget is not None:
-            self._interactive_budget.charge_host(host)
+            self.vendor_budget.charge(vendor, host=host if self._host_budget is not None else None)
+        elif self._host_budget is not None:
+            self._host_budget.charge_host(host)
         self._throttle(*keys)
         kwargs: dict[str, Any] = {"timeout": self._remaining(timeout)}
         if not use_proxy:
@@ -605,11 +610,13 @@ class HttpClient:
                 blocked = status in (403, 429)
                 if blocked:
                     self._adapt_response_delays(host, vendor, status)
-                    if self._interactive_budget is not None:
+                    if self._host_budget is not None:
                         retry_after = _retry_after(response, self._wall_clock(), cap=86_400)
-                        self._interactive_budget.block_host(host, method, url, status, retry_after)
+                        self._host_budget.block_host(host, method, url, status, retry_after)
                 if vendor is not None:
                     self.vendor_budget.record(vendor, status)
+                if blocked and self.strict_source_quarantine:
+                    return status, response.headers, ""
                 body = bytearray()
                 exceeded_limit = False
                 decoder, raw_chunks = _body_source(response)
@@ -670,8 +677,8 @@ class HttpClient:
                 raise URLRejected("blocked_source")
             if (exact_host or self.requires_scoped_host(host)) and host != exact_host:
                 raise URLRejected("scoped_host_required")
-            if self._interactive_budget is not None:
-                self._interactive_budget.check_host(host)
+            if self._host_budget is not None:
+                self._host_budget.check_host(host)
             origin = (request_url.scheme, host, admitted.port)
             if self.require_https and origin[0] != "https":
                 raise URLRejected("https_required")
@@ -707,7 +714,7 @@ class HttpClient:
                         raise
                     self._budget_sleep(0.5 * attempt)
                     continue
-                if (status in (403, 429) and self._interactive_budget is not None
+                if (status in (403, 429) and self._host_budget is not None
                         or vendor is not None and self.vendor_budget.is_blocked(vendor)):
                     break
                 if status not in RETRY_STATUSES or attempt == MAX_ATTEMPTS or (status == 429 and not retry_rate_limited):

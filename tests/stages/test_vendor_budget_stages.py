@@ -15,6 +15,7 @@ import yaml
 
 from ultron import seeds
 from ultron.core.models import CandidateUrl
+from ultron.infra.http_errors import HostBlocked, HttpError, VendorBlocked
 from ultron.profiles import store as profiles
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages import fetch as fetch_stage
@@ -85,6 +86,126 @@ def test_two_429_responses_skip_every_other_workday_board(pack_dir):
     fetch_stage.fetch(run_id)
     assert sum(hits.values()) == before
     assert runs.read_jsonl(runs.run_dir(run_id) / "fetch_errors.jsonl")[0]["error"] == "vendor_blocked"
+
+
+@pytest.mark.parametrize("blocked_status", [403, 429])
+def test_strict_host_quarantine_persists_across_run_clients(pack_dir, monkeypatch, blocked_status):
+    blocked, sibling = _workday_pack(pack_dir, 2)
+    hits: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        return httpx.Response(blocked_status if request.url.host == blocked else 200, json={"ok": True})
+
+    _overrides(handler)
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    run = runs.load_run(run_id)
+    monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    url = f"https://{blocked}/wday/cxs/blocked/External/job/one"
+    with http_factory.client_for_run(run, stage="fetch") as client:
+        with pytest.raises(HttpError) as first:
+            client.request_json(url)
+        assert first.value.status_code == blocked_status
+        assert hits == [blocked]
+        with pytest.raises(HostBlocked):
+            client.get_text(url)
+        assert client.request_json(f"https://{sibling}/wday/cxs/sibling/External/job/one") == {"ok": True}
+
+    monkeypatch.delenv("ULTRON_STRICT_SOURCE_QUARANTINE")
+    with http_factory.client_for_run(run, stage="discover") as client:
+        with pytest.raises(HostBlocked):
+            client.request_json(url)
+        assert client.request_json(f"https://{sibling}/wday/cxs/sibling/External/job/two") == {"ok": True}
+    assert hits == [blocked, sibling, sibling]
+
+
+def test_default_sweep_allows_later_request_after_isolated_403(pack_dir, monkeypatch):
+    monkeypatch.delenv("ULTRON_STRICT_SOURCE_QUARANTINE", raising=False)
+    host, = _workday_pack(pack_dir, 1)
+    replies = iter([403, 200])
+    _overrides(lambda _: httpx.Response(next(replies), json={"ok": True}))
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
+    url = f"https://{host}/wday/cxs/tenant/External/job/one"
+    with http_factory.client_for_run(run) as client:
+        with pytest.raises(HttpError) as first:
+            client.request_json(url)
+        assert first.value.status_code == 403
+        assert client.request_json(url) == {"ok": True}
+    assert not http_factory.load_vendor_budget(run).strict_source_quarantine
+
+
+@pytest.mark.parametrize("blocked_status", [403, 429])
+def test_strict_fetch_does_not_fall_back_to_greenhouse_api(pack_dir, monkeypatch, blocked_status):
+    monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.host)
+        assert request.url.host == "job-boards.greenhouse.io"
+        return httpx.Response(blocked_status)
+
+    _overrides(handler)
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
+    url = "https://job-boards.greenhouse.io/example/jobs/123"
+    candidate = CandidateUrl(
+        query_id="web:example", query="example", normalized_url=url, source_url=url,
+        source_type="web", domain="job-boards.greenhouse.io",
+    )
+    with http_factory.client_for_run(run, stage="fetch") as client:
+        assert fetch_stage.fetch_posting(candidate, client, []).error["status"] == blocked_status
+        assert fetch_stage.fetch_posting(candidate, client, []).error["error"] == "host_blocked"
+    assert requests == ["job-boards.greenhouse.io"]
+
+
+@pytest.mark.parametrize("vendor_already_blocked", [False, True])
+def test_strict_fetch_does_not_fall_back_to_html_after_api_denial(pack_dir, monkeypatch, vendor_already_blocked):
+    monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.host)
+        assert request.url.host == "boards-api.greenhouse.io"
+        return httpx.Response(429)
+
+    _overrides(handler)
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
+    url = "https://job-boards.greenhouse.io/example/jobs/123"
+    candidate = CandidateUrl(
+        query_id="ats:example", query="", normalized_url=url, source_url=url,
+        source_type="ats_api", source_key="greenhouse:example", domain="job-boards.greenhouse.io",
+        board_posting_url=url,
+    )
+    with http_factory.client_for_run(run, stage="fetch") as client:
+        if vendor_already_blocked:
+            client.vendor_budget.record("greenhouse", 429)
+            client.vendor_budget.record("greenhouse", 429)
+            with pytest.raises(VendorBlocked):
+                fetch_stage.fetch_posting(candidate, client, [])
+            assert requests == []
+            return
+        assert fetch_stage.fetch_posting(candidate, client, []).error["status"] == 429
+        assert fetch_stage.fetch_posting(candidate, client, []).error["error"] == "host_blocked"
+    assert requests == ["boards-api.greenhouse.io"]
+
+
+def test_strict_flag_is_saved_before_network_and_non_vendor_hosts_are_quarantined(pack_dir, monkeypatch):
+    monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    run = runs.load_run(runs.new_run(profiles.EXAMPLE_SLUG, "balanced"))
+    assert http_factory.load_vendor_budget(run).strict_source_quarantine
+    monkeypatch.delenv("ULTRON_STRICT_SOURCE_QUARANTINE")
+    requests = []
+    url = "https://jobs.example.com/vacancies/123"
+
+    def handler(request):
+        requests.append(request.url.host)
+        return httpx.Response(403)
+
+    _overrides(handler)
+    with http_factory.client_for_run(run) as client:
+        assert client.get_text(url)[0] == 403
+        with pytest.raises(HostBlocked):
+            client.get_text(url)
+    assert requests == ["jobs.example.com"]
 
 
 def test_discover_shares_the_vendor_allowance_between_workday_tenants(pack_dir):

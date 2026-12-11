@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
 from collections import Counter
 from datetime import UTC, date, datetime
@@ -70,7 +71,7 @@ _PERCENT_RE = re.compile(r"(?<!\w)(\d+(?:[.,]\d+)?)\s*%")
 _MULT_RE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*[xX]\b")
 _CURRENCY_RE = re.compile(
     r"(?:([$€£¥₹])\s*(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*([kKmMbB])?"
-    r"|\b(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*([kKmMbB])?\s*(EUR|USD|GBP|CHF)\b)"
+    r"|\b(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s{0,3}([kKmMbB])?\s{0,3}(EUR|USD|GBP|CHF)\b)"
 )
 _YEARS_METRIC_RE = re.compile(
     r"\b(\d+(?:[.,]\d+)?)\+?\s*(?:years?|yrs?|anos?|años|ans|jahre?n?)\b",
@@ -219,7 +220,8 @@ def _scale_number(raw: str, suffix: str | None) -> float | None:
         "b": 1_000_000_000.0,
         "billion": 1_000_000_000.0,
     }.get((suffix or "").lower(), 1.0)
-    return val * mult
+    scaled = val * mult
+    return scaled if math.isfinite(scaled) else None
 
 
 def _metric_key(prefix: str, val: float) -> str:
@@ -294,14 +296,15 @@ def _extract_metrics(text: str) -> tuple[dict[str, str], list[tuple[str, float]]
 
 def _word_count(word: str) -> int:
     total = group = 0
-    for part in _WORD_COUNT_SPLIT_RE.split(word.casefold()):
+    # normalize_text folds look-alikes the IGNORECASE regexes accept, such as the Turkish dotted capital I.
+    for part in _WORD_COUNT_SPLIT_RE.split(normalize_text(word)):
         if part == "hundred":
             group *= 100
         elif part in _MAJOR_SCALES:
             total += group * _MAJOR_SCALES[part]
             group = 0
         elif part != "and":
-            group += _WORD_NUMBERS[part]
+            group += _WORD_NUMBERS.get(part, 0)
     return total + group
 
 

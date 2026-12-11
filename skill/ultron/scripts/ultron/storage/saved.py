@@ -24,7 +24,7 @@ def create(name: str, profile_slug: str, preset: str = presets.DEFAULT_PRESET, p
     except KeyError as exc:
         raise ValueError(str(exc.args[0])) from exc
     overrides = presets.validate_overrides(overrides or {}, presets.resolve(preset))
-    profiles.load_profile(profile_slug)  # raises FileNotFoundError if missing
+    profiles.load_search_profile(profile_slug)
     now = datetime.now(UTC).isoformat()
     with closing(ledger.connect()) as conn, conn:
         conn.execute(

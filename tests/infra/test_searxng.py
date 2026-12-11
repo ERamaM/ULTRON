@@ -1,5 +1,6 @@
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ import yaml
 from ultron.cli import main
 from ultron.diagnostics import doctor
 from ultron.infra import searxng, searxng_ports
+from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_create_bytes
 from ultron.infra.http_errors import HttpError
 from ultron.infra.net import HttpClient
@@ -458,3 +460,18 @@ def test_port_probe_checks_listener_and_exclusive_bind(monkeypatch, listening, b
         listener.bind.assert_not_called()
     else:
         listener.bind.assert_called_once_with(("127.0.0.1", 8888))
+
+
+def test_mutating_operations_wait_for_the_shared_lifecycle_lock(docker, monkeypatch):
+    root = searxng._managed_root()
+    root.mkdir(parents=True)
+    monkeypatch.setattr(searxng, "_LIFECYCLE_LOCK_SECONDS", 0, raising=False)
+
+    with closing(open_file_lock(root / "lifecycle.lock", exclusive=True)):
+        assert searxng.manage("status")["state"] == "absent"
+        for action in ("up", "restart", "down"):
+            with pytest.raises(searxng.LifecycleError, match="lifecycle lock"):
+                searxng.manage(action)
+        assert docker.container is None
+
+    assert searxng.manage("up")["json_healthy"]

@@ -201,7 +201,7 @@ def ingest_ultron(
     summary = results.get("summary") if isinstance(results.get("summary"), dict) else {}
     home = os.environ.get("ULTRON_HOME")
     return store_rows(state, phase_key(arm, phase), rep, results["rows"], source=run_id,
-                      pipeline_seconds=run_seconds(summary), ultron_home=os.path.abspath(home) if home else None)
+                      pipeline_seconds=run_seconds(summary), ultron_home=os.path.abspath(os.path.expanduser(home)) if home else None)
 
 
 def ingest_agent(session: str, rep: int, source: str, arm: str = BASELINE_ARM, phase: int = 1) -> dict[str, Any]:
@@ -272,14 +272,27 @@ def load_labels(session: str) -> dict[str, dict[str, Any]]:
 
 
 def pool(session: str) -> dict[str, Any]:
-    """Write the blind labels file for the scored rows; keep labels already set."""
+    """Write the blind labels file for the scored rows; keep labels already set.
+
+    Labels of jobs that left the pool (a discarded repetition, say) are kept in the state file and come back
+    with their job id.
+    """
     state = load_state(session)
-    existing = load_labels(session)
+    previous_ids = dict(state.get("job_ids", {}))
+    archived = state.get("inactive_labels", {})
+    existing = {**archived, **load_labels(session)}
     pooled = assign_ids(state)
     for group in pooled["relabel"]:  # jobs merged or split since the labels were set: judge them again
         for job in group:
             existing.pop(job, None)
+    inactive = {job: label for job, label in existing.items() if job not in pooled["jobs"]}
+    retained = {**archived, **inactive}
+    if retained != archived:
+        # Preserve rows before removing them from the YAML. Keep the prior IDs so a retry still notices
+        # any merges or splits if the final write did not happen.
+        save_state({**state, "job_ids": previous_ids, "inactive_labels": retained})
     path = write_text(artifact(session, "labels.yaml"), labels_yaml(session, pooled["jobs"], existing))
+    state["inactive_labels"] = inactive
     save_state(state)
     return {"labels": str(path), "jobs": len(pooled["jobs"]),
             "pending": len(pending_jobs(existing, pooled["jobs"])), "relabel_ids": pooled["relabel"]}
@@ -510,7 +523,8 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(json.dumps({"ok": False, "error": f"file system error ({type(exc).__name__})"}))
         return 2
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    # ASCII escapes keep posting text intact when stdout uses a legacy code page (a pipe on Windows).
+    print(json.dumps(result, ensure_ascii=True, indent=2))
     return 0
 
 

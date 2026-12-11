@@ -66,7 +66,7 @@ def _validate_address(value: str) -> None:
         or address.is_multicast
         or address.is_reserved
         or address.is_unspecified
-        or (isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None)
+        or (isinstance(address, ipaddress.IPv6Address) and (address.ipv4_mapped is not None or address.is_site_local))
     ):
         raise URLRejected("non_public_address")
 

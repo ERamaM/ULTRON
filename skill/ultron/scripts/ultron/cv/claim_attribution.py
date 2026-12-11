@@ -108,19 +108,39 @@ def identify_role_scope(title_hint: str) -> ClaimScope:
     return ClaimScope(normalize_text(employer), normalize_text(title)) if employer else ClaimScope()
 
 
+def _claim_role_start(
+    work: list[str], entry: experience.ExperienceEntry, previous_date: int,
+) -> tuple[int, ClaimScope]:
+    start = entry.heading_line_index
+    scope = identify_role_scope(entry.title_hint)
+    if scope.employer or start < entry.line_index:
+        return start, scope
+    # The timeline parser does not read a bullet as a heading. Recover an explicit role/employer
+    # heading immediately above the intervening bullets, without crossing another dated role.
+    cursor = start - 1
+    while cursor > previous_date and experience.BULLET_PREFIX_RE.match(work[cursor]):
+        cursor -= 1
+    if previous_date < cursor < start - 1:
+        recovered = identify_role_scope(work[cursor])
+        if recovered.employer:
+            return cursor, recovered
+    return start, scope
+
+
 def _blocks(text: str, ref: date) -> list[tuple[ClaimScope, str]]:
     sections, _ = experience.split_sections(text)
     work = sections.get("experience", [])
     entries = experience.parse_date_ranges_from_lines(work, as_of=ref)
     if not entries:
         return [(ClaimScope(), text)]
-    out = [(ClaimScope(), "\n".join(
-        line for name, lines in sections.items() if name != "experience" for line in lines
-    ))]
-    for index, entry in enumerate(entries):
-        scope = identify_role_scope(entry.title_hint)
-        end = entries[index + 1].heading_line_index if index + 1 < len(entries) else len(work)
-        out.append((scope, "\n".join(work[entry.line_index + 1:end])))
+    starts = [_claim_role_start(work, entry, entries[index - 1].line_index if index else -1)
+              for index, entry in enumerate(entries)]
+    # Experience lines above the first role remain unscoped. Each role owns its lines from its heading on.
+    unscoped = [line for name, lines in sections.items() if name != "experience" for line in lines]
+    out = [(ClaimScope(), "\n".join([*unscoped, *work[:starts[0][0]]]))]
+    for index, (start, scope) in enumerate(starts):
+        end = starts[index + 1][0] if index + 1 < len(starts) else len(work)
+        out.append((scope, "\n".join(work[start:end])))
     return out
 
 

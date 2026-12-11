@@ -26,7 +26,7 @@ def _watch(args: argparse.Namespace) -> int:
         presets.resolve(args.preset)
     except KeyError as exc:
         return fail("unknown_preset", str(exc.args[0]))
-    if _profile(args.profile) is None:
+    if profile_store.profile_origin(args.profile) is None:
         return fail("profile_not_found", f"profile not found: {args.profile}")
     emit(watch(args.profile, args.preset))
     return 0

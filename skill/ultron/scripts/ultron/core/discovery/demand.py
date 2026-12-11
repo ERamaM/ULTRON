@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import dropwhile
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,15 +17,19 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.decision.unit import profile_role_terms
 from ultron.core.discovery.prefilter import passes_coarse_prefilter
+from ultron.core.discovery.query_plan import planned_query_titles
 from ultron.core.discovery.title_vocabulary import TitleVocabulary, build_title_vocabulary
 from ultron.core.rules.hard_filters_data import ROLE_FAMILY_PASS_SCORE
 from ultron.core.rules.role_matching import (
     RoleNegatives,
+    is_role_level_word,
+    role_family_nouns,
     role_negatives_for,
     score_role_family,
     title_names_role_family,
 )
-from ultron.core.rules.term_matching import find_terms, terms_with_all_words
+from ultron.core.rules.term_matching import find_terms, noun_stem, terms_with_all_words
+from ultron.core.rules.title_heads import other_family_head
 from ultron.core.rules.title_synonyms import normalize_role_title
 from ultron.core.vocabulary import VocabularyPack, active_pack
 
@@ -32,6 +37,34 @@ from ultron.core.vocabulary import VocabularyPack, active_pack
 _BOARD_SOURCE_TYPE = "ats_api"
 # Fields of a proposal that tie a company to a board or a site; a feed hint with none of them is only a name.
 _BOARD_EVIDENCE_FIELDS = ("domain", "ats", "board", "careers_url")
+
+
+_BOARD_TITLE_CHARS = 200
+
+
+def _ignore_level(word: str) -> bool:
+    return is_role_level_word(word.removesuffix("."))
+
+
+def _listing_title(title: str) -> str:
+    """The complete title with level prefixes and grades removed ("Sr. Planner II" -> "planner")."""
+    words = normalize_role_title(title[:_BOARD_TITLE_CHARS]).split()
+    without_prefix = list(dropwhile(_ignore_level, words))
+    without_suffix = reversed(list(dropwhile(_ignore_level, reversed(without_prefix))))
+    return " ".join(without_suffix)
+
+
+def _board_aliases(profile: dict, role_terms: tuple[str, ...], vocabulary: VocabularyPack) -> frozenset[str]:
+    """Whole query titles and short ambiguity cues corroborated by the profile's role nouns."""
+    family = {noun_stem(noun) for noun in role_family_nouns(role_terms)}
+    if not family:
+        return frozenset()
+    ambiguity = (profile.get("criteria") or {}).get("role_ambiguity_terms") or vocabulary.ambiguity_terms
+    aliases = {*planned_query_titles(profile), *ambiguity}
+    return frozenset(
+        key for alias in aliases if isinstance(alias, str) and (key := _listing_title(alias))
+        and any(noun_stem(noun) in family for noun in role_family_nouns((key,)))
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +82,7 @@ class RoleFamilyTitles:
     vocabulary: VocabularyPack
     negatives: RoleNegatives
     title_vocabulary: TitleVocabulary
+    board_aliases: frozenset[str] = frozenset()
 
     @classmethod
     def from_profile(cls, profile: Mapping[str, Any] | None) -> RoleFamilyTitles:
@@ -57,12 +91,15 @@ class RoleFamilyTitles:
         criteria = profile.get("criteria") or {}
         vocabulary = active_pack(profile)
         signals = (*(criteria.get("role_signal_terms") or ()), *(criteria.get("specialties") or ()))
+        role_terms = profile_role_terms(profile, vocabulary)
+        title_vocabulary = build_title_vocabulary(criteria, vocabulary=vocabulary)
         return cls(
-            role_terms=profile_role_terms(profile, vocabulary),
+            role_terms=role_terms,
             signal_terms=tuple(str(term) for term in signals if str(term or "").strip()),
             vocabulary=vocabulary,
             negatives=role_negatives_for(profile),
-            title_vocabulary=build_title_vocabulary(criteria, vocabulary=vocabulary),
+            title_vocabulary=title_vocabulary,
+            board_aliases=_board_aliases(profile, title_vocabulary.role_terms, vocabulary),
         )
 
     def matches(self, title: str) -> bool:
@@ -83,6 +120,18 @@ class RoleFamilyTitles:
             return True
         return bool(self.role_terms) and title_names_role_family(normalized, self.role_terms) and bool(
             find_terms(title, self.signal_terms))
+
+
+    def matches_board_alias(self, title: str) -> bool:
+        """Allow a corroborated, whole-title alias as discovery evidence on a board already selected."""
+        return (bool(self.board_aliases)
+                and _listing_title(title) in self.board_aliases
+                and not find_terms(title, self.title_vocabulary.excluded_terms)
+                and not other_family_head(title, self.title_vocabulary.role_terms))
+
+    def keeps_board_listing_open(self, title: str) -> bool:
+        """Whether a title is positive evidence for continuing a bounded board listing."""
+        return self.matches_board_alias(title) or self.matches(title)
 
 
 def candidate_title(row: Mapping[str, Any]) -> str:

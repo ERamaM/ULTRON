@@ -130,6 +130,26 @@ def test_tool_errors_are_results_not_crashes(name, arguments, error):
     assert response["result"]["isError"] and _payload(response)["error"] == error
 
 
+def test_failed_first_tool_keeps_its_session_budget(monkeypatch):
+    snapshots = []
+
+    def search(_arguments, budget):
+        if snapshots:
+            return budget.to_dict()
+        budget.charge("greenhouse")
+        budget.record("greenhouse", 429)
+        snapshots.append(budget.to_dict())
+        raise ValueError("could not finish the search")
+
+    monkeypatch.setitem(mcp_server.HANDLERS, "search_jobs", search)
+    failed, next_call = _session(_call("search_jobs", {"profile": SLUG}, 1), _call("search_jobs", {"profile": SLUG}, 2))
+
+    assert failed["result"]["isError"] is True
+    assert next_call["result"]["isError"] is False
+    assert _payload(next_call) == snapshots[0]
+    assert snapshots[0]["requests"]["greenhouse"] == 1
+
+
 def test_unexpected_failures_keep_the_server_answering(monkeypatch):
     def boom(_arguments, _budget):
         raise RuntimeError("bug")
@@ -376,3 +396,14 @@ def test_failed_watch_acknowledgement_keeps_the_mcp_session_alive(monkeypatch, c
     assert "acknowledgement failed" in capsys.readouterr().err
     with closing(ledger.connect()) as conn:
         assert [row["identity_key"] for row in watchlist.pending(conn, SLUG)] == [identity]
+
+
+def test_search_tool_reports_an_invalid_profile():
+    profiles.user_path(SLUG).write_text("- invalid\n- shape\n", encoding="utf-8")
+
+    response, = _session(_call("search_jobs", {"profile": SLUG}))
+
+    assert response["result"]["isError"] is True
+    assert _payload(response) == {
+        "error": "profile_invalid", "message": "profile must be a mapping", "errors": ["profile must be a mapping"],
+    }

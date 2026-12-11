@@ -135,12 +135,14 @@ def replay(
     evaluations: list[dict[str, Any]] | None = None,
     profile_slug: str = "replay",
     preset: str = "replay",
+    created_at: str = REPLAY_CREATED_AT,
 ) -> dict[str, Any]:
     """Run ``filter`` then ``finalize`` over ``postings`` and return per-identity outcomes.
 
     ``postings`` are ``postings.jsonl`` rows (``identity_key``, ``job`` and optionally ``candidate``
     and ``ats_fingerprint``). ``evaluations`` are ``evaluations.jsonl`` rows; finalize uses them for
     identities that are still in the filter output and falls back to the heuristic otherwise.
+    ``created_at`` pins time-sensitive decisions to the original search when replaying a stored run.
     """
     with isolated_home():
         run_id = REPLAY_RUN_ID
@@ -153,8 +155,8 @@ def replay(
             "settings": dict(settings),
             "profile_snapshot": profile,
             "stages_done": ["fetch"],
-            "created_at": REPLAY_CREATED_AT,
-            "finalized_at": REPLAY_CREATED_AT,
+            "created_at": created_at,
+            "finalized_at": created_at,
         })
         runs.write_jsonl(out_dir / "postings.jsonl", postings)
         if evaluations:

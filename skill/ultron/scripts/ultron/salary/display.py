@@ -9,7 +9,8 @@ SALARY_SCAN_CHARS = 20_000
 _PERIOD_LABEL = {"annual": "year", "monthly": "month", "daily": "day", "hourly": "hour"}
 
 
-def _amount(value: float) -> str:
+def format_amount(value: float) -> str:
+    """Format an amount with thousands separators and at most two decimals, trailing zeros dropped."""
     return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
@@ -23,7 +24,7 @@ def format_salary_disclosure(body_text: str) -> str:
     if low is None and high is None:
         return ""
     bound = low if low is not None else high
-    amounts = _amount(bound)
+    amounts = format_amount(bound)
     if low is not None and high is not None and low != high:
-        amounts += "\u2013" + _amount(high)
+        amounts += "\u2013" + format_amount(high)
     return f"{hit['currency']} {amounts} / {_PERIOD_LABEL[hit['period']]}"

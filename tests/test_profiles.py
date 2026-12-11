@@ -253,3 +253,30 @@ def test_list_profiles_survives_malformed_user_files():
     slugs = {p["slug"] for p in profiles.list_profiles()}
     assert {"listed", "numeric", "utf16", "ai-ml-remote-eu"} <= slugs
     assert next(p for p in profiles.list_profiles() if p["slug"] == "listed")["name"] == ""
+
+
+def test_list_profiles_omits_non_path_source_metadata(capsys):
+    folder = home.ultron_home() / "profiles"
+    folder.mkdir(parents=True, exist_ok=True)
+    metadata = {"date": "2026-04-15", "number": "123", "map": "{file: cv.pdf}",
+                "list": "[cv.pdf]", "empty": "null", "text": "'2026-04-15'"}
+    for slug, value in metadata.items():
+        (folder / f"{slug}.yaml").write_text(f"slug: {slug}\nsource_cv: {value}\n", encoding="utf-8")
+
+    assert main(["profile", "list"]) == 0
+    listed = {row["slug"]: row for row in json.loads(capsys.readouterr().out)["profiles"]}
+    assert "ai-ml-remote-eu" in listed
+    for slug in metadata.keys() - {"text"}:
+        assert "source_cv" not in listed[slug]
+    assert listed["text"]["source_cv"] == "2026-04-15"
+
+
+def test_list_profiles_handles_invalid_yaml_timestamp(capsys):
+    folder = home.ultron_home() / "profiles"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "legacy.yaml").write_text("slug: legacy\nsource_cv: 2026-02-31\n", encoding="utf-8")
+
+    assert main(["profile", "list"]) == 0
+    listed = {row["slug"]: row for row in json.loads(capsys.readouterr().out)["profiles"]}
+    assert "source_cv" not in listed["legacy"]
+    assert "ai-ml-remote-eu" in listed

@@ -590,12 +590,16 @@ are unaffected.
 
 | Vendor | Decision | Main reason |
 |---|---|---|
-| SAP SuccessFactors | not added | No stable public endpoint and no permissive terms |
+| SAP SuccessFactors search API | not added | No stable public endpoint and no permissive terms for this route |
 | Workday keyword search | not added | No stable public contract; restrictive terms |
 | Taleo pagination | not added | No permissive terms; may require a login; limited HTML coverage |
 | Oracle Recruiting Cloud | not added | Its REST endpoint is documented for Oracle's internal use only |
 | iCIMS search | not added | No public unauthenticated API and no permissive terms |
 | Rezoomo | not added (2026-11-20) | Its terms of use forbid any systematic or automated data scraping, extraction or collection |
+
+The existing SuccessFactors source reads robots-permitted sitemaps on exact, DNS-verified employer careers
+hosts. It can recover a board from an employer's careers URL during seed verification. The feasibility
+decision above applies to a public search API.
 
 The Rezoomo row is a terms decision from self-improvement session 6, not part of the MARK II review: its public
 company boards would be technically simple to read.

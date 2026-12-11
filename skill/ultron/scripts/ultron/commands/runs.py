@@ -63,6 +63,8 @@ def _run_default(args: argparse.Namespace) -> int:
         raise
     except FileNotFoundError as exc:
         return fail("profile_not_found", str(exc))
+    except runs.RunInputBusy as exc:
+        return fail("sweep_running", str(exc))
     except runs.StageOrderError as exc:
         return fail_stage_order(exc)
     except (OSError, ValueError) as exc:

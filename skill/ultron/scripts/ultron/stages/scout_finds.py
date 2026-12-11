@@ -98,8 +98,9 @@ class _Batch:
         claims = confirmed_board_claims(inventory_rows(None))
         self.unconfirmed = {make_seed_id(seed.ats, seed.board_identifier) for seed in inventory
                             if is_unconfirmed_board(seed, claims)}
-        self.proposed = {(r.get("ats"), r.get("board"))
-                         for r in runs.read_jsonl(self.out_dir / "seed_proposals_from_search.jsonl")}
+        self.proposals_path = self.out_dir / runs.SEARCH_PROPOSALS_FILE
+        self.previous_proposals = runs.read_jsonl(self.proposals_path)
+        self.proposed = {(r.get("ats"), r.get("board")) for r in self.previous_proposals}
         self.added = 0
         self.unresolved: list[dict] = []
         self.proposals: list[dict] = []
@@ -107,6 +108,8 @@ class _Batch:
 
     def add_candidate(self, candidate: CandidateUrl, identity: str, *, judged: bool) -> bool:
         """Add ``candidate`` unless the run has it; a verified find marks an existing one as judged."""
+        if proposal := seed_proposal(candidate.source_url, candidate.ats_company, self.known, self.proposed):
+            self.proposals.append(proposal)
         existing = self.by_identity.get(identity)
         if existing is not None:
             if candidate.unverified_employer:
@@ -118,8 +121,6 @@ class _Batch:
         self.candidates.append(row)
         self.by_identity[identity] = row
         self.added += 1
-        if proposal := seed_proposal(candidate.source_url, candidate.ats_company, self.known, self.proposed):
-            self.proposals.append(proposal)
         return True
 
 
@@ -223,17 +224,18 @@ def add_scout_finds(
     ``boards`` (trusted posting URL -> ``vendor:board``) keeps the board identity of postings ULTRON listed.
     The trusted cache may also supply canonical identities of postings with unconfirmed board ownership.
     """
-    batch = _Batch(run_id, run)
-    items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_identities)
-    flags = memory_flags(run["profile_slug"], [item["identity_key"] for item in items if "identity_key" in item])
-    for item in items:
-        if "identity_key" in item:
-            item["memory"] = flags[item["identity_key"]]
-            _store(item, batch)
-    runs.write_jsonl(batch.out_dir / "candidates.jsonl", batch.candidates)
-    runs.append_jsonl(batch.out_dir / UNRESOLVED_FILE, batch.unresolved)
-    if batch.proposals:
-        runs.append_jsonl(batch.out_dir / "seed_proposals_from_search.jsonl", batch.proposals)
-    verified = scout_verified.store_verified(batch.out_dir, batch.verified)
-    runs.mark_stage(run_id, "candidates")
-    return _summary(items, batch, verified)
+    with runs.lock_candidate_inputs(run_id):
+        batch = _Batch(run_id, run)
+        items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_identities)
+        flags = memory_flags(run["profile_slug"], [item["identity_key"] for item in items if "identity_key" in item])
+        for item in items:
+            if "identity_key" in item:
+                item["memory"] = flags[item["identity_key"]]
+                _store(item, batch)
+        if batch.proposals:
+            runs.write_jsonl(batch.proposals_path, [*batch.previous_proposals, *batch.proposals])
+        runs.write_jsonl(batch.out_dir / "candidates.jsonl", batch.candidates)
+        runs.append_jsonl(batch.out_dir / UNRESOLVED_FILE, batch.unresolved)
+        verified = scout_verified.store_verified(batch.out_dir, batch.verified)
+        runs.mark_stage(run_id, "candidates")
+        return _summary(items, batch, verified)

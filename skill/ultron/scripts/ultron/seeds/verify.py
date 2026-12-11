@@ -60,6 +60,7 @@ from ultron.seeds.page_hops import (
     page_hop_target,
 )
 from ultron.seeds.proposal import Proposal
+from ultron.storage import runs
 
 # Verification outcomes that never checked the board: the company may be proposed again unchanged. ``vendor_paused``:
 # the vendor's rate-limit pause (Workday, Workable) was running, so the board got no request in this call.
@@ -161,8 +162,8 @@ def _build_seed(p: Proposal, ats: str, board: str, postings: int, *, method: str
     )
 
 
+SEARCH_PROPOSALS_FILE = runs.SEARCH_PROPOSALS_FILE
 FEED_PROPOSALS_FILE = "seed_proposals_from_feeds.jsonl"
-SEARCH_PROPOSALS_FILE = "seed_proposals_from_search.jsonl"
 
 
 FEED_HINT_SOURCE_TYPE = "feed_hint"

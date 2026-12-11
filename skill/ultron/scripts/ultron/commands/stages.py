@@ -18,6 +18,8 @@ def _guard(func, *args) -> int:
         payload = func(*args)
     except runs.RunNotFoundError as exc:
         return fail("run_not_found", str(exc))
+    except runs.RunInputBusy as exc:
+        return fail("sweep_running", str(exc))
     except runs.StageOrderError as exc:
         return fail_stage_order(exc)
     except (OSError, ValueError) as exc:
@@ -26,12 +28,17 @@ def _guard(func, *args) -> int:
     return 0
 
 
+def _with_candidate_inputs(func, run_id: str) -> dict:
+    with runs.lock_candidate_inputs(run_id):
+        return func(run_id)
+
+
 def _discover(args: argparse.Namespace) -> int:
-    return _guard(discover_ats, args.run)
+    return _guard(_with_candidate_inputs, discover_ats, args.run)
 
 
 def _discover_feeds(args: argparse.Namespace) -> int:
-    return _guard(discover_feeds, args.run)
+    return _guard(_with_candidate_inputs, discover_feeds, args.run)
 
 
 def _candidates_add(args: argparse.Namespace) -> int:
@@ -39,7 +46,7 @@ def _candidates_add(args: argparse.Namespace) -> int:
 
 
 def _fetch(args: argparse.Namespace) -> int:
-    return _guard(fetch, args.run)
+    return _guard(_with_candidate_inputs, fetch, args.run)
 
 
 def register(subparsers) -> None:

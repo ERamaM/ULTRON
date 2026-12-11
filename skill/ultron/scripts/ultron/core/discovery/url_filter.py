@@ -9,9 +9,10 @@ from urllib.parse import parse_qs, quote_plus, unquote_plus, urlparse, urlunpars
 
 from ultron.core.ats import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.ats.vendors import greenhouse_job_url
+from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.job_identity import _is_tracking_key
 from ultron.core.models import CandidateUrl, SearchHit
-from ultron.infra.urlpolicy import URLRejected, admit_url, safe_url_label
+from ultron.infra.urlpolicy import URLRejected, admit_url, domain_is_denied, safe_url_label
 
 
 def normalize_url(raw_url: str) -> str:
@@ -51,11 +52,6 @@ def domain_of(url: str) -> str:
 def is_domain_allowed(domain: str, allowed_domains: list[str]) -> bool:
     """Return True if ``domain`` matches or subdomains any entry in ``allowed_domains``."""
     return any(domain == d or domain.endswith(f".{d}") for d in allowed_domains)
-
-
-
-def _is_domain_blocked(domain: str, blocked_domains: set[str]) -> bool:
-    return any(domain == d or domain.endswith(f".{d}") for d in blocked_domains)
 
 
 def _extract_ats_board(query: str) -> tuple[str, str] | None:
@@ -167,22 +163,19 @@ def filter_candidates(
     for hit in hits:
         if not hit.url:
             continue
-        normalized = canonicalize_url_for_allowlist(hit.url, hit.query, allowed)
-        parsed = urlparse(normalized)
+        parsed = urlparse(normalize_url(hit.url))
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             discards.append({"url": safe_url_label(hit.url), "reason": "invalid_url", "detail": "invalid_url"})
             continue
+        normalized = canonicalize_url_for_allowlist(hit.url, hit.query, allowed)
+        hosts = dict.fromkeys((parsed.hostname or "", urlparse(normalized).hostname or ""))
+        blocked_host = next((host for host in hosts if is_blocked_host(host) or domain_is_denied(host, blocked)), "")
+        if blocked_host:
+            reason = "linkedin_forbidden" if domain_is_denied(blocked_host, ("linkedin.com",)) else "blocked_domain"
+            discards.append({"url": hit.url, "reason": reason, "detail": blocked_host})
+            continue
+
         domain = domain_of(normalized)
-
-        host = (parsed.hostname or "").lower().rstrip(".")  # no port, no trailing dot
-        if host == "linkedin.com" or host.endswith(".linkedin.com"):
-            discards.append({"url": hit.url, "reason": "linkedin_forbidden", "detail": domain})
-            continue
-
-        if _is_domain_blocked(domain, blocked):
-            discards.append({"url": hit.url, "reason": "blocked_domain", "detail": domain})
-            continue
-
         try:
             if allowed and not is_allowed_domain_fn(domain, allowed):
                 raise URLRejected("domain_not_allowed")

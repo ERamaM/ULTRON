@@ -181,3 +181,83 @@ def test_a_role_already_rescued_takes_no_semantic_slot():
         ambiguity=lambda: 0, recheck=lambda: pytest.fail("a taken role is never checked"),
     )
     assert filter_stage.semantic_rescues([candidate], recall, criteria, [filter_stage.rescue_group(job)]) == []
+
+
+@pytest.mark.parametrize(
+    ("noun", "focus", "signals", "body", "unrelated"),
+    [
+        (
+            "planner", ["demand planner", "inventory analyst", "logistics analyst"], ["supply chain", "MRP"],
+            "Run supply chain forecasts and maintain MRP.", "Media Planner II",
+        ),
+        (
+            "analyst", ["reporting analyst", "reporting specialist", "business intelligence specialist"],
+            ["Tableau", "SQL"], "Maintain Tableau dashboards and write SQL queries.", "Security Analyst II",
+        ),
+    ],
+)
+def test_configured_bare_role_needs_body_and_home_evidence(noun, focus, signals, body, unrelated, capsys):
+    title = f"{noun.title()} II"
+    profile = {**PROFILE, "criteria": {
+        "role_focus_terms": focus,
+        "role_signal_terms": signals,
+        "role_ambiguity_terms": [noun],
+        "seniority": {"required": False, "excluded_terms": ["junior"]},
+        "remote_policy": {"required": "any"},
+        "location_scope": {"preferred": ["Madrid"], "eligibility_terms": ["Madrid", "Spain"]},
+    }}
+    entries = [
+        (title, body, "Madrid, Spain"),
+        (title, f"{signals[0]} expertise. Train colleagues on {signals[0]}.", "Madrid, Spain"),
+        (unrelated, body, "Madrid, Spain"),
+        (title, body, "Bucharest, Romania"),
+        (title, body, ""),
+        (title, f"{body} This position has been filled.", "Madrid, Spain"),
+        (f"Junior {title}", body, "Madrid, Spain"),
+        (f"{title} at Acme 7", body, "Madrid, Spain"),
+        (f"{title} at Acme 8 Subsidiary", body, "Madrid, Spain"),
+        (f"{unrelated} at Acme 9", body, "Madrid, Spain"),
+        (f"{title} at Acme 7", body, "Madrid, Spain"),
+    ]
+    rows = [_row(n, name, "", body_text=text, location=location, remote_text="")
+            for n, (name, text, location) in enumerate(entries)]
+    rows[-1]["job"]["company"] = "Acme 7"
+    kept, ambiguous, discarded, _reasons = filter_stage.classify_postings(rows, profile, NO_AMBIGUITY_RESCUE)
+    assert not kept
+    assert {entry["identity_key"] for entry in ambiguous} == {"id:0", "id:7"}
+    assert {row["identity_key"] for row in discarded} == {f"id:{n}" for n in range(1, len(entries)) if n != 7}
+    for entry in ambiguous:
+        assert entry["heuristic"]["verdict"] == "discard"
+        assert entry["heuristic"]["keep"] is False
+        assert set(entry["semantic_rescue"]["body_terms"]) == {signal.lower() for signal in signals}
+
+    profiles.install_example()
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    run = runs.load_run(run_id)
+    run["profile_snapshot"] = profile
+    runs._write_run(run_id, run)
+    root = runs.run_dir(run_id)
+    runs.write_jsonl(root / "postings.jsonl", rows[:1])
+    runs.mark_stage(run_id, "fetch")
+    assert main(["filter", "--run", run_id]) == 0
+    assert json.loads(capsys.readouterr().out)["semantic_rescues"] == 1
+    assert main(["finalize", "--run", run_id]) == 0
+    capsys.readouterr()
+    assert json.loads((root / "results.json").read_text(encoding="utf-8"))["rows"] == []
+
+
+def test_a_bare_role_does_not_displace_a_title_led_rescue(monkeypatch):
+    profile = {"criteria": {
+        "role_focus_terms": ["demand planner", "inventory analyst", "logistics analyst"],
+        "role_signal_terms": ["supply chain", "MRP"],
+        "role_ambiguity_terms": ["planner"],
+        "seniority": {"required": False},
+        "remote_policy": {"required": "any"},
+        "location_scope": {"preferred": ["Madrid"], "eligibility_terms": ["Madrid", "Spain"]},
+    }}
+    rows = [_row(n, title, "", body_text="Run supply chain forecasts and maintain MRP.", location="Madrid, Spain",
+                 remote_text="") for n, title in enumerate(("Planner II", "Supply Chain Logistics"))]
+    monkeypatch.setattr(filter_stage, "MAX_SEMANTIC_RESCUES", 1)
+    _kept, ambiguous, discarded, _reasons = filter_stage.classify_postings(rows, profile, NO_AMBIGUITY_RESCUE)
+    assert [entry["job"]["title"] for entry in ambiguous] == ["Supply Chain Logistics"]
+    assert [entry["title"] for entry in discarded] == ["Planner II"]

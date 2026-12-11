@@ -57,6 +57,7 @@ from arm_pool import (
     labels_yaml,
     parse_labels,
     pending_jobs,
+    reconcile_labels,
     scoring_labels,
     spotcheck_yaml,
 )
@@ -282,20 +283,20 @@ def pool(session: str) -> dict[str, Any]:
     archived = state.get("inactive_labels", {})
     existing = {**archived, **load_labels(session)}
     pooled = assign_ids(state)
-    for group in pooled["relabel"]:  # jobs merged or split since the labels were set: judge them again
-        for job in group:
-            existing.pop(job, None)
+    old_superseded = state.get("superseded_labels", {})
+    relabel, superseded = reconcile_labels(pooled, existing, old_superseded)
     inactive = {job: label for job, label in existing.items() if job not in pooled["jobs"]}
     retained = {**archived, **inactive}
-    if retained != archived:
-        # Preserve rows before removing them from the YAML. Keep the prior IDs so a retry still notices
-        # any merges or splits if the final write did not happen.
+    if superseded:
+        state["superseded_labels"] = superseded
+    if retained != archived or superseded != old_superseded:
+        # Preserve original labels and IDs before replacing the YAML, so a failed final write is retryable.
         save_state({**state, "job_ids": previous_ids, "inactive_labels": retained})
     path = write_text(artifact(session, "labels.yaml"), labels_yaml(session, pooled["jobs"], existing))
     state["inactive_labels"] = inactive
     save_state(state)
     return {"labels": str(path), "jobs": len(pooled["jobs"]),
-            "pending": len(pending_jobs(existing, pooled["jobs"])), "relabel_ids": pooled["relabel"]}
+            "pending": len(pending_jobs(existing, pooled["jobs"])), "relabel_ids": relabel}
 
 
 def spotcheck(session: str, size: int) -> dict[str, Any]:

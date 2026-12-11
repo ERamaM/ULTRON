@@ -216,15 +216,15 @@ def test_sweep_uses_profile_specialties_when_no_search_template_specialties_exis
     )
 
 
-def test_sweep_uses_multilingual_specialty_slots_for_distinct_terms():
-    profile = _profile(["Mechanical Design Engineer", "Materials Engineer"], ["Germany", "France"])
-    profile["query_templates"] = {
-        "regions": ["Bayern", "France"], "languages": ["de", "fr"],
-        "specialties": ["Sondermaschinenbau", "Toleranzanalyse"],
-    }
+@pytest.mark.parametrize(("regions", "primary"), [(["Berlin", "Spain"], "Berlin"), (["Bayern", "Spain"], "España")])
+def test_sweep_uses_distinct_specialties_with_market_language(regions, primary):
+    profile = _profile(["Mechanical Design Engineer", "Materials Engineer"], ["Germany", "Spain"])
+    profile["query_templates"] = {"regions": regions, "specialties": ["Process automation", "Precision tooling"]}
 
     first_pass = build_query_plan(profile, 40)[:12]
+    intent = "stellenangebote" if primary == "Berlin" else "empleo"
 
-    assert any(query.startswith('"Sondermaschinenbau" Bayern (stellenangebote ') for query in first_pass)
-    assert any(query.startswith('"Toleranzanalyse" Bayern (stellenangebote ') for query in first_pass)
-    assert not any('"Sondermaschinenbau" Bayern (emploi ' in query for query in first_pass)
+    assert any(query.startswith(f'"Process automation" {primary} ({intent} ') for query in first_pass)
+    assert any(query.startswith(f'"Precision tooling" {primary} ({intent} ') for query in first_pass)
+    assert not any('"Process automation" Berlin (empleo ' in query for query in first_pass)
+    assert not any('"Process automation" Bayern (empleo ' in query for query in first_pass)

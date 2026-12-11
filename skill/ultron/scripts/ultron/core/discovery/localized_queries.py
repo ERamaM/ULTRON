@@ -246,11 +246,15 @@ def _localized_specialties(
     languages: Sequence[str], specialties: Sequence[str], regions: Sequence[str], remote: bool,
     explicit_region: str,
 ) -> Iterator[str]:
-    # Spend the small quota on distinct specialties before repeating one in another language.
-    # An explicitly ordered market belongs to the first local language selected for the search.
-    for index, lang in enumerate(languages):
+    matched_languages = [lang for lang in languages if explicit_region and _market_names(explicit_region, lang)]
+    primary_language = next(iter(languages), "") if len(languages) == 1 else ""
+    if len(matched_languages) == 1:
+        primary_language = matched_languages[0]
+    # Spend the small quota on distinct specialties in the explicit market's language first.
+    ordered = sorted(languages, key=lambda lang: lang != primary_language)
+    for lang in ordered:
         local, mode, intent = localized_region_and_mode(lang, regions, remote)
-        market = (explicit_region if index == 0 else "") or next(iter(local), "")
+        market = (explicit_region if lang == primary_language else "") or next(iter(local), "")
         if market:
             yield from (phrase_query(specialty, market, mode, intent) for specialty in specialties)
 

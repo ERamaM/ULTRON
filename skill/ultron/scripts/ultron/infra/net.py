@@ -25,6 +25,7 @@ from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
 from ultron.infra.host_quarantine import HostAttempt, HostQuarantine
 from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder
+from ultron.infra.http_deadline import DeadlineBackend, set_wire_backend, wire_deadline
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import (
@@ -48,7 +49,7 @@ MAX_RETRY_AFTER = 10.0
 HOST_BACKOFF_MIN = 5.0
 HOST_BACKOFF_MAX = 15.0
 HOST_BACKOFF_DECAY = 0.5
-BODY_TIME_FACTOR = 3  # wall-clock allowance for one attempt, in multiples of its timeout
+ATTEMPT_TIME_FACTOR = 3  # wall-clock allowance for one attempt, in multiples of its timeout
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DNS_SLOTS = threading.BoundedSemaphore(16)
 
@@ -57,7 +58,7 @@ def _proxy_tls_context(cafile: str | None) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile) if cafile else httpx.create_ssl_context(trust_env=False)
 
 
-class _PinnedProxyBackend(httpcore.SyncBackend):
+class _PinnedProxyBackend(DeadlineBackend):
     """Dial pre-resolved proxy IPs so proxy connections never perform a second unbounded DNS lookup."""
 
     def __init__(self, proxy_host: str, addresses: tuple[str, ...]) -> None:
@@ -126,7 +127,7 @@ def _proxy_http_client(
             verify=context, trust_env=False, retries=0,
         )
         if proxy_addresses:
-            transport._pool._network_backend = _PinnedProxyBackend(host, proxy_addresses)
+            set_wire_backend(transport, _PinnedProxyBackend(host, proxy_addresses))
         return httpx.Client(
             transport=transport, trust_env=False, follow_redirects=False,
             headers={"User-Agent": USER_AGENT, "Accept-Encoding": ACCEPT_ENCODING},
@@ -383,10 +384,10 @@ class HttpClient:
             raise RequestBudgetExceeded("request time budget exhausted")
         return min(remaining, maximum)
 
-    def _check_read_time(self, timeout: float, stop: float) -> None:
-        self._remaining(timeout)
-        if self._clock() > stop:
-            raise HttpError("response body took longer than the request timeout")
+    def _check_attempt_time(self, stop: float) -> None:
+        self._remaining(threading.TIMEOUT_MAX)
+        if self._clock() >= stop:
+            raise HttpError("HTTP attempt took longer than the request timeout")
 
     def wait(self, seconds: float) -> None:
         """Sleep ``seconds`` with this client's sleep function (tests replace it), e.g. until a vendor pause ends."""
@@ -610,15 +611,15 @@ class HttpClient:
             kwargs["json"] = json_body
         if headers:
             kwargs["headers"] = dict(headers)
-        # httpx bounds each socket read only; this bounds the whole attempt, so a slow-drip body cannot stall it.
-        read_stop = self._clock() + timeout * BODY_TIME_FACTOR
+        attempt_stop = self._clock() + timeout * ATTEMPT_TIME_FACTOR
+        wire_stop = min(attempt_stop, self.deadline) if self.deadline is not None else attempt_stop
         response_started = False
         try:
             if self._gate is not None:
                 self._gate.mark_sent(keys, self._clock())
             if attempt is not None:
                 attempt.dispatched = True
-            with client.stream(method, url, **kwargs) as response:
+            with wire_deadline(self._clock, wire_stop), client.stream(method, url, **kwargs) as response:
                 response_started = True
                 status = response.status_code
                 blocked = status in (403, 429)
@@ -632,11 +633,12 @@ class HttpClient:
                     self.vendor_budget.record(vendor, status)
                 if blocked and self.strict_source_quarantine:
                     return status, response.headers, ""
+                self._check_attempt_time(attempt_stop)
                 body = bytearray()
                 exceeded_limit = False
                 decoder, raw_chunks = _body_source(response)
                 for raw_chunk in raw_chunks:
-                    self._check_read_time(timeout, read_stop)
+                    self._check_attempt_time(attempt_stop)
                     chunk, over = decoder.decode(raw_chunk, max_bytes - len(body))
                     if require_complete and over:
                         exceeded_limit = True
@@ -644,6 +646,7 @@ class HttpClient:
                     body.extend(chunk)
                     if not require_complete and (over or len(body) >= max_bytes):
                         break
+                self._check_attempt_time(attempt_stop)
                 encoding = response.charset_encoding
                 headers = response.headers
         except httpx.InvalidURL as exc:  # e.g. a host Python's IDNA codec accepts but httpx (IDNA2008) refuses
@@ -653,6 +656,8 @@ class HttpClient:
         except httpx.HTTPError as exc:
             if attempt is not None and not response_started and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
                 attempt.dispatched = False
+            if isinstance(exc, httpx.TimeoutException):
+                self._check_attempt_time(attempt_stop)
             raise HttpError(f"request failed: {type(exc).__name__}") from exc
         text = "" if exceeded_limit else _decode_body(bytes(body), encoding)
         if detector is not None and not exceeded_limit:

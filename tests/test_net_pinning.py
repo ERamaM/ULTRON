@@ -30,8 +30,15 @@ class Wire:
         wire = self
 
         class Stream(MockStream):
-            def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            def settimeout(self, timeout):
+                pass
+
+            def send(self, buffer):
                 wire.sent.extend(buffer)
+                return len(buffer)
+
+            def get_extra_info(self, info):
+                return self if info == "socket" else super().get_extra_info(info)
 
             def start_tls(self, ssl_context, server_hostname=None, timeout=None):
                 wire.tls.append((server_hostname, ssl_context))

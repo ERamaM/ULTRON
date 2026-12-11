@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from itertools import dropwhile
 from types import SimpleNamespace
 from typing import Any
 
@@ -22,9 +21,9 @@ from ultron.core.discovery.title_vocabulary import TitleVocabulary, build_title_
 from ultron.core.rules.hard_filters_data import ROLE_FAMILY_PASS_SCORE
 from ultron.core.rules.role_matching import (
     RoleNegatives,
-    is_role_level_word,
     role_family_nouns,
     role_negatives_for,
+    role_title_without_levels,
     score_role_family,
     title_names_role_family,
 )
@@ -42,16 +41,9 @@ _BOARD_EVIDENCE_FIELDS = ("domain", "ats", "board", "careers_url")
 _BOARD_TITLE_CHARS = 200
 
 
-def _ignore_level(word: str) -> bool:
-    return is_role_level_word(word.removesuffix("."))
-
-
 def _listing_title(title: str) -> str:
-    """The complete title with level prefixes and grades removed ("Sr. Planner II" -> "planner")."""
-    words = normalize_role_title(title[:_BOARD_TITLE_CHARS]).split()
-    without_prefix = list(dropwhile(_ignore_level, words))
-    without_suffix = reversed(list(dropwhile(_ignore_level, reversed(without_prefix))))
-    return " ".join(without_suffix)
+    """The bounded board title with leading and trailing levels removed."""
+    return role_title_without_levels(title[:_BOARD_TITLE_CHARS])
 
 
 def _board_aliases(profile: dict, role_terms: tuple[str, ...], vocabulary: VocabularyPack) -> frozenset[str]:

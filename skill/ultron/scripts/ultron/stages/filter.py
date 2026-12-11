@@ -372,20 +372,24 @@ def semantic_rescues(
     (``outside_profile_scope``, as for the other rescues) are scored. Each role takes one slot
     (none when an earlier rescue already holds its ``rescue_group``), an employer at most
     ``SEMANTIC_RESCUES_PER_EMPLOYER`` and the run at most ``MAX_SEMANTIC_RESCUES``; a candidate is taken only when,
-    with its title as a role term, it would pass every other check (``_passes_with_title_as_role``).
+    with its title as a role term, it would pass every other check (``_passes_with_title_as_role``). A bare role
+    with description evidence needs a confirmed home in the location fields and ranks after title-led matches.
     """
-    scored: list[tuple[float, int, _RoleDiscard, RecallMatch]] = []
-    for position, candidate in enumerate(candidates):
-        match = recall.match(candidate.job.title, candidate.job.body_text)
-        if (match is not None and location_order(candidate.job, criteria) != 2
-                and not outside_profile_scope(candidate.job, criteria)):
-            scored.append((-match.score, position, candidate, match))
+    scored: list[tuple[bool, float, _RoleDiscard, RecallMatch]] = []
+    for candidate in candidates:
+        match = recall.match(candidate.job.title, candidate.job.body_text, company=candidate.job.company)
+        if match is None:
+            continue
+        place = location_order(candidate.job, criteria)
+        if place == 2 or (match.bare_role and place != 0) or outside_profile_scope(candidate.job, criteria):
+            continue
+        scored.append((match.bare_role, -match.score, candidate, match))
     scored.sort(key=lambda item: (item[0], item[1]))
     groups = set(taken_groups)
     per_employer: Counter[str] = Counter()
     entries: list[dict] = []
     checks = 0
-    for _score, _position, candidate, match in scored:
+    for _bare_role, _score, candidate, match in scored:
         if len(entries) >= MAX_SEMANTIC_RESCUES or checks >= MAX_SEMANTIC_CHECKS:
             break
         group = rescue_group(candidate.job)

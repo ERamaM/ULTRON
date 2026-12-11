@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import dropwhile
 from typing import Any
 
 from ultron.core.rules import hard_filters_data as rules_data
@@ -164,6 +165,18 @@ _ROMANCE_ROLE_ENDINGS = ("ero", "era", "dor", "dora", "ista", "ante", "ente", "e
 def is_role_level_word(word: str) -> bool:
     """A level word ("senior", "ii") or a numeric grade ("2", "l4")."""
     return word in rules_data.ROLE_LEVEL_WORDS or bool(_NUMERIC_GRADE.fullmatch(word))
+
+
+def _edge_level(word: str) -> bool:
+    return is_role_level_word(word.removesuffix("."))
+
+
+def role_title_without_levels(title: str) -> str:
+    """Normalize a complete title and remove level prefixes and grades, as in "Sr. Planner II"."""
+    words = normalize_role_title(title).split()
+    without_prefix = list(dropwhile(_edge_level, words))
+    without_suffix = reversed(list(dropwhile(_edge_level, reversed(without_prefix))))
+    return " ".join(without_suffix)
 
 
 def role_family_nouns(allowed_terms: Iterable[str] | None) -> set[str]:

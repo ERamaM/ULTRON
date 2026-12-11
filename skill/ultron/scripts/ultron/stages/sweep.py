@@ -25,7 +25,12 @@ from ultron import seeds
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.board_catalog import load_catalog_offer
-from ultron.stages.demand_snapshot import recover_legacy_feed_demand
+from ultron.stages.demand_snapshot import (
+    DEMAND_BOARDS_FILE,
+    legacy_report_demand_snapshot,
+    recover_legacy_feed_demand,
+    save_demand_boards,
+)
 from ultron.stages.discover import discover_ats, profile_seed_scope, related_profile_slugs
 from ultron.stages.evaluate import pending_batch
 from ultron.stages.expansion import aggregator_lead_rows, as_aggregator_lead, feed_hint_window, pending_board_leads
@@ -250,6 +255,16 @@ class _Sweep:
         self.state[_AGGREGATOR_TRIED] = sorted({*tried, *(name.casefold() for name in started)})
         self._save()
 
+    def discover(self) -> None:
+        """Run discovery when due, or restore recorded demand without querying boards already swept."""
+        self.step("discover", "discover_ats", discover_ats, _discover_input)
+        if "skipped" not in self.stages["discover"] or (self.out_dir / DEMAND_BOARDS_FILE).exists():
+            return
+        run = runs.load_run(self.run_id)
+        candidates = runs.read_jsonl(self.out_dir / "candidates.jsonl")
+        if boards := legacy_report_demand_snapshot(self.out_dir, run, candidates):
+            save_demand_boards(self.out_dir, boards)
+
     def fetch(self) -> None:
         """Fetch when the candidates changed; report the evaluations a new fetch clears."""
         evaluations = len(runs.read_jsonl(self.out_dir / "evaluations.jsonl"))
@@ -269,7 +284,7 @@ def run_deterministic_stages(run_id: str) -> dict[str, dict]:
         sweep.feed_companies()
         # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
         sweep.stages["seed_coverage"] = seed_rounds.coverage(runs.load_run(run_id))
-        sweep.step("discover", "discover_ats", discover_ats, _discover_input)
+        sweep.discover()
         sweep.fetch()
         sweep.step("filter", "filter", filter_run)
         return sweep.stages

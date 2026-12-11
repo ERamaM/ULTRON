@@ -532,3 +532,33 @@ def test_sweep_recovers_feed_demand_after_standalone_legacy_stages(
     requests_log.clear()
     assert sweep_run(run_id)["ran"] == []
     assert requests_log == []
+
+
+@pytest.mark.parametrize("recorded_digest", [True, False])
+def test_sweep_backfills_reported_demand_without_spending_discovery_budget(requests_log, recorded_digest):
+    from ultron.stages.discover import BOARD_REPORT_FILE, DEMAND_BOARDS_FILE
+
+    run_id = _new_run()
+    sweep_run(run_id)
+    path = runs.run_dir(run_id)
+    board = "greenhouse:acme"
+    reports = runs.read_jsonl(path / BOARD_REPORT_FILE)
+    assert reports[0]["seed_key"] == board and reports[0]["matched"] > 0
+    reports[0]["group"] = "demand"
+    runs.write_jsonl(path / BOARD_REPORT_FILE, reports)
+    (path / DEMAND_BOARDS_FILE).unlink()
+    state_path = path / SWEEP_STATE_FILE
+    if not recorded_digest:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state.pop("discover_ats")
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+    runs.write_jsonl(path / "evaluations.jsonl", [{"identity_key": "existing", "evaluation": {}}])
+    watched = ("postings.jsonl", "candidates.jsonl", "evaluations.jsonl", "vendor_budget.json", BOARD_REPORT_FILE)
+    before = {filename: (path / filename).read_bytes() for filename in watched}
+    requests_log.clear()
+
+    assert sweep_run(run_id)["ran"] == []
+    assert runs.read_jsonl(path / DEMAND_BOARDS_FILE) == [{"board": board}]
+    assert sweep_run(run_id)["ran"] == []
+    assert requests_log == []
+    assert {filename: (path / filename).read_bytes() for filename in watched} == before

@@ -50,3 +50,92 @@ function Get-Command {
         assert result.returncode == 2
         assert payload["error"] == "usage"
         assert "checkout" in payload["detail"]
+
+
+@pytest.mark.parametrize("route", ["file", "scriptblock"])
+def test_powershell_comma_platforms_survive_and_status_is_preserved(tmp_path, route):
+    bootstrap = tmp_path / "install.ps1"
+    shutil.copyfile(ROOT / "install.ps1", bootstrap)
+    skill = tmp_path / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (tmp_path / "install.py").touch()
+    actions = {
+        "file": "& $bootstrap --platforms claude,codex",
+        "scriptblock": "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath $bootstrap))) --platforms claude,codex",
+    }
+    wrapper = tmp_path / "runner.ps1"
+    wrapper.write_text(
+        """
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'Continue'
+$bootstrap = Join-Path $PSScriptRoot 'install.ps1'
+function Invoke-WebRequest { }
+function Expand-Archive {
+    param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force)
+    $source = Join-Path $DestinationPath 'downloaded'
+    New-Item -ItemType Directory -Path (Join-Path $source 'skill\\ultron') -Force | Out-Null
+    New-Item -ItemType File -Path (Join-Path $source 'install.py') | Out-Null
+    New-Item -ItemType File -Path (Join-Path $source 'skill\\ultron\\SKILL.md') | Out-Null
+}
+function Invoke-TestUv {
+    @{passed = @($args)} | ConvertTo-Json -Compress
+    $global:LASTEXITCODE = 7
+}
+function Get-Command {
+    [pscustomobject]@{CommandType = 'Application'; Source = 'Invoke-TestUv'}
+}
+""" + actions[route] + """
+$code = $LASTEXITCODE
+if ($ErrorActionPreference -ne 'Continue' -or $ProgressPreference -ne 'Continue') { exit 98 }
+[Console]::Error.WriteLine('caller still running')
+exit $code
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 7, (result.stdout, result.stderr)
+    assert "caller still running" in result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["passed"][-2:] == ["--platforms", "claude,codex"]
+    install_path = Path(payload["passed"][-3])
+    if route == "file":
+        assert install_path == tmp_path / "install.py"
+    else:
+        assert install_path.parent.name == "downloaded"
+        assert not install_path.exists()
+
+
+def test_in_memory_bootstrap_uses_archive_even_in_checkout_and_reports_download_failure(tmp_path):
+    bootstrap = tmp_path / "install.ps1"
+    shutil.copyfile(ROOT / "install.ps1", bootstrap)
+    skill = tmp_path / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (tmp_path / "install.py").touch()
+    wrapper = tmp_path / "runner.ps1"
+    wrapper.write_text(
+        """
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'Continue'
+function Invoke-WebRequest { throw 'synthetic download failure' }
+function Get-Command { throw 'unexpected runtime probe' }
+Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') | Invoke-Expression
+$code = $LASTEXITCODE
+if ($ErrorActionPreference -ne 'Continue' -or $ProgressPreference -ne 'Continue') { exit 98 }
+if (Test-Path function:Add-ToolBinsToPath) { exit 99 }
+[Console]::Error.WriteLine('caller still running')
+exit $code
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "caller still running" in result.stderr
+    assert json.loads(result.stdout) == {"error": "bootstrap_failed", "detail": "synthetic download failure"}

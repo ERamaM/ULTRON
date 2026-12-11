@@ -227,3 +227,29 @@ def test_localized_query_template_fields_accept_supported_lists():
     assert any("query_templates.languages" in error for error in profiles.validate_profile(profile))
     profile["query_templates"]["localized_titles"] = "Analista Financiero"
     assert any("query_templates.localized_titles" in error for error in profiles.validate_profile(profile))
+
+
+def test_validate_rejects_values_json_cannot_represent():
+    import datetime
+
+    for value in (datetime.date(2025, 1, 1), float("nan"), float("inf")):
+        data = _example()
+        data["created_at"] = value
+        assert any("JSON cannot represent" in e for e in profiles.validate_profile(data))
+
+
+def test_validate_reports_unhashable_remote_policy_required():
+    data = _example()
+    data["criteria"]["remote_policy"]["required"] = ["any"]
+    assert any("remote_policy.required" in e for e in profiles.validate_profile(data))
+
+
+def test_list_profiles_survives_malformed_user_files():
+    folder = home.ultron_home() / "profiles"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "listed.yaml").write_text("slug: [a, b]\nname: [x]\n", encoding="utf-8")
+    (folder / "numeric.yaml").write_text("slug: 5\n", encoding="utf-8")
+    (folder / "utf16.yaml").write_bytes("slug: utf16\n".encode("utf-16"))
+    slugs = {p["slug"] for p in profiles.list_profiles()}
+    assert {"listed", "numeric", "utf16", "ai-ml-remote-eu"} <= slugs
+    assert next(p for p in profiles.list_profiles() if p["slug"] == "listed")["name"] == ""

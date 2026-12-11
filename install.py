@@ -28,8 +28,6 @@ install's scope, path, platforms, version and mode for ``ultron update``), unmar
 moved to ``$ULTRON_HOME/backups/legacy-skill-<platform>-<timestamp>``, and links are unlinked, never followed.
 """
 
-from __future__ import annotations
-
 import argparse
 import datetime
 import json
@@ -59,6 +57,18 @@ PYTHON_HINT = (
     "`brew install python@3.12`, your Linux package manager, or `uv python install 3.12`) and re-run "
     "install.py with it."
 )
+
+
+def _report_old_python() -> int:
+    version = ".".join(map(str, sys.version_info[:3]))
+    detail = f"ULTRON needs Python >= 3.12 (running {version}). {PYTHON_HINT}"
+    print(json.dumps({"error": "python_too_old", "detail": detail}))
+    return 1
+
+
+# Keep the direct entry point parseable on Python 3.6 and exit before it evaluates newer annotations.
+if __name__ == "__main__" and sys.version_info < (3, 12):
+    sys.exit(_report_old_python())
 
 
 class InstallError(RuntimeError):
@@ -268,6 +278,20 @@ def find_on_path(name: str) -> str | None:
     return None
 
 
+def _remove_dangling_venv_interpreters(venv: Path) -> None:
+    python = _venv_python(venv)
+    home = venv.parent
+    marker = home / HOME_MARKER
+    if (python.exists() or venv != ultron_home() / "venv" or not marker.is_file() or marker.is_symlink()
+            or any(_is_link(path) for path in (home, venv, python.parent))
+            or not (venv / "pyvenv.cfg").is_file() or not python.parent.is_dir()):
+        return
+    # stdlib venv preserves existing interpreter symlinks, even when their target was uninstalled.
+    for entry in python.parent.iterdir():
+        if re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", entry.name) and entry.is_symlink() and not entry.exists():
+            entry.unlink()
+
+
 def create_venv(venv: Path, scripts: Path, *, editable: bool = True) -> str:
     """Create/update the venv and install ``scripts[cv,xlsx]`` (editable or regular); return the tool used."""
     spec = f"{scripts}{EXTRAS}"
@@ -279,6 +303,7 @@ def create_venv(venv: Path, scripts: Path, *, editable: bool = True) -> str:
         else:  # uv reuses cached local builds at the same version unless told to rebuild
             _run([uv, "pip", "install", "--python", str(_venv_python(venv)), "--reinstall-package", "ultron", spec])
         return "uv"
+    _remove_dangling_venv_interpreters(venv)
     _run([sys.executable, "-m", "venv", str(venv)])
     if editable:
         _run([str(_venv_python(venv)), "-m", "pip", "install", "-e", spec])
@@ -393,7 +418,8 @@ def _read_registry_file() -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {key: value for key in ("links", "installs") if isinstance(value := data.get(key), dict)}
+    # No assignment expression: the file must still compile on old Pythons so main() can report python_too_old.
+    return {key: data[key] for key in ("links", "installs") if isinstance(data.get(key), dict)}
 
 
 def _read_registry() -> dict:
@@ -704,25 +730,26 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
     try:
         shutil.copytree(src, staged, ignore=COPY_IGNORE, copy_function=_copy_skill_file)
         _write_runtime(staged, runtime, src, final_path=dst)
-        if state == "link":
-            _unlink(dst)
-            _forget_link(dst)
-        elif state == "ours":
-            dst.rename(old)  # move the previous install aside; deleted only once the new one is in place
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)  # holds only the partial new copy
         raise
     try:
+        if state in {"link", "ours"}:
+            dst.rename(old)  # retain the old install or link until the new copy is in place
         staged.rename(dst)
-    except OSError as exc:
-        if old.exists():
+    except BaseException as exc:  # an interrupt can land after a rename already moved the old install
+        if os.path.lexists(old) and not os.path.lexists(dst):
             try:
                 old.rename(dst)  # put the previous install back
             except OSError:
                 raise InstallError(f"could not finish installing {dst}; previous install kept in {old}") from exc
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    shutil.rmtree(staging, ignore_errors=True)  # our staging folder, now holding only the old copy
+    if state == "link":
+        _unlink(old)
+    shutil.rmtree(staging, ignore_errors=True)  # our staging folder, now holding only the old copy, if any
+    if state == "link":
+        _forget_link(dst)  # only once the new copy is in place, so a registry error cannot leave nothing installed
     return status
 
 
@@ -1088,10 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     if sys.version_info < (3, 12):  # noqa: UP036 - install.py may be launched by an older interpreter
-        version = ".".join(map(str, sys.version_info[:3]))
-        detail = f"ULTRON needs Python >= 3.12 (running {version}). {PYTHON_HINT}"
-        print(json.dumps({"error": "python_too_old", "detail": detail}))
-        return 1
+        return _report_old_python()
     try:
         args = _build_parser().parse_args(argv)
         if args.purge_data and not args.uninstall:
@@ -1128,6 +1152,9 @@ def main(argv: list[str] | None = None) -> int:
         detail = f"{exc}; work finished before the signal is kept, nothing after it was started"
         print(json.dumps({"error": "terminated", "detail": detail}, ensure_ascii=False))
         return exc.code
+    except KeyboardInterrupt:
+        print(json.dumps({"error": "terminated", "detail": "ULTRON installer was interrupted."}))
+        return 130
     print(_dump(report))
     return 0 if report.get("ok", True) else 1
 

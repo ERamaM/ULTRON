@@ -225,7 +225,7 @@ def watch(profile_slug: str, preset: str = presets.DEFAULT_PRESET, overrides: di
     ``overrides`` (a saved search's settings) are validated and merged into the preset, so its request limits
     and timeouts apply to the watch too.
     """
-    profile = profile_store.load_profile(profile_slug)
+    profile = profile_store.load_search_profile(profile_slug)
     settings = presets.resolve(preset)
     if overrides:
         settings.update(presets.validate_overrides(overrides, settings))

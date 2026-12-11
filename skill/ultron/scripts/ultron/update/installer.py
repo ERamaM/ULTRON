@@ -63,12 +63,19 @@ def _runner(install_py: Path) -> list[str]:
     return [_base_interpreter(), str(install_py)]
 
 
+# PowerShell recognizes typographic single quotation marks as delimiters too.
+_POWERSHELL_QUOTES = str.maketrans({quote: quote * 2 for quote in "'\u2018\u2019\u201a\u201b"})
+
+
+def _powershell_literal(value: str) -> str:
+    return f"'{value.translate(_POWERSHELL_QUOTES)}'"
+
+
 def _display(argv: list[str], env: dict[str, str]) -> str:
     """The command as one line for the current shell: PowerShell on Windows, POSIX sh elsewhere."""
     if os.name == "nt":
-        quote = "'{}'".format
-        prefix = "".join(f"$env:{k} = {quote(v.replace(chr(39), chr(39) * 2))}; " for k, v in env.items())
-        return prefix + "& " + " ".join(quote(a.replace("'", "''")) for a in argv)
+        prefix = "".join(f"$env:{key} = {_powershell_literal(value)}; " for key, value in env.items())
+        return prefix + "& " + " ".join(map(_powershell_literal, argv))
     prefix = "".join(f"{k}={shlex.quote(v)} " for k, v in env.items())
     return prefix + shlex.join(argv)
 

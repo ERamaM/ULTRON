@@ -13,9 +13,40 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-SH = shutil.which("sh")
 
+
+def _test_shell() -> str | None:
+    shell = shutil.which("sh")
+    if os.name == "nt" and shell:
+        path = Path(shell)
+        native = path.parent.parent / "usr" / "bin" / path.name
+        # The Git for Windows bin/sh launcher prepends its real tools ahead of the fixture stubs.
+        if path.parent.name.casefold() == "bin" and native.is_file():
+            return str(native)
+    return shell
+
+
+SH = _test_shell()
 pytestmark = pytest.mark.skipif(SH is None, reason="POSIX sh not available")
+
+
+def _offline_env(bin_dir: Path, home: Path, **overrides: str) -> dict[str, str]:
+    env = {**os.environ, "HOME": str(home), "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]),
+           "ULTRON_REPO": "offline-fixture-invalid://ultron", "UV_OFFLINE": "1", **overrides}
+    assert (bin_dir / "uv").is_file()
+    # Resolve each stub in the same shell used for the bootstrap. -ef also accepts the MSYS spelling
+    # of a Windows path. A missing or shadowed stub fails before any installer script can run.
+    probe = """
+for stub do
+    command_path=$(command -v "${stub##*/}") || exit 1
+    [ "$command_path" -ef "$stub" ] || exit 1
+done
+"""
+    stubs = sorted(stub.as_posix() for stub in bin_dir.iterdir())
+    proc = subprocess.run([SH, "-c", probe, "check-stubs", *stubs], env=env, capture_output=True,
+                          timeout=15, check=False)
+    assert proc.returncode == 0, ("offline tool stubs are missing or shadowed", proc.stdout, proc.stderr)
+    return env
 
 
 def _archive(path: Path) -> None:
@@ -55,8 +86,7 @@ def test_piped_install_removes_downloaded_source_and_keeps_exit_code(tmp_path, r
                               '[ "$found" = 1 ] || exit 99; echo ran >&2; '
                               'echo \'{"original_report":true}\'; '
                               f'exit {rc}')
-    env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": tmp_root.as_posix(),
-           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    env = _offline_env(bin_dir, tmp_path / "home", TMPDIR=tmp_root.as_posix())
     script = (REPO / "install.sh").read_bytes()
     proc = subprocess.run([SH], input=script, cwd=work, env=env, capture_output=True, timeout=60, check=False)
     assert b"ran" in proc.stderr, proc.stderr
@@ -86,13 +116,13 @@ def test_signal_to_launcher_reaches_installer_and_keeps_its_stdin(tmp_path, sign
     # The signal goes to the launcher PID only (not the process group), from inside sh so it also works with
     # an MSYS sh on Windows.
     driver = (
-        'echo hello | sh ./install.sh & pid=$!\n'
+        'echo hello | "$1" ./install.sh & pid=$!\n'
         f'i=0; while [ ! -f "{o}/started" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n'
         f'kill -{signal_name} "$pid"; wait "$pid"; echo "rc=$?"\n'
     )
-    env = {**os.environ, "HOME": str(tmp_path / "home"),
-           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
-    proc = subprocess.run([SH, "-c", driver], cwd=src, env=env, capture_output=True, timeout=60, check=False)
+    env = _offline_env(bin_dir, tmp_path / "home")
+    proc = subprocess.run([SH, "-c", driver, "signal-driver", SH], cwd=src, env=env, capture_output=True,
+                          timeout=60, check=False)
     assert f"rc={installer_rc}".encode() in proc.stdout, (proc.stdout, proc.stderr)
     assert (out / "term").is_file()
     assert not (out / "finished").exists()
@@ -108,8 +138,7 @@ def test_piped_install_refuses_dev_before_downloading(tmp_path, flag):
     marker = tmp_path / "downloaded"
     _fake_tool(bin_dir, "curl", f'touch "{marker.as_posix()}"; exit 1')
     _fake_tool(bin_dir, "uv", "exit 99")
-    env = {**os.environ, "HOME": str(tmp_path / "home"),
-           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    env = _offline_env(bin_dir, tmp_path / "home")
     script = (REPO / "install.sh").read_bytes()
     proc = subprocess.run([SH, "-s", "--", flag], input=script, cwd=work, env=env, capture_output=True, timeout=60,
                           check=False)
@@ -135,8 +164,7 @@ def test_bootstrap_failures_and_signals_emit_one_report_and_stop(tmp_path, curl,
     _fake_tool(bin_dir, "curl", curl)
     _fake_tool(bin_dir, "tar", "echo 'tar ran after failure' >&2; exit 97")
     _fake_tool(bin_dir, "uv", "echo 'uv ran after failure' >&2; exit 98")
-    env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": tmp_root.as_posix(),
-           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    env = _offline_env(bin_dir, tmp_path / "home", TMPDIR=tmp_root.as_posix())
     proc = subprocess.run([SH], input=(REPO / "install.sh").read_bytes(), cwd=tmp_path, env=env,
                           capture_output=True, timeout=60, check=False)
     assert proc.returncode == status, (proc.stdout, proc.stderr)
@@ -151,8 +179,7 @@ def test_bad_archive_reports_bootstrap_error(tmp_path):
     bin_dir.mkdir()
     _fake_tool(bin_dir, "curl", 'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && echo invalid > "$2"; shift; done')
     _fake_tool(bin_dir, "uv", "exit 98")
-    env = {**os.environ, "HOME": str(tmp_path / "home"),
-           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    env = _offline_env(bin_dir, tmp_path / "home")
     proc = subprocess.run([SH], input=(REPO / "install.sh").read_bytes(), cwd=tmp_path, env=env,
                           capture_output=True, timeout=60, check=False)
     assert proc.returncode == 1, (proc.stdout, proc.stderr)
@@ -173,8 +200,7 @@ def test_uv_failure_before_install_py_emits_json(tmp_path):
     bin_dir.mkdir()
     temp.mkdir()
     _fake_tool(bin_dir, "uv", "echo 'synthetic uv failure' >&2; exit 31")
-    env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": temp.as_posix(), "UV_OFFLINE": "1",
-           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+    env = _offline_env(bin_dir, tmp_path / "home", TMPDIR=temp.as_posix())
 
     result = subprocess.run([SH, "./install.sh", "--dry-run"], cwd=source, env=env, capture_output=True,
                             timeout=30, check=False)

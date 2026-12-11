@@ -114,20 +114,22 @@ def characterize_job(
         role_negatives = role_negatives_for(profile)
     cfg = _config(profile, vocabulary, geo, role_negatives)
     role_terms = profile_role_terms(profile, vocabulary)
+    criteria = profile.get("criteria") or {}
+    home_countries = profile_home_countries(criteria)
     signals = build_classification_signals(
         job,
         role_focus_terms=role_terms,
-        role_signal_terms=tuple((profile.get("criteria") or {}).get("role_signal_terms") or ()),
-        data_scientist_signal_terms=tuple((profile.get("criteria") or {}).get("data_scientist_signal_terms") or ()),
-        role_ambiguity_terms=tuple((profile.get("criteria") or {}).get("role_ambiguity_terms") or ()),
-        seniority_preferred_terms=(profile.get("criteria", {}).get("seniority") or {}).get("preferred_terms"),
+        role_signal_terms=tuple(criteria.get("role_signal_terms") or ()),
+        data_scientist_signal_terms=tuple(criteria.get("data_scientist_signal_terms") or ()),
+        role_ambiguity_terms=tuple(criteria.get("role_ambiguity_terms") or ()),
+        seniority_preferred_terms=(criteria.get("seniority") or {}).get("preferred_terms"),
         vocabulary=vocabulary,
         geo=geo,
         eligibility_terms=scoped_eligibility_terms(profile),
         role_negatives=role_negatives,
-        home_countries=profile_home_countries(profile.get("criteria")),
+        home_countries=home_countries,
     )
-    remote_required = is_remote_required(profile.get("criteria"))
+    remote_required = is_remote_required(criteria)
     pre_keep, pre_reason = pre_filter_candidate(
         job,
         allowed_domains,
@@ -135,6 +137,7 @@ def characterize_job(
         classification_signals=signals,
         remote_required=remote_required,
         target_regions=target_regions,
+        home_countries=home_countries,
         vocabulary=vocabulary,
         geo=geo,
         role_negatives=role_negatives,
@@ -146,9 +149,10 @@ def characterize_job(
         allowed_domains,
         remote_required=remote_required,
         target_regions=target_regions,
+        home_countries=home_countries,
         geo=geo,
         allow_outside_ats_allowlist=allow_outside_ats_allowlist,
-        spoken_languages=(profile.get("criteria") or {}).get("spoken_languages"),
+        spoken_languages=criteria.get("spoken_languages"),
     )
 
     return {

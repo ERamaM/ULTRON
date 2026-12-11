@@ -19,8 +19,11 @@ from ultron.core.rules.city_countries import (
     region_code_countries,
     region_code_limit,
     region_code_readings,
+    structured_postal_country,
+    us_state_code_matches,
 )
 from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
+from ultron.core.rules.eligibility_evidence import eligibility_quotes
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -273,11 +276,15 @@ _WORK_PLACE_WORDS = frozenset({
 _CONTEXT_WORDS = 5
 
 
+def _scope_suffix_words(text: str, match: re.Match[str]) -> list[str]:
+    window_end = match.end() + 80
+    clause_end = _CLAUSE_BREAK.search(text, match.end(), window_end)
+    return _WORD.findall(normalize_text(text[match.end():clause_end.start() if clause_end else window_end]))
+
+
 def _scope_word_opens(low: str, match: re.Match[str]) -> bool:
     """A scope word that does not describe the company and sits in a sentence about where people work."""
-    window_end = match.end() + 80
-    clause_end = _CLAUSE_BREAK.search(low, match.end(), window_end)  # the window stops at its sentence
-    after = _WORD.findall(low, match.end(), clause_end.start() if clause_end else window_end)
+    after = _scope_suffix_words(low, match)
     if _modifies_company_noun(after[:2]):
         return False
     window_start = max(0, match.start() - 80)
@@ -361,11 +368,30 @@ _CAMEL_CASE_TAG = re.compile(r"#([A-Za-z]{1,60})")
 _CAMEL_CASE_JOIN = re.compile(r"(?<=[a-z])(?=[A-Z])")
 
 
-def _place_text(text: str) -> str:
-    """Normalized text with "US" spelled out, camel-case tags split into words and "Northern Ireland" read as the
-    United Kingdom."""
+# Places whose name holds a country's ("New Mexico") or a constituent country's ("New South Wales"), read as the
+# country they lie in. "New England" (a US region, and one of Australia) and "Prince of Wales" (an island, a hospital)
+# name no single country, so they are only removed.
+_LOOKALIKE_PLACES = {"new mexico": "united states", "new south wales": "australia", "new england": "",
+                     "prince of wales": ""}
+_LOOKALIKE_PLACE_RE = re.compile(r"\bnew\s+(?:mexico|england|south\s+wales)\b|\bprince\s+of\s+wales\b")
+
+
+def _rename_lookalike_places(normalized: str, keep: Iterable[str] = ()) -> str:
+    """Normalized text with each ``_LOOKALIKE_PLACES`` name replaced by its country, unless it is in ``keep``."""
+    keep = frozenset(keep)
+
+    def rename(match: re.Match[str]) -> str:
+        name = " ".join(match.group(0).split())
+        return match.group(0) if name in keep else _LOOKALIKE_PLACES[name]
+
+    return _LOOKALIKE_PLACE_RE.sub(rename, normalized)
+
+
+def _place_text(text: str, keep: Iterable[str] = ()) -> str:
+    """Normalize camel-case tags and country spellings, keeping specified lookalike place names."""
     untagged = _CAMEL_CASE_TAG.sub(lambda match: _CAMEL_CASE_JOIN.sub(" ", match.group(1)), text or "")
-    return _NORTHERN_IRELAND.sub("united kingdom", normalize_text(_US_CODE.sub("United States", untagged)))
+    normalized = normalize_text(_US_CODE.sub("United States", untagged))
+    return _NORTHERN_IRELAND.sub("united kingdom", _rename_lookalike_places(normalized, keep))
 
 
 def _names_home(text: str, homes: Iterable[str]) -> bool:
@@ -377,46 +403,12 @@ def _names_home(text: str, homes: Iterable[str]) -> bool:
     """
     homes = tuple(homes)
     as_written = tuple(home for home in homes if home != "ireland")
-    return bool(find_terms(_place_text(text), homes) or find_terms(normalize_text(text or ""), as_written))
+    written = _rename_lookalike_places(normalize_text(text or ""), homes)
+    return bool(find_terms(_place_text(text, homes), homes) or find_terms(written, as_written))
 
 
-# US places that name no country. State and territory codes after a comma, at the end of a location part
-# ("Austin, TX", "Lewes, DE 19958"), are matched as written: "Co. Meath" and "CO. WESTMEATH" are Irish counties.
-# Most codes are also a country code ("CA" Canada, "DE" Germany, "AR" Argentina) or a region code elsewhere
-# ("PR" Parana, "DC" Bogota, "MI" Milan, "WA" Western Australia), so they only count before a ZIP code, and never
-# when that country is a home place. The codes below have no such double reading and count on their own.
-_US_STATE_CODES_ALONE = frozenset({
-    "AK", "FL", "GU", "HI", "IA", "KS", "ND", "NH", "NJ", "NM", "NY", "OH", "OK", "TX", "WI", "WV", "WY",
-})
-_US_STATE_CODES = _US_STATE_CODES_ALONE | frozenset({
-    "AK", "AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "GU", "HI", "IA", "ID", "IL", "IN", "KS",
-    "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY",
-    "OH", "OK", "OR", "PA", "PR", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY",
-})
-_ISO_COUNTRY_OF_STATE_CODE = {
-    "AL": "albania", "AR": "argentina", "AZ": "azerbaijan", "CA": "canada", "CO": "colombia", "DE": "germany",
-    "GA": "gabon", "ID": "indonesia", "IL": "israel", "IN": "india", "KY": "cayman islands", "LA": "laos",
-    "MA": "morocco", "MD": "moldova", "ME": "montenegro", "MN": "mongolia", "MO": "macao", "MS": "montserrat",
-    "MT": "malta", "NC": "new caledonia", "NE": "niger", "PA": "panama", "SC": "seychelles", "SD": "sudan",
-    "TN": "tunisia", "VA": "vatican city",
-}
-# Codes that are also a region of another country: Italian provinces ("Milano, MI 20121" has a five-digit postal
-# code too), Brazilian states, Indian states, Bogota D.C. and Western Australia. Such a code
-# never counts when that country is a home place.
-_REGION_CODE_COUNTRIES: dict[str, frozenset[str]] = {
-    code: frozenset(countries) for code, countries in {
-        "AL": ("italy", "brazil", "brasil"), "AR": ("italy", "india"), "CA": ("italy",),
-        "CO": ("italy",), "CT": ("italy",), "GA": ("india",), "MA": ("brazil", "brasil"),
-        "ME": ("italy",), "MI": ("italy",), "MN": ("italy", "india"), "MO": ("italy",),
-        "MS": ("italy", "brazil", "brasil"), "MT": ("italy", "brazil", "brasil"), "OR": ("italy", "india"),
-        "PA": ("italy", "brazil", "brasil"), "PR": ("italy", "brazil", "brasil"), "RI": ("italy",),
-        "SC": ("brazil", "brasil"), "TN": ("italy", "india"), "UT": ("india",), "VA": ("italy",),
-        "VT": ("italy",), "DC": ("colombia",), "WA": ("australia",),
-    }.items()
-}
 # Federations whose own states license professions: a "state licence" there is not US evidence.
 _STATE_LICENSING_COUNTRIES = frozenset({"australia", "india", "nigeria", "malaysia"})
-_US_STATE_CODE_AT_END = re.compile(r",\s*([A-Z]{2})(\s+\d{5}(?:-\d{4})?)?\s*(?=$|[;|/\n])", re.MULTILINE)
 # State names at the end of a location part ("Memphis, Tennessee") or before "(Any City)". Left out: "Georgia"
 # (also a country), a bare "Washington" (also a town in England), "Florida" (also a department of Uruguay) and
 # "Montana" (also a province of Bulgaria). "Virginia, Co. Cavan" is an Irish town: a state name only counts after a
@@ -488,7 +480,12 @@ def _requires_us_state_licence(body_text: str) -> bool:
 # US payroll benefits, or a dollar salary range not marked as another dollar ("$100,000 - $110,000", "$150,000 -
 # $190,000 OTE"): campaign E13, "Remote" customer-success roles at Doppel, Spring Health and Northbeam were shown
 # to an EU profile as unsure rows.
-_US_BENEFIT = re.compile(r"\b401\s?\(?k\)?|\bHSA\b|\bFSA\b")
+# "HSA" and "FSA" alone also name agencies (Ireland's Health and Safety Authority, the UK's Food Standards Agency),
+# so they count only as a benefit: "HSA/FSA", "HSA plan", "health savings account".
+_US_BENEFIT = re.compile(
+    r"\b401\s?\(?k\)?|\b[HF]SA\s?(?:/\s?[HF]SA\b|(?:plans?|accounts?|contributions?|match)\b)"
+    r"|(?i:\bhealth\s+savings\s+accounts?\b|\bflexible\s+spending\s+accounts?\b)"
+)
 _DOLLAR_RANGE = re.compile(r"\$\s?\d{2,3},\d{3}(?:\.\d{2})?\s?(?:-|–|to)\s?\$?\s?\d{2,3},\d{3}(?:\.\d{2})?(?![\w$])")
 _OTHER_DOLLAR = re.compile(r"\s?(?:CAD|AUD|NZD|SGD|HKD|C\$|A\$)\b")
 # The same currency marks before the range: "CAD $100,000 - $120,000", "C$100,000 - $120,000".
@@ -522,14 +519,7 @@ def _is_pay_range(body_text: str, match: re.Match[str]) -> bool:
 def _names_us_place(fields: str, body_text: str, homes: Iterable[str]) -> bool:
     """True when the location fields, US payroll in the body or a state-licence requirement place a posting in the US."""
     homes = set(homes)
-    for match in _US_STATE_CODE_AT_END.finditer(fields):
-        code, zip_code = match.group(1), match.group(2)
-        if code in _US_STATE_CODES_ALONE:
-            return True
-        other_uses = {_ISO_COUNTRY_OF_STATE_CODE.get(code), *_REGION_CODE_COUNTRIES.get(code, ())}
-        if zip_code and code in _US_STATE_CODES and not other_uses & homes:
-            return True
-    if _US_STATE_NAME_IN_PLACE.search(fields):
+    if next(us_state_code_matches(fields, homes), None) is not None or _US_STATE_NAME_IN_PLACE.search(fields):
         return True
     if not _DOLLAR_HOMES & homes and _has_us_payroll_signal(body_text):
         return True
@@ -545,7 +535,8 @@ def _home_terms(criteria: Mapping[str, Any] | None) -> tuple[str, ...]:
     extra = [normalize_text(term) for term in location_scope({"criteria": criteria or {}})["eligibility_terms"]]
     # Eligibility terms are read through the alias table too: "us" or "usa" makes "united states" a home.
     extra_countries = [spelling for term in extra if term in _COUNTRY_NAMES for spelling in _country_spellings(term)]
-    return (*places, *countries, *extra_countries)
+    # Not the pronoun-like "us" ("join us"): ``_place_text`` already spells out an upper-case "US".
+    return tuple(term for term in (*places, *countries, *extra_countries) if term != "us")
 
 
 def names_home_place(location: str, remote_text: str, criteria: Mapping[str, Any] | None) -> bool:
@@ -646,13 +637,12 @@ def other_country_restriction(
     excerpt = _place_text(body_text) if remote_job else ""
     if body_lifts and ((remote_job and _names_home(body_text, homes)) or _body_names_region(excerpt)):
         return None
-    named = find_terms(text, COUNTRY_TERMS)
-    if named:
-        return named[0]
+    home_places = {normalize_text(place) for place in homes}
+    if named := find_terms(text, COUNTRY_TERMS):  # a home city also listed ("Munich; Austria") lifts it
+        return None if set(_bare_city_countries(fields)) & home_places else named[0]
     if _US_CODE_IN_FIELDS.search(fields) or _names_us_place(fields, body_text, homes):
         # A US place ("Paris, TX") is never read as the foreign city of the same name.
         return None if "united states" in homes else "united states"
-    home_places = {normalize_text(place) for place in homes}
     if coded := coded_countries(fields):  # "Mohali, IND"; a home city also listed ("Mohali, IND; Porto") lifts it
         named = set(coded) | set(_bare_city_countries(fields))
         return None if named & home_places else coded[0]
@@ -821,6 +811,44 @@ class GeoAssessment:
     conflict: bool
 
 
+_BODY_JOB_LOCATION_RE = re.compile(r"^[ \t]*(?:(?:job|work)[ \t]+)?location[ \t]*:", re.IGNORECASE)
+_SCOPE_COUNTRY_RE = re.compile(
+    r"(?<!\w)(?:" + "|".join(re.escape(name) for name in sorted(_COUNTRY_NAMES, key=lambda n: (-len(n), n))) + r")(?!\w)",
+    re.IGNORECASE,
+)
+_CONCISE_REMOTE_SCOPE_PREFIX_RE = re.compile(r"^(?:(?:fully )?remote(?: work)?)[\s:\-\u2013\u2014]+")
+
+
+def _body_eligibility_requirements(text: str) -> str:
+    # Keep a dotted abbreviation and its restriction in the same sentence.
+    text = re.sub(r"\bU\.S\.(?=[ \t]+only\b)", "US", text, flags=re.IGNORECASE)
+    sentences = _SENTENCE_BOUNDARY.sub("\n", text).splitlines()
+    quotes, _omitted = eligibility_quotes(sentences, max_chars=1200)
+    # A standalone "Canada only" or "Remote US only" line can specify a hiring restriction.
+    concise = []
+    for sentence in sentences:
+        place, only, suffix = normalize_text(sentence).strip().rstrip(".!").rpartition(" only")
+        place = _CONCISE_REMOTE_SCOPE_PREFIX_RE.sub("", place)
+        if _BODY_JOB_LOCATION_RE.match(sentence) or (only and not suffix and place in _COUNTRY_NAMES):
+            concise.append(sentence.strip())
+    # These are complete requirement sentences. Remove their terminators before using location-field matchers.
+    return "\n".join(dict.fromkeys(requirement.rstrip(".!?") for requirement in (*quotes, *concise)))
+
+
+def _explicit_scope_conflict(remote_text: str, body_text: str, homes: tuple[str, ...]) -> bool:
+    requirements = _body_eligibility_requirements(_bounded_body(body_text))
+    # A country name modifying a company noun ("Germany team") cannot expand an applicant's scope.
+    requirements = _SCOPE_COUNTRY_RE.sub(
+        lambda match: " " if _modifies_company_noun(_scope_suffix_words(match.string, match)[:2]) else match.group(),
+        requirements,
+    )
+    scope_text = f"{remote_text}\n{requirements}"
+    if not has_region_red_flags(scope_text, homes):
+        return False
+    home_spellings = tuple(alias for place in homes for alias in _country_spellings(place) if alias != "us")
+    return classify_eu_eligibility(scope_text, home_spellings) is None
+
+
 def assess_geography(
     *,
     location: str,
@@ -834,13 +862,26 @@ def assess_geography(
     """European geography assessment (MARK III). Only European-scope callers use it.
 
     ``home_countries`` (``profile_home_countries``) name the home whose mention is a ``"confirmed"`` eligibility.
+    A recognized home city prevents a conflict unless the remote field or an explicit body requirement limits hiring.
     A home job is remote only when its location fields or its ``title`` (``title_states_remote``) say so.
     """
-    geo_text = f"{location}\n{remote_text}\n{build_geo_body_excerpt(body_text)}"
+    home_countries = tuple(home_countries)
+    fields = f"{location}\n{remote_text}"
+    excerpt = build_geo_body_excerpt(body_text)
+    geo_text = f"{fields}\n{excerpt}"
+    state_code_text = f"{fields}\n{_body_eligibility_requirements(excerpt)}"
     scope = is_european_scope(target_regions)
+    postal_country = structured_postal_country(location)
+    postal_conflict = postal_country is not None and postal_country not in home_countries and not (
+        names_wide_region(remote_text)
+        or title_states_remote(title)
+        or has_remote_work_hint(f"{fields}\n{_bounded_body(body_text)}".lower(), adverb=True)
+        or body_states_open_eligibility(body_text, None)
+    )
     red_flags = (
-        has_region_red_flags(geo_text)
-        or bool(location and has_region_red_flags(f"Location: {location}"))
+        postal_conflict
+        or has_region_red_flags(geo_text, home_countries, state_code_text=state_code_text)
+        or bool(location and has_region_red_flags(f"Location: {location}", home_countries))
         or fields_limited_outside_europe(location, remote_text, body_text)
     )
     remote = classify_eu_remote_policy(geo_text, home_countries)
@@ -850,7 +891,11 @@ def assess_geography(
     eligibility = classify_eu_eligibility(geo_text, home_countries)
     positive = (remote is not None or eligibility is not None or eligibility_hint is not None
                 or location_lists_an_eu_place(location))
-    return GeoAssessment(scope, red_flags, remote, eligibility, scope and red_flags and not positive)
+    conflict = scope and red_flags and not positive
+    if scope and home_countries and set(home_countries).intersection(_bare_city_countries(location)):
+        conflict = _explicit_scope_conflict(remote_text, body_text, home_countries)
+        red_flags = red_flags or conflict
+    return GeoAssessment(scope, red_flags, remote, eligibility, conflict)
 
 
 _EU_PLACES = (*EU_COUNTRY_TERMS, *(city for city, country in CITY_COUNTRIES.items() if country in EU_COUNTRY_TERMS),

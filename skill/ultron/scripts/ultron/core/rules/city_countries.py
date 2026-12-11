@@ -1,6 +1,7 @@
 """Major employer cities and the country each lies in, for locations that name a city but no country, the
 countries of the upper-case three-letter codes that end a location entry ("Mohali, IND"), and the countries of the
-state and province codes that end or lead one ("Buderim, QLD", "WA-Murdoch").
+state and province codes that end or lead one ("Buderim, QLD", "WA-Murdoch"), and the US state codes that end one
+("Austin, TX"), plus country evidence from explicit postal formats.
 
 Only cities whose name points to one country in job postings are listed: names shared by well-known places in
 other countries (Valencia, Santiago, Athens, Vancouver, Melbourne, Cambridge) are left out. Keys and values
@@ -10,6 +11,7 @@ other countries (Valencia, Santiago, Athens, Vancouver, Melbourne, Cambridge) ar
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator
 
 CITY_COUNTRIES: dict[str, str] = {
     # Italy
@@ -155,3 +157,98 @@ def region_code_limit(fields: str, homes: set[str], places: set[str]) -> str | N
     confirmed = places | {reading[0] for reading in readings if len(reading) == 1}
     first = readings[0]
     return next((country for country in first if country in confirmed), first[0])
+
+
+# US places that name no country. State and territory codes after a comma, at the end of a location part
+# ("Austin, TX", "Lewes, DE 19958"), are matched as written: "Co. Meath" and "CO. WESTMEATH" are Irish counties, and
+# "MS Office" goes on with a word. Most codes are also a country code ("CA" Canada, "DE" Germany, "AR" Argentina) or
+# a region code elsewhere ("PR" Parana, "DC" Bogota, "MI" Milan, "WA" Western Australia), so they only count before
+# a ZIP code, and never when that country is a home place. The codes below have no such double reading and count on
+# their own.
+_US_STATE_CODES_ALONE = frozenset({
+    "AK", "FL", "GU", "HI", "IA", "KS", "ND", "NH", "NJ", "NM", "NY", "OH", "OK", "TX", "WI", "WV", "WY",
+})
+_US_STATE_CODES = _US_STATE_CODES_ALONE | frozenset({
+    "AK", "AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "GU", "HI", "IA", "ID", "IL", "IN", "KS",
+    "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY",
+    "OH", "OK", "OR", "PA", "PR", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY",
+})
+_ISO_COUNTRY_OF_STATE_CODE = {
+    "AL": "albania", "AR": "argentina", "AZ": "azerbaijan", "CA": "canada", "CO": "colombia", "DE": "germany",
+    "GA": "gabon", "ID": "indonesia", "IL": "israel", "IN": "india", "KY": "cayman islands", "LA": "laos",
+    "MA": "morocco", "MD": "moldova", "ME": "montenegro", "MN": "mongolia", "MO": "macao", "MS": "montserrat",
+    "MT": "malta", "NC": "new caledonia", "NE": "niger", "PA": "panama", "SC": "seychelles", "SD": "sudan",
+    "TN": "tunisia", "VA": "vatican city",
+}
+# Codes that are also a region of another country: Italian provinces ("Milano, MI 20121" has a five-digit postal
+# code too), Brazilian states, Indian states, Dutch provinces, Bogota D.C. and Western Australia. Such a code
+# never counts when that country is a home place, even one of the codes that otherwise count on their own.
+_US_CODE_OTHER_REGIONS: dict[str, frozenset[str]] = {
+    code: frozenset(countries) for code, countries in {
+        "AL": ("italy", "brazil", "brasil"), "AR": ("italy", "india"), "CA": ("italy",),
+        "CO": ("italy",), "CT": ("italy",), "GA": ("india",), "MA": ("brazil", "brasil"),
+        "ME": ("italy",), "MI": ("italy",), "MN": ("italy", "india"), "MO": ("italy",),
+        "MS": ("italy", "brazil", "brasil"), "MT": ("italy", "brazil", "brasil"), "OR": ("italy", "india"),
+        "PA": ("italy", "brazil", "brasil"), "PR": ("italy", "brazil", "brasil"), "RI": ("italy",),
+        "SC": ("brazil", "brasil"), "TN": ("italy", "india"), "UT": ("india",), "VA": ("italy",),
+        "VT": ("italy",), "DC": ("colombia",), "WA": ("australia",),
+        # Dutch provinces (Noord-Holland, Flevoland): "Amsterdam, NH" is at home for a Netherlands profile.
+        "NH": ("netherlands",), "FL": ("netherlands",),
+    }.items()
+}
+_WORK_MODE_SUFFIX = r"(?i:(?:fully[ \t]+)?remote|hybrid|on[ \t-]?site)"
+_US_STATE_CODE_AT_END = re.compile(
+    r",[ \t]*([A-Z]{2})([ \t]+\d{5}(?:-\d{4})?)?"
+    rf"(?=(?:[ \t]*[-\u2013\u2014][ \t]*{_WORK_MODE_SUFFIX}|[ \t]*\({_WORK_MODE_SUFFIX}\))?[ \t]*(?:$|[;|/\n]))",
+    re.MULTILINE,
+)
+
+
+def us_state_code_matches(
+    text: str, homes: Iterable[str] = (), *, plausible: Iterable[str] | None = None
+) -> Iterator[re.Match[str]]:
+    """The US state codes ending a location part of ``text`` that place it in the US, in order (see above).
+
+    ``homes`` are the profile's home places: a code that may name one of them never counts. With ``plausible``
+    (the countries a posting may lie in, such as the EU), a code with no ZIP code counts too when no other reading
+    of it is plausible: "Lafayette, IN" is outside the EU whether it means Indiana or India.
+    """
+    homes, plausible = set(homes), set(plausible or ())
+    for match in _US_STATE_CODE_AT_END.finditer(text or ""):
+        if _code_reads_as_us(match.group(1), bool(match.group(2)), homes, plausible):
+            yield match
+
+
+def _code_reads_as_us(code: str, has_zip: bool, homes: set[str], plausible: set[str]) -> bool:
+    regions = _US_CODE_OTHER_REGIONS.get(code, frozenset())
+    if code in _US_STATE_CODES_ALONE:
+        return not regions & homes
+    readings = {_ISO_COUNTRY_OF_STATE_CODE.get(code), *regions} - {None}
+    if code not in _US_STATE_CODES or readings & homes:
+        return False
+    return has_zip or bool(plausible and not readings & plausible)
+
+
+_US_ZIP = re.compile(r"[0-9]{5}(?:-[0-9]{4})?")
+_US_ZIP_PLUS_FOUR = re.compile(r"[0-9]{5}-[0-9]{4}")
+_INDIAN_PIN = re.compile(r"[1-9][0-9]{5}")
+_PLACE_ALTERNATIVE_OR_EXCLUSION = re.compile(r"\b(?:or|and|except|exclud(?:e|es|ing)|outside)\b", re.IGNORECASE)
+
+
+def structured_postal_country(location: str) -> str | None:
+    """Read an unambiguous country from one comma-separated postal location."""
+    if len(location) > 300 or _ENTRY_SPLIT_RE.search(location):
+        return None
+    city, *parts = (part.strip() for part in location.split(","))
+    if not city or not any(char.isalpha() for char in city) or _PLACE_ALTERNATIVE_OR_EXCLUSION.search(city):
+        return None
+    match parts:
+        case ["IN", pin] if _INDIAN_PIN.fullmatch(pin):
+            return "india"  # Indiana cannot have a six-digit PIN.
+        case [state, "US"] if state in _US_STATE_CODES:
+            return "united states"
+        case [state, "US", zip_code] if state in _US_STATE_CODES and _US_ZIP.fullmatch(zip_code):
+            return "united states"
+        case [state, zip_code] if state in _US_STATE_CODES and _US_ZIP_PLUS_FOUR.fullmatch(zip_code):
+            return "united states"  # An ordinary five-digit code can be European.
+    return None

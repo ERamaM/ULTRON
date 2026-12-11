@@ -520,6 +520,7 @@ def apply_hard_filters(
     soft_reasons: list[str] | None = None,
     remote_required: bool = True,
     target_regions: Iterable[str] | None = None,
+    home_countries: Iterable[str] = (),
     geo: GeoScope = "eu",
     spoken_languages: object = None,
 ) -> tuple[bool, str | None]:
@@ -528,7 +529,8 @@ def apply_hard_filters(
     With ``recall_mode_active`` clear remote/geography negatives are appended
     to ``soft_reasons`` instead of being rejected. ``target_regions`` controls
     whether the European geography guard runs; outside a European ``geo`` scope it
-    never runs. The return value is ``(accepted, discard_reason)``.
+    never runs. ``home_countries`` supplies the profile's accepted home country names.
+    The return value is ``(accepted, discard_reason)``.
     """
     if reason := _source_gate_reason(job, allowed_domains, allow_outside_ats_allowlist):
         return False, reason
@@ -553,6 +555,8 @@ def apply_hard_filters(
             remote_text=job.remote_text,
             body_text=job.body_text,
             target_regions=target_regions or (),
+            home_countries=home_countries,
+            title=job.title,
         )
         if geo == "eu"
         else None
@@ -586,6 +590,7 @@ def pre_filter_candidate(
     soft_reasons: list[str] | None = None,
     remote_required: bool = True,
     target_regions: Iterable[str] | None = None,
+    home_countries: Iterable[str] = (),
     role_signal_terms: Iterable[str] | None = None,
     data_scientist_signal_terms: Iterable[str] | None = None,
     vocabulary: VocabularyPack = EMPTY_PACK,
@@ -596,7 +601,8 @@ def pre_filter_candidate(
 
     In recall mode, ambiguous remote/role/eligibility signals are recorded in
     ``soft_reasons`` and allowed through for downstream classification. The European
-    geography guard only runs for a European ``geo`` scope.
+    geography guard only runs for a European ``geo`` scope and accepts the supplied
+    ``home_countries``.
     """
     if reason := _source_gate_reason(job, allowed_domains, allow_outside_ats_allowlist):
         return False, reason
@@ -661,6 +667,8 @@ def pre_filter_candidate(
             body_text=job.body_text,
             target_regions=target_regions or (),
             eligibility_hint=eligibility_hint,
+            home_countries=home_countries,
+            title=job.title,
         )
         if geo == "eu"
         else None

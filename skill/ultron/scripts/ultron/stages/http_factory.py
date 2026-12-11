@@ -14,6 +14,7 @@ from typing import Any
 from ultron.core import presets
 from ultron.core.ats.registry import PROXY_ATS_HOSTS
 from ultron.core.ats.vendors import match_vendor_by_domain
+from ultron.infra.host_quarantine import HostQuarantine
 from ultron.infra.net import HttpClient
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds.inventory import successfactors_inventory_hosts
@@ -61,6 +62,7 @@ DISCOVER_VENDOR_LIMIT = 0.75
 VERIFY_VENDOR_SHARE = 0.5
 # Run-folder file with the vendor state, so a later stage or `seeds verify` process honours the same cap and breaker.
 VENDOR_STATE_FILE = "vendor_budget.json"
+HOST_QUARANTINE_FILE = "strict_hosts.sqlite"
 STRICT_SOURCE_QUARANTINE_ENV = "ULTRON_STRICT_SOURCE_QUARANTINE"
 
 logger = logging.getLogger(__name__)
@@ -114,7 +116,20 @@ def _state_path(run: dict) -> Path | None:
         folder = runs.run_dir(run_id)
     except runs.RunNotFoundError:
         return None
-    return folder / VENDOR_STATE_FILE if folder.is_dir() else None
+    return folder / VENDOR_STATE_FILE
+
+
+def _has_quarantine(path: Path | None) -> bool:
+    if path is None:
+        return False
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        # An inaccessible state file must not silently revert the run to legacy behavior.
+        return True
+    return True
 
 
 def _save_state(path: Path, budget: VendorBudget) -> None:
@@ -157,6 +172,7 @@ class StagedVendorBudget(VendorBudget):
     def __init__(self, *, stage: str = OTHER_STAGE, state: Mapping[str, Any] | None = None, **options) -> None:
         super().__init__(state=state, **options)
         self.stage = stage
+        self.host_quarantine: HostQuarantine | None = None
         self.requests_by_stage = _stage_counts(state)
 
     def charge(self, vendor: str, *, host: str | None = None) -> None:
@@ -184,7 +200,8 @@ def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBu
     """
     path = _state_path(run)
     state = None
-    if path is not None and path.is_file():
+    quarantine = path.with_name(HOST_QUARANTINE_FILE) if path is not None else None
+    if path is not None:
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             state = saved if isinstance(saved, Mapping) else None
@@ -192,11 +209,15 @@ def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBu
             state = None
     budget = StagedVendorBudget(
         stage=stage, max_requests=_vendor_cap(run), block_threshold=VENDOR_BLOCK_THRESHOLD, state=state,
-        cooldowns=VENDOR_COOLDOWNS, strict_source_quarantine=os.environ.get(STRICT_SOURCE_QUARANTINE_ENV) == "1",
+        cooldowns=VENDOR_COOLDOWNS, strict_source_quarantine=(
+            os.environ.get(STRICT_SOURCE_QUARANTINE_ENV) == "1" or _has_quarantine(quarantine)
+        ),
         on_change=(lambda budget: _save_state(path, budget)) if path is not None else None,
     )
-    if path is not None and budget.strict_source_quarantine and (state or {}).get("strict_source_quarantine") is not True:
-        _save_state(path, budget)
+    if quarantine is not None and budget.strict_source_quarantine:
+        budget.host_quarantine = HostQuarantine(quarantine, budget.host_blocks)
+        if (state or {}).get("strict_source_quarantine") is not True:
+            _save_state(path, budget)
     return budget
 
 
@@ -242,6 +263,8 @@ def client_for_run(
         "proxy_fallback_hosts": PROXY_ATS_HOSTS,
         "request_gate": charge_api_request,
     }
+    if quarantine := getattr(budget, "host_quarantine", None):
+        options["host_quarantine"] = quarantine
     if vendor_limit is not None:
         options["vendor_base"] = dict(budget.requests)
         options["vendor_limit"] = vendor_limit

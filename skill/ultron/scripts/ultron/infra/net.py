@@ -23,6 +23,7 @@ import httpx
 
 from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
+from ultron.infra.host_quarantine import HostAttempt, HostQuarantine
 from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
@@ -282,6 +283,7 @@ class HttpClient:
         proxy_resolver: Resolver | None = None,
         denied_domains: Collection[str] = (),
         request_gate: Callable[[str], None] | None = None,
+        host_quarantine: HostQuarantine | None = None,
         challenge_detector: Callable[[str], bool] | None = None,
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
@@ -292,6 +294,7 @@ class HttpClient:
         # Called with the URL before every attempt (each retry and redirect hop included), right before it is sent:
         # it may raise to refuse the attempt (per-source request limits kept outside this module).
         self._request_gate = request_gate
+        self._host_quarantine = host_quarantine
         self._challenge_detector = challenge_detector
         self.max_requests = max_requests
         self.max_requests_per_host = max_requests_per_host
@@ -556,14 +559,19 @@ class HttpClient:
         with ExitStack() as stack:
             for key in keys:
                 self._lock_host(stack, key)
-            return self._send_unlocked(
+            attempt = stack.enter_context(self._host_quarantine.reserve(host)) if self._host_quarantine else None
+            result = self._send_unlocked(
                 method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy,
-                require_complete=require_complete,
+                require_complete=require_complete, attempt=attempt,
             )
+            if attempt is not None:
+                attempt.permitted = result[0] not in (403, 429)
+            return result
 
     def _send_unlocked(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
         headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
+        attempt: HostAttempt | None = None,
     ) -> tuple[int, httpx.Headers, str]:
         self._remaining(timeout)
         vendor = self.vendor_for(host)
@@ -604,10 +612,14 @@ class HttpClient:
             kwargs["headers"] = dict(headers)
         # httpx bounds each socket read only; this bounds the whole attempt, so a slow-drip body cannot stall it.
         read_stop = self._clock() + timeout * BODY_TIME_FACTOR
+        response_started = False
         try:
             if self._gate is not None:
                 self._gate.mark_sent(keys, self._clock())
+            if attempt is not None:
+                attempt.dispatched = True
             with client.stream(method, url, **kwargs) as response:
+                response_started = True
                 status = response.status_code
                 blocked = status in (403, 429)
                 detector = self._challenge_detector if status == 200 and self.strict_source_quarantine else None
@@ -635,8 +647,12 @@ class HttpClient:
                 encoding = response.charset_encoding
                 headers = response.headers
         except httpx.InvalidURL as exc:  # e.g. a host Python's IDNA codec accepts but httpx (IDNA2008) refuses
+            if attempt is not None and not response_started:
+                attempt.dispatched = False
             raise URLRejected("invalid_url") from exc
         except httpx.HTTPError as exc:
+            if attempt is not None and not response_started and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+                attempt.dispatched = False
             raise HttpError(f"request failed: {type(exc).__name__}") from exc
         text = "" if exceeded_limit else _decode_body(bytes(body), encoding)
         if detector is not None and not exceeded_limit:

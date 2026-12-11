@@ -211,6 +211,7 @@ def test_a_feed_listing_job_is_remote_because_himalayas_lists_only_remote_jobs()
 @pytest.mark.parametrize(("description", "expected"), [
     ("Location: United States", "United States"),
     ("Job location: Canada", "Canada"),
+    ("Location: Madrid, Spain", "Madrid, Spain"),
     ("Office location: Canada", "Spain"),
     ("Location: Remote", "Spain"),
     ("Location: Canada\nWork location: France", "Spain"),
@@ -224,4 +225,5 @@ def test_feed_uses_a_specific_work_location_in_the_posting(description, expected
     job = feed_listing.feed_listing_job(candidate)
     assert job is not None
     assert job.location == expected
-    assert job.applicant_locations == ("Spain" if expected != "Spain" else "")
+    assert job.applicant_locations == ""
+    assert candidate.ats_location == "Spain"

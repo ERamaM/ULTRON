@@ -106,7 +106,7 @@ def feed_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
         himalayas and (location := explicit_work_location(text[:MAX_BOARD_TEXT_CHARS]))
         and location.casefold() != job.location.casefold() and listed_countries(location)
     ):
-        job.applicant_locations = job.location
+        # The feed's original estimate stays on candidate.ats_location, outside applicant restrictions.
         job.location = location
     if teaching:
         job.valid_through_expired = valid_through_expired(candidate.feed_valid_through)

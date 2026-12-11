@@ -192,14 +192,14 @@ def _watch_change(fields: dict[str, str], db_path: Path) -> dict:
         raise MutationError(HTTPStatus.BAD_REQUEST, "invalid_board")
     if not (result := resolve_board_key(raw)):
         raise MutationError(HTTPStatus.BAD_REQUEST, "invalid_board")
-    seed_key, company = result
+    seed_key, company, locator = result
     if sanitize.clean_text(seed_key) != seed_key:
         raise MutationError(HTTPStatus.BAD_REQUEST, "invalid_board")
     with closing(ledger.connect(db_path)) as conn:
         if remove:
             watchlist.remove(conn, profile, seed_key)
             return {"removed": seed_key}
-        watchlist.add(conn, profile, seed_key, company)
+        watchlist.add(conn, profile, seed_key, company, board_identifier=locator)
         entry = next(item for item in watchlist.entries(conn, profile) if item["seed_key"] == seed_key)
     return {"profile_slug": profile, **{key: sanitize.clean_text(value) for key, value in entry.items()}}
 

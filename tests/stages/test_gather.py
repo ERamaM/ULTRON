@@ -326,7 +326,7 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
     ("https://careers.example.org/oferta-de-empleo", "rejected"),
     ("https://example.org/es/ofertas/verano", "rejected"),
     ("https://www.infojobs.net/ofertas-trabajo/ingenieria?jobId=1", "rejected"),
-    ("https://infojobs.net/madrid/analista-financiero/of-i1234", "aggregator"),
+    ("https://infojobs.net/madrid/analista-financiero/of-i1234", "rejected"),
     ("https://jobs.example.org/jobs?jobId=123", "employer_page"),
     ("https://hp.wd5.myworkdayjobs.com/en-US/ExternalCareerSite/job/Madrid/Financial-Analyst_42", "ats_posting"),
     ("https://boards.greenhouse.io/acme", "ats_posting"),

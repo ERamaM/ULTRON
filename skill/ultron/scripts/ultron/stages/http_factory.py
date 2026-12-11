@@ -14,7 +14,6 @@ from typing import Any
 from ultron.core import presets
 from ultron.core.ats.registry import PROXY_ATS_HOSTS
 from ultron.core.ats.vendors import match_vendor_by_domain
-from ultron.core.discovery.blocked_sources import blocked_source_domains
 from ultron.infra.net import HttpClient
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds.inventory import successfactors_inventory_hosts
@@ -236,7 +235,6 @@ def client_for_run(
         "proxy_url": proxy_url,
         "proxy_ca_file": proxy_ca,
         "proxy_fallback_hosts": PROXY_ATS_HOSTS,
-        "denied_domains": blocked_source_domains(),
         "request_gate": charge_api_request,
     }
     if vendor_limit is not None:

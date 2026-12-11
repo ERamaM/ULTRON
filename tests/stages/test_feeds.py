@@ -101,6 +101,31 @@ def test_discover_feeds_cli_writes_candidates_seeds_and_hints(capsys):
     assert "discover_feeds" in runs.load_run(run_id)["stages_done"]
 
 
+@pytest.mark.parametrize("role_fields", ["Remote | ML Engineer", "ML Engineer | Remote"])
+def test_hn_role_survives_prefilter_in_either_field_order(role_fields):
+    job = "https://boards.greenhouse.io/beta/jobs/923"
+    unrelated_job = "https://boards.greenhouse.io/otherco/jobs/924"
+
+    def hn(request):
+        if request.url.path.startswith("/api/v1/items/"):
+            return httpx.Response(200, json={"children": [
+                {"text": f"Beta | {role_fields} | {job}"},
+                {"text": f"OtherCo | Remote | Sales Director | {unrelated_job}"},
+            ]})
+        return httpx.Response(200, content=_read("hn_search.json"))
+
+    run_id = _new_run(make_handler(overrides={"hn.algolia.com": hn}))
+    feeds_stage.discover_feeds(run_id)
+
+    candidates = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    hn_candidates = [row for row in candidates if row["source_type"] == "feed:hn_who_is_hiring"]
+    assert [(row["source_url"], row["ats_title"]) for row in hn_candidates] == [(job, "ML Engineer")]
+    linked_seeds = {seed.seed_id for seed in seeds.load_inventory(profiles.EXAMPLE_SLUG)
+                    if profiles.EXAMPLE_SLUG in seed.profiles}
+    assert "greenhouse:beta" in linked_seeds
+    assert "greenhouse:otherco" not in linked_seeds
+
+
 def test_feed_failure_isolated(capsys):
     run_id = _new_run(make_handler(overrides={"remotive.com": lambda r: httpx.Response(500)}))
     assert main(["discover", "feeds", "--run", run_id]) == 0

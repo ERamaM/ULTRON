@@ -50,7 +50,10 @@ class SweepState:
         self.only_pauses_left = threading.Event()
 
     def _update(self) -> None:
-        if self._finished + self._waiting >= self._lanes and self._deadline is None:
+        if self._finished + self._waiting < self._lanes:
+            self._deadline = None
+            self.only_pauses_left.clear()
+        elif self._deadline is None:
             self._deadline = self._clock() + self._grace
             self.only_pauses_left.set()
 
@@ -71,6 +74,7 @@ class SweepState:
         finally:
             with self._lock:
                 self._waiting -= 1
+                self._update()
 
     def grace_left(self) -> float | None:
         """Seconds left of the grace period, or ``None`` while some lane still has boards to list."""

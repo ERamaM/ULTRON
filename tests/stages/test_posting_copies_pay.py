@@ -43,3 +43,17 @@ def test_only_compensation_amounts_of_a_pay_line_are_masked():
     assert same_text_copies(no_pay_word) == {}
     pay = [_row("a", "Finance Manager", "Salary: 50k EUR, 3+ years."), _row("b", "Finance Manager EMEA", "Salary: 60k EUR, 3+ years.")]
     assert same_text_copies(pay) == {1: "a"}
+
+
+def test_a_long_digit_run_on_a_pay_line_is_masked_in_linear_time():
+    import time
+
+    from ultron.stages.posting_copies import _mask_pay_amounts
+
+    started = time.perf_counter()
+    for digits in ("1" * 6000 + "a", ",".join(["111"] * 1500) + "a"):
+        line = f"We offer a competitive salary: {digits}"
+        assert _mask_pay_amounts(line) == line
+    assert time.perf_counter() - started < 2.0
+    assert _mask_pay_amounts("Salary 38,000 - 50,000 EUR") == "Salary  payamount "
+    assert _mask_pay_amounts("Gehalt 60.000 € brutto") == "Gehalt  payamount  brutto"

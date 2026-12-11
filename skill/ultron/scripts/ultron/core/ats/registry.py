@@ -22,6 +22,7 @@ from ultron.core.ats.vendors import (
 from ultron.core.extractors.base import parse_generic
 from ultron.core.extractors.parser_factory import ParserFn, parser_for_vendor
 from ultron.core.models import AtsBoardSeed, ExtractedJob, JobRawPage
+from ultron.infra.urlpolicy import URLRejected, admit_url
 
 SeedExtractorFn = Callable[[str, str], str | None]
 # Board identifiers kept in their original case: Workday site segments, Occupop share tokens, CandidateManager ids,
@@ -270,6 +271,9 @@ def _simple_company(seed_company: str, board_identifier: str) -> str:
         return _workday_site_name(board_identifier)  # a Workday host path spells no name before its site
     if not company_hint:
         return _board_slug_name(board_identifier)
+    if "." in host:
+        # A host-style board (Workday, Taleo, iCIMS) spells a hostname, never a better name than the hint.
+        return company_hint
     company_slug = _slugify_company(company_hint)
     board_slug = _slugify_company(board_identifier.split("/", 1)[0])
     if (
@@ -315,6 +319,13 @@ def _greenhouse_seed(url: str, company_hint: str) -> str | None:
     return None
 
 
+def _api_path_board(parts: list[str], prefix: tuple[str, ...]) -> str:
+    """The tenant segment after a vendor API path ``prefix`` ("/v0/postings/<board>"), else "" (never a board)."""
+    if len(parts) > len(prefix) and tuple(part.lower() for part in parts[: len(prefix)]) == prefix:
+        return parts[len(prefix)]
+    return ""
+
+
 def _lever_seed(url: str, _company_hint: str) -> str | None:
     parsed = urlparse(url)
     host = parsed.netloc.lower()
@@ -325,6 +336,8 @@ def _lever_seed(url: str, _company_hint: str) -> str | None:
         # Lever's postings API matches the board token case-sensitively ("Osmind" answers, "osmind" is "Document
         # not found", session ab-bk1): the URL's case is kept. Seed identity still folds case for dedupe.
         return _normalize_board_identifier(parts[0] if parts else "", preserve_case=True)
+    if host in {"api.lever.co", "api.eu.lever.co"}:
+        return _normalize_board_identifier(_api_path_board(parts, ("v0", "postings")), preserve_case=True)
     if domain_matches(host, "lever.co"):
         if _is_marketing_vendor_host(host, "lever.co"):
             # Bare apex / www marketing pages (lever.co/customers) are not boards.
@@ -342,6 +355,8 @@ def _ashby_seed(url: str, _company_hint: str) -> str | None:
     parts = [part.strip().lower() for part in parsed.path.split("/") if part.strip()]
     if host == "jobs.ashbyhq.com":
         return parts[0].replace(" ", "%20") if parts else None
+    if host == "api.ashbyhq.com":
+        return _normalize_board_identifier(_api_path_board(parts, ("posting-api", "job-board")))
     if domain_matches(host, "ashbyhq.com"):
         if _is_marketing_vendor_host(host, "ashbyhq.com"):
             # Bare apex / www marketing pages (ashbyhq.com/customers) are not boards.
@@ -360,6 +375,8 @@ def _workable_seed(url: str, _company_hint: str) -> str | None:
     if host == "apply.workable.com" and parts:
         if parts[0] in {"j", "jobs"}:
             return ""
+        if parts[0] == "api":
+            return _normalize_board_identifier(_api_path_board(parts, ("api", "v1", "widget", "accounts")))
         return _normalize_board_identifier(parts[0])
     return None
 
@@ -418,6 +435,9 @@ def _jobvite_seed(url: str, company_hint: str) -> str | None:
         return candidate
     if _is_marketing_vendor_host(host, "jobvite.com"):
         # Bare apex / www marketing pages (jobvite.com/customers) are not boards.
+        return None
+    if parts and parts[0] == "companyjobs":
+        # The legacy app path carries an opaque company code (?c=...), not the career-site token.
         return None
     return _normalize_board_identifier(parts[0] if parts else "")
 
@@ -629,9 +649,16 @@ def parse_ats_page(page: JobRawPage, ats_hints: dict[str, str] | None = None) ->
 def extract_seed_from_url(url: str, company_hint: str) -> AtsBoardSeed | None:
     """Extract an ``AtsBoardSeed`` from a candidate board or job URL, or return None."""
     raw_url = str(url or "").strip()
-    normalized_url = raw_url if "://" in raw_url else f"https://{raw_url}"
-    parsed = urlparse(normalized_url)
-    host = parsed.netloc.lower()
+    normalized_url = f"https:{raw_url}" if raw_url.startswith("//") else raw_url
+    if "://" not in normalized_url:
+        normalized_url = f"https://{normalized_url}"
+    try:
+        host = admit_url(normalized_url).hostname
+    except URLRejected:
+        return None
+    # Vendor extractors expect the host alone; retain the exact path and query carrying the board token.
+    authority = f"[{host}]" if ":" in host else host
+    normalized_url = urlparse(normalized_url)._replace(netloc=authority).geturl()
     spec = match_vendor_spec_by_domain(host)
     if spec is not None and spec.name not in _WWW_BOARD_VENDORS and any(
         _is_marketing_vendor_host(host, domain) for domain in spec.domains if domain.count(".") == 1

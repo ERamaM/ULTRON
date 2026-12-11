@@ -301,22 +301,17 @@ def _source_date(value: str | None) -> date | None:
         return None
 
 
-def _latest_source_activity(row: FinalRow, today: date) -> date | None:
-    """Return the latest source date known at observation time."""
-    published = _source_date(row.published_at)
-    # A third-party listing can be refreshed without an employer taking any action.
-    updated = None if credited_source(row.apply_url) else _source_date(row.updated_at)
-    return max((day for day in (published, updated) if day is not None and day <= today), default=None)
-
-
 def _flag_stale(row: FinalRow, today: date) -> bool:
     """Whether ``row`` is stale; a stale row's ``freshness`` gets the posting's age, and its band drops one step, once."""
-    latest = _latest_source_activity(row, today)
-    if latest is None:
+    days = posted_days_ago(row, today)
+    if days is None or days <= STALE_POSTING_DAYS:
         return False
-    days = (today - latest).days
-    if days <= STALE_POSTING_DAYS:
-        return False
+    # A third-party listing can be refreshed without an employer taking any action.
+    updated = None if credited_source(row.apply_url) else _source_date(row.updated_at)
+    if updated is not None and updated <= today:
+        days = min(days, (today - updated).days)
+        if days <= STALE_POSTING_DAYS:
+            return False
     if STALE_NOTE not in row.freshness:
         row.freshness = f"{row.freshness} ({days} days ago, {STALE_NOTE})"
         row.match_band = LOWER_BAND.get(row.match_band, row.match_band)
@@ -331,7 +326,7 @@ def rank_final_rows(
 
     With score-v1 ordering, a row whose last source activity was more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
     UTC date) is flagged in its ``freshness``, drops one match band and ranks after the fresh rows of that band and
-    verdict. A publication or employer-side update counts as source activity. A posting on a job source's own site (``credited_source``) ranks after the employer-hosted rows tied with it.
+    verdict. A recent employer-side update can preserve an older publication's band. A posting on a job source's own site (``credited_source``) ranks after the employer-hosted rows tied with it.
 
     ``agent_keeps`` holds the ``id()`` of the rows the agent read and kept. Each of them ranks before every row
     the agent did not confirm (never judged, or left unsure), whatever their bands and scores, unless its band is

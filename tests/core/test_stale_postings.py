@@ -85,10 +85,10 @@ def test_future_invalid_older_or_aggregator_updates_do_not_hide_staleness(update
     assert row.freshness.endswith("(896 days ago, may be filled)")
 
 
-def test_old_update_is_used_when_no_verified_publication_is_available():
+def test_old_update_does_not_imply_a_publication_date():
     row = _row("Old role", None)
     row.updated_at = "2024-06-27"
     row.freshness = "Updated 2024-06-27"
     rank_final_rows([row], use_match_score=True, today=TODAY)
-    assert row.match_band == "good"
-    assert row.freshness == "Updated 2024-06-27 (896 days ago, may be filled)"
+    assert row.match_band == "strong"
+    assert row.freshness == "Updated 2024-06-27"

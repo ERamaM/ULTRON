@@ -12,7 +12,12 @@ import ipaddress
 import socket
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import cache
 from urllib.parse import urlsplit, urlunsplit
+
+import yaml
+
+from ultron.infra.home import data_dir
 
 Resolver = Callable[[str, int], Iterable[str]]
 DEFAULT_ALLOWED_PORTS = frozenset({80, 443})
@@ -52,6 +57,60 @@ def domain_is_allowed(hostname: str, allowed_domains: Iterable[str]) -> bool:
         return True
     host = hostname.lower().rstrip(".")
     return any(host == domain or host.endswith(f".{domain}") for domain in allowed)
+
+
+
+# Counterparts of the DNS dot that are mapped to "." by URL clients and IDNA.
+_DNS_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+# Common registration categories under a two-letter country suffix, as in co.uk, com.au or org.nz.
+_COUNTRY_REGISTRATION_CATEGORIES = frozenset({
+    "ac", "asn", "co", "com", "edu", "firm", "gen", "go", "gob", "gov", "id", "ind",
+    "ltd", "me", "mil", "ne", "net", "nom", "or", "org", "plc", "res", "sch",
+})
+
+
+def _denial_domain(value: str) -> str:
+    return str(value or "").strip().lower().translate(_DNS_DOTS).strip(".")
+
+
+def _registration_label(host: str) -> str:
+    parts = host.rsplit(".", 3)
+    if len(parts) < 2:
+        return ""
+    tld = parts[-1]
+    country_category = len(tld) == 2 and tld.isascii() and tld.isalpha() and parts[-2] in (
+        _COUNTRY_REGISTRATION_CATEGORIES
+    )
+    registrant_offset = 3 if country_category else 2
+    return parts[-registrant_offset] if len(parts) >= registrant_offset else ""
+
+
+def domain_is_denied(hostname: str, denied_domains: Iterable[str]) -> bool:
+    """Match exact domains/descendants and explicit brand.* rules for ordinary regional registrations.
+
+    The wildcard matches the registration label ("jobs.brand.co.uk"), not an arbitrary label in another
+    domain ("brand.example.com"). Allowlist matching uses a separate function and has no wildcard syntax.
+    """
+    host = _denial_domain(hostname)
+    if not host:
+        return False
+    family = _registration_label(host)
+    for entry in denied_domains:
+        if not (domain := _denial_domain(entry)):
+            continue
+        if domain.endswith(".*"):
+            if family and family == domain[:-2]:
+                return True
+        elif host == domain or host.endswith(f".{domain}"):
+            return True
+    return False
+
+
+@cache
+def blocked_source_domains() -> tuple[str, ...]:
+    """The owner-configured source denials from the bundled domain rules."""
+    rules = yaml.safe_load((data_dir() / "domain_rules.yaml").read_text(encoding="utf-8")) or {}
+    return tuple(value for item in rules.get("blocked_final_domains") or () if (value := _denial_domain(item)))
 
 
 def _validate_address(value: str) -> None:
@@ -172,7 +231,9 @@ __all__ = [
     "AdmittedURL",
     "URLRejected",
     "admit_url",
+    "blocked_source_domains",
     "domain_is_allowed",
+    "domain_is_denied",
     "resolve_public_addresses",
     "safe_url_label",
 ]

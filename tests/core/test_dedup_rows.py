@@ -204,6 +204,38 @@ def test_the_merged_row_is_the_same_whatever_order_the_cities_arrive_in():
     backward = dedupe_final_rows(rows()[::-1], merge_locations=True)[0]
     assert [row.apply_url for row in forward] == [row.apply_url for row in backward] == ["https://x.com/j/1"]
 
+@pytest.mark.parametrize("unknown_first", [False, True])
+def test_a_missing_location_matches_only_one_confirmed_location_regardless_of_order(unknown_first):
+    unknown = _row(location="", apply_url="https://boards.greenhouse.io/acme/jobs/9")
+    paris = _row(location="Paris", apply_url="https://boards.greenhouse.io/acme/jobs/1")
+    lyon = _row(location="Lyon", apply_url="https://boards.greenhouse.io/acme/jobs/2")
+    rows = [unknown, paris, lyon] if unknown_first else [paris, lyon, unknown]
+
+    kept, duplicates = dedupe_final_rows(rows)
+
+    assert kept == [paris, lyon] and duplicates == [unknown]
+    index = RoleIdentityIndex()
+    for row in rows:
+        index.add(row)
+    assert index.unique_count == 2
+
+
+def test_a_url_that_resolves_an_unknown_location_remains_in_its_original_group():
+    unknown = _row(location="", apply_url="https://boards.greenhouse.io/acme/jobs/9")
+    paris = _row(location="Paris")
+    lyon_same_url = _row(location="Lyon")
+    lyon_other_url = _row(location="Lyon", apply_url="https://boards.greenhouse.io/acme/jobs/2")
+    rows = [unknown, paris, lyon_same_url, lyon_other_url]
+
+    kept, duplicates = dedupe_final_rows(rows)
+
+    assert kept == [paris, lyon_other_url]
+    assert duplicates == [unknown, lyon_same_url]
+    index = RoleIdentityIndex()
+    assert [index.add(row) for row in rows] == [True, False, False, True]
+    assert index.unique_count == 2
+
+
 def test_web_results_on_different_domains_never_merge():
     rows = [
         _row(location="Madrid, Spain", apply_url="https://careers.acme.example/jobs/1", source_type="web_search",
@@ -269,6 +301,19 @@ def test_home_match_rank_orders_copies_by_home_fit(location, title, rank):
     criteria = {"location_scope": {"preferred": ["Spain", "Remote EU"]}}
     assert home_match_rank(location, title, criteria) == rank
 
+
+
+def test_verified_employer_variant_retains_the_groups_agent_keep_priority():
+    fields = {"source_key": "greenhouse:acme", "source_type": "ats_api", "provider_job_key": "greenhouse:acme:77"}
+    judged = _row(**fields, location="Spain", unverified_employer=True)
+    verified = _row(**fields, location="Remote - EU", apply_url="https://boards.greenhouse.io/acme/jobs/2")
+    agent_keeps = {id(judged)}
+
+    kept, duplicates = dedupe_final_rows([judged, verified], merge_locations=True, agent_keeps=agent_keeps)
+
+    assert kept == [verified] and duplicates == [judged]
+    assert id(verified) in agent_keeps
+    assert not verified.unverified_employer
 
 
 def test_merged_location_list_reads_bounded_fields():

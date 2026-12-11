@@ -19,14 +19,16 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def add(conn: sqlite3.Connection, profile_slug: str, seed_key: str, company: str = "", *, added_by: str = "user") -> None:
+def add(conn: sqlite3.Connection, profile_slug: str, seed_key: str, company: str = "", *, added_by: str = "user",
+        board_identifier: str = "") -> None:
     """Watch ``seed_key`` for ``profile_slug`` (unblocks a board the user removed earlier)."""
     with conn:
         conn.execute(
-            "INSERT INTO watchlist (profile_slug, seed_key, company, state, added_by, added_at)"
-            " VALUES (?, ?, ?, 'watch', ?, ?) ON CONFLICT(profile_slug, seed_key) DO UPDATE SET"
-            " state = 'watch', company = CASE WHEN excluded.company != '' THEN excluded.company ELSE company END",
-            (profile_slug, seed_key, company, added_by, _now()),
+            "INSERT INTO watchlist (profile_slug, seed_key, company, state, added_by, added_at, board_identifier)"
+            " VALUES (?, ?, ?, 'watch', ?, ?, ?) ON CONFLICT(profile_slug, seed_key) DO UPDATE SET"
+            " state = 'watch', company = COALESCE(NULLIF(excluded.company, ''), company),"
+            " board_identifier = COALESCE(NULLIF(excluded.board_identifier, ''), board_identifier)",
+            (profile_slug, seed_key, company, added_by, _now(), board_identifier),
         )
 
 
@@ -38,6 +40,21 @@ def remove(conn: sqlite3.Connection, profile_slug: str, seed_key: str) -> None:
             " ON CONFLICT(profile_slug, seed_key) DO UPDATE SET state = 'blocked'",
             (profile_slug, seed_key, _now()),
         )
+
+
+def board_identifiers(conn: sqlite3.Connection, profile_slug: str) -> dict[str, str]:
+    """Return user-supplied locators that differ from their watched ledger keys."""
+    return dict(conn.execute(
+        "SELECT seed_key, board_identifier FROM watchlist"
+        " WHERE profile_slug = ? AND state = 'watch' AND board_identifier != ''", (profile_slug,),
+    ))
+
+
+def lever_posting_urls(conn: sqlite3.Connection) -> Iterable[tuple[str, str]]:
+    """Yield the ledger keys and URLs of stored Lever postings, newest first."""
+    return conn.execute(
+        "SELECT source_key, canonical_url FROM jobs WHERE source_key LIKE 'lever:%' ORDER BY last_seen DESC",
+    )
 
 
 def blocked(conn: sqlite3.Connection, profile_slug: str) -> set[str]:

@@ -16,6 +16,7 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 
 URL_RE = r"https?://[^\s\"'<>]+"
+_JSON_URL_DELIMITER_RE = re.compile(r"\\u00(26|2f|3d|3f)", re.IGNORECASE)
 AGGREGATOR_DOMAINS = {
     "arbeitnow.com",
     "www.arbeitnow.com",
@@ -187,8 +188,22 @@ def iter_string_values(obj) -> list[str]:
 
 def extract_urls_from_text(text: str) -> list[str]:
     """Find HTTP(S) URLs inside raw or HTML-escaped text."""
-    normalized = unescape(text).replace("\\/", "/")
-    return re.findall(URL_RE, normalized)
+    normalized = _decode_url_delimiters(unescape(text))
+    return [_strip_link_punctuation(url) for url in re.findall(URL_RE, normalized)]
+
+
+def _decode_url_delimiters(text: str) -> str:
+    return _JSON_URL_DELIMITER_RE.sub(lambda match: chr(int(match[1], 16)), text.replace("\\/", "/"))
+
+
+def _strip_link_punctuation(value: str) -> str:
+    link = value.strip().rstrip(".,")
+    if link.endswith(")"):
+        trailing = len(link) - len(link.rstrip(")"))
+        unmatched = min(trailing, link.count(")") - link.count("("))
+        if unmatched > 0:
+            link = link[:-unmatched]
+    return link
 
 
 def parse_feed_url(url: str) -> ParseResult | None:
@@ -248,14 +263,14 @@ def candidate_urls_from_row(row: dict, *, on_invalid: Callable[[], None] | None 
             urls.append(value.strip())
 
     for text in iter_string_values(row):
-        if "http://" not in text and "https://" not in text:
+        if "http" not in text:
             continue
         urls.extend(extract_urls_from_text(text))
 
     expanded: list[str] = []
     seen: set[str] = set()
     for item in urls:
-        clean = item.strip().rstrip(".,)")
+        clean = _strip_link_punctuation(_decode_url_delimiters(item))
         if clean in seen or not clean.startswith(("http://", "https://")):
             continue
         seen.add(clean)
@@ -304,7 +319,7 @@ def fetch_page_links(
     seen: set[str] = set()
 
     def add(link: str) -> None:
-        clean = link.strip().rstrip(".,)")
+        clean = _strip_link_punctuation(link)
         if not clean or clean in seen:
             return
         if parse_feed_url(clean) is not None:
@@ -349,8 +364,9 @@ def fetch_page_links(
 COUNTRY_SLDS = frozenset({"co", "com", "org", "net"})
 _AGGREGATORS = {d.removeprefix("www.") for d in AGGREGATOR_DOMAINS}
 # Names too generic to match across TLDs (``remote.co`` must not claim ``remote.de`` or ``remote.acme.de``).
-_GENERIC_AGGREGATOR_NAMES = frozenset({"remote"})
-_AGGREGATOR_NAMES = {d.split(".")[0] for d in _AGGREGATORS} - _GENERIC_AGGREGATOR_NAMES
+_ORDINARY_WORD_NAMES = frozenset({"arc", "join", "jobs", "hiring", "startup"})
+_AGGREGATOR_NAMES = {d.split(".")[0] for d in _AGGREGATORS} - {"remote"}
+_CROSS_TLD_AGGREGATOR_NAMES = _AGGREGATOR_NAMES - _ORDINARY_WORD_NAMES - {"reed", "web3", "builtin"}
 
 
 def is_aggregator_host(host: str) -> bool:
@@ -368,7 +384,7 @@ def is_aggregator_host(host: str) -> bool:
     if h in _AGGREGATORS or any(h.endswith("." + d) for d in _AGGREGATORS):
         return True
     name, _, rest = h.partition(".")
-    if not rest or name not in _AGGREGATOR_NAMES:
+    if not rest or name not in _CROSS_TLD_AGGREGATOR_NAMES:
         return False
     labels = rest.split(".")
     return len(labels) == 1 or (len(labels) == 2 and labels[0] in COUNTRY_SLDS)
@@ -387,7 +403,6 @@ def is_aggregator_board(url: str) -> bool:
 
 _INTERMEDIARY_NAMES = frozenset(board for _vendor, board in INTERMEDIARY_ATS_BOARDS)
 # Aggregator names that are ordinary words an employer may also be called ("Arc", "Join"): never read as a name.
-_ORDINARY_WORD_NAMES = frozenset({"arc", "join", "jobs", "hiring", "startup"})
 _NAME_NOISE_RE = re.compile(r"[^a-z0-9-]")
 
 

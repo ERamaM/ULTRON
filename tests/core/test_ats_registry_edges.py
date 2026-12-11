@@ -82,6 +82,16 @@ def test_tenant_hosts_next_to_marketing_hosts_still_give_boards(url, board):
     assert extract_seed_from_url(url, "Acme").board_identifier == board
 
 
+@pytest.mark.parametrize("url", [
+    "https://jobs.lever.co:443/CaseSensitive/1",
+    "//jobs.lever.co/CaseSensitive/1",
+])
+def test_seed_uses_hostname_without_port(url):
+    seed = extract_seed_from_url(url, "CaseSensitive")
+    assert seed is not None
+    assert seed.board_identifier == "CaseSensitive"
+
+
 def test_registry_lookup_and_probe_contracts():
     assert get_vendor_spec("GREENHOUSE").name == "greenhouse"
     assert get_vendor_spec("") is None

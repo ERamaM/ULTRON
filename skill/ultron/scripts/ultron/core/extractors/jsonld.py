@@ -67,10 +67,14 @@ def _extract_company_from_jobposting(job: dict) -> str:
 def _extract_location_parts(value: object) -> list[str]:
     parts: list[str] = []
     if isinstance(value, dict):
-        address = value.get("address") if isinstance(value.get("address"), dict) else value
-        if isinstance(address, dict):
+        address = value.get("address")
+        if isinstance(address, (str, list)):
+            # schema.org allows the address as Text or as several PostalAddress values.
+            parts.extend(_extract_location_parts(address))
+        else:
+            source = address if isinstance(address, dict) else value
             for key in ("addressLocality", "addressRegion", "addressCountry", "streetAddress"):
-                raw = address.get(key)
+                raw = source.get(key)
                 # schema.org allows typed values such as {"@type": "Country", "name": "ES"}.
                 if isinstance(raw, dict):
                     raw = raw.get("name")
@@ -88,14 +92,27 @@ def _extract_location_parts(value: object) -> list[str]:
     return parts
 
 
+# A posting with several offices keeps this many of them, each with up to three address parts.
+_MAX_PLACES = 5
+_PARTS_PER_PLACE = 3
+
+
+def _location_text(job: dict, applicant: list[str]) -> str:
+    """The posting's place, then its ``applicant`` locations; each office keeps its own city and country."""
+    places = job.get("jobLocation")
+    if not isinstance(places, list) or len(places) < 2:
+        return dedupe_join([*_extract_location_parts(places), *applicant], limit=_PARTS_PER_PLACE)
+    parts: list[str] = []
+    for group in [*(_extract_location_parts(place) for place in places[:_MAX_PLACES]), applicant]:
+        parts.extend(dedupe_join(group, limit=_PARTS_PER_PLACE).split(" | "))
+    return dedupe_join(parts, limit=_PARTS_PER_PLACE * (_MAX_PLACES + 1))
+
+
 def _structured_fields_from_node(job: dict) -> dict[str, str]:
     title = clean_text(str(job.get("title") or ""))
     company = _extract_company_from_jobposting(job)
-    location_parts: list[str] = []
-    location_parts.extend(_extract_location_parts(job.get("jobLocation")))
     applicant_locations = _extract_location_parts(job.get("applicantLocationRequirements"))
-    location_parts.extend(applicant_locations)
-    location = dedupe_join(location_parts, limit=3)
+    location = _location_text(job, applicant_locations)
 
     remote_bits: list[str] = []
     location_type = clean_text(str(job.get("jobLocationType") or ""))

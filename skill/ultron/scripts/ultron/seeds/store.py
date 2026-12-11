@@ -26,8 +26,14 @@ def _read_raw_rows(path: Path) -> list:
     if not path.is_file():
         return []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        rows = data.get("seeds", []) if isinstance(data, dict) else None
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if data is None:
+            return []
+        if not isinstance(data, dict):
+            raise TypeError("seed file is not a mapping")
+        rows = data.get("seeds")
+        if rows is None:
+            return []
         if not isinstance(rows, list):
             raise TypeError("seeds is not a list")
     except (OSError, TypeError, ValueError, yaml.YAMLError) as exc:

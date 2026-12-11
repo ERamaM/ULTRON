@@ -3,9 +3,10 @@
 For every relevant pooled job that no first-phase repetition of the arm put in its top N, each repetition's
 run folder is searched for the job, from the last stage back to the first. The first match gives the
 outcome: exported below the cut, discarded (with stage and reason), not evaluated, rejected by the agent,
-fetched with an error, capped by ``max_pages`` before its fetch, a candidate that never became a posting, an
-employer that was queried without listing the job, an employer that the run saw (a search hit, a feed posting
-or a proposal naming it) whose board was never queried, or an employer the run never saw.
+fetched with an error, capped by ``max_pages`` before its fetch, a candidate that never became a posting,
+an exact search result that was not submitted, a title in the queried board's sample with no matching
+candidate title on that board, an employer that was queried without a matching job, an employer that the
+run saw without querying its board, or an employer the run never saw.
 
 A job is matched by the canonical identity of its pooled URLs and also by its company and title, because a run
 often holds a job under another URL (a feed page instead of the employer's board). Companies match only as whole
@@ -23,20 +24,25 @@ import re
 import unicodedata
 from collections import Counter
 from typing import Any
+from urllib.parse import urlsplit
 
 from arm_inputs import ComparisonError
 from replay_run import ReplayError, read_run_files
 
+from ultron.core.ats.identity import seed_identity
+from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from ultron.storage.board_catalog import LISTINGS_FILE
 from ultron.storage.runs import jsonl_lines
 
 TRACE_FILES = ("candidates.jsonl", "not_evaluated.jsonl", "fetch_errors.jsonl", "fetch_capped.jsonl",
                "seed_attempts.jsonl", "board_report.jsonl", "agent_web.jsonl", "agent_proposals.jsonl",
-               "seed_proposals_from_feeds.jsonl", "seed_proposals_from_search.jsonl")
+               "seed_proposals_from_feeds.jsonl", "seed_proposals_from_search.jsonl", LISTINGS_FILE)
 # Files whose rows name an employer the run saw without querying its board.
 SEEN_FILES = ("candidates.jsonl", "agent_web.jsonl", "agent_proposals.jsonl", "seed_proposals_from_feeds.jsonl",
               "seed_proposals_from_search.jsonl")
+_SEARCH_LOG = "agent_web_search_log.jsonl"
 BY_TITLE = ":by_title"
 _NON_WORD = re.compile(r"[\W_]+")
 # Words of a location that say only that it is remote, without a place.
@@ -84,6 +90,45 @@ def _jsonl(text: str | None) -> list[dict[str, Any]]:
     return rows
 
 
+def _search_urls(text: str | None) -> set[str]:
+    """Collect canonical URLs from optional search telemetry, retaining good lines after malformed records."""
+    found: set[str] = set()
+    for line in jsonl_lines(text or ""):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        urls = row.get("returned_allowed_urls") if isinstance(row, dict) else None
+        if isinstance(urls, list):
+            found.update(canonical_job_identity(url).canonical_url for url in urls if isinstance(url, str) and url)
+    return found
+
+
+def _board_key(url: str) -> str:
+    """Derive a board from a known vendor's URL without inferring an owner from its company or custom domain."""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return ""
+    if not infer_vendor_from_host(host or ""):
+        return ""
+    seed = extract_seed_from_url(url, "")
+    return ":".join(seed_identity(seed.ats, seed.board_identifier)) if seed else ""
+
+
+def _board_titles(rows: list[dict[str, Any]], queried_boards: set[str]) -> dict[str, set[str]]:
+    titles_by_board: dict[str, set[str]] = {}
+    for row in rows:
+        board, titles = row.get("seed_key"), row.get("titles")
+        if isinstance(board, str) and board in queried_boards and isinstance(titles, list):
+            titles_by_board.setdefault(board, set()).update(
+                normalize_title_for_dedup(t) for t in titles if isinstance(t, str)
+            )
+    return titles_by_board
+
+
 def _nested(row: dict[str, Any], name: str) -> dict[str, Any]:
     value = row.get(name)
     return value if isinstance(value, dict) else {}
@@ -126,6 +171,22 @@ def _keys(rows: list[dict[str, Any]]) -> set[str]:
     return {key for row in rows for key in _row_keys(row)}
 
 
+def _candidate_board_key(row: dict[str, Any]) -> str:
+    if row.get("source_type") == "ats_api":
+        vendor, _, board = str(row.get("source_key") or "").partition(":")
+        if vendor and board:
+            return ":".join(seed_identity(vendor, board))
+    return _board_key(_url_of(row))
+
+
+def _index_candidate_titles(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    index: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if title := normalize_title_for_dedup(_title_of(row)):
+            index.setdefault(title, []).append(row)
+    return index
+
+
 class RunView:
     """The parts of one run folder the trace needs, indexed by canonical identity."""
 
@@ -163,6 +224,11 @@ class RunView:
         boards = rows["board_report.jsonl"]
         queried = boards or [c for c in candidates if c.get("source_type") == "ats_api"]
         self.companies = {company_key(_company_of(row)) for row in queried if not row.get("skipped")} - {""}
+        self.boards = {str(r["seed_key"]) for r in boards if r.get("seed_key") and not r.get("skipped")}
+        self.listed_titles = _board_titles(rows[LISTINGS_FILE], self.boards)
+        self.candidates_by_title = _index_candidate_titles(candidates) if self.listed_titles else {}
+        submitted = {canonical_job_identity(url).canonical_url for r in rows["agent_web.jsonl"] if (url := _url_of(r))}
+        self.not_submitted = _search_urls(texts.get(_SEARCH_LOG)) - submitted
         self.seen = {company_key(_company_of(row)) for name in SEEN_FILES for row in rows[name]} - {""}
 
     def title_keys(self, company: str, title: str, locations: tuple[str, ...] = ("",)) -> set[str]:
@@ -189,16 +255,31 @@ class RunView:
                 return label
         return None
 
+    def _saw_board_title_without_candidate(self, title: str, boards: set[str]) -> bool:
+        normalized = normalize_title_for_dedup(title)
+        if not normalized:
+            return False
+        matching_boards = {board for board in boards if normalized in self.listed_titles.get(board, ())}
+        if not matching_boards:
+            return False
+        return not any(
+            _candidate_board_key(row) in matching_boards for row in self.candidates_by_title.get(normalized, ())
+        )
+
     def outcome(self, keys: set[str], company: str, top_n: int, title: str = "",
-                locations: tuple[str, ...] = ("",)) -> str:
-        """The furthest stage the job reached in this run, by URL identity first, then by company, title and a
-        compatible location (``locations`` are the pooled variants' locations)."""
+                locations: tuple[str, ...] = ("",), *, urls: tuple[str, ...] = ()) -> str:
+        """The furthest stage reached, checking pooled URLs for exact search and board evidence when needed."""
         if (stage := self._stage(keys, top_n)) is not None:
             return stage
         if title and (stage := self._stage(self.title_keys(company, title, locations) - keys, top_n)) is not None:
             return stage + BY_TITLE
+        if self.not_submitted and any(canonical_job_identity(url).canonical_url in self.not_submitted for url in urls):
+            return "search_result_not_ingested"
+        boards = {_board_key(url) for url in urls} & self.boards if self.boards else set()
+        if self._saw_board_title_without_candidate(title, boards):
+            return "board_title_seen_not_candidate" + BY_TITLE
         name = company_key(company)
-        if name in self.companies:
+        if name in self.companies or boards:
             return "employer_queried_job_missing"
         return "employer_seen_board_not_queried" if name in self.seen else "employer_never_queried"
 
@@ -206,7 +287,7 @@ class RunView:
 def load_run_view(run_id: str, ultron_home: str | None, *, require_postings: bool = True) -> RunView:
     """The trace view of ``run_id`` under ``ultron_home`` (the home the run was ingested from)."""
     try:
-        return RunView(read_run_files(run_id, extra=TRACE_FILES, ultron_home=ultron_home,
+        return RunView(read_run_files(run_id, extra=(*TRACE_FILES, _SEARCH_LOG), ultron_home=ultron_home,
                                       require_postings=require_postings))
     except (ReplayError, ValueError) as exc:
         raise ComparisonError(f"run {run_id} cannot be traced: {exc}") from exc
@@ -227,9 +308,10 @@ def trace_arm(
     jobs = []
     for job in sorted(relevant - exported):
         info = pooled["jobs"][job]
-        keys = {_identity(v["apply_url"]) for v in info["variants"]}
+        urls = tuple(v["apply_url"] for v in info["variants"])
+        keys = {_identity(url) for url in urls}
         locations = tuple(dict.fromkeys(str(v.get("location") or "") for v in info["variants"])) or ("",)
-        outcomes = {rep: view.outcome(keys, info["company"], top_n, info.get("title", ""), locations)
+        outcomes = {rep: view.outcome(keys, info["company"], top_n, info.get("title", ""), locations, urls=urls)
                     for rep, view in sorted(views.items())}
         totals.update(outcomes.values())
         jobs.append({"id": job, "company": info["company"], "title": info["title"], "outcomes": outcomes})

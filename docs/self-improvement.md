@@ -313,14 +313,26 @@ outcomes are:
 - fetch failed;
 - capped by `max_pages` before its fetch;
 - a candidate never fetched;
-- an employer queried without listing the job;
+- an exact recorded search result omitted from candidate submission (`search_result_not_ingested`);
+- a queried board with the title in its sampled listings and no candidate with that title on that
+  board (`board_title_seen_not_candidate:by_title`);
+- an employer queried without a matching job;
 - an employer the run saw (a search hit, feed posting or proposal naming it) whose board it never queried;
 - an employer never queried.
 
 A job is matched by its pooled URLs and also by its company and title, since a run often holds it
 under another URL (a feed page instead of the employer's board). Company names match only whole,
 with accents, case and punctuation folded. An outcome found only by company and title ends in
-`:by_title`.
+`:by_title`. A pooled URL with a known ATS board identifier can also corroborate a board query
+from the run's board report even when the employer names differ. Skipped boards provide no query
+evidence. The title sample supplies neither a posting URL nor a location, so a title-only outcome
+is evidence about the listing stage and cannot identify the exact requisition or explain which
+candidate rule applied.
+
+Comparisons that captured an optional `agent_web_search_log.jsonl` can trace exact canonical URLs
+listed in its `returned_allowed_urls` arrays. Results in the same response can be grouped across
+queries, so the log does not attribute a grouped URL to an individual query. Later job-level
+evidence takes precedence over search-log evidence. Ordinary runs can omit the log.
 
 **Second phase.** `--phase 2` stores a repetition as `<arm>@2`. Run it on the `ULTRON_HOME` the
 first phase left behind, one day later or after the boards changed. Second-phase repetitions are

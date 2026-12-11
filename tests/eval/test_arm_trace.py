@@ -183,3 +183,101 @@ def test_trace_arm_passes_variant_locations():
     result = at.trace_arm({"top_n": 25}, "ultron", {"jobs": jobs, "rows": {}}, {"j1": {"relevant": True}},
                           {"1": at.RunView(_office_texts())})
     assert result["jobs"][0]["outcomes"] == {"1": "employer_queried_job_missing"}
+
+
+
+def test_trace_arm_attributes_a_board_query_across_company_display_names():
+    url = "https://example-tenant.recruitee.com/o/mechanical-engineer"
+    jobs = {"j1": {"title": "Engineer", "company": "Example GmbH",
+                   "variants": [{"apply_url": url, "location": "Berlin"}]}}
+    result = at.trace_arm(
+        {"top_n": 25}, "ultron", {"jobs": jobs, "rows": {}}, {"j1": {"relevant": True}},
+        {"1": at.RunView({"board_report.jsonl": _jsonl([
+            {"seed_key": "recruitee:example-tenant", "company": "Example", "listed": 70},
+        ])})},
+    )
+    assert result["jobs"][0]["outcomes"] == {"1": "employer_queried_job_missing"}
+
+
+@pytest.mark.parametrize("seed_key, skipped, url", [
+    ("recruitee:example-tenant", True, "https://example-tenant.recruitee.com/o/engineer"),
+    ("recruitee:nearby-tenant", False, "https://example-tenant.recruitee.com/o/engineer"),
+    ("greenhouse:example-tenant", False, "https://example-tenant.test/jobs?gh_jid=123"),
+])
+def test_board_query_attribution_requires_same_active_vendor_board(seed_key, skipped, url):
+    view = at.RunView({"board_report.jsonl": _jsonl([
+        {"seed_key": seed_key, "company": "Other", "listed": 0, "skipped": skipped},
+    ])})
+    assert view.outcome({at._identity(url)}, "Example GmbH", top_n=25, urls=(url,)) == "employer_never_queried"
+
+
+@pytest.mark.parametrize("ingested, submitted, expected", [
+    (False, False, "search_result_not_ingested"),
+    (False, True, "employer_seen_board_not_queried"),
+    (True, True, "candidate_not_fetched"),
+])
+def test_recorded_search_result_precedes_employer_attribution_but_not_job_stages(ingested, submitted, expected):
+    url = "https://example.test/karriere.html"
+    texts = {
+        "agent_web_search_log.jsonl": "partial JSON\n" + _jsonl([
+            {"returned_allowed_urls": f"{url}?utm_source=ignored-scalar"},
+            {"returned_allowed_urls": [None, f"{url}?utm_source=test"]},
+        ]),
+    }
+    if ingested:
+        texts["candidates.jsonl"] = _jsonl([{"url": url}])
+    if submitted:
+        texts["agent_web.jsonl"] = _jsonl([{"url": url, "company": "Example GmbH"}])
+    view = at.RunView(texts)
+    assert view.outcome({at._identity(url)}, "Example GmbH", top_n=25, urls=(url,)) == expected
+    other = "https://example.test/unrelated"
+    assert view.outcome({at._identity(other)}, "Other", top_n=25, urls=(other,)) == "employer_never_queried"
+
+
+def test_load_run_view_reads_optional_returned_urls(tmp_path):
+    run_id = "20261211-030000-abcdef"
+    run = tmp_path / "runs" / run_id
+    run.mkdir(parents=True)
+    (run / "run.json").write_text("{}", encoding="utf-8")
+    (run / "postings.jsonl").write_text("", encoding="utf-8")
+    url = _url(1)
+    (run / "agent_web_search_log.jsonl").write_text(_jsonl([{"returned_allowed_urls": [url]}]), encoding="utf-8")
+    view = at.load_run_view(run_id, str(tmp_path))
+    assert view.outcome({at._identity(url)}, "Example GmbH", top_n=25, urls=(url,)) == "search_result_not_ingested"
+
+
+
+@pytest.mark.parametrize(("title_url", "listed_title", "candidate_url", "returned", "expected"), [
+    ("https://example-tenant.recruitee.com/o/wanted", "Mechanical Engineer (m/w/d)", "", False,
+     "board_title_seen_not_candidate:by_title"),
+    ("https://different-tenant.recruitee.com/o/wanted", "Mechanical Engineer", "", False,
+     "employer_never_queried"),
+    ("https://example-tenant.recruitee.com/o/wanted", "Manufacturing Engineer", "", False,
+     "employer_queried_job_missing"),
+    ("https://example-tenant.recruitee.com/o/wanted", "Mechanical Engineer",
+     "https://example-tenant.recruitee.com/o/other-office", False, "employer_queried_job_missing"),
+    ("https://example-tenant.recruitee.com/o/wanted", "Mechanical Engineer",
+     "https://example-tenant.recruitee.com/o/wanted", True, "candidate_not_fetched"),
+    ("https://example-tenant.recruitee.com/o/wanted", "Mechanical Engineer",
+     "https://example.test/ats-candidate", False, "employer_queried_job_missing"),
+    ("https://example-tenant.recruitee.com/o/wanted", "Mechanical Engineer", "", True,
+     "search_result_not_ingested"),
+])
+def test_title_only_listing_evidence_tracks_board_and_yields_to_exact_job_stages(
+    title_url, listed_title, candidate_url, returned, expected,
+):
+    texts = {
+        "board_report.jsonl": _jsonl([{"seed_key": "recruitee:example-tenant", "listed": 70}]),
+        "board_listings.jsonl": _jsonl([{"seed_key": "recruitee:example-tenant", "titles": [listed_title]}]),
+    }
+    if candidate_url:
+        candidate = {"url": candidate_url, "title": "Mechanical Engineer", "location": "Hamburg", "company": "Example"}
+        if candidate_url.endswith("/ats-candidate"):
+            candidate.update(source_type="ats_api", source_key="recruitee:example-tenant")
+        texts["candidates.jsonl"] = _jsonl([candidate])
+    if returned:
+        texts["agent_web_search_log.jsonl"] = _jsonl([{"returned_allowed_urls": [title_url]}])
+    assert at.RunView(texts).outcome(
+        {at._identity(title_url)}, "Example", top_n=25, title="Mechanical Engineer", locations=("Berlin",),
+        urls=(title_url,),
+    ) == expected

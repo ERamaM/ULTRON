@@ -112,8 +112,10 @@ string exactly.
 **Adaptive pass (about 10–15 queries).** Then write follow-up queries from what you have found so far:
 
 - Employer-scoped searches for the employers that appeared in the planned hits or the verified seeds, e.g. `"<employer>" "<target title>" careers` or `"<employer>" jobs <region>`.
-- Role-family variants the plan does not cover: another common wording, seniority or language of the
-  profile's target titles, still with the profile's region or remote scope.
+- Role-family variants the plan does not cover, such as a local compound title,
+  a seniority variant or another common wording. Use the role, region and sector together in some
+  queries without a `site:` restriction to reach employer-hosted postings outside the ATSs already
+  searched.
 
 Stop the adaptive pass early when follow-ups only return postings you already have. Never scope a
 query to a site whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...) and never open
@@ -134,9 +136,12 @@ main target titles on the main ATS hosts, e.g. `site:jobs.lever.co "<title>" <re
 `site:*.recruitee.com` (about 10 extra queries; they count as queries outside the plan). Every posting URL on a new board becomes a seed proposal that the sweep
 verifies and keeps for later runs, so this is the quickest way to grow a small inventory.
 
-Collect **individual job-posting URLs** (one opening per URL), excluding portals and aggregator
-home pages. Write them as JSONL with the required `url`, plus `title`, `company` and the exact
-submitted `query`.
+Collect **individual job-posting URLs** (one opening per URL). Keep an employer's own page when
+its title, description or application details identify a specific opening, even if its path has a
+generic careers name. For an index with several openings, collect the individual posting links.
+Skip aggregator home pages. Check all three passes for in-scope first-party postings before the
+sweep. Write them as JSONL with the required `url`, plus `title`, `company` and the exact submitted
+`query`.
 
 ```jsonl
 {"url": "https://jobs.lever.co/example/0b1c2d3e-4f50-6789-abcd-ef0123456789", "title": "Senior ML Engineer", "company": "Example", "query": "Senior ML Engineer Remote Europe"}

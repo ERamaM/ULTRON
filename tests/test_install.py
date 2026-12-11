@@ -803,6 +803,50 @@ def test_interrupted_cli_update_keeps_the_previous_install(inst, tmp_path, monke
     assert not list(dest.parent.glob(".ultron-new-*"))
 
 
+def test_copy_update_backup_preserved_if_activation_is_blocked(inst, tmp_path, monkeypatch):
+    src = _fake_source(tmp_path)
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+    (dest / "old-only.md").write_text("recover me", encoding="utf-8")
+    rename = Path.rename
+
+    def occupy_before_activation(path, target):
+        if target == dest:
+            dest.mkdir()
+            (dest / "unrelated.md").write_text("user data", encoding="utf-8")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", occupy_before_activation)
+    with pytest.raises(inst.InstallError, match="previous install kept"):
+        inst.install_copy(src, dest, inst.runtime_info())
+
+    [old] = dest.parent.glob(".ultron-new-*/old/old-only.md")
+    assert old.read_text(encoding="utf-8") == "recover me"
+    assert (dest / "unrelated.md").read_text(encoding="utf-8") == "user data"
+
+
+def test_copy_update_interrupt_after_activation_keeps_new_copy(inst, tmp_path, monkeypatch):
+    src = _fake_source(tmp_path)
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+    (src / "new-only.md").write_text("activated version", encoding="utf-8")
+    rename = Path.rename
+
+    def interrupt_after_activation(path, target):
+        result = rename(path, target)
+        if target == dest:
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(Path, "rename", interrupt_after_activation)
+    with pytest.raises(KeyboardInterrupt):
+        inst.install_copy(src, dest, inst.runtime_info())
+
+    assert (dest / "new-only.md").read_text(encoding="utf-8") == "activated version"
+    assert inst._has_marker(dest)
+    assert not list(dest.parent.glob(".ultron-new-*"))
+
+
 @pytest.fixture
 def dev_link_source(tmp_path):
     src = _fake_source(tmp_path)

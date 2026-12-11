@@ -764,7 +764,8 @@ def _rollback_skill_swap(
             return
         if not os.path.lexists(dst):
             old.rename(dst)
-        elif link_identity is not None:
+        elif link_identity is not None or os.path.lexists(staged):
+            # A staged copy that never moved cannot account for the occupied destination.
             raise OSError(f"{dst} became occupied during rollback")
     except (OSError, ValueError) as exc:
         recovery = f"; staging kept in {old.parent}"

@@ -856,3 +856,24 @@ def test_a_demand_board_is_not_evicted_by_the_exploration_reserve():
     picked, _groups, _stats = _select_seeds(profiles.EXAMPLE_SLUG, None, 1, 5, yields=yields, profile=profile,
                                             demand=frozenset({"greenhouse:hiring"}))
     assert [(seed.board_identifier, group) for seed, group in picked] == [("hiring", "demand")]
+
+
+def test_a_feed_posting_keeps_its_board_as_demand_when_discover_runs_again():
+    # The first discover replaces the feed row with the board's own ATS row, so the feed evidence is gone from
+    # candidates.jsonl. A second discover must still sweep that board as demand, or the posting disappears.
+    from ultron.core.models import CandidateUrl
+    from ultron.stages.discover import discover_ats
+
+    handler = _board_handler({"acme": "Office Manager", "late": "Senior ML Engineer"})
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "late", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    url = "https://boards.greenhouse.io/late/jobs/1"
+    feed_row = CandidateUrl(query_id="feed", query="feed", source_url=url, normalized_url=url,
+                            domain="boards.greenhouse.io", ats_title="Senior ML Engineer", hit_title="Senior ML Engineer",
+                            source_type="feed:remotive", source_key="remotive")
+    runs.write_jsonl(runs.run_dir(run_id) / "candidates.jsonl", [feed_row])
+    for _ in range(2):
+        res = discover_ats(run_id)
+        assert res["demand_boards"] == 1
+        rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+        assert [(row["source_type"], row["source_url"]) for row in rows] == [("ats_api", url)]

@@ -476,6 +476,17 @@ def test_add_seeds_refuses_corrupt_file_and_keeps_backup():
     assert list(path.parent.glob("auto_seeds.yaml.corrupt-*"))
 
 
+def test_add_seeds_accepts_empty_yaml_seed_list():
+    path = seeds.auto_seeds_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("seeds: # verified boards\n", encoding="utf-8")
+
+    assert add_seeds([seed()], profile_slug="p1") == 1
+    rows = yaml.safe_load(path.read_text(encoding="utf-8"))["seeds"]
+    assert [row["board_identifier"] for row in rows] == ["acme"]
+    assert not list(path.parent.glob("auto_seeds.yaml.corrupt-*"))
+
+
 def test_add_seeds_preserves_invalid_rows():
     path = seeds.auto_seeds_path()
     path.parent.mkdir(parents=True, exist_ok=True)

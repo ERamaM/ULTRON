@@ -174,15 +174,20 @@ def count_missing_families(listings: Mapping[str, BoardListing], counted: Mappin
             continue
         if calls >= budget:
             break
-        out[key] = family_title_hits(list(row.titles), words, counted_match,
-                                     max_checks=min(FAMILY_CHECKS_PER_BOARD, budget - calls))
+        left = budget - calls
+        candidates, matched = family_title_hits(list(row.titles), words, counted_match,
+                                                max_checks=min(FAMILY_CHECKS_PER_BOARD, left))
+        if not matched and min(candidates, FAMILY_CHECKS_PER_BOARD) > left:
+            break  # only part of its titles were checked: a miss is not certain, so a later call counts it
+        out[key] = (candidates, matched)
     return out
 
 
-def load_catalog_offer(profile_slug: str, profile: dict | None) -> CatalogOffer:
+def load_catalog_offer(profile_slug: str, profile: dict | None, *, count_missing: bool = True) -> CatalogOffer:
     """The catalog offer for a profile from the ledger and the inventory's verified posting counts.
 
-    Before the first finalize no ledger is read or created: only large verified boards are offered.
+    Before the first finalize no ledger is read or created: only large verified boards are offered. With
+    ``count_missing`` off, boards not counted yet are not counted now, so the offer is a read-only snapshot.
     """
     if not profile:
         return CatalogOffer()
@@ -197,7 +202,8 @@ def load_catalog_offer(profile_slug: str, profile: dict | None) -> CatalogOffer:
             fingerprint = family_fingerprint(profile)
             counts = read_family_counts(conn, profile_slug, fingerprint)
             matcher = RoleFamilyTitles.from_profile(profile)
-            fresh = count_missing_families(listings, counts, family_words(matcher), matcher.matches)
+            fresh = (count_missing_families(listings, counts, family_words(matcher), matcher.matches)
+                     if count_missing else {})
             if fresh:
                 with conn:
                     for key, (candidates, matched) in fresh.items():

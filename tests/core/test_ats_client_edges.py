@@ -83,6 +83,21 @@ def test_pinpoint_failed_api_falls_back_to_html():
     assert jobs[0].apply_url == "https://acme.pinpointhq.com/jobs/1"
 
 
+def test_pinpoint_empty_board_page_does_not_hide_api_failure():
+    client = FC(boom("api unavailable"), lambda _url: "<main>Careers</main>")
+    with pytest.raises(RuntimeError, match="api unavailable"):
+        pinpoint.fetch_pinpoint_jobs("acme", client=client)
+
+
+def test_lever_list_text_keeps_inline_phrases_and_decodes_entities():
+    client = FC(lambda _url: [{
+        "text": "Engineer", "hostedUrl": "https://jobs.lever.co/acme/1",
+        "lists": [{"text": "Requirements", "content": "<li>Fully <strong>remote</strong>&nbsp;only</li><li>A &amp; B</li>"}],
+    }])
+    row, = lever.fetch_lever_jobs("acme", client=client)
+    assert row.description == "Requirements\nFully remote only\nA & B"
+
+
 def test_pinpoint_api_rows():
     c = FC(lambda u: {"jobs": [{"title": "API", "url": "https://p/1"}]})
     assert pinpoint.fetch_pinpoint_jobs("acme", client=c)[0].title == "API"
@@ -106,7 +121,7 @@ def test_jobvite_location():
 
 
 def test_jobvite_eu_host_retry_and_exhaustion():
-    html2 = 'jv-job-list data-title="Engineer" href="/jobs/1" data-location="EU"'
+    html2 = '<div class="jv-job-list"><a data-title="Engineer" href="/jobs/1" data-location="EU"></a></div>'
 
     def t(u):
         if urlsplit(u).hostname == "jobs.jobvite.com":
@@ -119,7 +134,6 @@ def test_jobvite_eu_host_retry_and_exhaustion():
     assert jobs[0].apply_url == "https://jobs.eu.jobvite.com/jobs/1"
     with pytest.raises(RuntimeError, match="down"):
         jobvite.fetch_jobvite_jobs("acme", client=FC(text_fn=boom("down")))
-    assert jobvite._extract_text_between('data-title="unterminated', 'data-title="') == ""
     empty_board = '<div class="jv-page-body"><p class="jv-no-jobs">No open jobs</p></div>'
     assert jobvite.fetch_jobvite_jobs("empty", client=FC(text_fn=lambda u: empty_board)) == []
 

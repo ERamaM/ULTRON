@@ -243,9 +243,10 @@ def finalize(run_id: str) -> dict:
 
     # A remote posting listed once per city or country is one row; so is any such posting for a remote-only
     # profile, which can work any listed city. An on-site job keeps one row per city.
+    agent_keeps = {id(row) for row in raw_rows if row_keys[id(row)] in agent and row.evaluation_verdict == "keep"}
     deduped, duplicates = dedupe_final_rows(
         raw_rows, merge_locations=is_remote_required(criteria), remote_rows=remote_rows,
-        home_rank=lambda row: home_match_rank(row.location, row.title, criteria),
+        home_rank=lambda row: home_match_rank(row.location, row.title, criteria), agent_keeps=agent_keeps,
     )
     for row in duplicates:
         record(DiscardRecord(
@@ -254,7 +255,6 @@ def finalize(run_id: str) -> dict:
             title=row.title, company=row.company, location=row.location,
         ), row_keys[id(row)], "dedup")
     # A row the agent read and kept ranks before, and outlasts the role cap over, every row it did not confirm.
-    agent_keeps = {id(row) for row in deduped if row_keys[id(row)] in agent and row.evaluation_verdict == "keep"}
     ranked = rank_final_rows(deduped, use_match_score=True, today=datetime.fromisoformat(run["created_at"]).date(),
                              agent_keeps=agent_keeps)
     if not is_remote_required(criteria):

@@ -263,34 +263,29 @@ def _take_rescues(candidates: list[tuple[int, float, int, dict, dict]]) -> tuple
     away = [0]  # rescued rows that name no home place
     groups: set[tuple[str, str]] = set()
     per_employer: Counter[str] = Counter()
-    waiting: list[int] = []
+    waiting: list[tuple[int, tuple[str, str]]] = []
     left: list[tuple[int, dict]] = []
 
-    def take(position: int) -> bool:
-        place, _score, _order, entry, _discard = candidates[position]
+    def take(position: int, group: tuple[str, str] | None) -> None:
+        place, _score, order, entry, discard = candidates[position]
         counted = bool(place) and (entry.get("rescued_discard") or {}).get("reason") != "outside_ats_allowlist"
-        if len(rescued) >= MAX_RESCUED_DISCARDS or (counted and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
-            return False
+        if group in groups or len(rescued) >= MAX_RESCUED_DISCARDS or (counted and away[0] >= MAX_RESCUED_AWAY_FROM_HOME):
+            left.append((order, discard))
+            return
         away[0] += counted
         rescued.append((position, entry))
-        return True
-
-    for position, (_place, _score, order, entry, discard) in enumerate(candidates):
-        group = rescue_group(ExtractedJob(**entry["job"]))
-        if group is not None and group in groups:
-            left.append((order, discard))
-            continue
         if group is not None:
             groups.add(group)
-            if per_employer[group[0]] >= RESCUES_PER_EMPLOYER:
-                waiting.append(position)
-                continue
             per_employer[group[0]] += 1
-        if not take(position):
-            left.append((order, discard))
-    for position in waiting:
-        if not take(position):
-            left.append((candidates[position][2], candidates[position][4]))
+
+    for position, (_place, _score, _order, entry, _discard) in enumerate(candidates):
+        group = rescue_group(ExtractedJob(**entry["job"]))
+        if group is not None and group not in groups and per_employer[group[0]] >= RESCUES_PER_EMPLOYER:
+            waiting.append((position, group))
+        else:
+            take(position, group)
+    for position, group in waiting:
+        take(position, group)
     rescued.sort(key=lambda item: item[0])
     left.sort(key=lambda item: item[0])
     return [entry for _position, entry in rescued], [discard for _order, discard in left]

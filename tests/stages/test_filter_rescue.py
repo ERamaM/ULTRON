@@ -328,3 +328,16 @@ def test_web_finds_on_employer_sites_do_not_spend_the_away_from_home_share(monke
     rescued, left = filter_stage._take_rescues([*role, web])
     assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:2"]
     assert [discard["identity_key"] for discard in left] == ["id:1"]
+
+
+def test_away_cap_rejection_does_not_claim_rescue_group(monkeypatch):
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_AWAY_FROM_HOME", 1)
+    cap_filler = (1, *_candidate(0, "Other", "Analyst")[1:])
+    role = (1, *_candidate(1, "Employer", "Process Engineer")[1:])
+    web = (1, *_candidate(2, "Employer", "Process Engineer")[1:])
+    web[3]["rescued_discard"] = {"reason": "outside_ats_allowlist"}
+
+    rescued, left = filter_stage._take_rescues([cap_filler, role, web])
+
+    assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:2"]
+    assert [entry["identity_key"] for entry in left] == ["id:1"]

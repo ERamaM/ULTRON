@@ -24,10 +24,30 @@ def _hard_filter(remote_text: str, body: str) -> tuple[bool, str | None]:
     "Work remotely from anywhere in Europe.",
     "This position is 100% remotely based in Spain.",
     "The team works remotely; we meet twice a year.",
+    "You will be working 100% remotely.",
+    "You will be based remotely.",
+    "Remotely",
+    "Fully remotely",
+    "This role will be performed remotely.",
+    "Working remotely, you will maintain control systems.",
 ])
 def test_remotely_is_remote_evidence(body):
     assert h.is_full_remote_only("", body)
     assert _hard_filter("", body) == (True, None)
+
+
+@pytest.mark.parametrize("body", [
+    "You will develop remotely operated vehicles and autonomous navigation systems.",
+    "You will remotely monitor patient care.",
+    "Maintain instruments that are located remotely.",
+    "Install upgrades remotely and manage devices.",
+    "Write software for remotely controlled equipment.",
+])
+def test_technical_adverbs_do_not_establish_a_work_mode(body):
+    assert not h.has_work_mode_evidence("", body)
+    assert not h.is_full_remote_only("", body)
+    assert _hard_filter("", body) == (True, None)
+    assert h.is_full_remote_only("", body + " You will work remotely.")
 
 
 @pytest.mark.parametrize("body", [
@@ -82,6 +102,10 @@ def test_hybrid_office_work_mode_still_conflicts():
 @pytest.mark.parametrize("body", [
     "This is a fully remote role. Office attendance is not required.",
     "Fully remote position. Office attendance is optional.",
+    "Office attendance is not required, but training is provided.",
+    "Office attendance not required for this role.",
+    "Office attendance is optional every day.",
+    "Office attendance is never required, even for training.",
     "Fully remote. There are no office days.",
     "Remote. We do not require office presence.",
     "Remote role. You will never be required to work on-site.",
@@ -95,9 +119,15 @@ def test_negated_office_attendance_is_no_conflict(body):
     "Remote-friendly culture, but office attendance is required twice a month.",
     "Remote. You will work 3 days per week in the office.",
     "Remote setup, office presence expected on Mondays.",
+    "Office attendance is not required every day, but is expected twice a week.",
+    "Office attendance not required daily, but expected on Mondays.",
+    "Office attendance isn't mandatory, but is still expected weekly.",
+    "Office presence is optional except during onboarding.",
+    "We do not require office attendance every day, only on Fridays.",
 ])
 def test_required_office_attendance_still_conflicts(body):
     assert not h.is_full_remote_only("Remote", body)
+    assert _hard_filter("Remote", body) == (False, "hybrid_or_not_explicit_remote")
 
 
 @pytest.mark.parametrize("label", [

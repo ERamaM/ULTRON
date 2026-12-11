@@ -57,7 +57,16 @@ def _term_pattern(term: str) -> re.Pattern[str]:
     return re.compile(r"\b" + re.escape(term) + r"\b", re.IGNORECASE)
 
 
-_REMOTE_OR_REMOTELY = re.compile(r"\bremote(?:ly)?\b", re.IGNORECASE)
+# Require a work predicate or a label for the adverb: duties such as monitoring equipment
+# remotely or designing remotely operated machinery say nothing about the applicant's workplace.
+_REMOTE_OR_WORK_ADVERB = re.compile(
+    r"\bremote\b|\bremotely[ \t-]+based\b"
+    r"|\b(?:work(?:s|ing)?|(?:you|team|role|position|job|employees?|candidates?)[ \t]+"
+    r"(?:(?:can|may|will|could)[ \t]+be|is|are)[ \t]+(?:based|located|performed|done))"
+    r"[ \t]+(?:(?:fully|entirely|100%)[ \t]+)?remotely\b"
+    r"|^[ \t]*(?:(?:fully|entirely|100%)[ \t]+)?remotely[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 # Match an explicit work-mode denial, excluding technical nouns ("no remote access/sensing") and hiring
 # qualifications ("no remote work experience required"). Horizontal spacing keeps the denial in one clause.
 _REMOTE_WORK_MODE = r"(?:(?:fully|entirely|100%)[ \t-]+)?remote"
@@ -137,14 +146,14 @@ def title_states_remote(title: str) -> bool:
 def has_remote_work_hint(text: str, *, adverb: bool = False) -> bool:
     """True when the text names remote work, ignoring "not remote" and bare "distributed".
 
-    With ``adverb``, "remotely" counts too ("Work remotely from anywhere", "100% remotely based"); the work-mode
-    decision reads it so, while a board header such as "we're hiring remotely" is no remote field on its own.
+    With ``adverb``, "remotely" counts in a work context ("Work remotely from anywhere", "100% remotely based").
+    A board header such as "we're hiring remotely" is no remote field on its own.
     """
     for term in REMOTE_HINT_TERMS:
         if term == "distributed team":
             pattern = _DISTRIBUTED_TEAM_HINT
         elif term == "remote" and adverb:
-            pattern = _REMOTE_OR_REMOTELY
+            pattern = _REMOTE_OR_WORK_ADVERB
         else:
             pattern = _term_pattern(term)
         for match in pattern.finditer(text):

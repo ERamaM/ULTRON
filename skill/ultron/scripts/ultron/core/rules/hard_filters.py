@@ -104,8 +104,16 @@ _NEGATED_DUTY_BEFORE_RE = re.compile(
     r"(?:(?:be|been|ever|any|to|have|work|working|require[ds]?|requiring|required|need(?:ed|s)?|expected)\s+){0,4}$"
 )
 _NEGATED_DUTY_AFTER_RE = re.compile(
-    r"\s+(?:(?:is|are)\s+(?:not|never)|isn't|aren't)\s+(?:required|mandatory|expected|needed|necessary)\b"
-    r"|\s+(?:is|are)\s+(?:entirely\s+|fully\s+)?optional\b"
+    r"\s+(?:(?:(?:is|are)\s+)?(?:not|never)|isn't|aren't)\s+(?:required|mandatory|expected|needed|necessary)\b"
+    r"|\s+(?:is|are)\s+(?:entirely\s+|fully\s+)?(?P<optional>optional)\b"
+)
+# A reduced requirement ("not required every day") still permits a mandatory office schedule.
+_DUTY_FREQUENCY_RE = re.compile(
+    r"[ \t]+(?:every|each|daily|weekly|regularly|on[ \t]+a[ \t]+(?:daily|weekly|regular)[ \t]+basis)\b"
+)
+_DUTY_EXCEPTION_RE = re.compile(
+    r",?[ \t]+(?:except|unless|but[ \t]+(?:(?:is|are|it[ \t]+is)[ \t]+)?(?:still[ \t]+)?"
+    r"(?:required|mandatory|expected|needed|necessary))\b"
 )
 # A day count describes a schedule unless the clause ties it to an attendance or remote-work limit.
 _ATTENDANCE_PLACE_RE = re.compile(
@@ -121,8 +129,13 @@ _DAYS_PER_WEEK_RE = re.compile(r"\b(?:\d+\s+)?days?\s*(?:/|per)\s*week\b")
 
 def _negated_duty(text: str, match: re.Match[str]) -> bool:
     """True when the attendance term at ``match`` is negated or optional (see ``_NEGATED_DUTY_BEFORE_RE``)."""
-    return (_NEGATED_DUTY_BEFORE_RE.search(text, max(0, match.start() - 60), match.start()) is not None
-            or _NEGATED_DUTY_AFTER_RE.match(text, match.end()) is not None)
+    after = _NEGATED_DUTY_AFTER_RE.match(text, match.end())
+    if not after and not _NEGATED_DUTY_BEFORE_RE.search(text, max(0, match.start() - 60), match.start()):
+        return False
+    end = after.end() if after else match.end()
+    if _DUTY_EXCEPTION_RE.match(text, end):
+        return False
+    return bool(after and after["optional"]) or _DUTY_FREQUENCY_RE.match(text, end) is None
 
 
 def _is_schedule_without_attendance(text: str, match: re.Match[str]) -> bool:
@@ -382,7 +395,7 @@ _ROMANCE_WORK_MODE_TERMS = tuple(sorted(
 def has_work_mode_evidence(remote_text: str, body_text: str) -> bool:
     """True when a posting says anything about its work mode, read with the same contextual checks as the decision.
 
-    "Remotely" is remote evidence; "hybrid cloud", an "onsite gym" or "in Office 365" are none. A posting with no
+    "Work remotely" is remote evidence; "hybrid cloud", an "onsite gym" or "in Office 365" are none. A posting with no
     evidence is left to the agent instead of being discarded as not remote.
     """
     remote_low = normalize_text(remote_text)

@@ -334,7 +334,6 @@ REMOTE_CONFLICT_NEGATION_TERMS = {
     "no relocation",
     "relocation not required",
     "without relocation",
-    "office attendance not required",
     "in-person optional",
     "no in-person requirement",
     "no in person requirement",

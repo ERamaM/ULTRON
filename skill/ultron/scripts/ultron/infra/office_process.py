@@ -183,7 +183,7 @@ def _run_posix(command: list[str], options: dict, timeout: float) -> int:
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, **options)
     try:
         return process.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except BaseException:
+    finally:
         if process.returncode is None:
             # Until the launcher is reaped its PID cannot be reused as a different process group's ID.
             try:
@@ -192,7 +192,6 @@ def _run_posix(command: list[str], options: dict, timeout: float) -> int:
                 with suppress(OSError):
                     process.kill()
             _wait_for_cleanup(process, time.monotonic() + _CLEANUP_SECONDS)
-        raise
 
 
 def run_isolated_converter(

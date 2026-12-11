@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from heapq import merge
 from itertools import pairwise
 from typing import Any, Literal
 
@@ -34,7 +35,10 @@ _PREFIX_CURRENCIES: dict[str, str] = {
     "dkk": "DKK",
     "r$": "BRL",
     "brl": "BRL",
+    "mx$": "MXN",
     "mxn": "MXN",
+    "nz$": "NZD",
+    "s$": "SGD",
     "inr": "INR",
     "₹": "INR",
 }
@@ -65,7 +69,8 @@ _EU_GROUPED = r"\d{1,3}(?:\.\d{3}){1,3}(?:,\d{1,2})?"
 _SPACE_GROUPED = "\\d{1,3}(?:[ \u00a0\u202f]\\d{3}){1,3}(?:,\\d{1,2})?"
 _UNGROUPED = r"\d{1,9}(?:[.,]\d{1,2})?"
 _NUM = rf"(?:{_SPACE_GROUPED}|{_US_GROUPED}|{_EU_GROUPED}|{_UNGROUPED})(?!\d|[.,]\d)"
-_PRE_TOKEN = r"(?:€|£|₹|US\$|CA\$|C\$|AU\$|A\$|R\$|\$|\b(?:EUR|USD|GBP|CHF|CAD|AUD|PLN|SEK|NOK|DKK|BRL|MXN|INR)\b)"
+_DOLLAR_TOKEN = r"(?<!\w)(?:" + "|".join(re.escape(token.upper()) for token in _PREFIX_CURRENCIES if token.endswith("$")) + ")"
+_PRE_TOKEN = rf"(?:€|£|₹|{_DOLLAR_TOKEN}|\b(?:EUR|USD|GBP|CHF|CAD|AUD|PLN|SEK|NOK|DKK|BRL|MXN|INR)\b)"
 _SUF_TOKEN = r"(?:€|£|zł|\b(?:EUR|USD|GBP|CHF|CAD|AUD|PLN|SEK|NOK|DKK|BRL|MXN|INR|zl)\b)"
 _RANGE_JOIN = r"[ \t]{0,3}(?:[-–—]{1,2}|\b(?:to|and|a|bis)\b)[ \t]{0,3}"
 _BENEFIT_COUNT = (
@@ -412,21 +417,24 @@ def _disclosure_context(clause: str, window: str, attached: str | None = None) -
     }
 
 
-def _dollar_currency(text: str, match: re.Match[str]) -> str:
+def _dollar_currency(text: str, match: re.Match[str], previous_end: int) -> tuple[str, int]:
     """Resolve a bare ``$`` amount to the ISO code written next to it, defaulting to USD."""
-    after = _DOLLAR_ISO_AFTER.match(text, match.end())
-    before = _DOLLAR_ISO_BEFORE.search(text[max(0, match.start() - 8) : match.start()])
-    found = after or before
-    return found.group("iso").upper() if found else "USD"
+    if after := _DOLLAR_ISO_AFTER.match(text, match.end()):
+        return after.group("iso").upper(), after.end()
+    before = _DOLLAR_ISO_BEFORE.search(text, max(previous_end, match.start() - 8), match.start())
+    return before.group("iso").upper() if before else "USD", match.end()
 
 
 def _build_salary_hit(
     text: str,
     match: re.Match[str],
     currency_map: dict[str, str],
+    previous_end: int,
 ) -> dict[str, Any] | None:
     token = match.group("curr").strip().lower()
-    currency = _dollar_currency(text, match) if token == "$" else currency_map.get(token)
+    currency, end = (
+        _dollar_currency(text, match, previous_end) if token == "$" else (currency_map.get(token), match.end())
+    )
     if not currency:
         return None
     if _SCALE_MILLION_RE.match(text[match.end() : match.end() + 20]):
@@ -481,7 +489,7 @@ def _build_salary_hit(
         "clause_geo_hint": detect_geo_hint(clause),
         **_disclosure_context(folded_clause, window, attached_basis(text[match.end():])),
         "snippet": str(redact(snippet)),
-        "span": (match.start(), match.end()),
+        "span": (match.start(), end),
     }
 
 
@@ -491,17 +499,14 @@ def extract_salaries_from_text(text: str) -> list[dict[str, Any]]:
     if not body.strip():
         return []
     hits: list[dict[str, Any]] = []
-    occupied: list[tuple[int, int]] = []
-    for pattern, cmap in ((_PREFIX_SALARY_RE, _PREFIX_CURRENCIES), (_SUFFIX_SALARY_RE, _SUFFIX_CURRENCIES)):
-        for match in pattern.finditer(body):
-            s, e = match.span()
-            if any(not (e <= os_ or s >= oe) for os_, oe in occupied):
-                continue
-            hit = _build_salary_hit(body, match, cmap)
-            if hit is not None:
-                occupied.append(hit["span"])
-                hits.append(hit)
-    hits.sort(key=lambda hit: hit["span"][0])
-    for hit in hits:
-        del hit["span"]
+    prefix_matches = ((match, _PREFIX_CURRENCIES) for match in _PREFIX_SALARY_RE.finditer(body))
+    suffix_matches = ((match, _SUFFIX_CURRENCIES) for match in _SUFFIX_SALARY_RE.finditer(body))
+    previous_end = 0
+    # In "60,000 EUR 120,000 USD", EUR belongs to the first complete disclosure.
+    for match, currency_map in merge(prefix_matches, suffix_matches, key=lambda entry: entry[0].start()):
+        if match.start() < previous_end:
+            continue
+        if hit := _build_salary_hit(body, match, currency_map, previous_end):
+            _, previous_end = hit.pop("span")
+            hits.append(hit)
     return hits

@@ -81,3 +81,21 @@ def value_after_location_label(lines: list[str]) -> str:
             if _plausible_value(clean):
                 return clean
     return ""
+
+
+
+_WORK_LOCATION_FIELD_RE = re.compile(r"(?:primary |job |work )?location")
+
+
+def explicit_work_location(text: str) -> str:
+    """Read an unambiguous inline job-location field from a posting description."""
+    locations: dict[str, str] = {}
+    for line in text.splitlines():
+        label, separator, value = line.partition(":")
+        if not separator or not _WORK_LOCATION_FIELD_RE.fullmatch(collapse_whitespace(label).casefold()):
+            continue
+        place = collapse_whitespace(value)
+        # A labelled country can end in a field word, as in "United States".
+        if _plausible_value(place) or (len(place) <= _MAX_VALUE_CHARS and reads_as_place_name(place)):
+            locations.setdefault(place.casefold(), place)
+    return next(iter(locations.values())) if len(locations) == 1 else ""

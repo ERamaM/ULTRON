@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -82,7 +83,7 @@ def test_piped_install_removes_downloaded_source_and_keeps_exit_code(tmp_path, r
     _fake_tool(bin_dir, "curl", f'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && cp "{archive.as_posix()}" "$2"; '
                                 'shift; done')
     # The fake installer drains stdin, as a prompt would: the rest of a piped script must not be consumed.
-    _fake_tool(bin_dir, "uv", 'cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
+    _fake_tool(bin_dir, "uv", 'if [ "$7" = -I ]; then exit 0; fi; cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
                               '[ "$found" = 1 ] || exit 99; echo ran >&2; '
                               'echo \'{"original_report":true}\'; '
                               f'exit {rc}')
@@ -209,3 +210,50 @@ def test_uv_failure_before_install_py_emits_json(tmp_path):
     assert b"synthetic uv failure" in result.stderr
     assert json.loads(result.stdout)["error"] == "bootstrap_failed"
     assert list(temp.iterdir()) == []
+
+
+@pytest.mark.parametrize("rc", [0, 29])
+@pytest.mark.parametrize("report", ["", "not a report", '{}\n{}', "[]", '{"number": NaN}'])
+def test_local_installer_invalid_report_falls_back_to_one_object(tmp_path, rc, report):
+    source = tmp_path / "checkout"
+    skill = source / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (source / "install.py").touch()
+    shutil.copyfile(REPO / "install.sh", source / "install.sh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "calls"
+    _fake_tool(bin_dir, "uv", 'if [ "$7" = -I ]; then exec "$ULTRON_TEST_PYTHON" "$7" "$8" "$9"; fi\n'
+                              f'echo installer >> "{marker.as_posix()}"; printf "%s" "$ULTRON_TEST_REPORT"; '
+                              f'echo synthetic diagnostic >&2; exit {rc}')
+    env = _offline_env(bin_dir, tmp_path / "home", ULTRON_TEST_REPORT=report,
+                       ULTRON_TEST_PYTHON=Path(sys.executable).as_posix())
+
+    result = subprocess.run([SH, "./install.sh"], cwd=source, env=env, capture_output=True,
+                            timeout=30, check=False)
+
+    assert result.returncode == (rc or 1)
+    assert b"synthetic diagnostic" in result.stderr
+    assert json.loads(result.stdout)["error"] == "bootstrap_failed"
+    assert marker.read_text(encoding="utf-8").splitlines() == ["installer"]
+
+
+def test_local_installer_works_without_home(tmp_path):
+    source = tmp_path / "checkout"
+    skill = source / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (source / "install.py").touch()
+    shutil.copyfile(REPO / "install.sh", source / "install.sh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _fake_tool(bin_dir, "uv", 'if [ "$7" = -I ]; then exec "$ULTRON_TEST_PYTHON" "$7" "$8" "$9"; fi\n'
+                              'printf "%s\\n" \'{"installed":true}\'')
+    env = _offline_env(bin_dir, tmp_path / "home", ULTRON_TEST_PYTHON=Path(sys.executable).as_posix())
+
+    result = subprocess.run([SH, "-c", 'unset HOME; exec "$1" ./install.sh', "no-home", SH],
+                            cwd=source, env=env, capture_output=True, timeout=30, check=False)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert json.loads(result.stdout) == {"installed": True}

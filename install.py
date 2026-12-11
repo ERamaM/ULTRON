@@ -1129,6 +1129,10 @@ def run_uninstall(*, scope: str, project: Path | None, platforms: list[str], pur
 
 
 class _Parser(argparse.ArgumentParser):
+    def print_help(self, file=None):
+        """Emit CLI help as a JSON object so the bootstrap can pass it through."""
+        print(json.dumps({"help": self.format_help()}), file=file)
+
     def error(self, message: str):  # stdout must stay a single JSON object
         raise UsageError(message)
 

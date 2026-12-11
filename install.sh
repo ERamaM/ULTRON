@@ -10,16 +10,18 @@ ULTRON_REPO="${ULTRON_REPO:-https://github.com/ERamaM/ULTRON}"
 ULTRON_REF="${ULTRON_REF:-main}"
 
 fail() {
+    trap '' INT TERM HUP
     # All callers pass fixed messages without JSON metacharacters.
     printf '{"error":"bootstrap_failed","detail":"%s"}\n' "$1"
     exit 1
 }
 
 prepend_path() {
+    [ -n "${HOME:-}" ] || return 0
     for bin_dir in "$HOME/.local/bin" "$HOME/.cargo/bin"; do
-        case ":$PATH:" in
+        case ":${PATH-}:" in
             *":$bin_dir:"*) ;;
-            *) [ -d "$bin_dir" ] && PATH="$bin_dir:$PATH" ;;
+            *) [ -d "$bin_dir" ] && PATH="$bin_dir${PATH:+:$PATH}" ;;
         esac
     done
     export PATH
@@ -67,8 +69,7 @@ install_uv() {
         fail "curl or wget is required to install uv."
     fi
     sh "$uv_installer" >&2 || fail "The standalone uv installer failed."
-    PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-    export PATH
+    prepend_path
     if ! command -v uv >/dev/null 2>&1; then
         fail "Standalone uv installed but was not found on PATH."
     fi
@@ -90,6 +91,7 @@ cleanup() {
 
 # shellcheck disable=SC2329 # invoked from a trap
 stop_bootstrap() {
+    trap '' INT TERM HUP
     printf '%s\n' '{"error":"terminated","detail":"ULTRON bootstrap was interrupted."}'
     exit "$1"
 }
@@ -192,6 +194,24 @@ run_installer() {
     return "$status"
 }
 
+validate_report() {
+    [ -s "$INSTALLER_REPORT" ] || return 1
+    # Match the PowerShell bootstrap's strict validation using the selected runtime.
+    "$@" -I -c '
+import json
+import sys
+
+def reject_constant(value):
+    raise ValueError(value)
+
+try:
+    data = json.loads(sys.stdin.buffer.read().decode(), parse_constant=reject_constant)
+except (ValueError, RecursionError):
+    sys.exit(1)
+sys.exit(0 if isinstance(data, dict) else 1)
+' <"$INSTALLER_REPORT" >/dev/null 2>&1
+}
+
 # `|| rc=$?` keeps `set -e` from exiting before the installer's exit code is captured. The braces make the
 # shell read the whole tail before running anything, so under `curl | sh` a child that reads stdin cannot
 # swallow the final `exit` and turn a failure into exit 0.
@@ -199,18 +219,30 @@ run_installer() {
     ensure_tmp_dir
     INSTALLER_REPORT="$TMP_DIR/install-report"
     rc=0
-    if command -v uv >/dev/null 2>&1; then
-        run_installer uv run --python ">=3.12" --no-project "$SRC_DIR/install.py" "$@" || rc=$?
-    elif PY_BIN=$(find_python); then
-        run_installer "$PY_BIN" "$SRC_DIR/install.py" "$@" || rc=$?
-    else
-        install_uv
-        run_installer uv run --python 3.12 --no-project "$SRC_DIR/install.py" "$@" || rc=$?
+    uv_python=">=3.12"
+    if ! command -v uv >/dev/null 2>&1; then
+        if PY_BIN=$(find_python); then
+            uv_python=""
+        else
+            install_uv
+            uv_python="3.12"
+        fi
     fi
-    if [ -s "$INSTALLER_REPORT" ]; then
+    valid_report=0
+    if [ -n "$uv_python" ]; then
+        run_installer uv run --python "$uv_python" --no-project "$SRC_DIR/install.py" "$@" || rc=$?
+        validate_report uv run --python "$uv_python" --no-project --offline python && valid_report=1
+    else
+        run_installer "$PY_BIN" "$SRC_DIR/install.py" "$@" || rc=$?
+        validate_report "$PY_BIN" && valid_report=1
+    fi
+    # Terminal output must stay one object even if the caller now interrupts the wrapper.
+    trap '' INT TERM HUP
+    if [ "$valid_report" -eq 1 ]; then
         cat -- "$INSTALLER_REPORT"
-    elif [ "$rc" -ne 0 ]; then
-        printf '{"error":"bootstrap_failed","detail":"Installer exited with code %s before writing a report."}\n' "$rc"
+    else
+        printf '{"error":"bootstrap_failed","detail":"Installer exited with code %s without a valid JSON report."}\n' "$rc"
+        [ "$rc" -ne 0 ] || rc=1
     fi
     exit "$rc"
 }

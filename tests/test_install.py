@@ -65,6 +65,16 @@ def test_install_dev_creates_targets(tmp_path):
         assert '& "' in runtime  # tells PowerShell users to quote the executable path
 
 
+def test_installer_help_is_a_single_json_report():
+    result = subprocess.run([sys.executable, str(REPO / "install.py"), "--help"],
+                            capture_output=True, timeout=30, check=False)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    report = json.loads(result.stdout)
+    assert "--project" in report["help"]
+    assert "--uninstall" in report["help"]
+
+
 def test_old_python_is_rejected_with_json(installer, capsys, monkeypatch):
     monkeypatch.setattr(installer.sys, "version_info", (3, 11, 9))
     assert installer.main(["--dev"]) == 1

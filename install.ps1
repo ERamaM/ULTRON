@@ -68,26 +68,35 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 --project D:\my-project
 
     function Test-InstallerReport([string]$Report, [string]$Executable, [string[]]$LauncherArgs) {
         if ([string]::IsNullOrWhiteSpace($Report)) { return $false }
-        # Match the POSIX bootstrap's strict validation using the selected runtime.
+        # Match the POSIX bootstrap's file-based JSON validation using the selected runtime.
         $check = @'
 import json
 import sys
+from pathlib import Path
 
 def reject_constant(value):
     raise ValueError(value)
 
 try:
-    data = json.loads(sys.stdin.buffer.read().decode(), parse_constant=reject_constant)
-except (ValueError, RecursionError):
+    raw = Path(sys.argv[1]).read_bytes().decode()
+    data = json.loads(raw, parse_constant=reject_constant)
+except (OSError, ValueError, RecursionError):
     sys.exit(1)
 sys.exit(0 if isinstance(data, dict) else 1)
 '@
-        $OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $reportFile = $null
         try {
-            $Report | & $Executable @LauncherArgs -I -c $check 1>$null 2>$null
+            # Explicit encoding avoids PowerShell's native stdin encoding and handle differences.
+            $reportFile = [IO.Path]::GetTempFileName()
+            [IO.File]::WriteAllText($reportFile, $Report, [Text.UTF8Encoding]::new($false))
+            & $Executable @LauncherArgs -I -c $check $reportFile 1>$null 2>$null
             return $LASTEXITCODE -eq 0
         } catch {
             return $false
+        } finally {
+            if ($reportFile) {
+                Remove-Item -LiteralPath $reportFile -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 

@@ -196,20 +196,23 @@ run_installer() {
 
 validate_report() {
     [ -s "$INSTALLER_REPORT" ] || return 1
-    # Match the PowerShell bootstrap's strict validation using the selected runtime.
+    # Open the report by path so the validator does not redirect the piped shell's stdin.
+    # Match the PowerShell bootstrap's strict JSON validation using the selected runtime.
     "$@" -I -c '
 import json
 import sys
+from pathlib import Path
 
 def reject_constant(value):
     raise ValueError(value)
 
 try:
-    data = json.loads(sys.stdin.buffer.read().decode(), parse_constant=reject_constant)
-except (ValueError, RecursionError):
+    raw = Path(sys.argv[1]).read_bytes().decode()
+    data = json.loads(raw, parse_constant=reject_constant)
+except (OSError, ValueError, RecursionError):
     sys.exit(1)
 sys.exit(0 if isinstance(data, dict) else 1)
-' <"$INSTALLER_REPORT" >/dev/null 2>&1
+' "$INSTALLER_REPORT" >/dev/null 2>&1
 }
 
 # `|| rc=$?` keeps `set -e` from exiting before the installer's exit code is captured. The braces make the

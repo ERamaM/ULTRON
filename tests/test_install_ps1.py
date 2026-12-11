@@ -179,7 +179,7 @@ public static class SyntheticUv {
     public static int Main(string[] args) {
         if (args.Length > 6 && args[6] == "-I") {
             var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("ULTRON_TEST_PYTHON"));
-            start.Arguments = "-I -c " + (char)34 + args[8] + (char)34;
+            start.Arguments = "-I -c " + (char)34 + args[8] + (char)34 + " " + (char)34 + args[9] + (char)34;
             start.UseShellExecute = false;
             using (var validator = Process.Start(start)) {
                 validator.WaitForExit();
@@ -263,7 +263,8 @@ def test_invalid_installer_report_falls_back_to_one_object(tmp_path, exit_code, 
 function Invoke-WebRequest { throw 'unexpected download from offline fixture' }
 function Invoke-TestUv {
     if ($args[6] -eq '-I') {
-        $input | & $env:ULTRON_TEST_PYTHON -I -c $args[8]
+        Set-Content -LiteralPath (Join-Path $PSScriptRoot 'report-path') -Value $args[9] -Encoding UTF8
+        & $env:ULTRON_TEST_PYTHON -I -c $args[8] $args[9]
         return
     }
     Add-Content -Path (Join-Path $PSScriptRoot 'calls') -Value 'installer'
@@ -289,3 +290,8 @@ exit $LASTEXITCODE
     assert b"synthetic diagnostic" in result.stderr
     assert json.loads(result.stdout)["error"] == "bootstrap_failed"
     assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == ["installer"]
+    report_path = tmp_path / "report-path"
+    if report:
+        assert not Path(report_path.read_text(encoding="utf-8-sig").strip()).exists()
+    else:
+        assert not report_path.exists()

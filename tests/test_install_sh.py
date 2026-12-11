@@ -29,11 +29,13 @@ def _test_shell() -> str | None:
 
 SH = _test_shell()
 pytestmark = pytest.mark.skipif(SH is None, reason="POSIX sh not available")
+_UV_REPORT_CHECK = 'if [ "$7" = -I ]; then exec "$ULTRON_TEST_PYTHON" "$7" "$8" "$9" "${10}"; fi\n'
 
 
 def _offline_env(bin_dir: Path, home: Path, **overrides: str) -> dict[str, str]:
     env = {**os.environ, "HOME": str(home), "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]),
-           "ULTRON_REPO": "offline-fixture-invalid://ultron", "UV_OFFLINE": "1", **overrides}
+           "ULTRON_REPO": "offline-fixture-invalid://ultron", "UV_OFFLINE": "1",
+           "ULTRON_TEST_PYTHON": Path(sys.executable).as_posix(), **overrides}
     assert (bin_dir / "uv").is_file()
     # Resolve each stub in the same shell used for the bootstrap. -ef also accepts the MSYS spelling
     # of a Windows path. A missing or shadowed stub fails before any installer script can run.
@@ -83,7 +85,7 @@ def test_piped_install_removes_downloaded_source_and_keeps_exit_code(tmp_path, r
     _fake_tool(bin_dir, "curl", f'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && cp "{archive.as_posix()}" "$2"; '
                                 'shift; done')
     # The fake installer drains stdin, as a prompt would: the rest of a piped script must not be consumed.
-    _fake_tool(bin_dir, "uv", 'if [ "$7" = -I ]; then exit 0; fi; cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
+    _fake_tool(bin_dir, "uv", _UV_REPORT_CHECK + 'cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
                               '[ "$found" = 1 ] || exit 99; echo ran >&2; '
                               'echo \'{"original_report":true}\'; '
                               f'exit {rc}')
@@ -224,11 +226,10 @@ def test_local_installer_invalid_report_falls_back_to_one_object(tmp_path, rc, r
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     marker = tmp_path / "calls"
-    _fake_tool(bin_dir, "uv", 'if [ "$7" = -I ]; then exec "$ULTRON_TEST_PYTHON" "$7" "$8" "$9"; fi\n'
+    _fake_tool(bin_dir, "uv", _UV_REPORT_CHECK +
                               f'echo installer >> "{marker.as_posix()}"; printf "%s" "$ULTRON_TEST_REPORT"; '
                               f'echo synthetic diagnostic >&2; exit {rc}')
-    env = _offline_env(bin_dir, tmp_path / "home", ULTRON_TEST_REPORT=report,
-                       ULTRON_TEST_PYTHON=Path(sys.executable).as_posix())
+    env = _offline_env(bin_dir, tmp_path / "home", ULTRON_TEST_REPORT=report)
 
     result = subprocess.run([SH, "./install.sh"], cwd=source, env=env, capture_output=True,
                             timeout=30, check=False)
@@ -248,9 +249,9 @@ def test_local_installer_works_without_home(tmp_path):
     shutil.copyfile(REPO / "install.sh", source / "install.sh")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    _fake_tool(bin_dir, "uv", 'if [ "$7" = -I ]; then exec "$ULTRON_TEST_PYTHON" "$7" "$8" "$9"; fi\n'
+    _fake_tool(bin_dir, "uv", _UV_REPORT_CHECK +
                               'printf "%s\\n" \'{"installed":true}\'')
-    env = _offline_env(bin_dir, tmp_path / "home", ULTRON_TEST_PYTHON=Path(sys.executable).as_posix())
+    env = _offline_env(bin_dir, tmp_path / "home")
 
     result = subprocess.run([SH, "-c", 'unset HOME; exec "$1" ./install.sh', "no-home", SH],
                             cwd=source, env=env, capture_output=True, timeout=30, check=False)

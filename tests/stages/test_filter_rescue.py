@@ -290,6 +290,48 @@ def test_role_family_discard_needs_the_profiles_family_in_its_title(capsys):
     assert out["rescued_discards"] == 1
 
 
+@pytest.mark.parametrize(("cap", "rescued_ids"), [
+    (1, ["exact"]),
+    (2, ["exact", "exact-later"]),
+    (3, ["exact", "exact-later", "weak"]),
+])
+def test_zero_score_role_discard_cannot_displace_an_eligible_web_find(monkeypatch, cap, rescued_ids):
+    monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", cap)
+    profile = {"criteria": {
+        "role_focus_terms": ["science teacher", "physics teacher"],
+        "target_titles": ["science teacher", "physics teacher"],
+        "role_ambiguity_terms": ["teacher"],
+        "location_scope": {"preferred": ["England"], "eligibility_terms": ["England"]},
+        "remote_policy": {"required": "any"},
+    }}
+
+    def posting(key, title, location, domain, source, body):
+        return {
+            "identity_key": key,
+            "candidate": {"source_type": source},
+            "job": {
+                "title": title, "company": key, "location": location, "body_text": body,
+                "domain": domain, "apply_url": f"https://{domain}/jobs/{key}", "apply_available": True,
+            },
+        }
+
+    rows = [
+        posting("weak", "Teacher of Computer Science", "England", "boards.greenhouse.io", "ats_api",
+                "Teach this subject to secondary pupils. Applications are open."),
+        posting("exact", "Science Teacher", "Example Campus", "employer.example", "web_search",
+                "We are seeking a science teacher to teach secondary pupils. Applications are open."),
+        posting("exact-later", "Physics Teacher", "Example Campus", "other.example", "web_search",
+                "We are seeking a physics teacher to prepare lessons for secondary pupils. Applications are open."),
+    ]
+
+    kept, ambiguous, discarded, _ = filter_stage.classify_postings(rows, profile, 50)
+    assert not kept
+    assert [entry["identity_key"] for entry in ambiguous if "rescued_discard" in entry] == rescued_ids
+    semantic_ids = {entry["identity_key"] for entry in ambiguous if "semantic_rescue" in entry}
+    assert semantic_ids == ({"weak"} if cap < 3 else set())
+    assert {entry["identity_key"] for entry in discarded} == {"exact", "exact-later"} - set(rescued_ids)
+
+
 def test_rows_without_a_home_place_take_at_most_their_share(monkeypatch):
     # Live finance runs: every rescue slot went to rows naming no home place. Home-place rows keep the full cap.
     monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)

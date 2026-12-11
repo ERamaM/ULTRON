@@ -468,6 +468,7 @@ def classify_postings(
     ambiguous: list[dict] = []
     discarded: list[dict] = []
     rescue_candidates: list[tuple[int, float, int, dict, dict]] = []
+    weak_role_rescues: set[int] = set()
     role_discards: list[_RoleDiscard] = []
     titles: list[str] = []
     reasons: Counter[str] = Counter()
@@ -534,6 +535,8 @@ def classify_postings(
                         "ambiguity": score,
                         "rescued_discard": {"reason": reason, "stage": decision["stage"]},
                     }
+                    if evaluation.discard_category == "role_family" and result["_signals"].role_score <= 0:
+                        weak_role_rescues.add(order)
                     rescue_candidates.append((location_order(job, profile.get("criteria")),
                                               score, order, entry, discard))
                     continue
@@ -564,11 +567,9 @@ def classify_postings(
         else:
             kept.append(entry)
 
-    # Borderline evaluator-stage discards go to the agent, at most MAX_RESCUED_DISCARDS (MAX_RESCUED_AWAY_FROM_HOME
-    # without a home place) and one per role: rows open
-    # to the profile's homes first (issue #177), then highest ambiguity; the rest stay discarded in their original
-    # order.
-    rescue_candidates.sort(key=lambda item: (item[0], -item[1], item[2]))
+    # A role-family discard without positive role evidence can use spare capacity. Within each tier,
+    # prioritize home places, then higher ambiguity, and keep source order for ties (issue #177).
+    rescue_candidates.sort(key=lambda item: (item[2] in weak_role_rescues, item[0], -item[1], item[2]))
     rescued, left = _take_rescues(rescue_candidates)
     ambiguous.extend(rescued)
     for discard in left:

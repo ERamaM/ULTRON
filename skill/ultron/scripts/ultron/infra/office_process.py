@@ -220,6 +220,7 @@ def _stop_posix_worker(worker: subprocess.Popen) -> None:
     try:
         os.killpg(worker.pid, signal.SIGKILL)
     except ProcessLookupError:
+        # No process in the conversion group remains signalable.
         pass
     except OSError:
         with suppress(OSError):

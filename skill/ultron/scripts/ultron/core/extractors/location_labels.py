@@ -84,6 +84,28 @@ def value_after_location_label(lines: list[str]) -> str:
 
 
 
+_POSTAL_STREET_RE = re.compile(r"[^\W\d_][\w .'-]{0,60} [0-9]{1,5}[a-z]?", re.IGNORECASE)
+_MAX_POSTAL_HEADER_LINES = 12
+
+
+def postal_location_after_hybrid(lines: list[str]) -> str:
+    """Read the locality from a street and postal code directly after a header's Hybrid badge."""
+    for label, address in pairwise(lines[:_MAX_POSTAL_HEADER_LINES]):
+        if label.casefold() != "hybrid":
+            continue
+        street, comma, postal = collapse_whitespace(address[:_MAX_VALUE_CHARS + 1]).partition(",")
+        postcode, _, locality = postal.strip().partition(" ")
+        if (
+            len(address) <= _MAX_VALUE_CHARS
+            and comma
+            and _POSTAL_STREET_RE.fullmatch(street)
+            and len(postcode) == 5 and postcode.isascii() and postcode.isdigit()
+            and locality[:1].isupper() and locality.replace(" ", "").replace("-", "").isalpha()
+        ):
+            return locality
+    return ""
+
+
 _WORK_LOCATION_FIELD_RE = re.compile(r"(?:primary |job |work )?location")
 
 

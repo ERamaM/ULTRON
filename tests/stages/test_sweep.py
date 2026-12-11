@@ -446,3 +446,89 @@ def test_native_candidates_and_discover_respect_the_sweep_lock(requests_log, tmp
 
     assert not (runs.run_dir(run_id) / "candidates.jsonl").exists()
     assert not requests_log
+
+
+@pytest.mark.parametrize(("interrupted", "adds_candidate"), [
+    (False, False), (True, False), (False, True), (True, True),
+])
+def test_sweep_recovers_feed_demand_after_standalone_legacy_stages(
+    requests_log, interrupted, adds_candidate, monkeypatch,
+):
+    from ultron.stages import discover
+    from ultron.stages.discover import DEMAND_BOARDS_FILE, discover_ats
+    from ultron.stages.fetch import fetch
+
+    run_id = _new_run()
+    path = runs.run_dir(run_id)
+    url = "https://boards.greenhouse.io/acme/jobs/4012345"
+    new_url = "https://boards.greenhouse.io/acme/jobs/4012346"
+    board_grows = False
+    board_requests = []
+
+    def handler(request):
+        requests_log.append(str(request.url))
+        if str(request.url) in {url, new_url}:
+            return httpx.Response(200, text=PAGE)
+        if request.url.path in {"/v1/boards/acme/jobs/4012345", "/v1/boards/acme/jobs/4012346"}:
+            return httpx.Response(200, json={})  # Exercise the supported page fallback.
+        assert request.url.path == "/v1/boards/acme/jobs"
+        board_requests.append(str(request.url))
+        postings = [{
+            "id": 4012345, "title": "Senior ML Engineer", "absolute_url": url, "location": {"name": "Remote - Spain"},
+        }]
+        if board_grows:
+            postings.append({**postings[0], "id": 4012346, "absolute_url": new_url})
+        return httpx.Response(200, json={"jobs": postings})
+
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+        sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+    runs.write_jsonl(path / "candidates.jsonl", [{
+        "query_id": "feed:remotive", "query": "", "source_url": url, "normalized_url": url,
+        "domain": "boards.greenhouse.io", "source_type": "feed:remotive", "source_key": "feed:remotive",
+        "ats_title": "Senior ML Engineer",
+    }])
+    runs.mark_stage(run_id, "discover_feeds")
+    assert fetch(run_id)["fetched"] == 1
+    [posting] = runs.read_jsonl(path / "postings.jsonl")
+    assert posting["candidate"]["source_type"] == "feed:remotive"
+    assert posting["job"]["apply_url"] == url
+
+    # These standalone commands predate saved sweep digests and demand snapshots.
+    assert discover_ats(run_id)["demand_boards"] == 1
+    (path / DEMAND_BOARDS_FILE).unlink()
+    assert not (path / SWEEP_STATE_FILE).exists()
+    assert all(row["source_type"] == "ats_api" for row in runs.read_jsonl(path / "candidates.jsonl"))
+
+    evaluations = path / "evaluations.jsonl"
+    runs.write_jsonl(evaluations, [{"identity_key": "existing", "evaluation": {}}])
+    board_grows = adds_candidate
+    requests_log.clear()
+    board_requests.clear()
+    if interrupted:
+        def stop_after_saving_demand(*_args, **_kwargs):
+            assert (path / DEMAND_BOARDS_FILE).is_file()
+            raise RuntimeError("synthetic stop before the board request")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(discover, "_sweep_selected", stop_after_saving_demand)
+            with pytest.raises(RuntimeError, match="synthetic stop"):
+                sweep_run(run_id)
+        assert requests_log == []
+
+    recovered = sweep_run(run_id)
+    assert recovered["stages"]["discover"]["demand_boards"] == 1
+    assert len(board_requests) == 1
+    assert runs.read_jsonl(path / DEMAND_BOARDS_FILE) == [{"board": "greenhouse:acme"}]
+    if adds_candidate:
+        assert new_url in {row["job"]["apply_url"] for row in runs.read_jsonl(path / "postings.jsonl")}
+        assert recovered["stages"]["fetch"]["evaluations_cleared"] == 1
+        assert not evaluations.exists()
+    else:
+        assert requests_log == board_requests
+        assert evaluations.is_file()
+
+    requests_log.clear()
+    assert sweep_run(run_id)["ran"] == []
+    assert requests_log == []

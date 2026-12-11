@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.extractors.text import BODY_SCAN_LIMIT, EVIDENCE_SENTENCE_BREAK, collapse_whitespace
-from ultron.core.extractors.text import evidence_sentences as evidence_sentences  # noqa: PLC0414 - existing import path
 from ultron.core.models import ExtractedJob
 from ultron.core.ranker.lexical import role_evidence_terms
 from ultron.core.rules.geography import build_geo_body_excerpt

@@ -36,13 +36,19 @@ _DISCLOSURE_FIELDS = ("currency", "period", "low", "high", "markets", "compensat
 
 def evaluation_salary_evidence(body: str) -> dict:
     """Return bounded, source-backed pay bands in the stated period for an evaluation item."""
-    hits = extract_salaries_from_text(body[:SALARY_SCAN_CHARS])
+    truncated = len(body) > SALARY_SCAN_CHARS
+    text = body[:SALARY_SCAN_CHARS]
+    if truncated:
+        # Keep completed lines and sentences. A partial range can parse as a valid single salary.
+        boundary = max(text.rfind(delimiter) for delimiter in ("\n", ". ", "! ", "? "))
+        text = text[: boundary + 1]
+    hits = extract_salaries_from_text(text)
     evidence = {}
     if hits:
         evidence["salary_disclosures"] = [
             {field: hit[field] for field in _DISCLOSURE_FIELDS if hit.get(field) is not None}
             for hit in hits[:_MAX_EVALUATION_DISCLOSURES]
         ]
-    if len(hits) > _MAX_EVALUATION_DISCLOSURES or len(body) > SALARY_SCAN_CHARS:
+    if len(hits) > _MAX_EVALUATION_DISCLOSURES or truncated:
         evidence["salary_disclosures_omitted"] = True
     return evidence

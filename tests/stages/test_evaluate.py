@@ -359,3 +359,15 @@ def test_pending_bounds_decision_evidence_for_larger_posting(capsys):
     assert all(quote in requirements for quote in evidence["requirement_quotes"])
     assert evidence["salary_disclosures_omitted"] is True
     assert len(evidence["salary_disclosures"]) == 4
+
+
+
+def test_salary_evidence_omits_a_range_cut_at_the_scan_boundary():
+    from ultron.salary.display import SALARY_SCAN_CHARS, evaluation_salary_evidence
+
+    completed = "Annual base salary: USD 130,000 - 150,000 per year. "
+    partial = "Annual base salary: USD 90,000"
+    text = completed + " " * (SALARY_SCAN_CHARS - len(completed) - len(partial)) + partial + " - 120,000 per year."
+    evidence = evaluation_salary_evidence(text)
+    assert evidence["salary_disclosures_omitted"] is True
+    assert [(item["low"], item["high"]) for item in evidence["salary_disclosures"]] == [(130_000, 150_000)]

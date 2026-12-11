@@ -480,6 +480,52 @@ def test_pool_splits_an_old_unscoped_greenhouse_id_across_regions(session, repor
     assert ac.load_state(session)["superseded_labels"] == {"j-legacy": [keep]}
 
 
+def test_legacy_requisition_split_requires_fresh_judgments(session, reports_dir, capsys):
+    from ultron.core.job_identity import canonical_job_identity
+
+    first = {**_row(1), "apply_url": "https://jobs.lever.co/acme/12345678-9abc-4def-b012-001122334455"}
+    second = {**first, "apply_url": "https://jobs.lever.co/acme/02345678-9abc-4def-b012-001122334455"}
+    cost = {"tokens": 100, "tool_calls": 5, "seconds": 20}
+    state = ac.load_state(session)
+    state["arms"] = {
+        arm: {str(rep): {"rows": [row], "cost": cost} for rep in range(1, 4)}
+        for arm, row in (("baseline", second), ("ultron", first))
+    }
+    state["job_ids"] = {"id:" + canonical_job_identity(row["apply_url"]).identity_key: "j-legacy"
+                        for row in (first, second)}
+    ac.save_state(state)
+    keep = {"relevant": True, "open": True, "eligible": True, "role_fit": True}
+    labels_path = reports_dir / f"{session}.labels.yaml"
+    labels_path.write_text(yaml.safe_dump({"session": session, "jobs": [{"id": "j-legacy", **keep}]}), encoding="utf-8")
+
+    assert ac.main(["score", "--session", session, "--allow-partial"]) == 2
+    assert "run pool again" in json.loads(capsys.readouterr().out)["error"]
+    assert ac.main(["trace", "--session", session, "--arm", "ultron"]) == 2
+    assert "merged or split" in json.loads(capsys.readouterr().out)["error"]
+
+    result = ac.pool(session)
+    assert result["jobs"] == result["pending"] == 2
+    assert set(result["relabel_ids"][0]) == set(ac.load_labels(session))
+    assert ac.load_state(session)["superseded_labels"] == {"j-legacy": [keep]}
+
+    ac.spotcheck(session, 1)
+    spot_path = reports_dir / f"{session}.spotcheck.yaml"
+    spot = yaml.safe_load(spot_path.read_text(encoding="utf-8"))
+    [sample] = spot["jobs"]
+    sample["relevant"] = sample["variants"][0]["apply_url"] == first["apply_url"]
+    spot_path.write_text(yaml.safe_dump(spot), encoding="utf-8")
+    labels = yaml.safe_load(labels_path.read_text(encoding="utf-8"))
+    next(job for job in labels["jobs"] if job["id"] == sample["id"]).update(keep, relevant=sample["relevant"])
+    labels_path.write_text(yaml.safe_dump(labels), encoding="utf-8")
+    with pytest.raises(ac.ComparisonError, match="1 jobs still have pending labels"):
+        ac.score(session, output=None)
+
+    _label_all(reports_dir, session, {first["apply_url"]})
+    report = ac.score(session, output=None)
+    assert report["complete"] is True
+    assert report["pool"] == {"jobs": 2, "relevant": 1}
+
+
 def test_score_end_to_end(session, home, reports_dir):
     _full_experiment(session, home, reports_dir)
     _label_all(reports_dir, session, {"https://jobs.example.test/1", "https://jobs.example.test/3"})

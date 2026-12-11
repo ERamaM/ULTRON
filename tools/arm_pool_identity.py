@@ -1,15 +1,22 @@
-"""Conservative Greenhouse identity evidence for blind experiment pooling."""
+"""Explicit ATS requisition identities and conservative aliases for blind experiments."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
 from ultron.core.ats.board_policy import board_is_valid
-from ultron.core.ats.registry import GREENHOUSE_BOARD_HOSTS, GREENHOUSE_RESERVED
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.ats.identity import seed_identity
+from ultron.core.ats.registry import (
+    GREENHOUSE_BOARD_HOSTS,
+    GREENHOUSE_RESERVED,
+    extract_seed_from_url,
+    infer_vendor_from_host,
+)
+from ultron.core.job_identity import CanonicalJobIdentity, canonical_job_identity
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.seeds.naming import registrable_domain
@@ -23,6 +30,13 @@ def _fold(text: str) -> str:
     return " ".join(str(text or "").casefold().split())
 
 
+class BoardRequisition(NamedTuple):
+    """An explicitly identified requisition on a known ATS board."""
+
+    board: str
+    identity: str
+
+
 @dataclass(frozen=True, slots=True)
 class PoolIdentity:
     """A row's canonical key and the evidence, if any, for cross-URL pooling."""
@@ -34,6 +48,7 @@ class PoolIdentity:
     domain: str = ""
     company: str = ""
     title: str = ""
+    requisition: BoardRequisition | None = None
 
 
 def _regional_key(legacy_key: str, region: str) -> str:
@@ -91,6 +106,60 @@ def _greenhouse_identity(
                         company=company_key(company), title=title)
 
 
+def ats_board_key(url: str) -> str:
+    """Parse a board locator from a recognized ATS vendor's URL."""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return ""
+    if not infer_vendor_from_host(host or ""):
+        return ""
+    seed = extract_seed_from_url(url, "")
+    return ":".join(seed_identity(seed.ats, seed.board_identifier)) if seed else ""
+
+
+def _path_requisition(url: str, vendor: str) -> str:
+    """Use a job path instead of generic query IDs or a Workday site/segment name."""
+    parts = urlsplit(url)
+    if vendor == "workday":
+        segments = parts.path.split("/")
+        marker = next((index for index, segment in enumerate(segments) if segment.casefold() in {"job", "details"}), -1)
+        if marker == -1:
+            return ""
+        parts = parts._replace(path="/" + "/".join(segments[marker:]))
+    return canonical_job_identity(parts._replace(query="").geturl()).identity_key
+
+
+def _board_requisition(url: str, canonical: CanonicalJobIdentity) -> BoardRequisition | None:
+    if canonical.fallback_reason or canonical.identity_key.startswith("url:"):
+        return None
+    if urlsplit(canonical.canonical_url).port is not None:
+        return None  # The canonical URL already drops the default port.
+    vendor, _, _ = canonical.identity_key.partition(":")
+    if vendor == "greenhouse":
+        hosted = _greenhouse_identity(canonical.canonical_url, f"id:{canonical.identity_key}", "", "")
+        if hosted and hosted.legacy_key and ats_board_key(url):
+            return BoardRequisition(hosted.key.rpartition(":")[0], hosted.job_id)
+        return None
+
+    board = ats_board_key(url)
+    if not board.startswith(f"{vendor}:") or vendor == "recruitee":
+        # Recruitee's mutable title slug does not establish a conflict.
+        return None
+    identity = canonical.identity_key
+    if vendor in {"workday", "personio"}:
+        # A generic ID on a board/search query is weaker than a requisition in its job path.
+        identity = _path_requisition(canonical.canonical_url, vendor)
+    if vendor == "personio" and not _has_numeric_id(identity.rpartition(":")[2]):
+        return None
+    return BoardRequisition(board, identity) if identity.startswith(f"{vendor}:") else None
+
+
+def board_requisition(url: str) -> BoardRequisition | None:
+    """Return explicit stable requisition evidence for a hosted ATS URL."""
+    return _board_requisition(url, canonical_job_identity(url)) if url else None
+
+
 def row_identity(row: dict[str, str]) -> PoolIdentity:
     """Use canonical URL identity; keep explicit Greenhouse IDs out of fuzzy alias chains."""
     canonical = canonical_job_identity(row["apply_url"])
@@ -106,7 +175,7 @@ def row_identity(row: dict[str, str]) -> PoolIdentity:
             return greenhouse
     location = _fold(row.get("location", ""))
     alias = f"alias:{company}|{alias_title}|{location}" if company and alias_title and location else ""
-    return PoolIdentity(key, alias=alias)
+    return PoolIdentity(key, alias=alias, requisition=_board_requisition(row["apply_url"], canonical))
 
 
 def confirmed_greenhouse_groups(identities: Iterable[PoolIdentity]) -> dict[str, set[str]]:

@@ -353,11 +353,11 @@ def _ashby_seed(url: str, _company_hint: str) -> str | None:
     parsed = urlparse(url)
     host = parsed.netloc.lower()
     parts = [part.strip().lower() for part in parsed.path.split("/") if part.strip()]
-    if host == "jobs.ashbyhq.com":
-        return parts[0].replace(" ", "%20") if parts else None
     if host == "api.ashbyhq.com":
-        return _normalize_board_identifier(_api_path_board(parts, ("posting-api", "job-board")))
-    if domain_matches(host, "ashbyhq.com"):
+        board = _api_path_board(parts, ("posting-api", "job-board"))
+    elif host == "jobs.ashbyhq.com":
+        board = parts[0] if parts else ""
+    elif domain_matches(host, "ashbyhq.com"):
         if _is_marketing_vendor_host(host, "ashbyhq.com"):
             # Bare apex / www marketing pages (ashbyhq.com/customers) are not boards.
             return None
@@ -365,7 +365,9 @@ def _ashby_seed(url: str, _company_hint: str) -> str | None:
         if labels:
             return _normalize_board_identifier(labels[0])
         return _normalize_board_identifier(parts[0] if parts else "")
-    return None
+    else:
+        return None
+    return board.replace(" ", "%20") or None
 
 
 def _workable_seed(url: str, _company_hint: str) -> str | None:

@@ -146,13 +146,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["freeze", "replay"])
     args = parser.parse_args()
-    payload = json.load(sys.stdin)
+    # Snapshots are UTF-8 JSON; the locale code page (cp1252 on a Windows pipe) would garble or crash on them.
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
     if args.operation == "freeze":
         report = freeze(payload["boards"], as_of=payload.get("as_of"))
     else:
         report = replay(payload["profile"], payload["snapshot"], payload["labels"],
                         limit=payload.get("limit", 60), query=payload.get("query", ""), detail=payload.get("detail", False))
-    print(_encode(report))
+    sys.stdout.flush()
+    sys.stdout.buffer.write((_encode(report) + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

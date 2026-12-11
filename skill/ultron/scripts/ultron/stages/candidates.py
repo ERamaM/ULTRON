@@ -67,11 +67,47 @@ def add_candidates(run_id: str, path: Path) -> dict:
     """
     run = runs.load_run(run_id)
     rows = runs.read_jsonl(path)
-    out_dir = runs.run_dir(run_id)
+    with runs.lock_candidate_inputs(run_id) as out_dir:
+        result = _add_candidates(run, out_dir, rows)
+        runs.mark_stage(run_id, "candidates")
+        return result
+
+
+def _record_aggregator_company(companies: dict[str, str], row: dict, drop: str) -> None:
+    if drop != "aggregator":
+        return
+    # A reseller's own name on its hit (a posting "on behalf of a partner company") names no employer.
+    name = clean_text(row.get("company"))
+    if name and not is_aggregator_name(name):
+        companies.setdefault(name, clean_text(row.get("title")))
+
+
+def _search_proposal(
+    candidate: CandidateUrl, listing: bool, known_seeds: set[tuple[str, str]], proposed: set[tuple[str, str]],
+) -> dict | None:
+    if not infer_vendor_from_host(candidate.domain):
+        return None
+    seed = extract_seed_from_url(candidate.source_url, candidate.ats_company)
+    # A Workday search page names a large employer without evidence it hires the profile's roles.
+    if seed is None or (listing and seed.ats == "workday"):
+        return None
+    key = (seed.ats, seed.board_identifier)
+    if key in proposed or seed_identity(*key) in known_seeds:
+        return None
+    proposed.add(key)
+    return asdict(Proposal(
+        company=candidate.ats_company or seed.company, ats=seed.ats, board=seed.board_identifier,
+        careers_url=candidate.source_url,
+    ))
+
+
+def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
     existing = runs.read_jsonl(out_dir / "candidates.jsonl")
     seen = {candidate_identity(row) for row in existing}
     known_seeds = {seed_identity(s.ats, s.board_identifier) for s in load_inventory(run["profile_slug"])}
-    proposed = {(r.get("ats"), r.get("board")) for r in runs.read_jsonl(out_dir / "seed_proposals_from_search.jsonl")}
+    proposals_path = out_dir / runs.SEARCH_PROPOSALS_FILE
+    previous_proposals = runs.read_jsonl(proposals_path)
+    proposed = {(r.get("ats"), r.get("board")) for r in previous_proposals}
     plan = {str(query).strip() for query in run.get("query_plan") or []}
 
     added: list[CandidateUrl] = []
@@ -84,9 +120,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
         drop = hit_drop_reason(url)
         if drop:
             dropped[drop] += 1
-            # A reseller's own name on its hit (a posting "on behalf of a partner company") names no employer.
-            if drop == "aggregator" and (name := clean_text(row.get("company"))) and not is_aggregator_name(name):
-                aggregator_companies.setdefault(name, clean_text(row.get("title")))
+            _record_aggregator_company(aggregator_companies, row, drop)
             continue
         title = clean_text(row.get("title"))
         company = clean_text(row.get("company"))
@@ -108,33 +142,24 @@ def add_candidates(run_id: str, path: Path) -> dict:
             company_hint=company,
         )
         identity = candidate_identity(candidate.model_dump())
+        # A board root or careers index supplies a proposal but is not a posting to fetch.
+        listing = feed_link_kind(url) in {"board_root", "company_page"}
         if identity in seen:
             duplicates += 1
-            continue
-        seen.add(identity)
-        # A board root or careers index is not a posting: its board is proposed below, the page is not fetched.
-        listing = feed_link_kind(url) in {"board_root", "company_page"}
-        if listing:
+        elif listing:
             listings += 1
         else:
             added.append(candidate)
-        if infer_vendor_from_host(candidate.domain):
-            seed = extract_seed_from_url(url, company)
-            if seed is None or (listing and seed.ats == "workday"):
-                # A Workday site's search page names a large employer, not a board with the profile's roles
-                # (campaign E12: 259 Workday requests on Samsung, Santander, 3M... boards with nothing relevant).
-                continue
-            key = (seed.ats, seed.board_identifier)
-            if key not in proposed and seed_identity(*key) not in known_seeds:
-                proposed.add(key)
-                new_proposals.append(asdict(Proposal(
-                    company=company or seed.company, ats=seed.ats, board=seed.board_identifier, careers_url=url,
-                )))
-    runs.append_jsonl(out_dir / "candidates.jsonl", added)
+        seen.add(identity)
+        # A retry can still owe the board proposal for a previously saved candidate.
+        if proposal := _search_proposal(candidate, listing, known_seeds, proposed):
+            new_proposals.append(proposal)
+    # Proposals are independently valid leads. Publish them first so retry needs only to add missing candidates.
     if new_proposals:
-        runs.append_jsonl(out_dir / "seed_proposals_from_search.jsonl", new_proposals)
+        runs.write_jsonl(proposals_path, [*previous_proposals, *new_proposals])
+    if added or not (out_dir / "candidates.jsonl").is_file():
+        runs.write_jsonl(out_dir / "candidates.jsonl", [*existing, *added])
     record_aggregator_employers(out_dir, aggregator_companies)  # the sweep tries their own boards
-    runs.mark_stage(run_id, "candidates")
     return {"added": len(added), "duplicates": duplicates, "rejected": dropped["rejected"], "listings": listings,
             "blocked": dropped["blocked"], "seed_proposals": len(new_proposals), "aggregator_listings": dropped["aggregator"],
             "aggregator_companies": sorted(aggregator_companies, key=str.casefold)[:AGGREGATOR_COMPANIES_SHOWN]}

@@ -12,6 +12,7 @@ from ultron.core.ats.vendors import canonical_domain_for_vendor, match_vendor_by
 from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired
 from ultron.core.extractors.location_labels import (
     is_location_label,
+    postal_location_after_hybrid,
     reads_as_place_name,
     value_after_location_label,
 )
@@ -504,7 +505,8 @@ def _parse_generic_with_provenance(
     location, location_source = _pick_best_candidate_with_source(
         location_candidates, page_url=page.final_url, field="location"
     )
-    location = clean_text(location)
+    if location.casefold() == "hybrid" and (postal_location := postal_location_after_hybrid(lines)):
+        location, location_source = postal_location, "line_heuristic"
 
     remote_candidates = [
         (structured.get("remote_text", ""), "jsonld"),

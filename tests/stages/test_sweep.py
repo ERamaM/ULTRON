@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,6 +20,7 @@ from ultron.profiles import store as profiles
 from ultron.stages import http_factory, sweep
 from ultron.stages.board_catalog import CatalogOffer
 from ultron.stages.candidates import add_candidates
+from ultron.stages.scout_finds import add_scout_finds
 from ultron.stages.sweep import SWEEP_STATE_FILE, sweep_run
 from ultron.storage import runs
 
@@ -308,3 +311,138 @@ def test_an_aggregator_employer_left_unstarted_by_the_budget_is_tried_on_the_nex
     out = sweep_run(run_id)
     assert out["stages"]["feed_companies"]["aggregator_leads"] == 1
     assert any("globex" in url for url in requests_log) and not any("initech" in url for url in requests_log)
+
+
+_SEARCH_ROW = {"url": "https://boards.greenhouse.io/newco/jobs/77", "title": "Engineer", "company": "NewCo"}
+_INPUT_FILES = ("candidates.jsonl", "seed_proposals_from_search.jsonl")
+
+
+def _add_web_hit(run_id, source):
+    runs.write_jsonl(source, [_SEARCH_ROW])
+    return add_candidates(run_id, source)
+
+
+@pytest.mark.parametrize("filename", _INPUT_FILES)
+def test_sweep_recovers_only_a_torn_generated_tail(filename, requests_log, tmp_path):
+    run_id = _new_run()
+    _add_web_hit(run_id, tmp_path / "source.jsonl")
+    sweep_run(run_id)
+    path = runs.run_dir(run_id) / filename
+    original = path.read_bytes()
+    path.write_bytes(original + b'{"title": "\xf0\x9f')
+    requests_log.clear()
+
+    assert sweep_run(run_id)["ran"] == []
+    assert path.read_bytes() == original
+    assert requests_log == []
+
+
+@pytest.mark.parametrize("filename", _INPUT_FILES)
+@pytest.mark.parametrize("suffix", [b'{malformed}\n', b'{malformed}\n{"another": "row"}'])
+def test_sweep_leaves_malformed_committed_rows_as_errors(filename, suffix, requests_log, tmp_path):
+    run_id = _new_run()
+    _add_web_hit(run_id, tmp_path / "source.jsonl")
+    sweep_run(run_id)
+    path = runs.run_dir(run_id) / filename
+    original = path.read_bytes() + suffix
+    path.write_bytes(original)
+    requests_log.clear()
+
+    with pytest.raises(json.JSONDecodeError):
+        sweep_run(run_id)
+    assert path.read_bytes() == original
+    assert not requests_log
+
+
+def test_candidates_retry_restores_missing_proposal_for_a_saved_candidate(requests_log, tmp_path):
+    run_id = _new_run()
+    source = tmp_path / "source.jsonl"
+    _add_web_hit(run_id, source)
+    out = runs.run_dir(run_id)
+    proposals = out / "seed_proposals_from_search.jsonl"
+    proposals.write_bytes(b'{"company": "NewCo",')
+    candidate = (out / "candidates.jsonl").read_bytes()
+    (out / "candidates.jsonl").write_bytes(candidate.rstrip(b"\n"))
+
+    replay = add_candidates(run_id, source)
+
+    assert replay["duplicates"] == replay["seed_proposals"] == 1
+    assert replay["added"] == 0
+    assert len(runs.read_jsonl(out / "candidates.jsonl")) == 1
+    assert [row["board"] for row in runs.read_jsonl(proposals)] == ["newco"]
+
+
+def test_candidates_retry_does_not_duplicate_a_proposal_published_before_candidate(monkeypatch, requests_log, tmp_path):
+    run_id = _new_run()
+    out = runs.run_dir(run_id)
+    write = runs.write_jsonl
+
+    def stop_after_proposals(path, rows):
+        if path.name == "candidates.jsonl":
+            raise OSError("interrupted candidate publication")
+        return write(path, rows)
+
+    source = tmp_path / "source.jsonl"
+    with monkeypatch.context() as patch:
+        patch.setattr(runs, "write_jsonl", stop_after_proposals)
+        with pytest.raises(OSError, match="interrupted candidate publication"):
+            _add_web_hit(run_id, source)
+
+    assert len(runs.read_jsonl(out / "seed_proposals_from_search.jsonl")) == 1
+    assert len(runs.read_jsonl(out / "candidates.jsonl")) == 0
+    assert add_candidates(run_id, source)["added"] == 1
+    assert len(runs.read_jsonl(out / "seed_proposals_from_search.jsonl")) == 1
+
+
+def test_candidates_cli_leaves_bad_agent_source_and_run_input_untouched(requests_log, tmp_path, capsys):
+    run_id = _new_run()
+    source = tmp_path / "source.jsonl"
+    _add_web_hit(run_id, source)
+    candidate_path = runs.run_dir(run_id) / "candidates.jsonl"
+    snapshot = candidate_path.read_bytes()
+    source.write_bytes(b'{"url":"https://boards.greenhouse.io/newco/jobs/77"}\n{"title":"torn')
+
+    assert main(["candidates", "add", "--run", run_id, "--from", str(source)]) != 0
+    assert json.loads(capsys.readouterr().out)["error"] == "stage_failed"
+    assert candidate_path.read_bytes() == snapshot
+
+
+def test_scout_retry_repairs_torn_search_proposals(requests_log):
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced", mode="scout")
+    run = runs.load_run(run_id)
+    assert add_scout_finds(run_id, run, [_SEARCH_ROW])["added"] == 1
+    out_dir = runs.run_dir(run_id)
+    proposals = out_dir / runs.SEARCH_PROPOSALS_FILE
+    proposals.write_bytes(b'{"board":"newco')
+
+    retried = add_scout_finds(run_id, run, [_SEARCH_ROW])
+
+    assert retried["added"] == 0
+    assert retried["seed_proposals"] == 1
+    assert [row["board"] for row in runs.read_jsonl(proposals)] == ["newco"]
+    assert len(runs.read_jsonl(out_dir / "candidates.jsonl")) == 1
+
+
+def test_native_candidates_and_discover_respect_the_sweep_lock(requests_log, tmp_path):
+    run_id = _new_run()
+    source = tmp_path / "source.jsonl"
+    runs.write_jsonl(source, [_SEARCH_ROW])
+    offline_cli = (
+        "import sys; import httpx; from ultron.cli import main; "
+        "from ultron.stages.http_factory import set_test_overrides; "
+        "set_test_overrides(transport=httpx.MockTransport(lambda request: httpx.Response(404)), "
+        "resolver=lambda host, port: ['93.184.216.34'], sleep=lambda seconds: None, min_interval_per_host=0); "
+        "sys.exit(main(sys.argv[1:]))"
+    )
+    with closing(open_file_lock(runs.run_dir(run_id) / ".sweep.lock", exclusive=True)):
+        for argv in (["candidates", "add", "--run", run_id, "--from", str(source)],
+                     ["discover", "ats", "--run", run_id]):
+            result = subprocess.run(
+                [sys.executable, "-c", offline_cli, *argv],
+                capture_output=True, check=False, timeout=15,
+            )
+            assert result.returncode != 0, result.stdout
+            assert json.loads(result.stdout)["error"] == "sweep_running"
+
+    assert not (runs.run_dir(run_id) / "candidates.jsonl").exists()
+    assert not requests_log

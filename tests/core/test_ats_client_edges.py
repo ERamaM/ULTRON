@@ -77,6 +77,18 @@ def test_pinpoint_empty_api_falls_back_to_html():
     assert pinpoint.fetch_pinpoint_jobs("acme", client=c)[0].apply_url.endswith("/p/1")
 
 
+def test_pinpoint_empty_current_api_confirms_no_jobs_without_html():
+    client = FC(lambda _url: {"data": []}, boom("no HTML request expected"))
+    assert pinpoint.fetch_pinpoint_jobs("acme", client=client) == []
+
+
+@pytest.mark.parametrize("payload", [{}, {"data": {}}, [{"title": "Missing application URL"}]])
+def test_pinpoint_invalid_payload_and_missing_cards_do_not_confirm_an_empty_board(payload):
+    client = FC(lambda _url: payload, lambda _url: "<main>Careers</main>")
+    with pytest.raises(pinpoint.AtsClientError, match="unparseable_board"):
+        pinpoint.fetch_pinpoint_jobs("acme", client=client)
+
+
 def test_pinpoint_failed_api_falls_back_to_html():
     c = FC(boom("api"), lambda u: '<a class="posting-card__title" href="/jobs/1">Engineer</a>')
     jobs = pinpoint.fetch_pinpoint_jobs("acme", client=c)

@@ -1,26 +1,23 @@
 """Pooling and blind labels for the arm comparison: one job id per posting, arms hidden.
 
 Only the scored rows (the top N of every repetition) are pooled. Rows are one job when their canonical
-posting identity matches, or when they share company, normalized title and location. Job ids are kept
-in the session state, so labels survive later ingestions in any order.
+posting identity matches or company, title and location provide an alias. Greenhouse requisitions
+use corroborated posting IDs for cross-URL matches. The session keeps job IDs and labels across ingestions.
 """
 
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from typing import Any
 
 import yaml
 from arm_metrics import LABEL_FIELDS
-
-from ultron.core.job_identity import canonical_job_identity
-from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND
-from ultron.core.ranker.final_rows import normalize_title_for_dedup
+from arm_pool_identity import PoolIdentity, confirmed_greenhouse_groups, prior_ids, row_identity
 
 PENDING = "pending"
 LABEL_VALUES = (True, False, None, PENDING)
-PLACEHOLDER_COMPANIES = {"", COMPANY_NOT_FOUND, "not found", "unknown", "n/a", "company not found", "confidential",
-                         "confidential company", "undisclosed", "stealth", "stealth startup"}
+_ScoredRow = tuple[str, str, int, dict[str, str]]
 LABELS_HEADER = (
     "# Blind labels: one entry per pooled job, arms hidden. Replace each 'pending' with true, false or\n"
     "# null (null = cannot tell; left out of the metrics).\n"
@@ -32,20 +29,6 @@ LABELS_HEADER = (
 
 class LabelError(ValueError):
     """The labels or spot-check file is malformed or contradictory."""
-
-
-def _fold(text: str) -> str:
-    return " ".join(str(text or "").casefold().split())
-
-
-def row_keys(row: dict[str, str]) -> list[str]:
-    """Matching keys of a row: its canonical identity, plus an alias when company, title and location are usable."""
-    keys = ["id:" + canonical_job_identity(row["apply_url"]).identity_key]
-    company, location = _fold(row.get("company", "")), _fold(row.get("location", ""))
-    title = "" if _fold(row["title"]) == TITLE_NOT_FOUND else normalize_title_for_dedup(row["title"])
-    if company not in PLACEHOLDER_COMPANIES and title and location:
-        keys.append(f"alias:{company}|{title}|{location}")
-    return keys
 
 
 class _Clusters:
@@ -67,7 +50,7 @@ class _Clusters:
             self.parent[root] = roots[0]
 
 
-def scored_rows(state: dict[str, Any]) -> list[tuple[str, str, int, dict[str, str]]]:
+def scored_rows(state: dict[str, Any]) -> list[_ScoredRow]:
     """``(arm, rep, index, row)`` for the top N rows of every ingested repetition."""
     top_n = state["top_n"]
     return [(arm, rep, index, row)
@@ -104,35 +87,46 @@ def _pick_id(existing: list[str], identities: list[str], used: set[str]) -> tupl
 def assign_ids(state: dict[str, Any]) -> dict[str, Any]:
     """Cluster the scored rows and give each cluster a job id, reusing ids already in ``state``.
 
-    Updates ``state["job_ids"]`` (identity key -> job id). Returns ``jobs`` (job id -> title, company and
-    the distinct url/location variants), ``rows`` ((arm, rep, index) -> job id) and ``relabel`` (groups of
-    job ids that merged or split since the last pooling; their labels no longer apply).
+    Updates the identity-key-to-job-ID cache in state. Returns the jobs, scored row IDs and old label groups
+    affected by merges or splits. Separately identifies merges corroborated by a Greenhouse requisition.
     """
-    rows = scored_rows(state)
+    rows = [(item, row_identity(item[3])) for item in scored_rows(state)]
     clusters = _Clusters()
-    for *_, row in rows:
-        clusters.union(row_keys(row))
-    members: dict[str, list[tuple[str, str, int, dict[str, str]]]] = {}
-    for item in rows:
-        members.setdefault(clusters.find(row_keys(item[3])[0]), []).append(item)
+    for _, identity in rows:
+        clusters.union([identity.key, identity.alias] if identity.alias else [identity.key])
+    confirmed = confirmed_greenhouse_groups(identity for _, identity in rows)
+    for keys in confirmed.values():
+        clusters.union(list(keys))
+    confirmed_roots = {clusters.find(anchor) for anchor in confirmed}
+
+    members: dict[str, list[tuple[_ScoredRow, PoolIdentity]]] = {}
+    for item, identity in rows:
+        members.setdefault(clusters.find(identity.key), []).append((item, identity))
     known = state.setdefault("job_ids", {})
+    previous = {root: {job for _, identity in group for job in prior_ids(identity, known)}
+                for root, group in members.items()}
+    old_counts = Counter(job for ids in previous.values() for job in ids)
     jobs: dict[str, dict[str, Any]] = {}
     row_ids: dict[tuple[str, str, int], str] = {}
     relabel: list[list[str]] = []
+    confirmed_merges: dict[str, list[str]] = {}
     used: set[str] = set()
-    for group in members.values():
-        identities = sorted({row_keys(row)[0] for *_, row in group})
-        job, stale = _pick_id(sorted({known[key] for key in identities if key in known}), identities, used)
+    for root, group in members.items():
+        identities = sorted({identity.key for _, identity in group})
+        existing = sorted(previous[root])
+        job, stale = _pick_id(existing, identities, used)
         if stale:
             relabel.append(stale)
+            if root in confirmed_roots and len(existing) > 1 and all(old_counts[old] == 1 for old in existing):
+                confirmed_merges[job] = existing
         used.add(job)
         known.update(dict.fromkeys(identities, job))
-        first = group[0][3]
-        variants = sorted({(row["apply_url"], row.get("location", "")) for *_, row in group})
+        first = group[0][0][3]
+        variants = sorted({(row["apply_url"], row.get("location", "")) for (*_, row), _ in group})
         jobs[job] = {"title": first["title"], "company": first.get("company", ""),
                      "variants": [{"apply_url": url, "location": loc} for url, loc in variants]}
-        row_ids.update({(arm, rep, index): job for arm, rep, index, _ in group})
-    return {"jobs": jobs, "rows": row_ids, "relabel": relabel}
+        row_ids.update({(arm, rep, index): job for (arm, rep, index, _), _ in group})
+    return {"jobs": jobs, "rows": row_ids, "relabel": relabel, "confirmed_merges": confirmed_merges}
 
 
 def blind_order(job_id: str, salt: str) -> str:
@@ -148,6 +142,50 @@ def _check_value(job_id: str, field: str, value: Any) -> None:
 def _check_consistent(job_id: str, label: dict[str, Any]) -> None:
     if label["relevant"] is True and any(label[field] is False for field in ("open", "eligible", "role_fit")):
         raise LabelError(f"{job_id}: relevant is true but open, eligible or role_fit is false")
+
+
+def _compatible_labels(previous: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not previous:
+        return None
+    merged: dict[str, Any] = {}
+    for field in LABEL_FIELDS:
+        values = {label.get(field, PENDING) for label in previous}
+        known = {value for value in values if isinstance(value, bool)}
+        if len(known) > 1:
+            return None
+        merged[field] = next(iter(known), None if None in values else PENDING)
+    try:
+        _check_consistent("merged", merged)
+    except LabelError:
+        return None
+    return merged
+
+
+def reconcile_labels(
+    pooled: dict[str, Any], existing: dict[str, dict[str, Any]],
+    superseded: dict[str, list[dict[str, Any]]],
+) -> tuple[list[list[str]], dict[str, list[dict[str, Any]]]]:
+    """Archive changed labels and reuse agreement only for independently confirmed merges."""
+    archive = {job: list(history) for job, history in superseded.items()}
+    confirmed = {frozenset(ids): job for job, ids in pooled["confirmed_merges"].items()}
+    original = existing.copy()
+    relabel = []
+    for group in pooled["relabel"]:
+        previous = []
+        for job in group:
+            existing.pop(job, None)
+            if job in original:
+                label = original[job]
+                previous.append(label)
+                history = archive.setdefault(job, [])
+                if label not in history:
+                    history.append(label)
+        merged_id = confirmed.get(frozenset(group))
+        if merged_id and (merged_label := _compatible_labels(previous)) is not None:
+            existing[merged_id] = merged_label
+        else:
+            relabel.append(group)
+    return relabel, archive
 
 
 def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS) -> dict[str, dict[str, Any]]:

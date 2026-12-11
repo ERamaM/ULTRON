@@ -6,6 +6,7 @@ import logging
 
 from ultron.core.ats.clients.base import (
     UNCHECKED_ERRORS,
+    AtsClientError,
     AtsHTTPClient,
     AtsPosting,
     locator_url,
@@ -60,6 +61,9 @@ def fetch_pinpoint_jobs(
         api_error = exc
         payload = None
     if isinstance(payload, dict):
+        # The current API envelope is authoritative when its data array is empty.
+        if payload.get("data") == []:
+            return []
         jobs = payload.get("data", payload.get("jobs"))
     else:
         jobs = payload
@@ -80,6 +84,8 @@ def fetch_pinpoint_jobs(
                 apply_url=apply_url,
             )
         )
-    if not out and api_error is not None:
+    if out or (isinstance(jobs, list) and not jobs):
+        return out
+    if api_error is not None:
         raise api_error
-    return out
+    raise AtsClientError("unparseable_board")

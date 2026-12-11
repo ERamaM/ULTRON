@@ -331,6 +331,88 @@ def test_pool_resets_labels_of_merged_jobs(session, home, reports_dir):
     assert len(result["relabel_ids"]) == 1 and result["pending"] == 1
 
 
+@pytest.mark.parametrize(("prior", "resets"), [
+    ({"relevant": True, "open": True, "eligible": True, "role_fit": True}, False),
+    ({"relevant": None, "open": True, "eligible": None, "role_fit": True}, False),
+    ({"relevant": False, "open": True, "eligible": True, "role_fit": True}, True),
+    ({"relevant": None, "open": True, "eligible": False, "role_fit": True}, True),
+])
+def test_pool_preserves_greenhouse_label_history_and_reuses_only_compatible_judgments(
+    session, reports_dir, prior, resets,
+):
+    from ultron.core.job_identity import canonical_job_identity
+
+    hosted = {**_row(1), "apply_url": "https://boards.greenhouse.io/acme/jobs/100", "location": "Spain; France"}
+    copy = {**_row(1), "apply_url": "https://jobs.acme.example/careers?gh_jid=100", "location": "Remote - France"}
+    state = ac.load_state(session)
+    state["arms"] = {"baseline": {"1": {"rows": [copy]}}, "ultron": {"1": {"rows": [hosted]}}}
+    # Reproduce an existing session saved before the two distinct URLs could be joined.
+    state["job_ids"] = {"id:" + canonical_job_identity(row["apply_url"]).identity_key: job
+                        for row, job in ((hosted, "j-hosted"), (copy, "j-copy"))}
+    ac.save_state(state)
+    keep = {"relevant": True, "open": True, "eligible": True, "role_fit": True}
+    labels = {"session": session, "jobs": [{"id": "j-hosted", **keep}, {"id": "j-copy", **prior}]}
+    (reports_dir / f"{session}.labels.yaml").write_text(yaml.safe_dump(labels), encoding="utf-8")
+
+    result = ac.pool(session)
+
+    assert result["jobs"] == 1
+    assert result["pending"] == int(resets)
+    assert bool(result["relabel_ids"]) is resets
+    assert ac.load_labels(session) == {"j-copy": dict.fromkeys(keep, "pending") if resets else keep}
+    assert ac.load_state(session)["superseded_labels"] == {"j-hosted": [keep], "j-copy": [prior]}
+    assert ac.pool(session)["pending"] == int(resets)
+    assert not ac.pool(session)["relabel_ids"]
+
+
+def test_new_greenhouse_copy_keeps_the_single_old_label_and_split_requires_rejudging(session, reports_dir):
+    hosted = {**_row(1), "apply_url": "https://boards.greenhouse.io/acme/jobs/100"}
+    copy = {**_row(1), "apply_url": "https://jobs.acme.example/careers?gh_jid=100"}
+    state = ac.load_state(session)
+    state["arms"] = {"ultron": {"1": {"rows": [hosted]}}}
+    ac.save_state(state)
+    ac.pool(session)
+    _label_all(reports_dir, session, {hosted["apply_url"]})
+    before = ac.load_labels(session)
+    state = ac.load_state(session)
+    state["arms"]["baseline"] = {"1": {"rows": [copy]}}
+    ac.save_state(state)
+
+    assert ac.pool(session)["pending"] == 0
+    assert ac.load_labels(session) == before
+
+    state = ac.load_state(session)
+    conflicting_board = {**hosted, "apply_url": "https://boards.greenhouse.io/another/jobs/100"}
+    state["arms"]["ultron"]["1"]["rows"].append(conflicting_board)
+    ac.save_state(state)
+
+    result = ac.pool(session)
+
+    assert result["jobs"] == result["pending"] == 3
+    assert len(result["relabel_ids"]) == 1
+    [job_id] = before
+    assert ac.load_state(session)["superseded_labels"][job_id] == [before[job_id]]
+
+
+def test_pool_splits_an_old_unscoped_greenhouse_id_across_regions(session, reports_dir):
+    title = _row(1)
+    us = {**title, "apply_url": "https://boards.greenhouse.io/acme/jobs/100"}
+    eu = {**title, "apply_url": "https://boards.eu.greenhouse.io/acme/jobs/100"}
+    state = ac.load_state(session)
+    state["arms"] = {"baseline": {"1": {"rows": [eu]}}, "ultron": {"1": {"rows": [us]}}}
+    state["job_ids"] = {"id:greenhouse:acme:100": "j-legacy"}
+    ac.save_state(state)
+    keep = {"relevant": True, "open": True, "eligible": True, "role_fit": True}
+    labels = {"session": session, "jobs": [{"id": "j-legacy", **keep}]}
+    (reports_dir / f"{session}.labels.yaml").write_text(yaml.safe_dump(labels), encoding="utf-8")
+
+    result = ac.pool(session)
+
+    assert result["jobs"] == result["pending"] == 2
+    assert len(result["relabel_ids"]) == 1
+    assert ac.load_state(session)["superseded_labels"] == {"j-legacy": [keep]}
+
+
 def test_score_end_to_end(session, home, reports_dir):
     _full_experiment(session, home, reports_dir)
     _label_all(reports_dir, session, {"https://jobs.example.test/1", "https://jobs.example.test/3"})

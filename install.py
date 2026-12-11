@@ -611,8 +611,7 @@ def _write_runtime(dst: Path, runtime: dict, src: Path, *, final_path: Path | No
     executable, home = Path(runtime["executable"]), Path(runtime["home"])
     text = runtime_text(executable, home, runtime.get("version"), runtime.get("installed_at"))
     (dst / "RUNTIME.md").write_text(text, encoding="utf-8")
-    if _is_link(dst):  # never write the marker through a link into the source; the registry records the link
-        _register_link(dst, src)
+    if _is_link(dst):  # never write the marker through a link into the source
         return
     marker = {
         "name": "ultron",
@@ -695,6 +694,37 @@ def _copy_skill_file(src: str, dst: str) -> str:
     return dst
 
 
+def _stage_skill(src: Path, staged: Path, dst: Path, runtime: dict) -> bool:
+    """Prepare a copy or dev link before moving an existing install aside."""
+    linked = False
+    if runtime.get("mode") == "dev":
+        try:
+            os.symlink(src, staged, target_is_directory=True)
+            linked = True
+        except (OSError, NotImplementedError):  # Windows can refuse symlinks for an unelevated account.
+            pass
+    if not linked:
+        shutil.copytree(src, staged, ignore=COPY_IGNORE, copy_function=_copy_skill_file)
+    _write_runtime(staged, runtime, src, final_path=dst)
+    return linked
+
+
+def _rollback_skill_swap(old: Path, dst: Path, linked: bool, error: BaseException) -> bool:
+    """Restore a previous install if possible and return whether the staging folder can be discarded."""
+    if not os.path.lexists(old):
+        return True
+    if os.path.lexists(dst):
+        # A dev link may be in place without its registry entry. Keep the old install for recovery.
+        if linked and isinstance(error, OSError):
+            raise InstallError(f"could not finish installing {dst}; previous install kept in {old}") from error
+        return not linked
+    try:
+        old.rename(dst)
+    except OSError:
+        raise InstallError(f"could not finish installing {dst}; previous install kept in {old}") from error
+    return True
+
+
 def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = None, info: dict | None = None) -> str:
     """Install ``src`` at ``dst``; return ``installed``, ``updated`` or ``upgraded-legacy``.
 
@@ -717,39 +747,28 @@ def install_copy(src: Path, dst: Path, runtime: dict, *, label: str | None = Non
         if info is not None:
             info["backup"] = str(backup)
         state = "absent"
-    if runtime.get("mode") == "dev":
-        _discard(dst, state)
-        try:
-            os.symlink(src, dst, target_is_directory=True)
-        except (OSError, NotImplementedError):  # e.g. Windows without Developer Mode / symlink privilege
-            shutil.copytree(src, dst, ignore=COPY_IGNORE, copy_function=_copy_skill_file)
-        _write_runtime(dst, runtime, src)
-        return status
     staging = _make_staging(dst.parent)
     staged, old = staging / "ultron", staging / "old"
     try:
-        shutil.copytree(src, staged, ignore=COPY_IGNORE, copy_function=_copy_skill_file)
-        _write_runtime(staged, runtime, src, final_path=dst)
+        linked = _stage_skill(src, staged, dst, runtime)
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)  # holds only the partial new copy
+        shutil.rmtree(staging, ignore_errors=True)  # holds only the partial new copy or link
         raise
     try:
         if state in {"link", "ours"}:
-            dst.rename(old)  # retain the old install or link until the new copy is in place
+            dst.rename(old)
         staged.rename(dst)
+        if linked:
+            _register_link(dst, src)
     except BaseException as exc:  # an interrupt can land after a rename already moved the old install
-        if os.path.lexists(old) and not os.path.lexists(dst):
-            try:
-                old.rename(dst)  # put the previous install back
-            except OSError:
-                raise InstallError(f"could not finish installing {dst}; previous install kept in {old}") from exc
-        shutil.rmtree(staging, ignore_errors=True)
+        if _rollback_skill_swap(old, dst, linked, exc):
+            shutil.rmtree(staging, ignore_errors=True)
         raise
     if state == "link":
         _unlink(old)
-    shutil.rmtree(staging, ignore_errors=True)  # our staging folder, now holding only the old copy, if any
-    if state == "link":
-        _forget_link(dst)  # only once the new copy is in place, so a registry error cannot leave nothing installed
+    shutil.rmtree(staging, ignore_errors=True)
+    if state == "link" and not linked:
+        _forget_link(dst)
     return status
 
 
@@ -767,14 +786,6 @@ def _add_claude_argument_hint(dst: Path) -> None:
         return
     head, sep, rest = text.partition("\n")
     _write_utf8_in_dir(dst, "SKILL.md", f"{head}{sep}{CLAUDE_ARGUMENT_HINT}\n{rest}")
-
-
-def _discard(dst: Path, state: str) -> None:
-    if state == "link":
-        _unlink(dst)
-        _forget_link(dst)
-    elif state == "ours":
-        shutil.rmtree(dst)
 
 
 def uninstall_copy(dst: Path) -> bool:

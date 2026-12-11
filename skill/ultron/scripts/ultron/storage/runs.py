@@ -6,9 +6,10 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import tempfile
-from collections.abc import Iterable
-from contextlib import suppress
+from collections.abc import Iterable, Iterator
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,9 +18,13 @@ from pydantic import BaseModel
 from ultron.core import presets
 from ultron.core.discovery.query_plan import blocked_site_scopes, build_query_plan
 from ultron.infra import home
+from ultron.infra.file_lock import open_file_lock
 from ultron.profiles import store as profiles
 
 GATHER_META_FILE = "gather_meta.json"
+SEARCH_PROPOSALS_FILE = "seed_proposals_from_search.jsonl"
+_CANDIDATE_INPUT_FILES = ("candidates.jsonl", SEARCH_PROPOSALS_FILE)
+_RUN_INPUT_LOCK = ".sweep.lock"
 RUN_ID_RE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}", re.ASCII)  # always used with fullmatch
 STAGES = ("new", "seeds", "discover_feeds", "discover_ats", "candidates", "fetch", "filter", "evaluate", "finalize")
 # A tuple value means "any of these stages must be done".
@@ -43,6 +48,24 @@ class StageOrderError(Exception):
 
 class RunNotFoundError(FileNotFoundError):
     """Raised when a referenced run directory or ``run.json`` does not exist."""
+
+
+class RunInputBusy(RuntimeError):
+    """The run's candidate inputs are being used by another command."""
+
+
+@contextmanager
+def lock_candidate_inputs(run_id: str) -> Iterator[Path]:
+    """Lock the run's candidate inputs and repair old interrupted appends before allowing access."""
+    load_run(run_id)  # Reject a missing run before creating a lock file.
+    out_dir = run_dir(run_id)
+    try:
+        lease = open_file_lock(out_dir / _RUN_INPUT_LOCK, exclusive=True, timeout=0.1)
+    except sqlite3.OperationalError as exc:
+        raise RunInputBusy(f"candidate inputs for run {run_id} are already in use") from exc
+    with closing(lease):
+        _recover_candidate_inputs(out_dir)
+        yield out_dir
 
 
 def _runs_root() -> Path:
@@ -216,7 +239,37 @@ def read_jsonl(path: Path | str) -> list[dict]:
     path = Path(path)
     if not path.is_file():
         return []
-    return [json.loads(line) for line in jsonl_lines(path.read_text(encoding="utf-8")) if line.strip()]
+    return _load_jsonl(path.read_text(encoding="utf-8"))
+
+
+def _load_jsonl(text: str) -> list[dict]:
+    return [json.loads(line) for line in jsonl_lines(text) if line.strip()]
+
+
+def _recover_candidate_inputs(out_dir: Path) -> None:
+    """Discard only an invalid unterminated tail from the run's older append-written inputs.
+
+    Callers hold the run's candidate-input lock. Complete rows remain strictly parsed, and a valid
+    final row is retained even without its newline.
+    """
+    for name in _CANDIDATE_INPUT_FILES:
+        path = out_dir / name
+        if not path.is_file():
+            continue
+        with path.open("rb") as handle:
+            if handle.seek(0, os.SEEK_END) == 0:
+                continue
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) == b"\n":
+                continue
+            handle.seek(0)
+            prefix, newline, tail = handle.read().rpartition(b"\n")
+        try:
+            _load_jsonl(tail.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            text = (prefix + newline).decode("utf-8")
+            _load_jsonl(text)
+            _atomic_write(path, text)
 
 
 def read_jsonl_skipping_damaged(path: Path | str) -> list[dict]:

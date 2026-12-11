@@ -80,6 +80,94 @@ def test_unused_id_skips_taken_ids():
     assert ap._unused_id(["id:a"], taken) not in taken
 
 
+def _hosted(n=123, board="acme", host="boards.greenhouse.io", **fields):
+    return _row(1, url=f"https://{host}/{board}/jobs/{n}", **fields)
+
+
+def _embedded(n=123, host="careers.acme.example", **fields):
+    return _row(1, url=f"https://{host}/careers/position?gh_jid={n}", **fields)
+
+
+def test_greenhouse_copy_joins_with_company_and_title_even_if_locations_differ():
+    hosted = _hosted(location="Spain; France")
+    embedded = _embedded(location="Remote from France", company="Acme Inc.")
+    result = ap.assign_ids(_state({"baseline": {"1": [embedded]}, "ultron": {"1": [hosted]}}))
+
+    assert len(result["jobs"]) == 1
+    assert {row["apply_url"] for row in next(iter(result["jobs"].values()))["variants"]} == {
+        hosted["apply_url"], embedded["apply_url"],
+    }
+
+
+@pytest.mark.parametrize("other", [
+    _embedded(host="careers.another.example"),
+    _embedded(company="Acme Holdings"),
+    _embedded(company="unknown"),
+    _embedded(title="title_not_found"),
+    _embedded(title="Other role"),
+    _embedded(n="123&gh_jid=456"),
+    _embedded(n=456),
+    _hosted(n=456),
+    _hosted(board="another"),
+    _hosted(host="boards.eu.greenhouse.io"),
+])
+def test_greenhouse_requisitions_stay_distinct_without_corroboration(other):
+    result = ap.assign_ids(_state({"baseline": {"1": [other]}, "ultron": {"1": [_hosted()]}}))
+
+    assert len(result["jobs"]) == 2
+
+
+@pytest.mark.parametrize("ambiguous", [
+    _hosted(board="another"),
+    _hosted(host="boards.eu.greenhouse.io"),
+    _embedded(host="jobs.acme.test"),
+    _embedded(company="Other"),
+    _hosted(title="A different role"),
+])
+def test_greenhouse_copy_does_not_make_an_ambiguous_chain(ambiguous):
+    hosted, embedded = _hosted(), _embedded()
+    result = ap.assign_ids(_state({"baseline": {"1": [embedded, ambiguous]}, "ultron": {"1": [hosted]}}))
+
+    assert result["rows"]["baseline", "1", 0] != result["rows"]["ultron", "1", 0]
+
+
+def test_greenhouse_copy_keeps_role_words_that_the_fuzzy_alias_ignores():
+    hosted = _hosted(title="Sensing Engineer")
+    embedded = _embedded(title="Remote Sensing Engineer")
+
+    result = ap.assign_ids(_state({"baseline": {"1": [embedded]}, "ultron": {"1": [hosted]}}))
+
+    assert len(result["jobs"]) == 2
+
+
+def test_two_embedded_requisitions_with_the_same_title_and_location_stay_separate():
+    first = _embedded(123)
+    second = _embedded(456)
+
+    result = ap.assign_ids(_state({"baseline": {"1": [first, second]}}))
+
+    assert len(result["jobs"]) == 2
+
+
+def test_greenhouse_canonical_matches_for_official_aliases_in_one_region():
+    result = ap.assign_ids(_state({"baseline": {"1": [_hosted(host="job-boards.greenhouse.io")]},
+                                  "ultron": {"1": [_hosted()]}}))
+
+    assert len(result["jobs"]) == 1
+
+
+@pytest.mark.parametrize(("path", "joins"), [
+    ("/embed/job_app?for=acme&token=123", True),
+    ("/embed/job_app?for=acme&token=123&token=456", False),
+    ("/acme/jobsearch?jobid=123", False),
+])
+def test_greenhouse_copy_needs_an_explicit_hosted_requisition(path, joins):
+    hosted = _row(1, url=f"https://boards.greenhouse.io{path}")
+    result = ap.assign_ids(_state({"baseline": {"1": [_embedded()]}, "ultron": {"1": [hosted]}}))
+
+    assert len(result["jobs"]) == (1 if joins else 2)
+
+
 def test_only_top_n_rows_are_pooled():
     pooled = ap.assign_ids(_state({"ultron": {"1": [_row(1), _row(2), _row(3)]}}, top_n=2))
     assert len(pooled["jobs"]) == 2 and ("ultron", "1", 2) not in pooled["rows"]

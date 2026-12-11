@@ -332,6 +332,38 @@ def test_zero_score_role_discard_cannot_displace_an_eligible_web_find(monkeypatc
     assert {entry["identity_key"] for entry in discarded} == {"exact", "exact-later"} - set(rescued_ids)
 
 
+def test_employer_overflow_uses_the_last_ordinary_slot_before_a_zero_score_role():
+    profile = {"criteria": {
+        "role_focus_terms": ["science teacher", "physics teacher"],
+        "target_titles": ["science teacher", "physics teacher"],
+        "role_ambiguity_terms": ["teacher"],
+        "location_scope": {"preferred": ["England"], "eligibility_terms": ["England"]},
+        "remote_policy": {"required": "any"},
+    }}
+
+    def posting(n, **overrides):
+        job = _job(n, title=f"Science Teacher, Position {n}", location="England", remote_text="",
+                   body_text="Teach science to secondary pupils. Applications are open.",
+                   domain="schools.example", apply_url=f"https://schools.example/jobs/{n}")
+        job.update(overrides)
+        return {"identity_key": f"id:{n}", "job": job, "candidate": {"source_type": "web_search"}}
+
+    cap = filter_stage.MAX_RESCUED_DISCARDS
+    employer_share = filter_stage.RESCUES_PER_EMPLOYER
+    postings = [posting(n, company="Acme Schools") for n in range(employer_share + 1)]
+    postings.extend(posting(n) for n in range(employer_share + 1, cap))
+    weak = posting(cap, title="Teacher of Computer Science", domain="boards.greenhouse.io",
+                   apply_url=f"https://boards.greenhouse.io/otherschool/jobs/{cap}",
+                   body_text="Teach this subject to secondary pupils. Applications are open.")
+    weak["candidate"]["source_type"] = "ats_api"
+
+    _, ambiguous, _, _ = filter_stage.classify_postings([*postings, weak], profile, 50)
+    assert [entry["identity_key"] for entry in ambiguous if "rescued_discard" in entry] == [
+        f"id:{n}" for n in range(cap)
+    ]
+    assert [entry["identity_key"] for entry in ambiguous if "semantic_rescue" in entry] == [f"id:{cap}"]
+
+
 def test_rows_without_a_home_place_take_at_most_their_share(monkeypatch):
     # Live finance runs: every rescue slot went to rows naming no home place. Home-place rows keep the full cap.
     monkeypatch.setattr(filter_stage, "MAX_RESCUED_DISCARDS", 4)
@@ -370,6 +402,27 @@ def test_web_finds_on_employer_sites_do_not_spend_the_away_from_home_share(monke
     rescued, left = filter_stage._take_rescues([*role, web])
     assert [entry["identity_key"] for entry in rescued] == ["id:0", "id:2"]
     assert [discard["identity_key"] for discard in left] == ["id:1"]
+
+
+def test_employer_overflow_uses_the_last_away_slot_before_deferred_roles():
+    away_cap = filter_stage.MAX_RESCUED_AWAY_FROM_HOME
+    employer_share = filter_stage.RESCUES_PER_EMPLOYER
+    primary = [
+        (1, *_candidate(n, "Employer" if n <= employer_share else f"Other {n}", f"Analyst {n}")[1:])
+        for n in range(away_cap)
+    ]
+    deferred = [
+        _candidate(away_cap, "Employer", f"Analyst {employer_share}"),
+        _candidate(away_cap + 1, "Local", "Analyst"),
+        (1, *_candidate(away_cap + 2, "Away", "Analyst")[1:]),
+    ]
+
+    rescued, left = filter_stage._take_rescues(primary, deferred=deferred)
+
+    assert [entry["identity_key"] for entry in rescued] == [
+        *(f"id:{n}" for n in range(away_cap)), f"id:{away_cap + 1}",
+    ]
+    assert [entry["identity_key"] for entry in left] == [f"id:{away_cap}", f"id:{away_cap + 2}"]
 
 
 def test_away_cap_rejection_does_not_claim_rescue_group(monkeypatch):

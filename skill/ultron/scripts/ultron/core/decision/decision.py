@@ -9,6 +9,9 @@ from typing import Any
 
 from ultron.core.models import GeoScope, JobEvaluation
 from ultron.core.rules.geo_eu import has_region_red_flags
+from ultron.core.rules.hard_filters import is_full_remote_only
+from ultron.core.rules.hard_filters_data import HYBRID_TECH_CONTEXT_TERMS
+from ultron.core.rules.text_patterns import contains_any_term_boundary
 
 logger = logging.getLogger(__name__)
 
@@ -150,18 +153,11 @@ class DecisionFinalizer:
         if not (from_llm and evaluation.confidence in {"low", "medium"} and category == "remote_policy"):
             return False
         remote_text = (evaluation.remote_evidence or "").lower()
-        if "remote" not in remote_text or re.search(r"hybrid\s+\d+\s+day", remote_text):
+        # The evidence itself must read as fully remote: "Not remote", "no remote option" or "3 days per week in
+        # the office" next to "hybrid cloud" keep the agent's discard.
+        if not is_full_remote_only("", remote_text) or re.search(r"hybrid\s+\d+\s+day", remote_text):
             return False
-        return any(
-            term in remote_text
-            for term in (
-                "hybrid cloud",
-                "hybrid search",
-                "hybrid ai",
-                "hybrid model architecture",
-                "hybrid model training",
-            )
-        )
+        return contains_any_term_boundary(remote_text, HYBRID_TECH_CONTEXT_TERMS)
 
 
 def has_clear_non_eu_scope(evaluation: JobEvaluation, geo: GeoScope = "eu") -> bool:

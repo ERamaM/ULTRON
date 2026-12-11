@@ -22,5 +22,12 @@ def test_plain_three_years_does_not_count():
     assert not _matches("3 years of experience")
 
 
+def test_decimal_experience_counts_the_whole_number():
+    assert not _matches("1.5 years of experience")
+    assert not _matches("1,25 años de experiencia")
+    assert _matches("5.25 years of experience")
+    assert _matches("3,5+ años de experiencia")
+
+
 def test_range_still_excluded():
     assert not _matches("3-5 years of experience")

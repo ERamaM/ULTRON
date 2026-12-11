@@ -58,16 +58,16 @@ _EMPLOYMENT_LEVEL_FIELD = re.compile(
 
 
 def _specialty_pattern(term: str) -> re.Pattern[str]:
-    """Match a specialty at a word start, dropping at most one plural "s".
-
-    Stems of three characters or fewer ("Go", "R", "CSS", "AWS") must be whole words with an optional "s";
-    longer stems may also prefix a word ("agents" matches "agentes", "eval" matches "evaluation").
-    """
+    """Match a specialty as a whole term, allowing plural forms and the usual expansions of "eval"."""
     stem = normalize_text(term)
     if len(stem) > 3 and stem.endswith("s"):
         stem = stem[:-1]
-    tail = r"s?(?!\w)" if len(stem) <= 3 else ""
-    return re.compile(r"(?<!\w)" + re.escape(stem) + tail)
+    if stem == "eval":
+        # English/French evaluation and Spanish evaluacion and evaluaciones share this abbreviation.
+        suffix = r"(?:s|uates?|uated|uating|uations?|uacion(?:es)?|uar)?"
+    else:
+        suffix = r"s?" if len(stem) <= 3 else r"(?:s|es)?"
+    return re.compile(r"(?<!\w)" + re.escape(stem) + suffix + r"(?!\w)")
 
 
 @dataclass(slots=True)

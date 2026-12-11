@@ -33,19 +33,26 @@ from ultron.core.vocabulary import EMPTY_PACK, VocabularyPack
 logger = logging.getLogger(__name__)
 
 
+def _names_hybrid_work_context(window: str) -> bool:
+    """True when ``window`` holds a whole ``HYBRID_WORK_CONTEXT_TERMS`` term ("Officer" and "Office 365" do not)."""
+    for term in rules_data.HYBRID_WORK_CONTEXT_TERMS:
+        for match in term_boundary_pattern(term).finditer(window):
+            if not (term.endswith("office") and _ONSITE_TERM_PRODUCT_SUFFIX_RE.match(window, match.end())):
+                return True
+    return False
+
+
 def _has_contextual_hybrid_conflict(body_text: str) -> bool:
     low = body_text.lower()
     for match in word_boundary_pattern("hybrid").finditer(low):
+        if any(term_boundary_pattern(term).match(low, match.start()) for term in rules_data.HYBRID_TECH_CONTEXT_TERMS):
+            continue
         start = max(0, match.start() - 70)
         end = min(len(low), match.end() + 70)
         window = low[start:end]
         if any(token in window for token in rules_data.HYBRID_NEGATION_TERMS) or lists_every_arrangement(low, match):
             continue
-        if any(token in window for token in rules_data.HYBRID_TECH_CONTEXT_TERMS) and not any(
-            token in window for token in rules_data.HYBRID_WORK_CONTEXT_TERMS
-        ):
-            continue
-        if any(token in window for token in rules_data.HYBRID_WORK_CONTEXT_TERMS):
+        if _names_hybrid_work_context(window):
             return True
     return False
 
@@ -88,6 +95,73 @@ def _negated_by_coordination(text: str, start: int) -> bool:
     return _COORDINATED_NEGATION_BEFORE_RE.search(text, max(0, start - 60), start) is not None
 
 
+# A negated attendance duty: a negator right before the term, with at most four requirement words in between ("no
+# office days", "we do not require office presence", "you will never be required to work on-site"), or an
+# attendance term the same clause calls optional or not required ("office attendance is not required"). A negator
+# about something else ("not remote and requires on-site presence", "no relocation support, on-site") does not count.
+_NEGATED_DUTY_BEFORE_RE = re.compile(
+    r"\b(?:no|not|never|without|don't|doesn't|won't)\s+"
+    r"(?:(?:be|been|ever|any|to|have|work|working|require[ds]?|requiring|required|need(?:ed|s)?|expected)\s+){0,4}$"
+)
+_NEGATED_DUTY_AFTER_RE = re.compile(
+    r"\s+(?:(?:(?:is|are)\s+)?(?:not|never)|isn't|aren't)\s+(?:required|mandatory|expected|needed|necessary)\b"
+    r"|\s+(?:is|are)\s+(?:entirely\s+|fully\s+)?(?P<optional>optional)\b"
+)
+# A reduced requirement ("not required every day") still permits a mandatory office schedule.
+_DUTY_FREQUENCY_RE = re.compile(
+    r"[ \t]+(?:every|each|daily|weekly|regularly|on[ \t]+a[ \t]+(?:daily|weekly|regular)[ \t]+basis)\b"
+)
+_DUTY_EXCEPTION_RE = re.compile(
+    r",?[ \t]+(?:except|unless|but[ \t]+(?:(?:is|are|it[ \t]+is)[ \t]+)?(?:still[ \t]+)?"
+    r"(?:required|mandatory|expected|needed|necessary))\b"
+)
+# A day count describes a schedule unless the clause ties it to an attendance or remote-work limit.
+_ATTENDANCE_PLACE_RE = re.compile(
+    r"\b(?:office(?:[ \t]+(?:attendance|days?|presence))?|on-?site|in[ \t-]person|commute|campus|hub)\b"
+)
+_REMOTE_SCHEDULE_PREFIX_RE = re.compile(
+    r"\bremote(?:[ \t]+work)?[ \t]+(?:(?:is[ \t]+)?(?:available|allowed|offered|permitted)[ \t]+)"
+    r"(?:for[ \t]+)?(?:up[ \t]+to[ \t]+)?(?:[0-9]+[ \t]+)?$"
+)
+_HOME_OFFICE_PREFIX_RE = re.compile(r"\bhome[ \t-]+$")
+_DAYS_PER_WEEK_RE = re.compile(r"\b(?:\d+\s+)?days?\s*(?:/|per)\s*week\b")
+
+
+def _negated_duty(text: str, match: re.Match[str]) -> bool:
+    """True when the attendance term at ``match`` is negated or optional (see ``_NEGATED_DUTY_BEFORE_RE``)."""
+    after = _NEGATED_DUTY_AFTER_RE.match(text, match.end())
+    if not after and not _NEGATED_DUTY_BEFORE_RE.search(text, max(0, match.start() - 60), match.start()):
+        return False
+    end = after.end() if after else match.end()
+    if _DUTY_EXCEPTION_RE.match(text, end):
+        return False
+    return bool(after and after["optional"]) or _DUTY_FREQUENCY_RE.match(text, end) is None
+
+
+def _is_schedule_without_attendance(text: str, match: re.Match[str]) -> bool:
+    """True for a "N days per week" schedule without office or on-site work in the same clause."""
+    if not _DAYS_PER_WEEK_RE.fullmatch(text, match.start(), match.end()):
+        return False
+    window_start, window_end = max(0, match.start() - 160), min(len(text), match.end() + 160)
+    breaks_before = [found.end() for found in _ARRANGEMENT_CLAUSE_BREAK_RE.finditer(text, window_start, match.start())]
+    clause_start = breaks_before[-1] if breaks_before else window_start
+    after = _ARRANGEMENT_CLAUSE_BREAK_RE.search(text, match.end(), window_end)
+    clause_end = after.start() if after else window_end
+    if _REMOTE_SCHEDULE_PREFIX_RE.search(text, clause_start, match.start()):
+        return False
+    for place in _ATTENDANCE_PLACE_RE.finditer(text, clause_start, clause_end):
+        if not (
+            _negated_duty(text, place)
+            or _is_onsite_benefit(text, place)
+            or (place.group() == "office" and (
+                _ONSITE_TERM_PRODUCT_SUFFIX_RE.match(text, place.end())
+                or _HOME_OFFICE_PREFIX_RE.search(text, max(clause_start, place.start() - 10), place.start())
+            ))
+        ):
+            return False
+    return True
+
+
 def _has_contextual_onsite_conflict(body_text: str) -> bool:
     low = body_text.lower()
     negation_terms = rules_data.ONSITE_NEGATION_TERMS | rules_data.REMOTE_CONFLICT_NEGATION_TERMS
@@ -97,6 +171,8 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
             context_end = min(len(low), match.end() + 25)
             context = low[context_start:context_end]
             if any(negation in context for negation in negation_terms) or lists_every_arrangement(low, match):
+                continue
+            if _negated_duty(low, match) or _is_schedule_without_attendance(low, match):
                 continue
             return True
 
@@ -108,6 +184,8 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
             context = low[context_start:context_end]
             if any(negation in context for negation in negation_terms) or _negated_by_coordination(low, match.start()):
                 continue
+            if _negated_duty(low, match) or _is_schedule_without_attendance(low, match):
+                continue
             return True
 
     for match in _iter_onsite_term_matches(low):
@@ -116,7 +194,7 @@ def _has_contextual_onsite_conflict(body_text: str) -> bool:
         context = low[context_start:context_end]
         if any(negation in context for negation in negation_terms) or _negated_by_coordination(low, match.start()):
             continue
-        if _is_onsite_benefit(low, match) or lists_every_arrangement(low, match):
+        if _negated_duty(low, match) or _is_onsite_benefit(low, match) or lists_every_arrangement(low, match):
             continue
         return True
     return False
@@ -220,9 +298,28 @@ def _has_closed_status_with_context(text: str) -> bool:
             window = low[start:end]
             if contains_any_word_boundary(window, rules_data.CLOSED_STATUS_EXEMPT_TERMS):
                 continue
-            if contains_any_word_boundary(window, rules_data.CLOSED_STATUS_POSITION_CONTEXT_TERMS):
+            if _names_closed_position(low, match):
                 return True
     return False
+
+
+_POSITION_NOUNS_RE = "|".join(sorted(rules_data.CLOSED_STATUS_POSITION_CONTEXT_TERMS, key=len, reverse=True))
+# The position must be what closed: its noun as the subject, with only auxiliaries in between ("This position is now
+# closed", "Applications for this role are now closed", "Job status: closed"), or right after the word ("a closed
+# position"). A duty near the word is no closure: "In this role you will remove expired products", "The job: review
+# closed tickets", "track deals closed by the sales team".
+_CLOSURE_SUBJECT_BEFORE_RE = re.compile(
+    r"\b(?:" + _POSITION_NOUNS_RE + r")s?[\s:]+"
+    r"(?:(?:is|are|was|were|has|have|had|been|now|currently|already|officially|"
+    r"permanently|temporarily|recently|status)[\s:]+)*$"
+)
+_CLOSURE_NOUN_AFTER_RE = re.compile(r"\s+(?:" + _POSITION_NOUNS_RE + r")s?\b")
+
+
+def _names_closed_position(text: str, match: re.Match[str]) -> bool:
+    """True when the "closed"/"expired" at ``match`` says the position closed (see ``_CLOSURE_SUBJECT_BEFORE_RE``)."""
+    return (_CLOSURE_SUBJECT_BEFORE_RE.search(text, max(0, match.start() - 60), match.start()) is not None
+            or _CLOSURE_NOUN_AFTER_RE.match(text, match.end()) is not None)
 
 
 def _is_allowed_domain(domain: str, allowed_domains: Iterable[str]) -> bool:
@@ -252,22 +349,66 @@ def body_offers_remote_option(body_text: str) -> bool:
     office even when the text lets the hire work remotely.
     """
     low = normalize_text(body_text)
-    return signals.states_remote_option(low) and not _has_contextual_onsite_conflict(low) and not (
-        _has_contextual_hybrid_conflict(low))
+    return (
+        signals.states_remote_option(low)
+        and not signals.explicitly_denies_full_remote(low)
+        and not _has_contextual_onsite_conflict(low)
+        and not _has_contextual_hybrid_conflict(low)
+    )
+
+
+# A remote field that offers remote work as one alternative ("Remote or Hybrid", "Hybrid or Remote", "Remote, Hybrid,
+# or On-site"), as the body negation terms "remote or on-site" and "hybrid or remote" already read it.
+_LABEL_NONREMOTE_MODE = r"(?:hybrid|on[ \t-]?site|in[ \t-]office|in[ \t-]person)"
+_LABEL_REMOTE_ALTERNATIVE_RE = re.compile(
+    rf"\bremote(?:,[ \t]*{_LABEL_NONREMOTE_MODE}){{0,3}},?[ \t]+or[ \t]+{_LABEL_NONREMOTE_MODE}\b"
+    rf"|\b{_LABEL_NONREMOTE_MODE}(?:,[ \t]*{_LABEL_NONREMOTE_MODE}){{0,3}},?[ \t]+or[ \t]+"
+    r"(?:(?:fully|100%)[ \t]+)?remote\b"
+)
 
 
 def remote_label_conflict(remote_text: str, body_text: str = "") -> bool:
-    """True when the remote field names a hybrid or on-site work mode that nothing overrides.
+    """True when the remote field explicitly denies remote work or names a conflicting work mode.
 
-    A strong remote term in the same field ("Hybrid or fully remote") overrides it, and so does a body that says
+    A strong remote term in the same field ("Hybrid or fully remote") or remote offered as an alternative ("Remote or
+    Hybrid") overrides it, and so does a body that says
     this role may be done remotely (a structured "Hybrid" label next to "can be based remotely", issue #217).
     Shared by the hard filters, the pre-filter and the classification signals so they agree.
     """
     remote_low = normalize_text(remote_text)
+    if signals.explicitly_denies_full_remote(remote_low):
+        return True
     return (
         contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS)
         and not contains_any_substring(remote_low, rules_data.STRONG_REMOTE_POSITIVE_TERMS)
+        and _LABEL_REMOTE_ALTERNATIVE_RE.search(remote_low) is None
         and not body_offers_remote_option(body_text)
+    )
+
+
+# Work-mode label words in Spanish and Portuguese ("presencial", "híbrido", "en oficina"), which the contextual body
+# checks only read inside a labelled phrase.
+_ROMANCE_WORK_MODE_TERMS = tuple(sorted(
+    rules_data.DISALLOWED_REMOTE_TERMS - rules_data.ONSITE_TERMS - {"hybrid"}))
+
+
+def has_work_mode_evidence(remote_text: str, body_text: str) -> bool:
+    """True when a posting says anything about its work mode, read with the same contextual checks as the decision.
+
+    "Work remotely" is remote evidence; "hybrid cloud", an "onsite gym" or "in Office 365" are none. A posting with no
+    evidence is left to the agent instead of being discarded as not remote.
+    """
+    remote_low = normalize_text(remote_text)
+    body_low = normalize_text(body_text)
+    full_text = f"{remote_low}\n{body_low}"
+    return (
+        signals.has_remote_work_hint(full_text, adverb=True)
+        or signals.explicitly_denies_full_remote(full_text)
+        or signals.states_remote_option(body_low)
+        or contains_any_substring(remote_low, rules_data.DISALLOWED_REMOTE_TERMS)
+        or contains_any_substring(full_text, _ROMANCE_WORK_MODE_TERMS)
+        or _has_contextual_onsite_conflict(body_low)
+        or _has_contextual_hybrid_conflict(body_low)
     )
 
 
@@ -281,8 +422,11 @@ def is_full_remote_only(remote_text: str, body_text: str = "", title: str = "") 
     body_low = normalize_text(body_text)
     full_text = f"{remote_low}\n{body_low}"
 
+    if signals.explicitly_denies_full_remote(full_text):
+        return False
+
     # "This role can be based remotely" is a remote hint too, though it never says "remote".
-    if (not signals.has_remote_work_hint(full_text) and not signals.states_remote_option(body_low)
+    if (not signals.has_remote_work_hint(full_text, adverb=True) and not signals.states_remote_option(body_low)
             and not signals.title_states_remote(title)):
         return False
     # If the remote_text field explicitly says hybrid/onsite, reject unless the label is overridden.
@@ -392,14 +536,9 @@ def apply_hard_filters(
     # Only reject remote policy when there IS remote-related evidence.
     # Jobs with no remote hints at all (neither positive nor negative) should
     # pass through to the LLM/guardrail instead of being treated as non-remote.
-    full_text_low = normalize_text(f"{job.remote_text}\n{job.body_text}")
-    has_positive_remote_hint = contains_any_substring(full_text_low, rules_data.REMOTE_HINT_TERMS)
-    has_negative_remote_hint = contains_any_substring(
-        full_text_low, rules_data.DISALLOWED_REMOTE_TERMS
-    ) or next(_iter_onsite_term_matches(full_text_low), None) is not None
     if (
         remote_required
-        and (has_positive_remote_hint or has_negative_remote_hint)
+        and has_work_mode_evidence(job.remote_text, job.body_text)
         and not is_full_remote_only(job.remote_text, job.body_text, job.title)
     ):
         if recall_mode_active:
@@ -494,12 +633,12 @@ def pre_filter_candidate(
         )
         return False, "non_matching_role_family"
 
-    # Only reject remote policy when the remote_text field explicitly says hybrid/onsite.
-    # Don't scan body_text — ATS listings often have boilerplate that triggers false positives.
-    # Strong positive overrides (e.g. "remote-first", "fully remote") and a body that offers remote work cancel out
-    # conflict terms.
+    # A hybrid/on-site label or explicit role denial is actionable. Other body conflicts can be boilerplate;
+    # the full evaluator handles them. A genuine remote option can override a hybrid/on-site label.
     explicit_remote_conflict = remote_label_conflict(job.remote_text, job.body_text)
-    if remote_required and (explicit_remote_conflict or remote_conflict is True):
+    if remote_required and (
+        explicit_remote_conflict or remote_conflict is True or signals.explicitly_denies_full_remote(job.body_text)
+    ):
         if recall_mode_active:
             if soft_reasons is not None:
                 soft_reasons.append("hybrid_or_not_explicit_remote")

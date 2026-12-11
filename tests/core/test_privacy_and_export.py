@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
-from ultron.core.models import FinalRow
+from ultron.core.models import FinalRow, RunSummary
 from ultron.core.privacy import REDACTED, environment_secret_values, redact
-from ultron.core.reporting.export import escape_markdown_cell, render_results_markdown
+from ultron.core.reporting.export import escape_markdown_cell, render_results_markdown, render_summary_markdown
 
 
 def test_escape_cell_strips_cr_control_and_zero_width_chars():
@@ -19,6 +21,20 @@ def test_escape_cell_neutralises_markdown_links_images_and_html():
     assert escape_markdown_cell('<a href="https://evil.example">x</a>') == '&lt;a href="https://evil.example"&gt;x&lt;/a&gt;'
     assert escape_markdown_cell("<https://evil.example>") == "&lt;https://evil.example&gt;"
     assert escape_markdown_cell("a | b") == r"a \| b"
+
+
+def test_run_summary_escapes_and_redacts_discard_count_labels():
+    stamp = datetime(2026, 12, 10, tzinfo=UTC)
+    reason = "Unreviewed <scope> [region]\nDetails: https://jobs.example/reasons?token=sample-value"
+    summary = RunSummary(
+        run_id="run-1", started_at=stamp, ended_at=stamp, ats_pages_opened=1, roles_kept=0,
+        discard_counts={reason: 2}, full_query_log=[],
+    )
+
+    report = render_summary_markdown(summary, [])
+
+    assert r"- Unreviewed &lt;scope&gt; \[region\] Details: https://jobs.example/reasons?token=\[REDACTED\]: 2" in report
+    assert "sample-value" not in report
 
 
 def test_render_results_markdown_prevents_injected_links_and_keeps_plain_url():

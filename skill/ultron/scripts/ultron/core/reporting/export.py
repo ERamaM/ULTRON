@@ -179,7 +179,7 @@ def render_summary_markdown(summary: RunSummary, discards: list[DiscardRecord]) 
         ]
     )
     for reason, count in sorted(summary.discard_counts.items()):
-        lines.append(f"- {reason}: {count}")
+        lines.append(f"- {escape_markdown_cell(reason)}: {count}")
     lines.append("3. Full query log:")
     for row in summary.full_query_log:
         lines.append(

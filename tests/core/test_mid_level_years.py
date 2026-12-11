@@ -25,6 +25,9 @@ from ultron.core.rules.seniority_levels import asks_only_mid_level_years
     ("we have enjoyed 3 years of growth", False),  # Codex review of #210: company history
     ("founded 12 years ago; 3+ years of experience", False),
     ("5+ years of experience", False),
+    ("2.5 years of experience", True),
+    ("2.5–5.5 years of experience", True),
+    ("entre 2,5 y 6,5 años de experiencia", False),
     ("3+ years required; 7+ years preferred", False),
     ("10 years", False),
     ("no experience requirement", False),

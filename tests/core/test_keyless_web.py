@@ -45,8 +45,11 @@ def test_queries_follow_profile():
     }, "query_templates": {"site_scopes": ["site:careers.example.com"]}}
     queries = build_queries(profile, 10)
     assert len(queries) == 10
-    assert sum(query.startswith("site:") for query in queries) == 6
-    assert all("(jobs OR careers OR apply)" in query for query in queries if not query.startswith("site:"))
+    assert sum(query.startswith("site:") for query in queries) == 5
+    assert any(query.startswith("site:careers.example.com ") for query in queries)
+    unscoped = [query for query in queries if not query.startswith("site:")]
+    assert sum(query.endswith("(jobs OR careers OR apply)") for query in unscoped) == 4
+    assert sum(query.endswith(" onsite careers") for query in unscoped) == 1
     assert any(query.startswith("site:myworkdayjobs.com ") for query in queries)
     assert all("onsite" in query and "Remote" not in query for query in queries)
     assert all(any(region in query for region in ("Queensland", "Brisbane", "Australia")) for query in queries)

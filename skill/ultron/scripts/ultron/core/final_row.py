@@ -1,7 +1,7 @@
 """Final-row assembly, ported literally from MARK III ``pipeline/evaluation.py``.
 
-``resolve_geo_defaults`` and ``_assemble_final_row`` are unchanged except imports and the
-``geo`` scope argument (``"eu"``, the default, is MARK III's behaviour).
+``resolve_geo_defaults`` and ``_assemble_final_row`` keep eligibility distinct from work mode
+for profiles that accept on-site and hybrid jobs.
 ``prepare_geography``, ``target_regions`` and ``fallback_fit_signals`` hold the caller-side
 computation that MARK III performs in ``pipeline/verification_gates.py::apply_pending_evaluation_gates``
 and ``pipeline/engine.py::_profile_matching_policy`` (same expressions, no run object).
@@ -42,9 +42,10 @@ from ultron.core.rules.geography import (
 )
 from ultron.core.rules.hard_filters import (
     classify_remote_policy,
+    is_full_remote_only,
     location_excluded,
 )
-from ultron.core.rules.term_matching import find_terms
+from ultron.core.rules.structured_places import home_locality_evidence
 
 
 def resolve_geo_defaults(
@@ -157,15 +158,18 @@ def _assemble_final_row(
     evaluation = _without_presence_evidence(evaluation)
     remote_policy = heur_remote_policy
     eligibility = heur_eligibility
-    if (
-        eligibility is None
-        and geo == "eu"
-        and not remote_required
-        and not geo_red_flags
-        and find_terms(f"{extracted.location}\n{extracted.remote_text}",
-                       home_locality_signal_terms(profile_home_countries(profile_criteria)))
-    ):
-        eligibility = "confirmed"
+    home_locality = ""
+    if eligibility is None and geo == "eu" and not remote_required and not (geo_red_flags or geo_risk_note):
+        home_countries = profile_home_countries(profile_criteria)
+        home_locality = home_locality_evidence(
+            extracted.location, extracted.remote_text, home_countries,
+            localities=home_locality_signal_terms(home_countries),
+            include_city_table=not is_full_remote_only(
+                f"{extracted.location}\n{extracted.remote_text}", extracted.body_text, extracted.title,
+            ),
+        )
+        if home_locality:
+            eligibility = "confirmed"
     if eligibility is None and evaluation.eligibility is not None and not geo_red_flags:  # noqa: SIM102 - literal port
         # LLM can only fill gaps when geo heuristics do not indicate a conflict.
         if (
@@ -183,7 +187,7 @@ def _assemble_final_row(
     eligibility_evidence_parts = [
         part
         for part in (
-            evaluation.eligibility_evidence or extracted.remote_text or extracted.location,
+            home_locality or evaluation.eligibility_evidence or extracted.remote_text or extracted.location,
             geo_risk_note,
             _applicant_location_evidence(extracted, profile_criteria),
         )

@@ -13,11 +13,13 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from ultron.core.decision.evaluation_evidence import evaluation_prompt_terms, posting_decision_evidence
 from ultron.core.models import JobEvaluation
 from ultron.core.rules.geography import build_geo_body_excerpt
 from ultron.core.rules.region_countries import scope_place_terms, widest_covered_region
 from ultron.core.rules.term_matching import normalize_text
 from ultron.infra.file_lock import open_file_lock
+from ultron.salary.display import evaluation_salary_evidence
 from ultron.storage import runs
 
 EXCERPT_CHARS = 1500
@@ -38,9 +40,11 @@ class RecordError(ValueError):
         self.payload = payload
 
 
-def _require_filter(run_id: str) -> None:
-    if "filter" not in runs.load_run(run_id)["stages_done"]:
+def _filtered_run(run_id: str) -> dict:
+    run = runs.load_run(run_id)
+    if "filter" not in run["stages_done"]:
         raise runs.StageOrderError("evaluate", "filter")
+    return run
 
 
 def record_evaluations(run_id: str, path: Path) -> dict:
@@ -48,7 +52,7 @@ def record_evaluations(run_id: str, path: Path) -> dict:
 
     A missing file, or one with no evaluation line, raises ``RecordError``: nothing is recorded silently.
     """
-    _require_filter(run_id)
+    _filtered_run(run_id)
     out_dir = runs.run_dir(run_id)
     ambiguous = {r["identity_key"] for r in runs.read_jsonl(out_dir / "ambiguous.jsonl")}
     valid = ambiguous | {r["identity_key"] for r in runs.read_jsonl(out_dir / "kept.jsonl")}
@@ -138,14 +142,16 @@ def _place_field(job: dict, field: str, homes: tuple[str, ...]) -> str:
     return compact_place_list(text, homes)
 
 
-def _scope_terms(run_id: str) -> tuple[str, ...]:
-    scope = ((runs.load_run(run_id).get("profile_snapshot") or {}).get("criteria") or {}).get("location_scope") or {}
+def _scope_terms(profile: dict) -> tuple[str, ...]:
+    scope = (profile.get("criteria") or {}).get("location_scope") or {}
+    if not isinstance(scope, dict):
+        return ()
     return tuple(str(term) for key in ("preferred", "eligibility_terms") for term in (scope.get(key) or ()))
 
 
 def pending_batch(run_id: str, limit: int = 10) -> dict:
     """Return up to ``limit`` unevaluated ambiguous postings for ``run_id``."""
-    _require_filter(run_id)
+    run = _filtered_run(run_id)
     out_dir = runs.run_dir(run_id)
     done = {r["identity_key"] for r in runs.read_jsonl(out_dir / "evaluations.jsonl")}
     rows = runs.read_jsonl(out_dir / "ambiguous.jsonl") + runs.read_jsonl(out_dir / "kept.jsonl")
@@ -156,9 +162,13 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
     todo.sort(key=lambda r: ("semantic_rescue" in r, (r.get("heuristic") or {}).get("verdict") != "unsure",
                              "rescued_discard" not in r))
     items = []
-    homes = _scope_terms(run_id)
+    profile = run.get("profile_snapshot") or {}
+    homes = _scope_terms(profile)
+    prompt_terms = evaluation_prompt_terms(profile)
     for row in todo[: max(limit, 0)]:
         job, heuristic = row["job"], row["heuristic"]
+        body = job.get("body_text") or ""
+        excerpt = body[:EXCERPT_CHARS]
         item = {
             "identity_key": row["identity_key"],
             "title": job.get("title", ""),
@@ -167,9 +177,12 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
             "remote_text": _place_field(job, "remote_text", homes),
             "applicant_locations": _place_field(job, "applicant_locations", homes)[:1000],
             "heuristic": {"verdict": heuristic.get("verdict"), "discard_reason": heuristic.get("discard_reason")},
-            "body_excerpt": (job.get("body_text") or "")[:EXCERPT_CHARS],
-            "geo_excerpt": build_geo_body_excerpt(job.get("body_text") or "", max_chars=GEO_EXCERPT_CHARS),
+            "body_excerpt": excerpt,
+            "geo_excerpt": build_geo_body_excerpt(body, max_chars=GEO_EXCERPT_CHARS),
         }
+        evidence = posting_decision_evidence(body, excerpt, prompt_terms) | evaluation_salary_evidence(body)
+        if evidence:
+            item["decision_evidence"] = evidence
         if "semantic_rescue" in row:
             item["semantic_rescue"] = str((row["semantic_rescue"] or {}).get("why") or "")
         items.append(item)

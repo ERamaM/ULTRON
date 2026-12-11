@@ -12,6 +12,7 @@ from ultron.core.ats import successfactors_host
 from ultron.core.ats.clients import AtsClientError, AtsPosting, fetch_vendor_jobs
 from ultron.core.ats.clients.successfactors import SuccessFactorsPages
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
+from ultron.core.discovery import blocked_sources
 from ultron.core.models import AtsBoardSeed
 from ultron.cv.ats_target import resolve_target
 from ultron.diagnostics.diagnose import _replay
@@ -19,6 +20,7 @@ from ultron.infra.http_errors import HttpError
 from ultron.infra.net import HttpClient, URLRejected
 from ultron.profiles import store as profiles
 from ultron.seeds import add_seeds
+from ultron.seeds.page_hops import PageHops
 from ultron.seeds.proposal import Proposal
 from ultron.seeds.verify import verify_proposal
 from ultron.stages import http_factory
@@ -102,6 +104,133 @@ def test_lists_only_same_host_robots_permitted_jobs_and_parses_actual_title(veri
         (HOST, "/robots.txt"), (HOST, "/sitemap.xml"),
         (HOST, "/robots.txt"), (HOST, "/sitemap.xml"), (HOST, "/job/Senior-Finance-Engineer/482/"),
     ]
+
+
+
+@pytest.mark.parametrize("domain", ["example.org", ""])
+def test_first_party_careers_url_recovers_dns_verified_board(verify_dns, domain):
+    careers_url = f"{ORIGIN}/careers"
+    seen = []
+
+    def response(request):
+        assert request.url.host == HOST
+        seen.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS)
+        if request.url.path == "/sitemap.xml":
+            return httpx.Response(200, text=_sitemap(JOB))
+        return httpx.Response(404)
+
+    with _client(response) as client:
+        proposal = Proposal(company="Example", domain=domain, careers_url=careers_url)
+        result = verify_proposal(proposal, client=client, timeout=5)
+
+    assert result.status == "verified"
+    assert result.seed is not None
+    assert result.seed.ats == SUCCESSFACTORS_VENDOR
+    assert result.seed.board_identifier == HOST
+    assert result.seed.source_url == careers_url
+    assert result.seed.verification["method"] == "successfactors_dns"
+    assert [posting.apply_url for posting in result.jobs] == [JOB]
+    assert seen == ["/robots.txt", "/sitemap.xml"]
+
+
+@pytest.mark.parametrize("excluded", [False, True])
+def test_first_party_recovery_obeys_page_budget_and_vendor_exclusion(monkeypatch, excluded):
+    monkeypatch.setattr(successfactors_host, "resolve_cname", lambda _: pytest.fail("unexpected DNS proof"))
+    hops = PageHops(total=int(excluded))
+    seen = []
+
+    def response(request):
+        seen.append(request.url.path)
+        return httpx.Response(404)
+
+    with _client(response) as client:
+        proposal = Proposal(company="Example", careers_url=f"{ORIGIN}/careers")
+        result = verify_proposal(
+            proposal, client=client, timeout=5, page_hops=hops,
+            excluded_vendors=frozenset({SUCCESSFACTORS_VENDOR}) if excluded else frozenset(),
+        )
+
+    assert result.seed is None
+    assert result.reason == ("no_board_found" if excluded else "page_budget_exhausted")
+    assert seen == (["/careers"] if excluded else [])
+
+
+
+@pytest.mark.parametrize("domain, dns_expected", [("example.org", [HOST]), ("acme.example.net", [])])
+def test_first_party_probe_requires_dns_proof_and_company_domain(monkeypatch, domain, dns_expected):
+    queried = []
+    seen = []
+
+    def cname(host):
+        queried.append(host)
+
+    def response(request):
+        seen.append(request.url.path)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(successfactors_host, "resolve_cname", cname)
+    with _client(response) as client:
+        proposal = Proposal(company="Acme", domain=domain, careers_url=f"{ORIGIN}/careers")
+        result = verify_proposal(proposal, client=client, timeout=5)
+
+    assert result.seed is None
+    assert result.reason == "no_board_found"
+    assert queried == dns_expected
+    assert seen == (["/careers"] if dns_expected else [])
+
+
+def test_blocked_careers_source_never_reaches_dns_or_transport(monkeypatch):
+    monkeypatch.setattr(blocked_sources, "blocked_source_domains", lambda: ("example.org",))
+    monkeypatch.setattr(successfactors_host, "resolve_cname", lambda _: pytest.fail("blocked DNS proof"))
+    with _client(lambda _: pytest.fail("blocked host reached transport")) as client:
+        proposal = Proposal(company="Example", careers_url=f"{ORIGIN}/careers")
+        assert verify_proposal(proposal, client=client, timeout=5).reason == "blocked_source"
+
+
+@pytest.mark.parametrize("scope, reason", [
+    ("global", "budget_exhausted"),
+    ("host", "host_budget_exhausted"),
+])
+def test_careers_recovery_obeys_http_caps(verify_dns, scope, reason):
+    seen = []
+
+    def response(request):
+        seen.append(request.url.path)
+        return httpx.Response(200, text=ROBOTS)
+
+    with _client(response) as client:
+        if scope == "global":
+            client.max_requests = 1
+        else:
+            client.max_requests_per_host = 1
+        proposal = Proposal(company="Example", careers_url=f"{ORIGIN}/careers")
+        assert verify_proposal(proposal, client=client, timeout=5).reason == reason
+    assert seen == ["/robots.txt"]
+
+
+@pytest.mark.parametrize("robots_status, robots, reason", [
+    (200, "User-agent: *\nDisallow: /", "successfactors_robots_disallows_board"),
+    (403, "", "host_blocked"),
+    (429, "", "host_blocked"),
+])
+def test_verified_careers_host_never_falls_back_to_general_page(verify_dns, robots_status, robots, reason):
+    seen = []
+
+    def response(request):
+        seen.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(robots_status, text=robots)
+        return httpx.Response(404)
+
+    with _client(response) as client:
+        proposal = Proposal(company="Example", careers_url=f"{ORIGIN}/careers")
+        result = verify_proposal(proposal, client=client, timeout=5)
+
+    assert result.seed is None
+    assert result.reason == reason
+    assert seen == ["/robots.txt"]
 
 
 def test_unverified_domain_never_falls_back_to_careers_page(monkeypatch):

@@ -21,6 +21,9 @@ def _parse(body: str):
     ("<h1>Analyst</h1><p>Date:</p><p>Nov 27, 2026</p><p>Location:</p><p>Laem Chabang, 20, TH</p>",
      "Laem Chabang, 20, TH"),
     ("<h1>Analyst</h1><p>City:</p><p>Kuala Lumpur</p><p>We are a global team.</p>", "Kuala Lumpur"),
+    ("<h1>Analyst</h1><p>Relocation package adjusted to your current location.</p><p>Location: Glasgow, UK</p>",
+     "Location: Glasgow, UK"),
+    ("<h1>Analyst</h1><p>Relocation support depends on your current location.</p>", ""),
     ("<h1>Analyst</h1><p>Location</p><p>All</p><p>Location: Hershey, PA</p>", "Location: Hershey, PA"),
     (("<h1>Analyst</h1><p>Function</p><p>Location</p><p>Req ID:</p><p>99218</p><p>Location:</p>"
      "<p>London, LND, GB</p>"), "London, LND, GB"),

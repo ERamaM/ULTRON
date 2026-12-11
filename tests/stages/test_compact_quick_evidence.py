@@ -4,11 +4,11 @@ import httpx
 import pytest
 from toolkit_helpers import GH_BOARD, cli, offline
 
+from ultron.core.extractors.text import evidence_sentences
 from ultron.core.models import AtsBoardSeed
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.toolkit.compact_evidence import project_evidence, select_evidence_response
-from ultron.toolkit.dossier import evidence_sentences
 from ultron.toolkit.mcp_output import compact_gather, encode_inline
 from ultron.toolkit.mcp_server import call_tool
 

@@ -928,3 +928,87 @@ def test_a_feed_posting_keeps_its_board_as_demand_when_discover_runs_again():
         assert res["demand_boards"] == 1
         rows = runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
         assert [(row["source_type"], row["source_url"]) for row in rows] == [("ats_api", url)]
+
+
+@pytest.mark.parametrize(("evidence", "recovered"), [
+    ("matching", True),
+    ("role_feed", True),
+    ("different_requisition", False),
+    ("different_board", False),
+    ("different_ats_url_board", False),
+    ("blocked_ats_url", False),
+    ("different_job_role", False),
+    ("different_fetched_requisition", False),
+    ("different_fetched_board", False),
+    ("disabled_feed", False),
+    ("blocked_listing", False),
+    ("unverified_board", False),
+    ("not_fetched", False),
+    ("unreadable_postings", False),
+    ("already_migrated", False),
+    ("already_current", False),
+])
+def test_legacy_feed_demand_requires_preserved_posting_and_same_confirmed_board(evidence, recovered, monkeypatch):
+    from ultron.stages.candidates import candidate_identity
+    from ultron.stages.discover import DEMAND_BOARDS_FILE, discover_ats
+    from ultron.stages.sweep import _discover_input
+
+    title = "Senior ML Engineer"
+    handler = _board_handler({"acme": "Office Manager", "late": title})
+    run_id = _setup(handler, [_seed("greenhouse", "acme", priority=1), _seed("greenhouse", "late", priority=999)],
+                    overrides={"max_seeds_per_run": 1})
+    path = runs.run_dir(run_id)
+    url = "https://boards.greenhouse.io/late/jobs/1"
+    ats_url = {
+        "different_requisition": url.replace("/1", "/2"),
+        "different_ats_url_board": url.replace("/late/", "/acme/"),
+        "blocked_ats_url": "https://www.linkedin.com/jobs/view/123?gh_jid=1",
+    }.get(evidence, url)
+    ats_board = "acme" if evidence == "different_board" else "late"
+    ats = {"source_type": "ats_api", "source_key": f"greenhouse:{ats_board}", "source_url": ats_url,
+           "normalized_url": ats_url, "ats_title": title, "unverified_employer": evidence == "unverified_board"}
+    candidates = [ats]
+    if evidence == "already_current":
+        candidates.append({"source_type": "feed:remotive", "source_url": url, "ats_title": title})
+    runs.write_jsonl(path / "candidates.jsonl", candidates)
+    for stage in ("discover_feeds", "discover_ats"):
+        runs.mark_stage(run_id, stage)
+    if evidence != "not_fetched":
+        runs.mark_stage(run_id, "fetch")
+    if evidence == "already_migrated":
+        runs.write_jsonl(path / DEMAND_BOARDS_FILE, [])
+
+    digest_without_posting = _discover_input(run_id)
+    feed_type = {"disabled_feed": "feed:working_nomads", "role_feed": "feed:role_himalayas"}.get(
+        evidence, "feed:remotive",
+    )
+    feed = {"source_type": feed_type, "source_url": url, "normalized_url": url, "ats_title": title}
+    if evidence == "blocked_listing":
+        feed["listing_url"] = "https://www.linkedin.com/jobs/view/123"
+    job_title = "Office Manager" if evidence == "different_job_role" else title
+    job_url = {
+        "different_fetched_requisition": url.replace("/1", "/2"),
+        "different_fetched_board": url.replace("/late/", "/acme/"),
+    }.get(evidence, url)
+    runs.write_jsonl(path / "postings.jsonl", [{
+        "candidate": feed, "job": {"apply_url": job_url, "title": job_title}, "identity_key": candidate_identity(feed),
+    }])
+
+    if evidence == "unreadable_postings":
+        read_jsonl = runs.read_jsonl_skipping_damaged
+
+        def read_with_unreadable_snapshot(document):
+            if document == path / "postings.jsonl":
+                raise OSError("old posting snapshot is unreadable")
+            return read_jsonl(document)
+
+        monkeypatch.setattr(runs, "read_jsonl_skipping_damaged", read_with_unreadable_snapshot)
+
+    assert (_discover_input(run_id) != digest_without_posting) is recovered
+    result = discover_ats(run_id)
+    expected_demand = recovered or evidence == "already_current"
+    assert result["seeds_queried"] == 1
+    assert result["demand_boards"] == int(expected_demand)
+    assert runs.read_jsonl(path / DEMAND_BOARDS_FILE) == ([{"board": "greenhouse:late"}] if expected_demand else [])
+    if recovered:
+        assert discover_ats(run_id)["demand_boards"] == 1

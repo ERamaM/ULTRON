@@ -9,6 +9,8 @@ from ultron.core.rules.geography import location_scope, profile_home_places
 from ultron.core.rules.term_matching import normalize_text
 from ultron.infra import home
 
+ROLE_SOURCE_PREFIX = "role_"
+
 
 def load_sources() -> list[dict]:
     """Enabled sources of the bundled ``feeds.yaml`` that have a known parser."""

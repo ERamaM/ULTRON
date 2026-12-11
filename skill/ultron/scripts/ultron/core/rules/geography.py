@@ -878,7 +878,8 @@ def _body_eligibility_requirements(text: str) -> str:
         place = _CONCISE_REMOTE_SCOPE_PREFIX_RE.sub("", place)
         if only and not suffix and place in _COUNTRY_NAMES:
             concise.append(sentence.strip())
-    return "\n".join(dict.fromkeys((*quotes, *concise)))
+    # These are complete requirement sentences. Remove their terminators before using location-field matchers.
+    return "\n".join(dict.fromkeys(requirement.rstrip(".!?") for requirement in (*quotes, *concise)))
 
 
 def _explicit_scope_conflict(remote_text: str, body_text: str, homes: tuple[str, ...]) -> bool:

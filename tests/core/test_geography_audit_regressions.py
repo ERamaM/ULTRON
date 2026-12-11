@@ -202,8 +202,9 @@ def test_structured_us_address_still_conflicts_with_a_remote_europe_scope(locati
     assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (False, "non_eu_remote")
 
 
-def test_an_explicit_residence_requirement_can_use_a_us_state_code():
-    job = _job("Remote", "Remote", "This is a remote role. Candidates must be based in Lewes, DE 19958")
+@pytest.mark.parametrize("required_location", ["Lewes, DE 19958", "Rochester, NY.", "Tampa, FL!"])
+def test_an_explicit_residence_requirement_can_use_a_us_state_code(required_location):
+    job = _job("Remote", "Remote", f"This is a remote role. Candidates must be based in {required_location}")
 
     assert apply_hard_filters(job, ["greenhouse.io"], target_regions=["Remote Europe"]) == (False, "non_eu_remote")
 

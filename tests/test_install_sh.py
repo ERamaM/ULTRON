@@ -51,14 +51,17 @@ def test_piped_install_removes_downloaded_source_and_keeps_exit_code(tmp_path, r
     _fake_tool(bin_dir, "curl", f'while [ "$#" -gt 1 ]; do [ "$1" = -o ] && cp "{archive.as_posix()}" "$2"; '
                                 'shift; done')
     # The fake installer drains stdin, as a prompt would: the rest of a piped script must not be consumed.
-    _fake_tool(bin_dir, "uv", f'cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
-                              f'[ "$found" = 1 ] || exit 99; echo ran >&2; exit {rc}')
+    _fake_tool(bin_dir, "uv", 'cat >/dev/null; for a in "$@"; do case "$a" in */ULTRON-main/install.py) [ -f "$a" ] && found=1;; esac; done; '
+                              '[ "$found" = 1 ] || exit 99; echo ran >&2; '
+                              'echo \'{"original_report":true}\'; '
+                              f'exit {rc}')
     env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": tmp_root.as_posix(),
            "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
     script = (REPO / "install.sh").read_bytes()
     proc = subprocess.run([SH], input=script, cwd=work, env=env, capture_output=True, timeout=60, check=False)
     assert b"ran" in proc.stderr, proc.stderr
     assert proc.returncode == rc, proc.stderr
+    assert json.loads(proc.stdout) == {"original_report": True}
     assert list(tmp_root.iterdir()) == []  # the trap removed the mktemp folder
 
 
@@ -156,3 +159,27 @@ def test_bad_archive_reports_bootstrap_error(tmp_path):
     assert json.loads(proc.stdout) == {
         "error": "bootstrap_failed", "detail": "Could not unpack the ULTRON archive.",
     }
+
+
+def test_uv_failure_before_install_py_emits_json(tmp_path):
+    source = tmp_path / "checkout"
+    skill = source / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (source / "install.py").touch()
+    shutil.copyfile(REPO / "install.sh", source / "install.sh")
+    bin_dir = tmp_path / "bin"
+    temp = tmp_path / "temp"
+    bin_dir.mkdir()
+    temp.mkdir()
+    _fake_tool(bin_dir, "uv", "echo 'synthetic uv failure' >&2; exit 31")
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "TMPDIR": temp.as_posix(), "UV_OFFLINE": "1",
+           "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+
+    result = subprocess.run([SH, "./install.sh", "--dry-run"], cwd=source, env=env, capture_output=True,
+                            timeout=30, check=False)
+
+    assert result.returncode == 31
+    assert b"synthetic uv failure" in result.stderr
+    assert json.loads(result.stdout)["error"] == "bootstrap_failed"
+    assert list(temp.iterdir()) == []

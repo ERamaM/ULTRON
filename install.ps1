@@ -111,6 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 --project D:\my-project
     $sourceDir = if (Test-UltronSourceDir $scriptDir) { $scriptDir } else { $null }
     $tempDir = $null
     $savedPath = $env:PATH
+    $savedOutputEncoding = $null
     $savedTls = [Net.ServicePointManager]::SecurityProtocol
     $code = 0
     try {
@@ -142,21 +143,33 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 --project D:\my-project
             }
 
             $installPy = Join-Path $sourceDir 'install.py'
+            # install.py writes UTF-8 even when the host uses a legacy console code page.
+            $savedOutputEncoding = [Console]::OutputEncoding
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
             $uvCmd = Find-UvExecutable
             if ($uvCmd) {
-                & $uvCmd.Source run --python '>=3.12' --no-project $installPy @argsToPass
+                $report = & $uvCmd.Source run --python '>=3.12' --no-project $installPy @argsToPass
             } elseif ($py = Find-WorkingPython) {
-                & $py.Executable @($py.ExtraArgs) $installPy @argsToPass
+                $report = & $py.Executable @($py.ExtraArgs) $installPy @argsToPass
             } else {
                 $uvCmd = Install-StandaloneUv
-                & $uvCmd.Source run --python '3.12' --no-project $installPy @argsToPass
+                $report = & $uvCmd.Source run --python '3.12' --no-project $installPy @argsToPass
             }
             $code = $LASTEXITCODE
+            if ($code -ne 0 -and [string]::IsNullOrWhiteSpace(($report -join [Environment]::NewLine))) {
+                @{ error = 'bootstrap_failed'; detail = "Installer exited with code $code before writing a report." } |
+                    ConvertTo-Json -Compress
+            } else {
+                $report
+            }
         }
     } catch {
         @{ error = 'bootstrap_failed'; detail = $_.Exception.Message } | ConvertTo-Json -Compress
         $code = 1
     } finally {
+        if ($null -ne $savedOutputEncoding) {
+            [Console]::OutputEncoding = $savedOutputEncoding
+        }
         $env:PATH = $savedPath
         [Net.ServicePointManager]::SecurityProtocol = $savedTls
         if ($tempDir -and (Test-Path -LiteralPath $tempDir)) {

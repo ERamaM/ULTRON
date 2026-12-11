@@ -46,6 +46,7 @@ SEEN_FILES = ("candidates.jsonl", "agent_web.jsonl", "agent_proposals.jsonl", "s
               "seed_proposals_from_search.jsonl")
 _SEARCH_LOG = "agent_web_search_log.jsonl"
 BY_TITLE = ":by_title"
+_OTHER_GREENHOUSE_REGION = "exported_with_other_greenhouse_region"
 _NON_WORD = re.compile(r"[\W_]+")
 # Words of a location that say only that it is remote, without a place.
 _REMOTE_ONLY_WORDS = frozenset({"remote", "fully", "anywhere", "worldwide", "global", "work", "from", "home", "100"})
@@ -172,7 +173,10 @@ def _row_keys(row: dict[str, Any]) -> set[str]:
     if row.get("identity_key"):
         keys.add(str(row["identity_key"]))
     if url := _url_of(row):
-        keys.add(_identity(url))
+        key = _identity(url)
+        keys.add(key)
+        if region := _greenhouse_region(url, key):
+            keys.add(region)
     return keys
 
 
@@ -265,7 +269,7 @@ class RunView:
                     ranks.append(rank)
         if ranks:
             return "exported_below_top_n" if min(ranks) > top_n else "exported"
-        return "exported_with_other_greenhouse_region" if different_region else None
+        return _OTHER_GREENHOUSE_REGION if different_region else None
 
     def _stage(self, keys: set[str], top_n: int, regions: dict[str, set[str]] | None = None) -> str | None:
         if (export_status := self._export_status(keys, top_n, regions or {})) is not None:
@@ -303,12 +307,19 @@ class RunView:
             key = _identity(url)
             if region := _greenhouse_region(url, key):
                 regions.setdefault(key, set()).add(region)
-        if (stage := self._stage(keys, top_n, regions)) is not None:
+        stage = self._stage(keys, top_n, regions)
+        if stage == _OTHER_GREENHOUSE_REGION:
+            scoped_keys = {region for variants in regions.values() for region in variants}
+            if (exact_stage := self._stage(scoped_keys, top_n)) is not None:
+                return exact_stage
+        elif stage is not None:
             return stage
-        if title and (stage := self._stage(self.title_keys(company, title, locations) - keys, top_n)) is not None:
-            return stage + BY_TITLE
+        elif title and (title_stage := self._stage(self.title_keys(company, title, locations) - keys, top_n)) is not None:
+            return title_stage + BY_TITLE
         if self.not_submitted and any(canonical_job_identity(url).canonical_url in self.not_submitted for url in urls):
             return "search_result_not_ingested"
+        if stage is not None:
+            return stage
         boards = {_board_key(url) for url in urls} if self.boards or self.attempted_boards else set()
         if self._saw_board_title_without_candidate(title, boards):
             return "board_title_seen_not_candidate" + BY_TITLE

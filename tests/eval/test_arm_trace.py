@@ -313,3 +313,20 @@ def test_export_trace_preserves_pooled_greenhouse_region(exports, expected):
     pooled = {"jobs": {"j1": {"title": "Engineer", "company": "Acme", "variants": [{"apply_url": url}]}}, "rows": {}}
     result = at.trace_arm({"top_n": 1}, "ultron", pooled, {"j1": {"relevant": True}}, {"1": view})
     assert result["outcome_counts"] == {expected: 1}
+
+@pytest.mark.parametrize(("evidence", "expected"), [
+    ("search", "search_result_not_ingested"),
+    ("same_region_discard", "discarded:pre_filter:closed"),
+    ("other_region_discard", "exported_with_other_greenhouse_region"),
+])
+def test_other_region_export_does_not_hide_exact_evidence(evidence, expected):
+    url = "https://boards.eu.greenhouse.io/acme/jobs/4001234567"
+    other = "https://boards.greenhouse.io/acme/jobs/4001234567"
+    texts = {"results.json": json.dumps({"rows": [{"apply_url": other}]})}
+    if evidence == "search":
+        texts["agent_web_search_log.jsonl"] = _jsonl([{"returned_allowed_urls": [url]}])
+    else:
+        discarded = url if evidence == "same_region_discard" else other
+        texts["discarded.jsonl"] = _jsonl([{"apply_url": discarded, "stage": "pre_filter", "reason": "closed"}])
+    view = at.RunView(texts)
+    assert view.outcome({at._identity(url)}, "Acme", top_n=1, urls=(url,)) == expected

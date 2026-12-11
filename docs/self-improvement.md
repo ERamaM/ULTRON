@@ -342,7 +342,8 @@ evidence. The title sample supplies neither a posting URL nor a location, so a t
 is evidence about the listing stage and cannot identify the exact requisition or explain which
 candidate rule applied. When the run exports the same Greenhouse board and requisition ID only
 under a different hosting region, the trace reports `exported_with_other_greenhouse_region`.
-That outcome records a possible alias without changing the pool or the score.
+An observed stage for the expected region or an exact search URL takes precedence over that
+possible alias. The trace leaves the pool and score intact.
 
 Comparisons that captured an optional `agent_web_search_log.jsonl` can trace exact canonical URLs
 listed in its `returned_allowed_urls` arrays. Results in the same response can be grouped across

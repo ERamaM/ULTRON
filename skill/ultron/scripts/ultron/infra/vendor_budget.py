@@ -105,7 +105,7 @@ class VendorBudget:
             self._changed()
 
     def block_host(self, host: str, method: str, url: str, status: int, retry_after: float | None) -> None:
-        """Quarantine a host on its first 403 or 429 and retain only bounded diagnostic fields."""
+        """Quarantine an access-denied or challenged host and retain bounded diagnostic fields."""
         with self._lock:
             self.host_blocks.setdefault(host, {
                 "status": status, "method": method, "endpoint": _endpoint_kind(url),

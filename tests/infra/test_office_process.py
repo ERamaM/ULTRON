@@ -1,13 +1,15 @@
-"""Exercise process ownership using synthetic commands and a modeled POSIX timeout."""
+"""Exercise process ownership using synthetic commands and platform-specific lifecycle checks."""
 
 from __future__ import annotations
 
 import ctypes
 import os
+import signal
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
@@ -39,26 +41,117 @@ def test_gated_worker_rejects_another_process_id(tmp_path):
     assert not started.exists()
 
 
-@pytest.mark.parametrize("kill_group_fails", [False, True])
-def test_posix_starts_a_private_session_and_bounds_the_timeout_cleanup(monkeypatch, kill_group_fails):
-    process = Mock(pid=1234, returncode=None)
-    timeout = subprocess.TimeoutExpired(["converter"], 0.25)
-    process.wait.side_effect = [timeout, None]
-    spawn = Mock(return_value=process)
-    kill_group = Mock(side_effect=ProcessLookupError if kill_group_fails else None)
+@pytest.mark.parametrize("kill_group_failure", [None, ProcessLookupError, PermissionError])
+def test_posix_signals_the_private_group_before_reaping(monkeypatch, kill_group_failure):
+    worker = MagicMock(pid=1234)
+    lifecycle = Mock()
+    lifecycle.attach_mock(worker.wait, "wait")
+    lifecycle.attach_mock(worker.kill, "kill")
+    group = Mock(side_effect=kill_group_failure)
+    lifecycle.attach_mock(group, "killpg")
+    read_status = Mock(side_effect=subprocess.TimeoutExpired(["converter"], 0.25))
+    spawn = Mock(return_value=worker)
     monkeypatch.setattr(office_process.subprocess, "Popen", spawn)
-    monkeypatch.setattr(office_process.os, "killpg", kill_group, raising=False)
+    monkeypatch.setattr(office_process, "_read_posix_status", read_status)
+    monkeypatch.setattr(office_process.os, "killpg", group, raising=False)
+    monkeypatch.setattr(office_process.signal, "SIGCHLD", 17, raising=False)
+    monkeypatch.setattr(office_process.signal, "getsignal", lambda _: office_process.signal.SIG_DFL)
     monkeypatch.setattr(office_process.signal, "SIGKILL", 9, raising=False)
     monkeypatch.setattr(office_process.time, "monotonic", lambda: 10)
 
     with pytest.raises(subprocess.TimeoutExpired):
         office_process._run_posix(["converter"], {}, 0.25)
 
-    spawn.assert_called_once_with(["converter"], stdin=subprocess.DEVNULL, start_new_session=True)
-    kill_group.assert_called_once_with(1234, 9)
-    assert process.kill.call_count == int(kill_group_fails)
-    assert process.wait.call_args_list == [call(timeout=0.25), call(timeout=2.0)]
+    spawn.assert_called_once_with(
+        [sys.executable, "-I", "-S", "-c", office_process._POSIX_WORKER, "converter"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+    )
+    read_status.assert_called_once_with(worker, ["converter"], 10.25, 0.25)
+    expected = [call.killpg(1234, 9)]
+    if kill_group_failure is PermissionError:
+        expected.append(call.kill())
+    assert lifecycle.mock_calls == [*expected, call.wait(timeout=2.0)]
+    worker.stdout.__exit__.assert_called_once()
+    worker.stderr.__exit__.assert_called_once()
 
+
+@pytest.mark.parametrize("handler", [None, "ignore"])
+def test_posix_does_not_spawn_when_the_host_could_reap_its_worker(monkeypatch, handler):
+    spawn = Mock()
+    monkeypatch.setattr(office_process.subprocess, "Popen", spawn)
+    monkeypatch.setattr(office_process.signal, "SIGCHLD", 17, raising=False)
+    disposition = office_process.signal.SIG_IGN if handler else None
+    monkeypatch.setattr(office_process.signal, "getsignal", lambda _: disposition)
+
+    with pytest.raises(OSError, match="requires the default child exit handler"):
+        office_process._run_posix(["converter"], {}, 1.0)
+
+    spawn.assert_not_called()
+
+
+_POSIX_LAUNCHER = """
+import os
+import subprocess
+import sys
+
+os.write(2, b"x" * 262144)
+subprocess.Popen([sys.executable, "-I", "-S", "-c", sys.argv[1], *sys.argv[2:-1]])
+raise SystemExit(int(sys.argv[-1]))
+"""
+_POSIX_CHILD = """
+import os
+import pathlib
+import sys
+import time
+
+folder = pathlib.Path(sys.argv[1])
+(folder / "started").write_text(str(time.monotonic()))
+for descriptor in sys.argv[2]:
+    os.close(int(descriptor))
+time.sleep(float(sys.argv[3]))
+(folder / "finished").touch()
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+@pytest.mark.parametrize("closed_descriptor", ["1", "2"])
+def test_posix_drains_output_and_waits_for_a_descendant_after_launcher_exit(tmp_path, closed_descriptor):
+    command = [
+        sys.executable, "-I", "-S", "-c", _POSIX_LAUNCHER, _POSIX_CHILD, str(tmp_path), closed_descriptor, "0.15", "7",
+    ]
+
+    assert office_process.run_isolated_converter(command, env=os.environ, cwd=tmp_path, timeout=5) == 7
+    assert (tmp_path / "finished").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+@pytest.mark.parametrize("closed_descriptors", ["", "12"])
+def test_posix_stops_a_descendant_even_after_launcher_exit(tmp_path, closed_descriptors):
+    command = [
+        sys.executable, "-I", "-S", "-c", _POSIX_LAUNCHER, _POSIX_CHILD, str(tmp_path), closed_descriptors, "1.5", "0",
+    ]
+    if not closed_descriptors:
+        with pytest.raises(subprocess.TimeoutExpired):
+            office_process.run_isolated_converter(command, env=os.environ, cwd=tmp_path, timeout=1.0)
+    else:
+        assert office_process.run_isolated_converter(command, env=os.environ, cwd=tmp_path, timeout=1.0) == 0
+
+    started = float((tmp_path / "started").read_text())
+    time.sleep(max(0, started + 1.8 - time.monotonic()))
+    assert not (tmp_path / "finished").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+def test_posix_preserves_the_signal_that_terminated_the_converter(tmp_path):
+    command = [sys.executable, "-I", "-S", "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"]
+
+    assert office_process.run_isolated_converter(command, env=os.environ, cwd=tmp_path, timeout=5) == -signal.SIGTERM
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+def test_posix_reports_failure_to_start_the_converter(tmp_path):
+    with pytest.raises(OSError, match="Missing or invalid converter status"):
+        office_process.run_isolated_converter([str(tmp_path / "missing")], env=os.environ, cwd=tmp_path, timeout=5)
 
 
 @pytest.fixture

@@ -41,6 +41,7 @@ Create a new infrastructure module `skill/ultron/scripts/ultron/infra/docx_pdf.p
   - **LibreOffice invocation:**
     - Use `shell=False` and pass a dedicated per-call user profile (`-env:UserInstallation=<temp_profile_file_uri>`) with `--headless --norestore --nodefault --nolockcheck --nofirststartwizard --convert-to pdf --outdir <temp_dir> <temp_dir>/input.docx`.
     - The isolated `UserInstallation` is mandatory so parallel invocations (`pytest-xdist` or concurrent runs) do not deadlock on LibreOffice's shared profile lock.
+    - On POSIX, the timeout covers the launcher and descendants that retain its output pipes. ULTRON stops any remaining process in the conversion group before releasing its private profile. Descendants that close both output streams cannot extend the wait. The POSIX supervisor requires the default SIGCHLD handler and owns reaping of its own worker.
   - **Microsoft Word invocation (strictly sandboxed against macros):**
     - Windows: invoke PowerShell (`-NoProfile -NonInteractive -Command ...`) with input/output paths passed via environment variables (never interpolated into script text), opening `Word.Application` with `Visible = $false`, `DisplayAlerts = 0`, `AutomationSecurity = 3` (`msoAutomationSecurityForceDisable`), `Open(..., $false, $true)` (read-only), `ExportAsFixedFormat($outPath, 17)`, and guaranteed `Close(0)` + `Quit(0)` in `finally`.
     - macOS: invoke `osascript` with `argv` parameters (never interpolated strings), disabling UI dialogs and closing the document without saving.

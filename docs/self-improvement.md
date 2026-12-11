@@ -57,6 +57,18 @@ failure and it does not consume fix attempts:
   (`vendor_blocked` / `blocked_vendors`), **quarantine that host or vendor** for the run (never
   retry 403s or solve/bypass challenges) and **continue the run and remaining session runs** across
   all other providers.
+- Set `ULTRON_STRICT_SOURCE_QUARANTINE=1` before the first network stage of each
+  sweep. In strict mode, the run reserves each exact host on disk before sending a request.
+  Another stage process skips a host with a pending reservation without charging its request
+  budget. HTTP 403, HTTP 429 and a confirmed browser challenge on an HTTP 200 posting page
+  retain that reservation for the rest of the run. Posting fetch stops on a confirmed
+  challenge before any API enrichment. A permitted response or a confirmed unsent attempt
+  releases the reservation. When a process stops or a request fails after dispatch, the
+  reservation stays in place. If the reservation store is unavailable, the client refuses
+  the attempt before sending it. The strict setting and host reservations persist across
+  stages independently of the vendor budget file. The vendor-wide limits and cooldowns
+  still apply. Keep manual lookups away from quarantined hosts and stop manual access
+  after a challenge page.
 - When an upstream search engine behind the web-search provider (such as Brave or Google behind
   SearXNG) rate-limits that provider, SearXNG falls back to its remaining engines; record it as
   EXTERNAL and continue.
@@ -273,6 +285,14 @@ The diff counts transitions such as `keep->discard` and lists each changed ident
 agent evaluations are reused only for identities still in the filter output, as finalize does.
 An identity that newly becomes ambiguous falls back to its heuristic verdict.
 
+The per-identity `recorded_filter_route` and `filter_route` describe the archived and replayed
+filter outputs. Either field is null when its route is unknown. A kept or ambiguous copy proves
+admission even if another row with the same identity was discarded. If either archived admission
+file is missing, a lone discard cannot establish rejection. The `admission_vs_recorded` summary
+compares these two routes, and the `admission` summary in `diff` compares the two replayed filters.
+Each reports the number of identities with known routes on both sides and the identities newly or
+no longer admitted. The final decision changes remain separate.
+
 Replay reports name a run's postings by identity key and reason only. They are still run
 artifacts: keep them out of the repository, PRs and issues. The reports folder is outside the
 repository for this reason.
@@ -303,8 +323,9 @@ uv run python tools/arm_comparison.py trace --session <name> --arm <ultron-arm> 
 `ingest-ultron` refuses a run whose preset or mode differs from its arm, and it records the
 `ULTRON_HOME` it read the run from. The report compares every pair of arms.
 
-**Miss trace.** `trace` reads the run folders of an ULTRON arm and reports, for each relevant job
-the arm did not export, the furthest stage the job reached in each repetition. The possible
+**Miss trace.** `trace` reports the furthest stage each relevant miss reached in an ULTRON arm's
+first-phase repetitions. It starts with relevant jobs that any first-phase arm shortlisted and
+excludes jobs that first appeared in the second phase. The possible
 outcomes are:
 - exported below the cut;
 - discarded, with its stage and reason;
@@ -313,14 +334,30 @@ outcomes are:
 - fetch failed;
 - capped by `max_pages` before its fetch;
 - a candidate never fetched;
-- an employer queried without listing the job;
+- an exact recorded search result omitted from candidate submission (`search_result_not_ingested`);
+- a queried board with the title in its sampled listings and no candidate with that title on that
+  board (`board_title_seen_not_candidate:by_title`);
+- a recorded attempt on the same ATS board without a listing report (`employer_board_attempted_without_listings`);
+- an employer queried without a matching job;
 - an employer the run saw (a search hit, feed posting or proposal naming it) whose board it never queried;
 - an employer never queried.
 
 A job is matched by its pooled URLs and also by its company and title, since a run often holds it
 under another URL (a feed page instead of the employer's board). Company names match only whole,
 with accents, case and punctuation folded. An outcome found only by company and title ends in
-`:by_title`.
+`:by_title`. A pooled URL with a known ATS board identifier can also corroborate a board query
+from the run's board report even when the employer names differ. Skipped boards provide no query
+evidence. The title sample supplies neither a posting URL nor a location, so a title-only outcome
+is evidence about the listing stage and cannot identify the exact requisition or explain which
+candidate rule applied. When the run exports the same Greenhouse board and requisition ID only
+under a different hosting region, the trace reports `exported_with_other_greenhouse_region`.
+An observed stage for the expected region or an exact search URL takes precedence over that
+possible alias. The trace leaves the pool and score intact.
+
+Comparisons that captured an optional `agent_web_search_log.jsonl` can trace exact canonical URLs
+listed in its `returned_allowed_urls` arrays. Results in the same response can be grouped across
+queries, so the log does not attribute a grouped URL to an individual query. Later job-level
+evidence takes precedence over search-log evidence. Ordinary runs can omit the log.
 
 **Second phase.** `--phase 2` stores a repetition as `<arm>@2`. Run it on the `ULTRON_HOME` the
 first phase left behind, one day later or after the boards changed. Second-phase repetitions are
@@ -406,9 +443,9 @@ Protocol:
    user to label `relevant` without looking at the labels file. Run it again once the sample is
    filled in to get the disagreement rate on `relevant`. A sampled job stays pending until both
    the user and the main labels have judged it. `score` recomputes the agreement from the current
-   labels, so a later relabelling is always reflected. If the pool changed and the sample now
-   holds jobs that are gone, delete the spot-check file and draw a new one. A sample with no
-   `true`/`false` judgments does not count. Above 15% disagreement, relabel everything and run
+   labels, so a later relabelling is always reflected. If a sampled job or one of its canonical
+   URL variants leaves that job's pool entry, delete the spot-check file and draw a new one.
+   A sample with no `true`/`false` judgments does not count. Above 15% disagreement, relabel everything and run
    `spotcheck` again.
 5. **Score.** `score` refuses to run when the experiment is incomplete:
    - a label is pending;

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, current_thread
 
 import arm_comparison as ac
 import arm_inputs as ai
@@ -12,6 +15,8 @@ import arm_report
 import pytest
 import safe_paths
 import yaml
+
+from ultron.infra.file_lock import open_file_lock
 
 PROFILE = {"slug": "synthetic", "name": "Synthetic ML", "source_cv": "/home/someone/cv.pdf", "enabled": True,
            "criteria": {"target_titles": ["ML Engineer"], "vocabulary_packs": ["ai-ml"]}}
@@ -178,6 +183,68 @@ def test_ingest_agent_and_validation(session, reports_dir):
         ac.ingest_agent(session, 1, "b1.jsonl", arm="other")
     with pytest.raises(ac.ComparisonError, match="plain file name"):
         ac.ingest_agent(session, 1, "../b1.jsonl")
+
+
+def test_parallel_ingestion_and_cost_keep_both_updates(session, reports_dir, monkeypatch):
+    _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
+    _write_jsonl(reports_dir, "b2.jsonl", [_row(2)])
+    ac.ingest_agent(session, 1, "b1.jsonl")
+
+    first_at_save = Event()
+    first_saved = Event()
+    second_at_lock_or_read = Event()
+    load_state, save_state, connect = ac.load_state, ac.save_state, sqlite3.connect
+
+    def hold_first_save(state):
+        if current_thread().name.startswith("ingester"):
+            first_at_save.set()
+            assert second_at_lock_or_read.wait(10)
+            save_state(state)
+            first_saved.set()
+            return
+        save_state(state)
+
+    def announce_second_read(name):
+        state = load_state(name)
+        if current_thread().name.startswith("cost_recorder"):
+            second_at_lock_or_read.set()
+            assert first_saved.wait(10)
+        return state
+
+    def announce_second_lock(*args, **kwargs):
+        if current_thread().name.startswith("cost_recorder"):
+            second_at_lock_or_read.set()
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(ac, "save_state", hold_first_save)
+    monkeypatch.setattr(ac, "load_state", announce_second_read)
+    monkeypatch.setattr(sqlite3, "connect", announce_second_lock)
+    with (ThreadPoolExecutor(1, thread_name_prefix="ingester") as ingester,
+          ThreadPoolExecutor(1, thread_name_prefix="cost_recorder") as cost_recorder):
+        ingest = ingester.submit(ac.ingest_agent, session, 2, "b2.jsonl")
+        assert first_at_save.wait(10)
+        cost = cost_recorder.submit(ac.record_cost, session, "baseline", 1, tokens=456)
+        assert ingest.result(timeout=10)["rows"] == 1
+        assert cost.result(timeout=10)["cost"] == {"tokens": 456}
+
+    repetitions = load_state(session)["arms"]["baseline"]
+    assert repetitions["1"]["cost"] == {"tokens": 456}
+    assert repetitions["2"]["rows"] == [_row(2)]
+
+
+def test_busy_session_fails_cleanly_and_remains_writable(session, reports_dir, monkeypatch):
+    _write_jsonl(reports_dir, "b1.jsonl", [_row(1)])
+
+    def without_wait(path, *, exclusive):
+        return open_file_lock(path, exclusive=exclusive, timeout=0)
+
+    monkeypatch.setattr(safe_paths, "open_file_lock", without_wait)
+    with ac.session_lock(session.upper()):
+        with pytest.raises(ac.ComparisonError, match="cannot lock comparison state"):
+            ac.ingest_agent(session, 1, "b1.jsonl")
+        assert ac.load_state(session)["arms"] == {}
+
+    assert ac.ingest_agent(session, 1, "b1.jsonl")["rows"] == 1
 
 
 def test_ingest_agent_refuses_the_same_file_twice(session, reports_dir):
@@ -413,6 +480,52 @@ def test_pool_splits_an_old_unscoped_greenhouse_id_across_regions(session, repor
     assert ac.load_state(session)["superseded_labels"] == {"j-legacy": [keep]}
 
 
+def test_legacy_requisition_split_requires_fresh_judgments(session, reports_dir, capsys):
+    from ultron.core.job_identity import canonical_job_identity
+
+    first = {**_row(1), "apply_url": "https://jobs.lever.co/acme/12345678-9abc-4def-b012-001122334455"}
+    second = {**first, "apply_url": "https://jobs.lever.co/acme/02345678-9abc-4def-b012-001122334455"}
+    cost = {"tokens": 100, "tool_calls": 5, "seconds": 20}
+    state = ac.load_state(session)
+    state["arms"] = {
+        arm: {str(rep): {"rows": [row], "cost": cost} for rep in range(1, 4)}
+        for arm, row in (("baseline", second), ("ultron", first))
+    }
+    state["job_ids"] = {"id:" + canonical_job_identity(row["apply_url"]).identity_key: "j-legacy"
+                        for row in (first, second)}
+    ac.save_state(state)
+    keep = {"relevant": True, "open": True, "eligible": True, "role_fit": True}
+    labels_path = reports_dir / f"{session}.labels.yaml"
+    labels_path.write_text(yaml.safe_dump({"session": session, "jobs": [{"id": "j-legacy", **keep}]}), encoding="utf-8")
+
+    assert ac.main(["score", "--session", session, "--allow-partial"]) == 2
+    assert "run pool again" in json.loads(capsys.readouterr().out)["error"]
+    assert ac.main(["trace", "--session", session, "--arm", "ultron"]) == 2
+    assert "merged or split" in json.loads(capsys.readouterr().out)["error"]
+
+    result = ac.pool(session)
+    assert result["jobs"] == result["pending"] == 2
+    assert set(result["relabel_ids"][0]) == set(ac.load_labels(session))
+    assert ac.load_state(session)["superseded_labels"] == {"j-legacy": [keep]}
+
+    ac.spotcheck(session, 1)
+    spot_path = reports_dir / f"{session}.spotcheck.yaml"
+    spot = yaml.safe_load(spot_path.read_text(encoding="utf-8"))
+    [sample] = spot["jobs"]
+    sample["relevant"] = sample["variants"][0]["apply_url"] == first["apply_url"]
+    spot_path.write_text(yaml.safe_dump(spot), encoding="utf-8")
+    labels = yaml.safe_load(labels_path.read_text(encoding="utf-8"))
+    next(job for job in labels["jobs"] if job["id"] == sample["id"]).update(keep, relevant=sample["relevant"])
+    labels_path.write_text(yaml.safe_dump(labels), encoding="utf-8")
+    with pytest.raises(ac.ComparisonError, match="1 jobs still have pending labels"):
+        ac.score(session, output=None)
+
+    _label_all(reports_dir, session, {first["apply_url"]})
+    report = ac.score(session, output=None)
+    assert report["complete"] is True
+    assert report["pool"] == {"jobs": 2, "relevant": 1}
+
+
 def test_score_end_to_end(session, home, reports_dir):
     _full_experiment(session, home, reports_dir)
     _label_all(reports_dir, session, {"https://jobs.example.test/1", "https://jobs.example.test/3"})
@@ -529,6 +642,32 @@ def test_spotcheck_goes_stale_when_the_pool_changes(session, home, reports_dir):
     ac.pool(session)
     report = ac.build_report(session, allow_partial=True)
     assert report["spotcheck"]["stale"] and any("no longer in the pool" in p for p in report["problems"])
+
+
+@pytest.mark.parametrize("suffix, stale", [("-second-requisition", True), ("?utm_source=campaign", False)])
+def test_spotcheck_covers_the_same_requisition_variants_after_discard(session, reports_dir, suffix, stale):
+    first = _row(1)
+    second = {**first, "apply_url": first["apply_url"] + suffix}
+    _write_jsonl(reports_dir, "b1.jsonl", [first])
+    _write_jsonl(reports_dir, "b2.jsonl", [second])
+    ac.ingest_agent(session, 1, "b1.jsonl")
+    ac.ingest_agent(session, 2, "b2.jsonl")
+    assert ac.pool(session)["jobs"] == 1
+    ac.spotcheck(session, 1)
+    sample = yaml.safe_load((reports_dir / "s1.spotcheck.yaml").read_text(encoding="utf-8"))
+    sampled = sample["jobs"][0]
+    assert len(sampled["variants"]) == 2
+    sampled["relevant"] = True
+    (reports_dir / "s1.spotcheck.yaml").write_text(yaml.safe_dump(sample), encoding="utf-8")
+    _label_all(reports_dir, session, {first["apply_url"]})
+
+    ac.discard(session, "baseline", 2)
+    ac.pool(session)
+
+    check = ac.spotcheck(session, 1)
+    assert check["stale"] == ([sampled["id"]] if stale else [])
+    assert check["compared"] == int(not stale)
+    assert check["size"] == 1
 
 
 def test_discard_drops_a_repetition(session, reports_dir):
@@ -673,6 +812,16 @@ def test_three_arm_report_with_a_second_phase(three_arms, home, reports_dir):
     ac.score(three_arms, "r3.json")
     markdown = (reports_dir / "r3.md").read_text(encoding="utf-8")
     assert "## Second phase" in markdown and "scout@2" in markdown
+
+
+def test_trace_excludes_jobs_first_found_in_the_second_phase(three_arms, home, reports_dir):
+    _three_arm_experiment(three_arms, home, reports_dir)
+
+    trace = ac.trace(three_arms, "ultron")
+
+    assert trace["relevant_missed"] == 2
+    assert {job["title"] for job in trace["jobs"]} == {_row(3)["title"], _row(4)["title"]}
+    assert sum(trace["outcome_counts"].values()) == 6
 
 
 def test_record_cost_and_discard_by_phase(three_arms, home, reports_dir):

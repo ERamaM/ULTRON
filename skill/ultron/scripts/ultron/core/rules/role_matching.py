@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import dropwhile
 from typing import Any
 
 from ultron.core.rules import hard_filters_data as rules_data
@@ -175,6 +176,18 @@ def is_role_level_word(word: str) -> bool:
     return word in rules_data.ROLE_LEVEL_WORDS or bool(_NUMERIC_GRADE.fullmatch(word))
 
 
+def _edge_level(word: str) -> bool:
+    return is_role_level_word(word.removesuffix("."))
+
+
+def role_title_without_levels(title: str) -> str:
+    """Normalize a complete title and remove level prefixes and grades, as in "Sr. Planner II"."""
+    words = normalize_role_title(title).split()
+    without_prefix = list(dropwhile(_edge_level, words))
+    without_suffix = reversed(list(dropwhile(_edge_level, reversed(without_prefix))))
+    return " ".join(without_suffix)
+
+
 def role_family_nouns(allowed_terms: Iterable[str] | None) -> set[str]:
     """The family noun of each role term: its last word once trailing level words are dropped.
 
@@ -290,7 +303,8 @@ def recombines_role_terms(title: str, role_terms: Iterable[str]) -> bool:
 def reordered_title_hits(title: str, role_terms: Iterable[str], signal_terms: Iterable[str] | None = None) -> list[str]:
     """Multi-word role terms a title writes in another word order: with one filler word inside ("Backend Software
     Engineer", "Backend Node Developer" for a profile signalling "node.js") or inverted ("Software Engineer,
-    Backend"). Fillers are the generic ``ROLE_TERM_FILLER_WORDS`` and the words of the profile's signal terms.
+    Backend", "Teacher of Physics"). Fillers are the generic ``ROLE_TERM_FILLER_WORDS`` and the words of the
+    profile's signal terms.
     """
     fillers = set(rules_data.ROLE_TERM_FILLER_WORDS)
     fillers.update(

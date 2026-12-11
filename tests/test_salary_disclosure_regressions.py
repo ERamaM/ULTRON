@@ -55,3 +55,39 @@ def test_space_grouped_thousands_are_not_truncated(text: str, expected: str) -> 
 
 def test_trailing_group_after_digit_and_space_is_not_parsed_alone() -> None:
     assert format_salary_disclosure("Tagessatz 12345 100 \u20ac pro Tag") == ""
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Sueldo: MX$25,000 - MX$30,000 mensuales", "MXN 25,000\u201330,000 / month"),
+        ("Salary: NZ$90,000 per year", "NZD 90,000 / year"),
+        ("Salary: S$80,000 per year", "SGD 80,000 / year"),
+        ("Salary: US$90,000 per year", "USD 90,000 / year"),
+        ("Salary: C$90,000 per year", "CAD 90,000 / year"),
+        ("Salary: $90,000 NZD per year", "NZD 90,000 / year"),
+        ("Salary: SGD $80,000 per year", "SGD 80,000 / year"),
+    ],
+)
+def test_dollar_disclosures_preserve_the_written_currency(text: str, expected: str) -> None:
+    assert format_salary_disclosure(text) == expected
+
+
+@pytest.mark.parametrize("token", ["HK$", "bonus$", "status$"])
+def test_dollar_tokens_do_not_match_substrings(token: str) -> None:
+    assert format_salary_disclosure(f"Salary: {token}90,000 per year") == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Salary: 60,000 EUR 120,000 USD", [("EUR", 60_000), ("USD", 120_000)]),
+        ("Salary: EUR 60,000 USD 120,000", [("EUR", 60_000), ("USD", 120_000)]),
+        ("Salary: $90,000 CAD 120,000 USD", [("CAD", 90_000), ("USD", 120_000)]),
+        ("Salary: 90,000 CAD $120,000", [("CAD", 90_000), ("USD", 120_000)]),
+    ],
+)
+def test_adjacent_disclosures_keep_their_own_currency(
+    text: str, expected: list[tuple[str, int]]
+) -> None:
+    assert [(hit["currency"], hit["low"]) for hit in extract_salaries_from_text(text)] == expected
+    assert format_salary_disclosure(text) == f"{expected[0][0]} {expected[0][1]:,} / year"

@@ -428,3 +428,59 @@ def test_the_sweep_digest_reads_the_catalog_offer_without_counting(empty_packs, 
     assert offer == [[], [], [], []]
     with closing(ledger.connect()) as conn:
         assert board_catalog.read_family_counts(conn, FINANCE, family_fingerprint(finance)) == {}
+
+
+def test_catalog_recounts_only_legacy_misses_that_may_have_been_truncated(empty_packs, monkeypatch):
+    profile = _finance_profile()
+    legacy_fingerprint = "5b768375f836ad3c"  # Calculated by the unversioned implementation for this profile.
+    titles = {
+        "target": ["Financial Analyst", "Senior Financial Controller"],
+        "confirmed": ["Financial Controller"],
+        "single": ["Financial Compliance Analyst"],
+        "unnamed": ["Office Manager"],
+        "complete_miss": ["Financial Planning Assistant", "Financial Analyst"],
+    }
+    legacy = {"target": (2, 0), "confirmed": (1, 1), "single": (1, 0), "unnamed": (0, 0), "complete_miss": (2, 0)}
+    rows = [{"seed_key": f"greenhouse:{board}", "company": board, "listed": len(sample), "titles": sample}
+            for board, sample in titles.items()]
+    with closing(ledger.connect()) as conn, conn:
+        board_catalog.record_run_listings(conn, "run-0", ENGINEER, rows)
+        for board, (candidates, matched) in legacy.items():
+            board_catalog.store_family_count(conn, f"greenhouse:{board}", FINANCE, legacy_fingerprint,
+                                             candidates=candidates, matched=matched)
+
+    snapshot = load_catalog_offer(FINANCE, profile, count_missing=False)
+    assert snapshot.family == {"greenhouse:confirmed"}
+    assert snapshot.misses == {"greenhouse:single", "greenhouse:unnamed"}
+    with closing(ledger.connect()) as conn:
+        assert len(board_catalog.read_family_counts(conn, FINANCE, legacy_fingerprint)) == 5
+
+    checked: list[str] = []
+    matches = RoleFamilyTitles.matches
+
+    def track(matcher, title):
+        checked.append(title)
+        return matches(matcher, title)
+
+    monkeypatch.setattr(RoleFamilyTitles, "matches", track)
+    offer = load_catalog_offer(FINANCE, profile)
+    assert offer.family == {"greenhouse:target", "greenhouse:confirmed"}
+    assert offer.misses == {"greenhouse:single", "greenhouse:unnamed", "greenhouse:complete_miss"}
+    assert sorted(checked) == sorted(titles["target"] + titles["complete_miss"])
+    with closing(ledger.connect()) as conn:
+        assert board_catalog.read_family_counts(conn, FINANCE, family_fingerprint(profile)) == {
+            "greenhouse:target": (2, 1), "greenhouse:complete_miss": (2, 0),
+        }
+        assert len(board_catalog.read_listings(conn)) == 5
+
+    checked.clear()
+    assert load_catalog_offer(FINANCE, profile) == offer
+    assert not checked
+
+    # A pending run may still finalize listings captured with the old fingerprint.
+    with closing(ledger.connect()) as conn, conn:
+        old_row = {**rows[0], "fingerprint": legacy_fingerprint, "matched": 0, "candidates": 2}
+        board_catalog.record_run_listings(conn, "run-old", FINANCE, [old_row])
+    assert "greenhouse:target" not in load_catalog_offer(FINANCE, profile, count_missing=False).misses
+    assert load_catalog_offer(FINANCE, profile) == offer
+    assert checked == titles["target"]

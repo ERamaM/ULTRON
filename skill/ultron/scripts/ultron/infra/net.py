@@ -23,8 +23,10 @@ import httpx
 
 from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
+from ultron.infra.host_quarantine import HostAttempt, HostQuarantine
 from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder
-from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.http_deadline import DeadlineBackend, set_wire_backend, wire_deadline
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
 from ultron.infra.urlpolicy import (
     Resolver,
@@ -47,7 +49,7 @@ MAX_RETRY_AFTER = 10.0
 HOST_BACKOFF_MIN = 5.0
 HOST_BACKOFF_MAX = 15.0
 HOST_BACKOFF_DECAY = 0.5
-BODY_TIME_FACTOR = 3  # wall-clock allowance for one attempt, in multiples of its timeout
+ATTEMPT_TIME_FACTOR = 3  # wall-clock allowance for one attempt, in multiples of its timeout
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DNS_SLOTS = threading.BoundedSemaphore(16)
 
@@ -56,7 +58,7 @@ def _proxy_tls_context(cafile: str | None) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile) if cafile else httpx.create_ssl_context(trust_env=False)
 
 
-class _PinnedProxyBackend(httpcore.SyncBackend):
+class _PinnedProxyBackend(DeadlineBackend):
     """Dial pre-resolved proxy IPs so proxy connections never perform a second unbounded DNS lookup."""
 
     def __init__(self, proxy_host: str, addresses: tuple[str, ...]) -> None:
@@ -125,7 +127,7 @@ def _proxy_http_client(
             verify=context, trust_env=False, retries=0,
         )
         if proxy_addresses:
-            transport._pool._network_backend = _PinnedProxyBackend(host, proxy_addresses)
+            set_wire_backend(transport, _PinnedProxyBackend(host, proxy_addresses))
         return httpx.Client(
             transport=transport, trust_env=False, follow_redirects=False,
             headers={"User-Agent": USER_AGENT, "Accept-Encoding": ACCEPT_ENCODING},
@@ -282,6 +284,8 @@ class HttpClient:
         proxy_resolver: Resolver | None = None,
         denied_domains: Collection[str] = (),
         request_gate: Callable[[str], None] | None = None,
+        host_quarantine: HostQuarantine | None = None,
+        challenge_detector: Callable[[str], bool] | None = None,
     ) -> None:
         # With a threshold, a host whose consecutive 403/429 streak reached it gets no more requests from this
         # client: no retry, no redirect hop and no fallback call to it (they raise HostBlocked instead).
@@ -291,6 +295,8 @@ class HttpClient:
         # Called with the URL before every attempt (each retry and redirect hop included), right before it is sent:
         # it may raise to refuse the attempt (per-source request limits kept outside this module).
         self._request_gate = request_gate
+        self._host_quarantine = host_quarantine
+        self._challenge_detector = challenge_detector
         self.max_requests = max_requests
         self.max_requests_per_host = max_requests_per_host
         self.max_bytes = max_bytes
@@ -320,8 +326,8 @@ class HttpClient:
         # that spend instead of from zero, never past ``vendor_limit`` of the cap.
         self._vendor_base = dict(vendor_base) if vendor_base is not None else None
         self.vendor_limit = vendor_limit
-        self._interactive_budget = (
-            vendor_budget if vendor_budget is not None and vendor_budget.max_requests_per_host is not None else None
+        self._host_budget = (
+            vendor_budget if vendor_budget is not None and vendor_budget.tracks_hosts else None
         )
         self.min_interval_per_vendor = min_interval_per_vendor
         self._vendor_intervals = dict(vendor_intervals or {})
@@ -378,10 +384,10 @@ class HttpClient:
             raise RequestBudgetExceeded("request time budget exhausted")
         return min(remaining, maximum)
 
-    def _check_read_time(self, timeout: float, stop: float) -> None:
-        self._remaining(timeout)
-        if self._clock() > stop:
-            raise HttpError("response body took longer than the request timeout")
+    def _check_attempt_time(self, stop: float) -> None:
+        self._remaining(threading.TIMEOUT_MAX)
+        if self._clock() >= stop:
+            raise HttpError("HTTP attempt took longer than the request timeout")
 
     def wait(self, seconds: float) -> None:
         """Sleep ``seconds`` with this client's sleep function (tests replace it), e.g. until a vendor pause ends."""
@@ -402,17 +408,22 @@ class HttpClient:
             raise RequestBudgetExceeded("request time budget exhausted while waiting for the host")
 
     def _check_budget(self, host: str) -> None:
-        """Refuse an attempt this client's global, per-host or interactive host budget has no room for."""
+        """Refuse an attempt the client or shared host budget disallows."""
         if self.requests_made >= self.max_requests:
             raise RequestBudgetExceeded(f"global request budget of {self.max_requests} exhausted", scope="global")
         if self._per_host.get(host, 0) >= self.max_requests_per_host:
             raise RequestBudgetExceeded(f"request budget of {self.max_requests_per_host} exhausted for {host}", scope="host", host=host)
-        if self._interactive_budget is not None:
-            self._interactive_budget.check_host(host)
+        if self._host_budget is not None:
+            self._host_budget.check_host(host)
 
     def _charge(self, host: str) -> None:
         self.requests_made += 1
         self._per_host[host] = self._per_host.get(host, 0) + 1
+
+    @property
+    def strict_source_quarantine(self) -> bool:
+        """Whether an access denial or a confirmed challenge quarantines the exact host for this run."""
+        return self.vendor_budget is not None and self.vendor_budget.strict_source_quarantine
 
     def vendor_for(self, host: str) -> str | None:
         """The ATS vendor ``host`` belongs to, when a vendor budget applies to this client."""
@@ -549,14 +560,19 @@ class HttpClient:
         with ExitStack() as stack:
             for key in keys:
                 self._lock_host(stack, key)
-            return self._send_unlocked(
+            attempt = stack.enter_context(self._host_quarantine.reserve(host)) if self._host_quarantine else None
+            result = self._send_unlocked(
                 method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy,
-                require_complete=require_complete,
+                require_complete=require_complete, attempt=attempt,
             )
+            if attempt is not None:
+                attempt.permitted = result[0] not in (403, 429)
+            return result
 
     def _send_unlocked(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
         headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
+        attempt: HostAttempt | None = None,
     ) -> tuple[int, httpx.Headers, str]:
         self._remaining(timeout)
         vendor = self.vendor_for(host)
@@ -584,9 +600,9 @@ class HttpClient:
             if vendor is not None:
                 self._vendor_spent[vendor] = self._vendor_spent.get(vendor, 0) + 1
         if vendor is not None:
-            self.vendor_budget.charge(vendor, host=host if self._interactive_budget is not None else None)
-        elif self._interactive_budget is not None:
-            self._interactive_budget.charge_host(host)
+            self.vendor_budget.charge(vendor, host=host if self._host_budget is not None else None)
+        elif self._host_budget is not None:
+            self._host_budget.charge_host(host)
         self._throttle(*keys)
         kwargs: dict[str, Any] = {"timeout": self._remaining(timeout)}
         if not use_proxy:
@@ -595,26 +611,34 @@ class HttpClient:
             kwargs["json"] = json_body
         if headers:
             kwargs["headers"] = dict(headers)
-        # httpx bounds each socket read only; this bounds the whole attempt, so a slow-drip body cannot stall it.
-        read_stop = self._clock() + timeout * BODY_TIME_FACTOR
+        attempt_stop = self._clock() + timeout * ATTEMPT_TIME_FACTOR
+        wire_stop = min(attempt_stop, self.deadline) if self.deadline is not None else attempt_stop
+        response_started = False
         try:
             if self._gate is not None:
                 self._gate.mark_sent(keys, self._clock())
-            with client.stream(method, url, **kwargs) as response:
+            if attempt is not None:
+                attempt.dispatched = True
+            with wire_deadline(self._clock, wire_stop), client.stream(method, url, **kwargs) as response:
+                response_started = True
                 status = response.status_code
                 blocked = status in (403, 429)
+                detector = self._challenge_detector if status == 200 and self.strict_source_quarantine else None
                 if blocked:
                     self._adapt_response_delays(host, vendor, status)
-                    if self._interactive_budget is not None:
+                    if self._host_budget is not None:
                         retry_after = _retry_after(response, self._wall_clock(), cap=86_400)
-                        self._interactive_budget.block_host(host, method, url, status, retry_after)
-                if vendor is not None:
+                        self._host_budget.block_host(host, method, url, status, retry_after)
+                if vendor is not None and detector is None:
                     self.vendor_budget.record(vendor, status)
+                if blocked and self.strict_source_quarantine:
+                    return status, response.headers, ""
+                self._check_attempt_time(attempt_stop)
                 body = bytearray()
                 exceeded_limit = False
                 decoder, raw_chunks = _body_source(response)
                 for raw_chunk in raw_chunks:
-                    self._check_read_time(timeout, read_stop)
+                    self._check_attempt_time(attempt_stop)
                     chunk, over = decoder.decode(raw_chunk, max_bytes - len(body))
                     if require_complete and over:
                         exceeded_limit = True
@@ -622,18 +646,32 @@ class HttpClient:
                     body.extend(chunk)
                     if not require_complete and (over or len(body) >= max_bytes):
                         break
+                self._check_attempt_time(attempt_stop)
                 encoding = response.charset_encoding
                 headers = response.headers
         except httpx.InvalidURL as exc:  # e.g. a host Python's IDNA codec accepts but httpx (IDNA2008) refuses
+            if attempt is not None and not response_started:
+                attempt.dispatched = False
             raise URLRejected("invalid_url") from exc
         except httpx.HTTPError as exc:
+            if attempt is not None and not response_started and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+                attempt.dispatched = False
+            if isinstance(exc, httpx.TimeoutException):
+                self._check_attempt_time(attempt_stop)
             raise HttpError(f"request failed: {type(exc).__name__}") from exc
+        text = "" if exceeded_limit else _decode_body(bytes(body), encoding)
+        if detector is not None and not exceeded_limit:
+            # This still holds the exact-host lock. No other request can pass the shared budget first.
+            if detector(text):
+                self._host_budget.block_host(host, method, url, status, None)
+                raise SourceChallenge(host)
+            if vendor is not None:
+                self.vendor_budget.record(vendor, status)
         if not blocked:
             self._adapt_response_delays(host, vendor, status)
         if exceeded_limit:
             raise HttpError("response body exceeds byte limit")
-        raw = bytes(body)
-        return status, headers, _decode_body(raw, encoding)
+        return status, headers, text
 
     def _resolve(self, host: str, port: int) -> tuple[str, ...]:
         def resolve() -> tuple[str, ...]:
@@ -670,8 +708,8 @@ class HttpClient:
                 raise URLRejected("blocked_source")
             if (exact_host or self.requires_scoped_host(host)) and host != exact_host:
                 raise URLRejected("scoped_host_required")
-            if self._interactive_budget is not None:
-                self._interactive_budget.check_host(host)
+            if self._host_budget is not None:
+                self._host_budget.check_host(host)
             origin = (request_url.scheme, host, admitted.port)
             if self.require_https and origin[0] != "https":
                 raise URLRejected("https_required")
@@ -707,7 +745,7 @@ class HttpClient:
                         raise
                     self._budget_sleep(0.5 * attempt)
                     continue
-                if (status in (403, 429) and self._interactive_budget is not None
+                if (status in (403, 429) and self._host_budget is not None
                         or vendor is not None and self.vendor_budget.is_blocked(vendor)):
                     break
                 if status not in RETRY_STATUSES or attempt == MAX_ATTEMPTS or (status == 429 and not retry_rate_limited):

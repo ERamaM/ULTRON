@@ -109,3 +109,45 @@ def test_a_lead_over_a_profile_field_needs_no_description_terms(recall):
     match = recall.match("Head of Accounting")
     assert match is not None and match.title_words == ("accounting",) and match.body_terms == ()
     assert recall.match("Accounting Lead") is None  # only a related word: the description must name two terms
+
+
+def test_bare_role_requires_two_independent_configured_body_signals():
+    criteria = {
+        "role_focus_terms": ["demand planner", "inventory analyst", "logistics analyst"],
+        "role_signal_terms": ["supply chain", "CHAIN", " Supply Chain ", "Supply  Chain", "MRP"],
+        "role_ambiguity_terms": ["planner"],
+    }
+    recall = SemanticRecall(criteria)
+    assert recall.match("Senior Planner L4", "Experience in the supply chain.") is None
+    assert recall.match("Planner II", "Build an MRP2 tool for the supply chain.") is None
+    assert recall.match("Planner II", "supply chain " + "x" * 6_000 + " MRP") is None
+    assert recall.match("Planner II", "Supply chain. Supply  chain.") is None
+    assert recall.match("Planner" + " " * 300 + "Media", "Supply chain work using MRP.") is None
+    match = recall.match("Sr. Planner II", "Supply chain work using MRP.")
+    assert match is not None and match.bare_role
+    assert match.title_words == ("planner",)
+    assert match.body_terms == ("mrp", "supply chain")
+    assert recall.match("Planner II at Northwind Labs", "Supply chain using MRP.", company="northwind labs") == match
+    assert recall.match("Planner II at Northwind Labs", "Supply chain using MRP.", company="Northwind") is None
+    assert recall.match("Planner II at company_not_found", "Supply chain using MRP.", company="company_not_found") is None
+    assert SemanticRecall({**criteria, "role_ambiguity_terms": []}).match(
+        "Planner II", "Supply chain work using MRP.",
+    ) is None
+    assert SemanticRecall({**criteria, "role_ambiguity_terms": ["engineer"]}).match(
+        "Engineer II", "Supply chain work using MRP.",
+    ) is None
+
+
+def test_bare_role_caps_independent_body_evidence_in_deterministic_order():
+    cues = ["chain", "MRP", "supply chain", "delivery windows", "late orders",
+            "inventory reconciliation", "warehouse throughput"]
+    criteria = {
+        "role_focus_terms": ["demand planner", "inventory analyst", "logistics analyst"],
+        "role_ambiguity_terms": ["planner"],
+        "role_signal_terms": cues,
+    }
+    body = "Manage supply chain delivery windows and late orders, inventory reconciliation and warehouse throughput using MRP."
+    match = SemanticRecall(criteria).match("Planner II", body)
+    assert match is not None
+    assert match.body_terms == ("delivery windows", "inventory reconciliation", "supply chain", "warehouse throughput")
+    assert SemanticRecall({**criteria, "role_signal_terms": cues[::-1]}).match("Planner II", body) == match

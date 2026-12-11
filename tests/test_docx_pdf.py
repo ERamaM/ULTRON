@@ -1,6 +1,7 @@
 """Test local renderer discovery, process isolation, and static input validation."""
 
 import io
+import logging
 import os
 import subprocess
 import sys
@@ -211,26 +212,42 @@ if release.exists():
 
 
 @pytest.mark.parametrize("failures", [1, 3])
-def test_render_directory_retries_a_transient_lock_but_stops_after_three_attempts(monkeypatch, failures):
+def test_render_directory_retries_a_transient_lock_but_stops_after_three_attempts(
+    monkeypatch, tmp_path, docx, caplog, failures,
+):
     directory_type = docx_pdf.tempfile.TemporaryDirectory
     calls = []
+    rendered = []
 
     class LockedDirectory(directory_type):
         def cleanup(self):
             calls.append(self.name)
             if len(calls) <= failures:
-                raise PermissionError("locked synthetic input")
+                raise PermissionError(f"locked synthetic input at {self.name}")
             super().cleanup()
 
-    monkeypatch.setattr(docx_pdf.tempfile, "TemporaryDirectory", LockedDirectory)
+    def convert(_backend, _command, cwd, _env, _timeout):
+        (cwd / "input.pdf").write_bytes(b"%PDF-stub")
+        rendered.append(str(cwd))
+        return 0
+
+    monkeypatch.setattr(docx_pdf.tempfile, "TemporaryDirectory", lambda **kwargs: LockedDirectory(dir=tmp_path, **kwargs))
     monkeypatch.setattr(docx_pdf.time, "sleep", lambda _: None)
+    monkeypatch.setattr(docx_pdf, "detect_pdf_converter", lambda _: ("libreoffice", "soffice"))
+    monkeypatch.setattr(docx_pdf, "_run_converter", convert)
+    with caplog.at_level(logging.WARNING, logger=docx_pdf.__name__):
+        result = docx_pdf.render_docx_to_pdf_bytes(docx)
+
+    messages = [record.getMessage() for record in caplog.records if record.name == docx_pdf.__name__]
     if failures == 3:
-        with pytest.raises(PermissionError, match="locked synthetic input"), docx_pdf._render_directory():
-            pass
+        assert result is None
+        assert messages == ["Could not remove the temporary Office rendering directory"]
+        assert calls[0] not in caplog.text
+        assert "locked synthetic input" not in caplog.text
     else:
-        with docx_pdf._render_directory() as folder:
-            assert folder.exists()
-        assert not folder.exists()
+        assert result == (b"%PDF-stub", "libreoffice")
+        assert messages == []
+    assert rendered == [calls[0]]
     assert len(calls) == min(failures + 1, 3)
 
 

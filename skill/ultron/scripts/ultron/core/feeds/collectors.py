@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -154,13 +155,23 @@ def collect_github_awesome_companies(timeout: int, *, url: str, request_text) ->
     return rows[:200], discards
 
 
-def _hiring_thread_id(search_data: object) -> str:
-    """The id of the first search hit that is a "Who is hiring" thread, or ``""``."""
+def _hiring_thread_id(search_data: object, now: datetime) -> str:
+    """Return the newest official hiring thread published in the current UTC month."""
     hits = search_data.get("hits") if isinstance(search_data, dict) else None
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    newest = int(month_start.timestamp()) - 1
+    observed = int(now.timestamp())
+    thread_id = ""
     for hit in hits if isinstance(hits, list) else []:
-        if isinstance(hit, dict) and hit.get("objectID") and "who is hiring" in str(hit.get("title") or "").lower():
-            return str(hit["objectID"])
-    return ""
+        if not isinstance(hit, dict) or hit.get("author") != "whoishiring":
+            continue
+        published = hit.get("created_at_i")
+        if type(published) is not int or not newest < published <= observed:
+            continue
+        item_id = str(hit.get("objectID") or "")
+        if item_id.isascii() and item_id.isdigit() and "who is hiring" in str(hit.get("title") or "").lower():
+            thread_id, newest = item_id, published
+    return thread_id
 
 
 _HN_WORK_MODES = frozenset({"remote", "fully remote", "remote-first", "hybrid", "on-site", "onsite", "in-office"})
@@ -178,7 +189,7 @@ def _hn_role_title(parts: list[str]) -> str:
 def collect_hn_who_is_hiring(
     timeout: int, *, max_comments: int, request_json, search_url: str, items_url: str
 ) -> tuple[list[dict], list[dict]]:
-    """Collect company and job hints from HN Who Is Hiring threads."""
+    """Collect company and job hints from the current monthly HN hiring thread."""
     try:
         search_data = request_json(search_url, timeout=timeout)
     except RequestBudgetExceeded:
@@ -187,7 +198,7 @@ def collect_hn_who_is_hiring(
         return [], [
             {"url": search_url, "reason": "ats_seed_discovery_api_error", "detail": f"hn_who_is_hiring_search:{exc}"}
         ]
-    thread_id = _hiring_thread_id(search_data)
+    thread_id = _hiring_thread_id(search_data, datetime.now(UTC))
     if not thread_id:
         return [], []
     item_url = f"{items_url.rstrip('/')}/{thread_id}"

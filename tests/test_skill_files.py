@@ -89,8 +89,12 @@ def test_candidate_examples_have_url_title_company_query():
     rows = _jsonl_rows(REFERENCES / "search-workflow.md")
     assert rows
     for row in rows:
-        assert set(row) <= {"url", "title", "company", "query"}
+        assert {"url", "title", "company", "query"} <= set(row) <= {
+            "url", "title", "company", "query", "posting_confirmed",
+        }
         assert row["url"].startswith("https://")
+        if "posting_confirmed" in row:
+            assert row["posting_confirmed"] is True
 
 
 def test_workflow_describes_two_pass_web_search_with_searxng_fallback():

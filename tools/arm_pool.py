@@ -2,7 +2,8 @@
 
 Only the scored rows (the top N of every repetition) are pooled. Rows are one job when their canonical
 posting identity matches or company, title and location provide an alias. Greenhouse requisitions
-use corroborated posting IDs for cross-URL matches. The session keeps job IDs and labels across ingestions.
+use corroborated posting IDs for cross-URL matches. A company, title and location alias cannot join distinct
+requisitions on a known ATS board. The session keeps job IDs and labels across ingestions.
 """
 
 from __future__ import annotations
@@ -50,6 +51,32 @@ class _Clusters:
             self.parent[root] = roots[0]
 
 
+def _title_clusters(identities: list[PoolIdentity]) -> _Clusters:
+    clusters = _Clusters()
+    for item in identities:
+        clusters.union([item.key, item.alias] if item.alias else [item.key])
+
+    evidence: dict[tuple[str, str], str] = {}
+    ambiguous: set[str] = set()
+    for item in identities:
+        if req := item.requisition:
+            root = clusters.find(item.key)
+            if evidence.setdefault((root, req.board), req.identity) != req.identity:
+                ambiguous.add(root)
+    if not ambiguous:
+        return clusters
+
+    # An unconfirmed alias could connect either requisition, including through another title or URL.
+    # Keep canonical identities in a contested component without choosing one side of that alias.
+    confirmed = _Clusters()
+    for item in identities:
+        keys = [item.key]
+        if item.alias and clusters.find(item.key) not in ambiguous:
+            keys.append(item.alias)
+        confirmed.union(keys)
+    return confirmed
+
+
 def scored_rows(state: dict[str, Any]) -> list[_ScoredRow]:
     """``(arm, rep, index, row)`` for the top N rows of every ingested repetition."""
     top_n = state["top_n"]
@@ -91,10 +118,9 @@ def assign_ids(state: dict[str, Any]) -> dict[str, Any]:
     affected by merges or splits. Separately identifies merges corroborated by a Greenhouse requisition.
     """
     rows = [(item, row_identity(item[3])) for item in scored_rows(state)]
-    clusters = _Clusters()
-    for _, identity in rows:
-        clusters.union([identity.key, identity.alias] if identity.alias else [identity.key])
-    confirmed = confirmed_greenhouse_groups(identity for _, identity in rows)
+    row_identities = [identity for _, identity in rows]
+    clusters = _title_clusters(row_identities)
+    confirmed = confirmed_greenhouse_groups(row_identities)
     for keys in confirmed.values():
         clusters.union(list(keys))
     confirmed_roots = {clusters.find(anchor) for anchor in confirmed}
@@ -188,8 +214,7 @@ def reconcile_labels(
     return relabel, archive
 
 
-def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS) -> dict[str, dict[str, Any]]:
-    """Validated labels by job id from a labels or spot-check file of ``session``."""
+def _label_rows(text: str, session: str) -> list[Any]:
     try:
         data = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
@@ -200,8 +225,12 @@ def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS
         raise LabelError("expected a mapping with a 'jobs' list")
     if data.get("session") != session:
         raise LabelError(f"the file belongs to session {data.get('session')!r}, not {session!r}")
+    return data["jobs"]
+
+
+def _parse_label_rows(rows: list[Any], fields: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     labels: dict[str, dict[str, Any]] = {}
-    for job in data["jobs"]:
+    for job in rows:
         if not isinstance(job, dict) or not isinstance(job.get("id"), str):
             raise LabelError("every job needs an id")
         if job["id"] in labels:
@@ -213,6 +242,36 @@ def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS
         for job_id, label in labels.items():
             _check_consistent(job_id, label)
     return labels
+
+
+def parse_labels(text: str, session: str, fields: tuple[str, ...] = LABEL_FIELDS) -> dict[str, dict[str, Any]]:
+    """Validated labels by job id from a labels or spot-check file of ``session``."""
+    return _parse_label_rows(_label_rows(text, session), fields)
+
+
+def _variant_keys(job: dict[str, Any]) -> set[str]:
+    variants = job.get("variants", [])
+    if not isinstance(variants, list) or any(
+        not isinstance(variant, dict) or not isinstance(variant.get("apply_url"), str)
+        or not variant["apply_url"] for variant in variants
+    ):
+        raise LabelError("job variants must be a list of application URLs")
+    return {row_identity({"apply_url": variant["apply_url"], "title": ""}).key for variant in variants}
+
+
+def parse_spotcheck(
+    text: str, session: str, jobs: dict[str, dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Return comparable judgments and IDs whose sampled requisition evidence no longer matches the pool."""
+    rows = _label_rows(text, session)
+    labels = _parse_label_rows(rows, ("relevant",))
+    stale = sorted(
+        row["id"] for row in rows
+        if row["id"] not in jobs or not _variant_keys(row) <= _variant_keys(jobs[row["id"]])
+    )
+    for job in stale:
+        del labels[job]
+    return labels, stale
 
 
 def scoring_labels(labels: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

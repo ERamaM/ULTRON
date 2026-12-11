@@ -37,7 +37,7 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
 from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.core.text_clean import clean_text
-from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
+from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.net import HttpClient, URLRejected, top_hosts
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
@@ -85,7 +85,9 @@ def _host_is(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
-def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[ExtractedJob, str] | None:
+def _greenhouse_api_fallback(
+    candidate: CandidateUrl, client, *, stop_on_block: bool = False,
+) -> tuple[ExtractedJob, str] | None:
     parsed = urlsplit(candidate.normalized_url)
     host = (parsed.hostname or "").lower()
     board, job_id = "", ""
@@ -105,7 +107,11 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
     api_url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}"
     try:
         payload = client.request_json(api_url, allowed_domains=("greenhouse.io",))
-    except (RequestBudgetExceeded, HttpError, URLRejected, ValueError, TypeError):
+    except HttpError as exc:
+        if stop_on_block and (isinstance(exc, HostBlocked) or exc.status_code in (403, 429)):
+            raise
+        return None
+    except (RequestBudgetExceeded, URLRejected, ValueError, TypeError):
         return None
     if not isinstance(payload, dict) or not payload.get("title"):
         return None
@@ -123,7 +129,17 @@ def _greenhouse_api_fallback(candidate: CandidateUrl, client) -> tuple[Extracted
 
 def _job_api_posting(candidate: CandidateUrl, client, allowed_domains: list[str]) -> PostingFetch | None:
     """A Greenhouse board posting read from the per-job API, or ``None`` to read its page instead."""
-    fallback = _greenhouse_api_fallback(candidate, client)
+    try:
+        strict = getattr(client, "strict_source_quarantine", False) is True
+        fallback = _greenhouse_api_fallback(candidate, client, stop_on_block=strict)
+    except VendorBlocked:
+        raise
+    except SourceChallenge:
+        return _challenge_fetch_error(candidate.normalized_url)
+    except HostBlocked:
+        return PostingFetch(error={"url": candidate.normalized_url, "error": "host_blocked"}, sent=False)
+    except HttpError as exc:
+        return PostingFetch(error={"url": candidate.normalized_url, "error": "inaccessible", "status": exc.status_code})
     if fallback is None or len((fallback[0].body_text or "").strip()) < MIN_BOARD_TEXT_CHARS:
         return None
     job = fallback[0]
@@ -472,18 +488,41 @@ _JAVASCRIPT_RE = re.compile(r"(?<![a-z])javascript(?![a-z])")
 _SCRIPT_TAG_RE = re.compile(r"<script\b", re.IGNORECASE)
 
 
+def _challenge_text(visible: str) -> bool:
+    low = " ".join(visible.lower().split())  # join text nodes even when a phrase spans tags
+    return len(visible) < _CHALLENGE_MAX_VISIBLE_CHARS and bool(
+        _CHALLENGE_RE.search(low)
+        or (_SECURITY_CHECK_RE.search(low) and _CHALLENGE_CONTEXT_RE.search(low))
+        or (_CLIENT_CHALLENGE_RE.search(low) and _JAVASCRIPT_RE.search(low))
+    )
+
+
+_CHALLENGE_TITLES = frozenset({
+    "attention required", "just a moment", "one more step", "security check",
+    "client challenge", "verify you are human", "checking your browser",
+})
+_CHALLENGE_INSTRUCTIONS = ("verify you are human", "checking your browser", "complete the captcha")
+
+
+def _strict_challenge_html(html: str) -> bool:
+    if not html.lstrip().startswith("<"):
+        return False
+    visible = html_to_text(html)
+    if not _challenge_text(visible):
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    title = " ".join(soup.title.get_text().lower().split()) if soup.title else ""
+    title = title.partition("|")[0].rstrip(".!?… ")
+    return title in _CHALLENGE_TITLES or visible.lower().removeprefix("please ").startswith(_CHALLENGE_INSTRUCTIONS)
+
+
 def unusable_page_reason(html: str, job: ExtractedJob) -> str | None:
     """``blocked`` for a short bot-challenge page, ``js_shell`` for a script-rendered page with almost no text."""
     body = (job.body_text or "").strip()
     if len(body) >= _CHALLENGE_MAX_VISIBLE_CHARS:
         return None
     visible = html_to_text(html)
-    low = " ".join(visible.lower().split())  # text nodes are joined with newlines: "verify you are\nhuman"
-    if len(visible) < _CHALLENGE_MAX_VISIBLE_CHARS and (
-        _CHALLENGE_RE.search(low)
-        or (_SECURITY_CHECK_RE.search(low) and _CHALLENGE_CONTEXT_RE.search(low))
-        or (_CLIENT_CHALLENGE_RE.search(low) and _JAVASCRIPT_RE.search(low))
-    ):
+    if _challenge_text(visible):
         return "blocked"
     shell = len(visible) < _SHELL_MAX_VISIBLE_CHARS and len(body) < _SHELL_MAX_VISIBLE_CHARS
     # A recognized ATS embed is still useful downstream (fingerprint, ATS hints), so only unknown shells are dropped.
@@ -509,6 +548,10 @@ class PostingFetch:
     final_url: str = ""
 
 
+def _challenge_fetch_error(url: str) -> PostingFetch:
+    return PostingFetch(error={"url": url, "error": "blocked", "status": 200})
+
+
 FAILED_PREFIXES = ("http_error", "url_rejected", "host_blocked", "inaccessible", "vendor_blocked")
 
 
@@ -528,7 +571,10 @@ def posting_status(result: PostingFetch) -> str:
 
 
 def _fallback_or(candidate: CandidateUrl, client, error: dict, **flags) -> PostingFetch:
-    """The Greenhouse API copy of the posting when it has one, else ``error``."""
+    """The Greenhouse API copy of the posting when policy allows it, else ``error``."""
+    denied = error.get("status") in (403, 429) or error.get("error") == "host_blocked"
+    if denied and getattr(client, "strict_source_quarantine", False) is True:
+        return PostingFetch(error=error, **flags)
     fallback = _greenhouse_api_fallback(candidate, client)
     if fallback is not None:
         return PostingFetch(job=fallback[0], ats_fingerprint=True, **{k: v for k, v in flags.items() if k == "sent"})
@@ -556,6 +602,8 @@ def _fetch_successfactors(candidate: CandidateUrl, board: str, client, pages: Su
         final_url, html = pages.request(board, url, client)
     except VendorBlocked:
         raise
+    except SourceChallenge:
+        return _challenge_fetch_error(url)
     except HostBlocked:
         return PostingFetch(error={"url": url, "error": "host_blocked"}, sent=False)
     except HttpError as exc:
@@ -605,6 +653,8 @@ def fetch_posting(
             status, final_url, html = get_posting_page(client, url)
     except VendorBlocked:
         raise  # a vendor-wide block is the caller's budget decision, not this posting's outcome
+    except SourceChallenge:
+        return _challenge_fetch_error(url)
     except HostBlocked:
         return _fallback_or(candidate, client, {"url": url, "error": "host_blocked"}, sent=False)
     except HttpError as exc:
@@ -764,7 +814,10 @@ def fetch(run_id: str) -> dict:
     out_dir = runs.run_dir(run_id)
     max_pages = run["settings"]["max_pages"]
     # Per-host caps limit seeds per API host in discovery, not page fetching: shared ATS hosts are bounded by max_pages.
-    client = client_for_run(run, max_requests_per_host=max_pages, block_threshold=HOST_BLOCK_THRESHOLD, stage="fetch")
+    client = client_for_run(
+        run, max_requests_per_host=max_pages, block_threshold=HOST_BLOCK_THRESHOLD, stage="fetch",
+        challenge_detector=_strict_challenge_html,
+    )
     allowed_domains = load_allowed_domains()
     successfactors_pages = successfactors_pages_for_inventory()
 

@@ -53,7 +53,7 @@ from ultron.stages import request_limits, role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
 from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_listing import listing_fields
-from ultron.stages.feed_sources import load_sources, source_matches_profile
+from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, load_sources, source_matches_profile
 from ultron.stages.http_factory import client_for_run
 from ultron.storage import runs
 
@@ -260,9 +260,6 @@ def _collect(client, source: dict, timeout: int, errors: list[dict]) -> tuple[li
         detail = str(discard.get("detail") or discard.get("reason"))
         errors.append(_error(source, detail, url=discard.get("url"), partial=not failed))
     return rows, "failed" if failed else "ok"
-
-
-ROLE_SOURCE_PREFIX = "role_"
 
 
 def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]):

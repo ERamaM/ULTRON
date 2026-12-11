@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import shutil
 import subprocess
@@ -18,6 +19,8 @@ from urllib.parse import unquote, urlsplit
 from xml.parsers import expat
 
 from ultron.infra.office_process import run_isolated_converter
+
+logger = logging.getLogger(__name__)
 
 MAX_PDF_BYTES = 25_000_000
 _MAX_PACKAGE_BYTES = 50_000_000
@@ -287,6 +290,7 @@ def _render_directory() -> Iterator[Path]:
                 break
             except PermissionError:
                 if attempt == 2:
+                    logger.warning("Could not remove the temporary Office rendering directory")
                     raise
                 time.sleep(0.1)
 

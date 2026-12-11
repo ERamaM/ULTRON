@@ -66,6 +66,40 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 --project D:\my-project
         return $null
     }
 
+    function Test-InstallerReport([string]$Report, [string]$Executable, [string[]]$LauncherArgs) {
+        if ([string]::IsNullOrWhiteSpace($Report)) { return $false }
+        # Match the POSIX bootstrap's file-based JSON validation using the selected runtime.
+        $check = @'
+import json
+import sys
+from pathlib import Path
+
+def reject_constant(value):
+    raise ValueError(value)
+
+try:
+    raw = Path(sys.argv[1]).read_bytes().decode()
+    data = json.loads(raw, parse_constant=reject_constant)
+except (OSError, ValueError, RecursionError):
+    sys.exit(1)
+sys.exit(0 if isinstance(data, dict) else 1)
+'@
+        $reportFile = $null
+        try {
+            # Explicit encoding avoids PowerShell's native stdin encoding and handle differences.
+            $reportFile = [IO.Path]::GetTempFileName()
+            [IO.File]::WriteAllText($reportFile, $Report, [Text.UTF8Encoding]::new($false))
+            & $Executable @LauncherArgs -I -c $check $reportFile 1>$null 2>$null
+            return $LASTEXITCODE -eq 0
+        } catch {
+            return $false
+        } finally {
+            if ($reportFile) {
+                Remove-Item -LiteralPath $reportFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     function Ensure-Tls12 {
         try {
             [Net.ServicePointManager]::SecurityProtocol =
@@ -148,19 +182,25 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 --project D:\my-project
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
             $uvCmd = Find-UvExecutable
             if ($uvCmd) {
-                $report = & $uvCmd.Source run --python '>=3.12' --no-project $installPy @argsToPass
+                $executable = $uvCmd.Source
+                $launcherArgs = @('run', '--python', '>=3.12', '--no-project')
             } elseif ($py = Find-WorkingPython) {
-                $report = & $py.Executable @($py.ExtraArgs) $installPy @argsToPass
+                $executable = $py.Executable
+                $launcherArgs = $py.ExtraArgs
             } else {
                 $uvCmd = Install-StandaloneUv
-                $report = & $uvCmd.Source run --python '3.12' --no-project $installPy @argsToPass
+                $executable = $uvCmd.Source
+                $launcherArgs = @('run', '--python', '3.12', '--no-project')
             }
+            $report = & $executable @launcherArgs $installPy @argsToPass
             $code = $LASTEXITCODE
-            if ($code -ne 0 -and [string]::IsNullOrWhiteSpace(($report -join [Environment]::NewLine))) {
-                @{ error = 'bootstrap_failed'; detail = "Installer exited with code $code before writing a report." } |
-                    ConvertTo-Json -Compress
-            } else {
+            $validatorArgs = if ($uvCmd) { $launcherArgs + @('--offline', 'python') } else { $launcherArgs }
+            if (Test-InstallerReport ($report -join [Environment]::NewLine) $executable $validatorArgs) {
                 $report
+            } else {
+                @{ error = 'bootstrap_failed'; detail = "Installer exited with code $code without a valid JSON report." } |
+                    ConvertTo-Json -Compress
+                if ($code -eq 0) { $code = 1 }
             }
         }
     } catch {

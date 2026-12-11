@@ -2,6 +2,8 @@
  "hits": [
   {
    "objectID": "123",
+   "author": "whoishiring",
+   "created_at_i": 1796140800,
    "title": "Ask HN: Who is hiring? (December 2026)"
   }
  ]

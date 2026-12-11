@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ def test_dev_bootstrap_requires_a_persistent_source(tmp_path, flag, local):
         """
 function Invoke-WebRequest { throw 'unexpected download from offline fixture' }
 function Invoke-TestUv {
+    if ($args[6] -eq '-I') { $global:LASTEXITCODE = 0; return }
     @{passed = @($args)} | ConvertTo-Json -Compress
     $global:LASTEXITCODE = 0
 }
@@ -80,6 +82,7 @@ function Expand-Archive {
     New-Item -ItemType File -Path (Join-Path $source 'skill\\ultron\\SKILL.md') | Out-Null
 }
 function Invoke-TestUv {
+    if ($args[6] -eq '-I') { $global:LASTEXITCODE = 0; return }
     @{passed = @($args)} | ConvertTo-Json -Compress
     $global:LASTEXITCODE = 7
 }
@@ -171,8 +174,18 @@ def native_uv(tmp_path_factory):
     (directory / "stub.cs").write_text(
         """
 using System;
+using System.Diagnostics;
 public static class SyntheticUv {
-    public static int Main() {
+    public static int Main(string[] args) {
+        if (args.Length > 6 && args[6] == "-I") {
+            var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("ULTRON_TEST_PYTHON"));
+            start.Arguments = "-I -c " + (char)34 + args[8] + (char)34 + " " + (char)34 + args[9] + (char)34;
+            start.UseShellExecute = false;
+            using (var validator = Process.Start(start)) {
+                validator.WaitForExit();
+                return validator.ExitCode;
+            }
+        }
         var report = Convert.FromBase64String(Environment.GetEnvironmentVariable("ULTRON_TEST_REPORT"));
         using (var stream = Console.OpenStandardOutput()) {
             stream.Write(report, 0, report.Length);
@@ -221,6 +234,7 @@ exit $code
     encoded = base64.b64encode(json.dumps(report, ensure_ascii=False).encode("utf-8") + b"\n").decode("ascii")
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "UV_OFFLINE": "1",
            "ULTRON_TEST_REPORT": encoded, "ULTRON_TEST_EXIT": str(exit_code),
+           "ULTRON_TEST_PYTHON": sys.executable,
            "PATH": os.pathsep.join([str(native_uv.parent), os.environ.get("PATH", "")])}
 
     result = subprocess.run(
@@ -232,3 +246,52 @@ exit $code
     assert b"console-codepage=1252" in result.stderr
     assert result.stdout, result.stderr
     assert json.loads(result.stdout) == report
+
+
+@pytest.mark.parametrize("exit_code", [0, 29])
+@pytest.mark.parametrize("report", ["", "not a report", '{}\n{}', "[]", '{"number": NaN}'])
+def test_invalid_installer_report_falls_back_to_one_object(tmp_path, exit_code, report):
+    bootstrap = tmp_path / "install.ps1"
+    shutil.copyfile(ROOT / "install.ps1", bootstrap)
+    skill = tmp_path / "skill" / "ultron"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").touch()
+    (tmp_path / "install.py").touch()
+    wrapper = tmp_path / "runner.ps1"
+    wrapper.write_text(
+        """
+function Invoke-WebRequest { throw 'unexpected download from offline fixture' }
+function Invoke-TestUv {
+    if ($args[6] -eq '-I') {
+        Set-Content -LiteralPath (Join-Path $PSScriptRoot 'report-path') -Value $args[9] -Encoding UTF8
+        & $env:ULTRON_TEST_PYTHON -I -c $args[8] $args[9]
+        return
+    }
+    Add-Content -Path (Join-Path $PSScriptRoot 'calls') -Value 'installer'
+    [Console]::Error.WriteLine('synthetic diagnostic')
+    if ($env:ULTRON_TEST_REPORT) { Write-Output $env:ULTRON_TEST_REPORT }
+    $global:LASTEXITCODE = [int]$env:ULTRON_TEST_EXIT
+}
+function Get-Command {
+    [pscustomobject]@{CommandType = 'Application'; Source = 'Invoke-TestUv'}
+}
+& (Join-Path $PSScriptRoot 'install.ps1')
+exit $LASTEXITCODE
+""",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "ULTRON_TEST_PYTHON": sys.executable, "ULTRON_TEST_REPORT": report,
+           "ULTRON_TEST_EXIT": str(exit_code), "UV_OFFLINE": "1"}
+
+    result = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+                            cwd=tmp_path, env=env, capture_output=True, timeout=30, check=False)
+
+    assert result.returncode == (exit_code or 1)
+    assert b"synthetic diagnostic" in result.stderr
+    assert json.loads(result.stdout)["error"] == "bootstrap_failed"
+    assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == ["installer"]
+    report_path = tmp_path / "report-path"
+    if report:
+        assert not Path(report_path.read_text(encoding="utf-8-sig").strip()).exists()
+    else:
+        assert not report_path.exists()

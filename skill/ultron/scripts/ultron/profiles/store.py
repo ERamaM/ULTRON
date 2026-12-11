@@ -74,7 +74,7 @@ def _list_entry(path: Path) -> dict:
     """Summarize one profile file for listing; an unreadable or malformed file still lists under its file name."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         data = {}
     if not isinstance(data, dict):
         data = {}
@@ -83,8 +83,9 @@ def _list_entry(path: Path) -> dict:
         slug = path.stem
     name = data.get("name")
     entry = {"slug": slug, "name": name if isinstance(name, str) else "", "path": str(path)}
-    if data.get("source_cv"):
-        entry["source_cv"] = data["source_cv"]
+    source_cv = data.get("source_cv")
+    if isinstance(source_cv, str) and source_cv:
+        entry["source_cv"] = source_cv
     return entry
 
 

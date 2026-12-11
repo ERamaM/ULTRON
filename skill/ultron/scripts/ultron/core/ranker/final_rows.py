@@ -287,20 +287,35 @@ STALE_NOTE = "may be filled"
 
 def posted_days_ago(row: FinalRow, today: date) -> int | None:
     """Days from the posting's verified publication date (``published_at``) to ``today``, or ``None`` without one."""
-    match = _ISO_DATE_RE.match(str(row.published_at or ""))
+    published = _source_date(row.published_at)
+    return (today - published).days if published is not None else None
+
+
+def _source_date(value: str | None) -> date | None:
+    match = _ISO_DATE_RE.match(value or "")
     if not match:
         return None
     try:
-        published = date(*(int(part) for part in match.groups()))
+        return date(*(int(part) for part in match.groups()))
     except ValueError:
         return None
-    return (today - published).days
+
+
+def _latest_source_activity(row: FinalRow, today: date) -> date | None:
+    """Return the latest source date known at observation time."""
+    published = _source_date(row.published_at)
+    # A third-party listing can be refreshed without an employer taking any action.
+    updated = None if credited_source(row.apply_url) else _source_date(row.updated_at)
+    return max((day for day in (published, updated) if day is not None and day <= today), default=None)
 
 
 def _flag_stale(row: FinalRow, today: date) -> bool:
     """Whether ``row`` is stale; a stale row's ``freshness`` gets the posting's age, and its band drops one step, once."""
-    days = posted_days_ago(row, today)
-    if days is None or days <= STALE_POSTING_DAYS:
+    latest = _latest_source_activity(row, today)
+    if latest is None:
+        return False
+    days = (today - latest).days
+    if days <= STALE_POSTING_DAYS:
         return False
     if STALE_NOTE not in row.freshness:
         row.freshness = f"{row.freshness} ({days} days ago, {STALE_NOTE})"
@@ -314,10 +329,9 @@ def rank_final_rows(
 ) -> list[FinalRow]:
     """Deterministically rank rows, optionally activating score-v1 ordering.
 
-    With score-v1 ordering, a row published more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
+    With score-v1 ordering, a row whose last source activity was more than ``STALE_POSTING_DAYS`` before ``today`` (default: the current
     UTC date) is flagged in its ``freshness``, drops one match band and ranks after the fresh rows of that band and
-    verdict, and a
-    posting on a job source's own site (``credited_source``) ranks after the employer-hosted rows tied with it.
+    verdict. A publication or employer-side update counts as source activity. A posting on a job source's own site (``credited_source``) ranks after the employer-hosted rows tied with it.
 
     ``agent_keeps`` holds the ``id()`` of the rows the agent read and kept. Each of them ranks before every row
     the agent did not confirm (never judged, or left unsure), whatever their bands and scores, unless its band is

@@ -12,7 +12,7 @@ replayed one. The source run and the user's ``ULTRON_HOME`` are only read, never
 run from a snapshot, point ``ULTRON_HOME`` at the snapshot.
 
 ``diff`` compares two replay reports of the same run (for example made on two branches) so a code
-change shows up as a paired keep/discard delta over identical postings.
+change shows up as paired filter admission and keep/discard deltas over identical postings.
 
 Reports are plain file names inside ``<system temp>/ultron-eval`` (see ``safe_paths.py``). Exit code
 ``0`` on success, ``2`` on an invalid run id, report name or unreadable input.
@@ -30,7 +30,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from eval_harness import REPLAY_CREATED_AT, assign_ranks, final_status, replay
+from eval_harness import REPLAY_CREATED_AT, assign_ranks, filter_outcomes, final_status, replay
 from safe_paths import UnsafePathError, inside, read_report, write_report
 
 from ultron.storage import runs
@@ -96,14 +96,15 @@ def _jsonl(text: str | None) -> list[dict[str, Any]]:
     return [json.loads(line) for line in runs.jsonl_lines(text or "") if line.strip()]
 
 
-def _recorded(texts: dict[str, str | None]) -> dict[str, str]:
+def _recorded(
+    texts: dict[str, str | None], entries: list[dict[str, Any]], filter_discards: list[dict[str, Any]],
+) -> dict[str, str]:
     """Recorded decision per identity: ``keep``/``unsure``/``discard`` after finalize, else the filter route.
 
     A ranked identity whose exported row cannot be joined back (export redaction may rewrite its URL)
     is ``ranked``: it was in the shortlist, with an unknown verdict.
     """
-    recorded = {row["identity_key"]: "discard" for row in _jsonl(texts["discarded.jsonl"])}
-    entries = [*_jsonl(texts["kept.jsonl"]), *_jsonl(texts["ambiguous.jsonl"])]
+    recorded = {row["identity_key"]: "discard" for row in filter_discards}
     if texts["results.json"] is None:
         recorded.update({entry["identity_key"]: "pending" for entry in entries})
         return recorded
@@ -127,6 +128,35 @@ def _changed(recorded: str, replayed: str) -> bool:
     return recorded != replayed
 
 
+def _admitted(route: object) -> bool | None:
+    if route == "discarded":
+        return False
+    if route in ("kept", "ambiguous"):
+        return True
+    return None
+
+
+def _admission_diff(
+    first: dict[str, Any], second: dict[str, Any], *, before_field: str = "filter_route",
+) -> dict[str, Any]:
+    compared = 0
+    newly_admitted: list[str] = []
+    no_longer_admitted: list[str] = []
+    for key in sorted(first.keys() & second.keys()):
+        before = _admitted((first[key] or {}).get(before_field))
+        after = _admitted((second[key] or {}).get("filter_route"))
+        if before is None or after is None:
+            continue
+        compared += 1
+        if before != after:
+            (newly_admitted if after else no_longer_admitted).append(key)
+    return {
+        "compared": compared,
+        "newly_admitted": newly_admitted,
+        "no_longer_admitted": no_longer_admitted,
+    }
+
+
 def replay_run(run_id: str, *, use_evaluations: bool = True) -> dict[str, Any]:
     """Replay a stored run directory and report any stage or rank drift."""
     texts = read_run_files(run_id)
@@ -134,7 +164,13 @@ def replay_run(run_id: str, *, use_evaluations: bool = True) -> dict[str, Any]:
         run = json.loads(texts["run.json"] or "")
         postings = _jsonl(texts["postings.jsonl"])
         evaluations = _jsonl(texts["evaluations.jsonl"]) if use_evaluations else []
-        recorded = _recorded(texts)
+        kept = _jsonl(texts["kept.jsonl"])
+        ambiguous = _jsonl(texts["ambiguous.jsonl"])
+        discarded = _jsonl(texts["discarded.jsonl"])
+        recorded = _recorded(texts, kept + ambiguous, discarded)
+        # With an incomplete admission archive, a discarded row may have an unrecorded surviving copy.
+        known_discards = discarded if texts["kept.jsonl"] is not None and texts["ambiguous.jsonl"] is not None else []
+        recorded_filter = filter_outcomes(kept, ambiguous, known_discards)
         created_at = run.get("created_at") or REPLAY_CREATED_AT
         datetime.fromisoformat(created_at)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -155,6 +191,7 @@ def replay_run(run_id: str, *, use_evaluations: bool = True) -> dict[str, Any]:
         identities[key] = {
             "recorded": recorded.get(key, "missing"),
             "replayed": final_status(outcome),
+            "recorded_filter_route": recorded_filter.get(key, {}).get("route"),
             "filter_route": filtered.get("route"),
             "stage": filtered.get("stage") or final.get("stage"),
             "reason": filtered.get("reason") or final.get("reason"),
@@ -169,12 +206,13 @@ def replay_run(run_id: str, *, use_evaluations: bool = True) -> dict[str, Any]:
         "filter_summary": replayed["filter_summary"],
         "finalize_summary": replayed["finalize_summary"],
         "changed_vs_recorded": changed,
+        "admission_vs_recorded": _admission_diff(identities, identities, before_field="recorded_filter_route"),
         "identities": identities,
     }
 
 
 def diff_reports(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
-    """Paired keep/unsure/discard changes between two replay reports of the same postings."""
+    """Compare final decisions and filter admission between two replay reports."""
     for label, report in (("first", first), ("second", second)):
         if not isinstance(report, dict) or report.get("schema_version") != REPORT_SCHEMA_VERSION:
             raise ReplayError(f"{label} report must use schema_version {REPORT_SCHEMA_VERSION}")
@@ -196,6 +234,7 @@ def diff_reports(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any
         "changed": len(changes),
         "transitions": dict(sorted(transitions.items())),
         "changes": changes,
+        "admission": _admission_diff(a, b),
     }
 
 

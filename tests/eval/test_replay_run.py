@@ -106,6 +106,87 @@ def test_recorded_agent_evaluations_are_reused_unless_disabled(capsys):
     assert diff["changes"][0]["identity_key"] == "id:en-ambiguous-shape-01"
 
 
+def test_cli_reports_admission_changes_with_the_same_final_verdict(reports_dir, capsys, monkeypatch):
+    from ultron.stages import filter as filter_stage
+
+    run_id = _finished_run(capsys, evaluate=True)
+    identity = "id:en-ambiguous-shape-01"
+    folder = runs.run_dir(run_id)
+    before = _digest(folder)
+    assert replay_run.main(["replay", "--run", run_id, "--output", "before.json"]) == 0
+    original = filter_stage.classify_postings
+
+    def classify_with_expired_posting(rows, profile, threshold):
+        changed = [
+            {**row, "job": {**row["job"], "valid_through_expired": True}}
+            if row["identity_key"] == identity else row
+            for row in rows
+        ]
+        return original(changed, profile, threshold)
+
+    monkeypatch.setattr(filter_stage, "classify_postings", classify_with_expired_posting)
+    assert replay_run.main(["replay", "--run", run_id, "--output", "after.json"]) == 0
+    capsys.readouterr()
+    report = json.loads((reports_dir / "after.json").read_text(encoding="utf-8"))
+    entry = report["identities"][identity]
+    assert entry["recorded"] == entry["replayed"] == "discard"
+    assert entry["recorded_filter_route"] == "ambiguous"
+    assert entry["filter_route"] == "discarded"
+    assert report["changed_vs_recorded"] == []
+    removed = {"compared": len(IDS), "newly_admitted": [], "no_longer_admitted": [identity]}
+    assert report["admission_vs_recorded"] == removed
+
+    assert replay_run.main(["diff", "before.json", "after.json"]) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["changed"] == 0
+    assert diff["admission"] == removed
+    assert replay_run.main(["diff", "after.json", "before.json"]) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["admission"] == {"compared": len(IDS), "newly_admitted": [identity], "no_longer_admitted": []}
+    assert _digest(folder) == before
+
+
+def test_partial_history_proves_admission_when_a_duplicate_was_discarded(capsys):
+    run_id = _finished_run(capsys)
+    folder = runs.run_dir(run_id)
+    identity = "id:en-ambiguous-shape-01"
+    discarded = runs.read_jsonl(folder / "discarded.jsonl")
+    discarded.append({"identity_key": identity, "reason": "duplicate_candidate"})
+    runs.write_jsonl(folder / "discarded.jsonl", discarded)
+
+    complete = replay_run.replay_run(run_id)
+    assert complete["identities"][identity]["recorded_filter_route"] == "ambiguous"
+    assert complete["identities"]["id:en-negative-shape-01"]["recorded_filter_route"] == "discarded"
+    (folder / "kept.jsonl").unlink()
+    before = _digest(folder)
+
+    report = replay_run.replay_run(run_id)
+    assert report["identities"][identity]["recorded_filter_route"] == "ambiguous"
+    assert report["identities"]["id:en-negative-shape-01"]["recorded_filter_route"] is None
+    assert report["admission_vs_recorded"]["no_longer_admitted"] == []
+    assert _digest(folder) == before
+
+
+def test_cli_diff_accepts_a_report_without_filter_routes(reports_dir, capsys):
+    run_id = _finished_run(capsys)
+    report = replay_run.replay_run(run_id)
+    report.pop("admission_vs_recorded")
+    for entry in report["identities"].values():
+        entry.pop("recorded_filter_route")
+        entry.pop("filter_route")
+    identity = "id:en-negative-shape-01"
+    report["identities"][identity]["replayed"] = "keep"
+    reports_dir.mkdir()
+    (reports_dir / "legacy.json").write_text(json.dumps(report), encoding="utf-8")
+    assert replay_run.main(["replay", "--run", run_id, "--output", "current.json"]) == 0
+    capsys.readouterr()
+
+    assert replay_run.main(["diff", "legacy.json", "current.json"]) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["transitions"] == {"keep->discard": 1}
+    assert diff["admission"] == {"compared": 0, "newly_admitted": [], "no_longer_admitted": []}
+
+
 def test_redacted_export_urls_still_count_as_ranked(capsys):
     fake_token = "abcdef" + "123456"  # synthetic; built at runtime so secret scanners don't flag the literal
     url = f"https://boards.greenhouse.io/example/jobs/1?gh_jid=1&access_token={fake_token}"

@@ -42,12 +42,15 @@ def isolated_home() -> Iterator[Path]:
                 os.environ["ULTRON_HOME"] = previous
 
 
-def _filter_outcomes(out_dir: Path) -> dict[str, dict[str, Any]]:
+def filter_outcomes(
+    kept: list[dict[str, Any]], ambiguous: list[dict[str, Any]], discarded: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Index stage outputs by identity, giving an admitted copy precedence over a discard."""
     outcomes: dict[str, dict[str, Any]] = {}
-    for row in runs.read_jsonl(out_dir / "discarded.jsonl"):
+    for row in discarded:
         outcomes[row["identity_key"]] = {"route": "discarded", "stage": row.get("stage"), "reason": row.get("reason")}
-    for name, route in (("kept.jsonl", "kept"), ("ambiguous.jsonl", "ambiguous")):
-        for row in runs.read_jsonl(out_dir / name):
+    for rows, route in ((kept, "kept"), (ambiguous, "ambiguous")):
+        for row in rows:
             heuristic = row.get("heuristic") or {}
             outcomes[row["identity_key"]] = {
                 "route": route,
@@ -165,7 +168,11 @@ def replay(
         shortlist: list[dict[str, Any]] = []
         with _capture_shortlist(shortlist):
             finalize_summary = finalize_stage.finalize(run_id)
-        filtered = _filter_outcomes(out_dir)
+        filtered = filter_outcomes(
+            runs.read_jsonl(out_dir / "kept.jsonl"),
+            runs.read_jsonl(out_dir / "ambiguous.jsonl"),
+            runs.read_jsonl(out_dir / "discarded.jsonl"),
+        )
         final = read_final_outcomes(out_dir, shortlist)
     ranked = [o for o in final.values() if o["status"] == "ranked"]
     if len(shortlist) != finalize_summary["roles"] or any(o["rank"] is None for o in ranked):

@@ -199,6 +199,22 @@ def test_trace_arm_attributes_a_board_query_across_company_display_names():
     assert result["jobs"][0]["outcomes"] == {"1": "employer_queried_job_missing"}
 
 
+@pytest.mark.parametrize(("wanted", "result"), [
+    ("https://jobs.lever.co/acme/02345678-9abc-4def-b012-001122334455", "employer_queried_job_missing"),
+    ("https://jobs.eu.lever.co/acme/12345678-9abc-4def-b012-001122334455?lever-source=direct", "exported"),
+    ("https://careers.example.test/copy/1", "exported:by_title"),
+])
+def test_same_title_trace_respects_distinct_requisitions_on_one_board(wanted, result):
+    exported = {"company": "Acme", "title": "Design Engineer", "location": "Paris",
+                "apply_url": "https://jobs.lever.co/acme/12345678-9abc-4def-b012-001122334455"}
+    run = at.RunView({
+        "results.json": json.dumps({"rows": [exported]}),
+        "board_report.jsonl": json.dumps({"company": "Acme", "seed_key": "lever:acme"}),
+    })
+
+    assert run.outcome({at._identity(wanted)}, "Acme", 25, "Design Engineer", ("Paris",), urls=(wanted,)) == result
+
+
 @pytest.mark.parametrize("seed_key, skipped, url", [
     ("recruitee:example-tenant", True, "https://example-tenant.recruitee.com/o/engineer"),
     ("recruitee:nearby-tenant", False, "https://example-tenant.recruitee.com/o/engineer"),

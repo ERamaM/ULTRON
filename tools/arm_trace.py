@@ -14,8 +14,8 @@ often holds a job under another URL (a feed page instead of the employer's board
 names (accents, case and punctuation folded), never as substrings: "Wire" is not "Flywire". A company-and-title
 match also needs a compatible location, as ``arm_pool`` aliases need the same one: the same place words in any
 order, a missing location on either side, or a bare "Remote" against another remote location (the same remote
-posting written more or less precisely). Another office's posting of the same role is not the missed job. An
-outcome found only through company and title ends in ``:by_title``.
+posting written more or less precisely). Explicitly different requisitions on one board rule out a title match.
+An outcome found only through company and title ends in ``:by_title``.
 """
 
 from __future__ import annotations
@@ -25,14 +25,12 @@ import re
 import unicodedata
 from collections import Counter
 from typing import Any
-from urllib.parse import urlsplit
 
 from arm_inputs import ComparisonError
-from arm_pool_identity import row_identity
+from arm_pool_identity import BoardRequisition, ats_board_key, board_requisition, row_identity
 from replay_run import ReplayError, read_run_files
 
 from ultron.core.ats.identity import seed_identity
-from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.storage.board_catalog import LISTINGS_FILE
@@ -116,18 +114,6 @@ def _search_urls(text: str | None) -> set[str]:
     return found
 
 
-def _board_key(url: str) -> str:
-    """Derive a board from a known vendor's URL without inferring an owner from its company or custom domain."""
-    try:
-        host = urlsplit(url).hostname
-    except ValueError:
-        return ""
-    if not infer_vendor_from_host(host or ""):
-        return ""
-    seed = extract_seed_from_url(url, "")
-    return ":".join(seed_identity(seed.ats, seed.board_identifier)) if seed else ""
-
-
 def _board_titles(rows: list[dict[str, Any]], queried_boards: set[str]) -> dict[str, set[str]]:
     titles_by_board: dict[str, set[str]] = {}
     for row in rows:
@@ -189,7 +175,7 @@ def _candidate_board_key(row: dict[str, Any]) -> str:
         vendor, _, board = str(row.get("source_key") or "").partition(":")
         if vendor and board:
             return ":".join(seed_identity(vendor, board))
-    return _board_key(_url_of(row))
+    return ats_board_key(_url_of(row))
 
 
 def _index_candidate_titles(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -230,12 +216,14 @@ class RunView:
         candidates = rows["candidates.jsonl"]
         self.candidates = _keys(candidates)
         # Locations and identities of each company-and-title key, from every row that names both.
-        self.by_job: dict[str, list[tuple[str, set[str]]]] = {}
+        self.by_job: dict[str, list[tuple[str, set[str], BoardRequisition | None]]] = {}
         named = (*exported_rows, *candidates, *rows["postings.jsonl"], *rows["ambiguous.jsonl"],
                  *rows["discarded.jsonl"], *rows["finalize_discards.jsonl"])
         for row in named:
             if key := job_key(_company_of(row), _title_of(row)):
-                self.by_job.setdefault(key, []).append((_location_of(row), _row_keys(row)))
+                self.by_job.setdefault(key, []).append(
+                    (_location_of(row), _row_keys(row), board_requisition(_url_of(row))),
+                )
         # Employers whose board ``discover ats`` actually queried: the board report, else the ATS candidates.
         boards = rows["board_report.jsonl"]
         queried = boards or [c for c in candidates if c.get("source_type") == "ats_api"]
@@ -251,11 +239,19 @@ class RunView:
         self.not_submitted = _search_urls(texts.get(_SEARCH_LOG)) - submitted
         self.seen = {company_key(_company_of(row)) for name in SEEN_FILES for row in rows[name]} - {""}
 
-    def title_keys(self, company: str, title: str, locations: tuple[str, ...] = ("",)) -> set[str]:
-        """Identities this run holds for a job with ``company`` and ``title`` (any URL) at a location compatible
-        with one of ``locations`` (the pooled variants' locations)."""
-        return {identity for location, identities in self.by_job.get(job_key(company, title), ())
-                if any(locations_compatible(location, wanted) for wanted in locations) for identity in identities}
+    def title_keys(
+        self, company: str, title: str, locations: tuple[str, ...] = ("",),
+        *, requisitions: frozenset[BoardRequisition] = frozenset(),
+    ) -> set[str]:
+        """Run identities with comparable title and location and no conflicting requisition."""
+        boards = {req.board for req in requisitions}
+        return {
+            identity
+            for location, identities, req in self.by_job.get(job_key(company, title), ())
+            if (req is None or req in requisitions or req.board not in boards)
+            and any(locations_compatible(location, wanted) for wanted in locations)
+            for identity in identities
+        }
 
     def _export_status(self, keys: set[str], top_n: int, regions: dict[str, set[str]]) -> str | None:
         ranks: list[int] = []
@@ -314,13 +310,16 @@ class RunView:
                 return exact_stage
         elif stage is not None:
             return stage
-        elif title and (title_stage := self._stage(self.title_keys(company, title, locations) - keys, top_n)) is not None:
-            return title_stage + BY_TITLE
+        elif title:
+            requisitions = frozenset(req for url in urls if (req := board_requisition(url)) is not None)
+            alias_keys = self.title_keys(company, title, locations, requisitions=requisitions) - keys
+            if (title_stage := self._stage(alias_keys, top_n)) is not None:
+                return title_stage + BY_TITLE
         if self.not_submitted and any(canonical_job_identity(url).canonical_url in self.not_submitted for url in urls):
             return "search_result_not_ingested"
         if stage is not None:
             return stage
-        boards = {_board_key(url) for url in urls} if self.boards or self.attempted_boards else set()
+        boards = {ats_board_key(url) for url in urls} if self.boards or self.attempted_boards else set()
         if self._saw_board_title_without_candidate(title, boards):
             return "board_title_seen_not_candidate" + BY_TITLE
         if boards & self.boards:

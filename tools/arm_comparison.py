@@ -346,6 +346,12 @@ def _spotcheck_problems(spot: dict[str, Any] | None) -> list[str]:
     return []
 
 
+def _require_current_pool(pooled: dict[str, Any]) -> None:
+    if pooled["relabel"]:
+        raise ComparisonError(f"{len(pooled['relabel'])} jobs merged or split since the last pool: "
+                              "run pool again and judge them")
+
+
 def build_report(session: str, *, allow_partial: bool = False) -> dict[str, Any]:
     """Metrics for every arm and repetition, cut to the session's top N."""
     state = load_state(session)
@@ -354,9 +360,7 @@ def build_report(session: str, *, allow_partial: bool = False) -> dict[str, Any]
     missing = [job for job in pooled["jobs"] if job not in labels]
     if state["arms"] and missing:
         raise ComparisonError(f"{len(missing)} scored jobs are not in the labels file: run pool again")
-    if pooled["relabel"]:  # jobs merged or split since the last pool: their old labels no longer apply
-        raise ComparisonError(f"{len(pooled['relabel'])} jobs merged or split since the last pool: "
-                              "run pool again and judge them")
+    _require_current_pool(pooled)
     spot = current_spotcheck(session, labels, pooled["jobs"])
     problems = check_complete(state) + _spotcheck_problems(spot)
     if problems and not allow_partial:
@@ -418,6 +422,7 @@ def trace(session: str, arm: str, output: str | None = None) -> dict[str, Any]:
         raise ComparisonError(f"arm {arm} has no repetitions to trace")
     labels = scoring_labels(load_labels(session))
     pooled = assign_ids(state)
+    _require_current_pool(pooled)
     views = {rep: load_run_view(entry["source"], entry.get("ultron_home"), require_postings=spec["mode"] == "sweep")
              for rep, entry in reps.items()}
     result = trace_arm(state, arm, pooled, labels, views)

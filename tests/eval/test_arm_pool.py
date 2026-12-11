@@ -5,6 +5,7 @@ from __future__ import annotations
 import arm_pool as ap
 import pytest
 import yaml
+from arm_pool_identity import board_requisition
 
 
 def _row(n, company="Acme", title=None, location="Remote EU", url=None):
@@ -46,6 +47,111 @@ def test_bridge_row_joins_clusters_transitively():
     bridge = {**_row(3), "apply_url": a["apply_url"]}  # URL of a, title of b
     pooled = ap.assign_ids(_state({"baseline": {"1": [a, b]}, "ultron": {"1": [bridge]}}))
     assert len(pooled["jobs"]) == 1
+
+
+def _lever(req, *, title="Mechanical Design Engineer", host="jobs.lever.co", query=""):
+    return _row(1, company="Acme", title=title, location="Paris",
+                url=f"https://{host}/acme/{req}{query}")
+
+
+_LEVER_A = "12345678-9abc-4def-b012-001122334455"
+_LEVER_B = "02345678-9abc-4def-b012-001122334455"
+
+
+def test_distinct_ats_requisitions_reopen_the_old_shared_label():
+    first = _lever(_LEVER_A)
+    tracking_alias = _lever(_LEVER_A, host="jobs.eu.lever.co", query="?lever-source=direct")
+    second = _lever(_LEVER_B)
+    prior_id = "job:previously-pooled"
+    state = _state({"baseline": {"1": [first]}, "ultron": {"1": [tracking_alias, second]}},
+                   job_ids={f"id:lever:acme:{req}": prior_id for req in (_LEVER_A, _LEVER_B)})
+    pooled = ap.assign_ids(state)
+
+    first_id = pooled["rows"]["baseline", "1", 0]
+    second_id = pooled["rows"]["ultron", "1", 1]
+    assert first_id == pooled["rows"]["ultron", "1", 0]
+    assert first_id != second_id
+    assert {first_id, second_id} == set(pooled["relabel"][0])
+    existing = {prior_id: {"relevant": True, "open": True, "eligible": True, "role_fit": True}}
+    relabel, archive = ap.reconcile_labels(pooled, existing, {})
+    assert relabel == pooled["relabel"]
+    assert existing == {}
+    assert archive[prior_id][0]["relevant"] is True
+
+
+def test_unknown_title_alias_cannot_bridge_distinct_ats_requisitions():
+    first = _lever(_LEVER_A)
+    second = _lever(_LEVER_B, title="Design Engineer")
+    unknown = _row(1, company="Acme", title=first["title"], location="Paris")
+    alternate_title = {**unknown, "title": second["title"]}
+    safe_unknown = _row(9)
+    safe_alias = {**safe_unknown, "apply_url": "https://careers.example.test/9"}
+    pooled = ap.assign_ids(_state({
+        "baseline": {"1": [first, unknown, safe_unknown]},
+        "ultron": {"1": [second, alternate_title, safe_alias]},
+    }))
+    by_rep = pooled["rows"]
+
+    assert len({by_rep["baseline", "1", 0], by_rep["baseline", "1", 1], by_rep["ultron", "1", 0]}) == 3
+    assert by_rep["baseline", "1", 1] == by_rep["ultron", "1", 1]
+    assert by_rep["baseline", "1", 2] == by_rep["ultron", "1", 2]
+
+
+def test_title_alias_can_join_boards_without_a_requisition_conflict():
+    first = _lever(_LEVER_A)
+    other_board = {**_lever(_LEVER_B), "apply_url": f"https://jobs.lever.co/acme-international/{_LEVER_B}"}
+    same_title_url = {**first, "apply_url": "https://careers.acme.example/jobs/position"}
+    pooled = ap.assign_ids(_state({"baseline": {"1": [first, other_board]}, "ultron": {"1": [same_title_url]}}))
+
+    assert len(pooled["jobs"]) == 1
+
+
+def test_unambiguous_ats_identity_keeps_a_fuzzy_copy_and_a_canonical_alias():
+    first = _lever(_LEVER_A)
+    tracking_alias = _lever(_LEVER_A, host="jobs.eu.lever.co", query="?lever-source=direct")
+    fuzzy_copy = {**first, "apply_url": "https://careers.acme.example/jobs/position"}
+    pooled = ap.assign_ids(_state({"baseline": {"1": [first]}, "ultron": {"1": [tracking_alias, fuzzy_copy]}}))
+
+    assert len(pooled["jobs"]) == 1
+    assert len(next(iter(pooled["jobs"].values()))["variants"]) == 3
+    assert pooled["relabel"] == []
+
+
+@pytest.mark.parametrize("url", [
+    "https://fictional.wd1.myworkdayjobs.com/en-US/Careers?jobid=R12345",
+    "https://fictional.wd1.myworkdayjobs.com/en-US/Archive_R12345/search",
+    "https://fictional.wd1.myworkdayjobs.com/en-US/Archive_R12345/job/details",
+    "https://fictional.jobs.personio.de/?id=12345678",
+    "https://fictional.jobs.personio.de/job/devops-specialist",
+    "https://fictional.recruitee.com/o/devops-specialist",
+    "https://careers.fictional.example.com/opening?ashby_jid=12345678-9abc-4def-b012-001122334455",
+    "https://boards.greenhouse.io/acme/jobsearch?jobid=123",
+    "https://boards.greenhouse.io:80/acme/jobs/123",
+    "https://jobs.lever.co:80/acme/12345678-9abc-4def-b012-001122334455",
+])
+def test_board_requisition_requires_an_explicit_stable_id(url):
+    assert board_requisition(url) is None
+
+
+def test_workday_requisition_keeps_its_site_and_a_distinct_repost_suffix():
+    url = "https://fictional.wd1.myworkdayjobs.com"
+    base = board_requisition(f"{url}/en-US/Careers/job/Paris/Test_R12345")
+    localized = board_requisition(f"{url}/fr-FR/Careers/job/Paris/Test_R12345?source=direct")
+    details = board_requisition(f"{url}/en-US/Careers/details/Test_R12345")
+    repost = board_requisition(f"{url}/en-US/Careers/job/Paris/Test_R12345-2")
+    other_site = board_requisition(f"{url}/en-US/OtherCareers/job/Paris/Test_R12345-2")
+    assert base is not None and repost is not None and other_site is not None
+    assert base == localized == details
+    assert base.board == repost.board and base.identity != repost.identity
+    assert repost.board != other_site.board and repost.identity == other_site.identity
+
+
+def test_greenhouse_requisition_uses_posting_region_and_supports_official_embed():
+    us = board_requisition("https://job-boards.greenhouse.io/fictional/jobs/45678001")
+    eu = board_requisition("https://job-boards.eu.greenhouse.io/fictional/jobs/45678001")
+    embed = board_requisition("https://boards.greenhouse.io/embed/job_app?for=fictional&token=45678001")
+    assert us is not None and eu is not None
+    assert us == embed and us.board != eu.board and us.identity == eu.identity
 
 
 def test_ids_are_stable_whatever_the_ingestion_order():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes.wintypes
 import os
+import selectors
 import signal
 import subprocess
 import sys
@@ -28,6 +29,17 @@ import sys
 if sys.stdin.buffer.readline().strip() != str(os.getpid()).encode("ascii"):
     raise SystemExit(1)
 raise SystemExit(subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL))
+"""
+
+# Stdout is a private status channel. The converter inherits stderr on both
+# output descriptors, so a descendant retaining either keeps that pipe open.
+_POSIX_WORKER = """
+import os
+import subprocess
+import sys
+
+status = subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=2, stderr=2)
+os.write(1, str(status).encode("ascii"))
 """
 
 
@@ -177,20 +189,61 @@ def _run_windows(command: list[str], options: dict, timeout: float) -> int:
                 _wait_for_cleanup(worker, cleanup)
 
 
-def _run_posix(command: list[str], options: dict, timeout: float) -> int:
-    deadline = time.monotonic() + timeout
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, **options)
+def _read_posix_status(
+    worker: subprocess.Popen, command: list[str], deadline: float, timeout: float,
+) -> int:
+    status = bytearray()
+    with selectors.DefaultSelector() as channels:
+        channels.register(worker.stdout, selectors.EVENT_READ, True)
+        channels.register(worker.stderr, selectors.EVENT_READ, False)
+        while channels.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            for stream, _ in channels.select(remaining):
+                data = os.read(stream.fd, 16 if stream.data else 65536)
+                if not data:
+                    channels.unregister(stream.fileobj)
+                elif stream.data:
+                    status.extend(data)
+                    if len(status) > 16:
+                        raise OSError("Invalid converter status")
     try:
-        return process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        return int(status)
+    except ValueError as error:
+        raise OSError("Missing or invalid converter status") from error
+
+
+def _stop_posix_worker(worker: subprocess.Popen) -> None:
+    # The supervisor is still our unreaped child. Its PID anchors the group
+    # identity even after it has exited and closed its pipes.
+    try:
+        os.killpg(worker.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        with suppress(OSError):
+            worker.kill()
     finally:
-        if process.returncode is None:
-            # Until the launcher is reaped its PID cannot be reused as a different process group's ID.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                with suppress(OSError):
-                    process.kill()
-            _wait_for_cleanup(process, time.monotonic() + _CLEANUP_SECONDS)
+        _wait_for_cleanup(worker, time.monotonic() + _CLEANUP_SECONDS)
+
+
+def _run_posix(command: list[str], options: dict, timeout: float) -> int:
+    # A host that handles SIGCHLD may reap the supervisor outside this call.
+    if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+        raise OSError("POSIX converter requires the default child exit handler")
+    deadline = time.monotonic() + timeout
+    worker = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", _POSIX_WORKER, *command],
+        **{**options, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
+           "stderr": subprocess.PIPE, "start_new_session": True},
+    )
+    assert worker.stdout is not None and worker.stderr is not None
+    with worker.stdout, worker.stderr:
+        try:
+            return _read_posix_status(worker, command, deadline, timeout)
+        finally:
+            _stop_posix_worker(worker)
 
 
 def run_isolated_converter(

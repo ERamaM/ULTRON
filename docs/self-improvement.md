@@ -59,8 +59,10 @@ failure and it does not consume fix attempts:
   all other providers.
 - Set `ULTRON_STRICT_SOURCE_QUARANTINE=1` before the first network stage of each
   sweep. The first HTTP 403 or 429 quarantines the exact host for that run, including
-  later stage processes. The vendor-wide limits and cooldowns still apply. Keep manual
-  lookups away from quarantined hosts and stop manual access after a challenge page.
+  later stage processes. During posting fetch, a confirmed browser challenge on an HTTP 200
+  page also quarantines the responding host before any API enrichment. The vendor-wide
+  limits and cooldowns still apply. Keep manual lookups away from quarantined hosts and
+  stop manual access after a challenge page.
 - When an upstream search engine behind the web-search provider (such as Brave or Google behind
   SearXNG) rate-limits that provider, SearXNG falls back to its remaining engines; record it as
   EXTERNAL and continue.

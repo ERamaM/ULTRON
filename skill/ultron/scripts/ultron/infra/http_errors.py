@@ -26,11 +26,15 @@ class HttpError(RuntimeError):
 
 
 class HostBlocked(HttpError):
-    """A 403/429 response crossed the active host quarantine threshold."""
+    """The host is quarantined by the active request policy."""
 
     def __init__(self, host: str, message: str = "") -> None:
         super().__init__(message or f"host_blocked: {host}")
         self.host = host
+
+
+class SourceChallenge(HostBlocked):
+    """An HTTP 200 response contained a confirmed browser challenge."""
 
 
 class VendorBlocked(HostBlocked):

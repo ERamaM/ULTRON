@@ -4,6 +4,7 @@ import io
 import os
 import subprocess
 import sys
+import time
 import types
 import zipfile
 
@@ -114,7 +115,9 @@ def test_backends_use_isolated_files_and_cleanup(monkeypatch, docx, backend, pla
         source = cwd / "input.docx"
         output = cwd / "input.pdf"
         folders.append(cwd)
-        assert kwargs["shell"] is False and kwargs["timeout"] == 25.0
+        assert kwargs["timeout"] == 25.0
+        if backend == "word":
+            assert kwargs["shell"] is False
         assert source.read_bytes() == docx
         if backend == "libreoffice":
             assert args[1] == "-env:UserInstallation=" + (cwd / "profile").as_uri()
@@ -131,11 +134,15 @@ def test_backends_use_isolated_files_and_cleanup(monkeypatch, docx, backend, pla
             assert "alerts none" in args[2] and "saving no" in args[2]
             assert args[3:] == [str(source), str(output)]
         output.write_bytes(b"%PDF-stub")
-        return subprocess.CompletedProcess(args, 0)
+        return 0
 
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(docx_pdf, "detect_pdf_converter", lambda _: (backend, "office"))
-    monkeypatch.setattr(docx_pdf.subprocess, "run", convert)
+    if backend == "libreoffice":
+        monkeypatch.setattr(docx_pdf, "run_isolated_converter", convert)
+    else:
+        monkeypatch.setattr(docx_pdf.subprocess, "run",
+                            lambda args, **kwargs: subprocess.CompletedProcess(args, convert(args, **kwargs)))
     for _ in range(2):
         assert docx_pdf.render_docx_to_pdf_bytes(docx) == (b"%PDF-stub", backend)
     assert folders[0] != folders[1]
@@ -156,13 +163,75 @@ def test_failed_conversion_returns_none_and_cleans_up(monkeypatch, docx, failure
             (cwd / "input.pdf").write_bytes(b"%PDF-too long")
         if failure == "wrong_format":
             (cwd / "input.pdf").write_bytes(b"wrong")
-        return subprocess.CompletedProcess(args, int(failure == "nonzero"))
+        return int(failure == "nonzero")
 
     monkeypatch.setattr(docx_pdf, "detect_pdf_converter", lambda _: ("libreoffice", "soffice"))
     monkeypatch.setattr(docx_pdf, "MAX_PDF_BYTES", 9)
-    monkeypatch.setattr(docx_pdf.subprocess, "run", convert)
+    monkeypatch.setattr(docx_pdf, "run_isolated_converter", convert)
     assert docx_pdf.render_docx_to_pdf_bytes(docx) is None
     assert len(folders) == 1 and not folders[0].exists()
+
+
+def test_libreoffice_timeout_stops_owned_renderer_descendants(monkeypatch, docx, tmp_path):
+    ready = tmp_path / "renderer-ready"
+    release = tmp_path / "release-renderer"
+    escaped = tmp_path / "renderer-escaped"
+    child = """
+import pathlib
+import sys
+import time
+
+ready, release, escaped = map(pathlib.Path, sys.argv[1:])
+ready.touch()
+deadline = time.monotonic() + 8
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+if release.exists():
+    escaped.touch()
+"""
+    launcher = "import subprocess, sys, time; subprocess.Popen(sys.argv[1:]); time.sleep(10)"
+    renderer = [sys.executable, "-I", "-S", "-c", child, str(ready), str(release), str(escaped)]
+    command = [sys.executable, "-I", "-S", "-c", launcher, *renderer]
+    monkeypatch.setattr(docx_pdf, "detect_pdf_converter", lambda _: ("libreoffice", "unused"))
+    monkeypatch.setattr(docx_pdf, "_command", lambda *_args: command)
+
+    unrelated = tmp_path / "unrelated-finished"
+    sibling = subprocess.Popen([*renderer[:-3], str(tmp_path / "unrelated-ready"), str(release), str(unrelated)])
+    try:
+        assert docx_pdf.render_docx_to_pdf_bytes(docx, timeout=2.0) is None
+        assert ready.exists(), "the synthetic renderer's child did not reach its ready marker"
+    finally:
+        release.touch()
+        assert sibling.wait(timeout=3) == 0
+    assert unrelated.exists()
+    deadline = time.monotonic() + 0.8
+    while not escaped.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not escaped.exists(), "the renderer's child survived the converter timeout"
+
+
+@pytest.mark.parametrize("failures", [1, 3])
+def test_render_directory_retries_a_transient_lock_but_stops_after_three_attempts(monkeypatch, failures):
+    directory_type = docx_pdf.tempfile.TemporaryDirectory
+    calls = []
+
+    class LockedDirectory(directory_type):
+        def cleanup(self):
+            calls.append(self.name)
+            if len(calls) <= failures:
+                raise PermissionError("locked synthetic input")
+            super().cleanup()
+
+    monkeypatch.setattr(docx_pdf.tempfile, "TemporaryDirectory", LockedDirectory)
+    monkeypatch.setattr(docx_pdf.time, "sleep", lambda _: None)
+    if failures == 3:
+        with pytest.raises(PermissionError, match="locked synthetic input"), docx_pdf._render_directory():
+            pass
+    else:
+        with docx_pdf._render_directory() as folder:
+            assert folder.exists()
+        assert not folder.exists()
+    assert len(calls) == min(failures + 1, 3)
 
 
 @pytest.mark.parametrize(("name", "payload"), [

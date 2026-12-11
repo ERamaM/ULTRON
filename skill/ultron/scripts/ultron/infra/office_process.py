@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import ctypes
+import ctypes.wintypes
 import os
 import signal
 import subprocess
@@ -10,7 +10,6 @@ import sys
 import time
 from collections.abc import Mapping
 from contextlib import suppress
-from ctypes import wintypes
 from pathlib import Path
 
 _CLEANUP_SECONDS = 2.0
@@ -35,9 +34,9 @@ raise SystemExit(subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL))
 class _BasicLimits(ctypes.Structure):
     _fields_ = [
         ("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong),
-        ("flags", wintypes.DWORD), ("min_working_set", ctypes.c_size_t), ("max_working_set", ctypes.c_size_t),
-        ("active_process_limit", wintypes.DWORD), ("affinity", ctypes.c_size_t),
-        ("priority_class", wintypes.DWORD), ("scheduling_class", wintypes.DWORD),
+        ("flags", ctypes.wintypes.DWORD), ("min_working_set", ctypes.c_size_t), ("max_working_set", ctypes.c_size_t),
+        ("active_process_limit", ctypes.wintypes.DWORD), ("affinity", ctypes.c_size_t),
+        ("priority_class", ctypes.wintypes.DWORD), ("scheduling_class", ctypes.wintypes.DWORD),
     ]
 
 
@@ -53,22 +52,22 @@ class _JobAccounting(ctypes.Structure):
     _fields_ = [
         ("user_time", ctypes.c_longlong), ("kernel_time", ctypes.c_longlong),
         ("period_user_time", ctypes.c_longlong), ("period_kernel_time", ctypes.c_longlong),
-        ("page_faults", wintypes.DWORD), ("total_processes", wintypes.DWORD),
-        ("active_processes", wintypes.DWORD), ("terminated_processes", wintypes.DWORD),
+        ("page_faults", ctypes.wintypes.DWORD), ("total_processes", ctypes.wintypes.DWORD),
+        ("active_processes", ctypes.wintypes.DWORD), ("terminated_processes", ctypes.wintypes.DWORD),
     ]
 
 
 def _kernel32():
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     pointer = ctypes.c_void_p
-    handle, dword, boolean = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+    handle, dword, boolean = ctypes.wintypes.HANDLE, ctypes.wintypes.DWORD, ctypes.wintypes.BOOL
     definitions = (
-        ("CreateJobObjectW", (pointer, wintypes.LPCWSTR), handle),
+        ("CreateJobObjectW", (pointer, ctypes.wintypes.LPCWSTR), handle),
         ("SetInformationJobObject", (handle, ctypes.c_int, pointer, dword), boolean),
         ("QueryInformationJobObject", (handle, ctypes.c_int, pointer, dword, pointer), boolean),
         ("OpenProcess", (dword, boolean, dword), handle),
         ("AssignProcessToJobObject", (handle, handle), boolean),
-        ("TerminateJobObject", (handle, wintypes.UINT), boolean),
+        ("TerminateJobObject", (handle, ctypes.wintypes.UINT), boolean),
         ("CloseHandle", (handle,), boolean),
     )
     for name, argument_types, result_type in definitions:

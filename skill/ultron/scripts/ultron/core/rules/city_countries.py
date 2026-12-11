@@ -232,7 +232,7 @@ def _code_reads_as_us(code: str, has_zip: bool, homes: set[str], plausible: set[
 _US_ZIP = re.compile(r"[0-9]{5}(?:-[0-9]{4})?")
 _US_ZIP_PLUS_FOUR = re.compile(r"[0-9]{5}-[0-9]{4}")
 _INDIAN_PIN = re.compile(r"[1-9][0-9]{5}")
-_PLACE_EXCLUSION = re.compile(r"\b(?:except|exclud(?:e|es|ing)|outside)\b", re.IGNORECASE)
+_PLACE_ALTERNATIVE_OR_EXCLUSION = re.compile(r"\b(?:or|and|except|exclud(?:e|es|ing)|outside)\b", re.IGNORECASE)
 
 
 def structured_postal_country(location: str) -> str | None:
@@ -240,7 +240,7 @@ def structured_postal_country(location: str) -> str | None:
     if len(location) > 300 or _ENTRY_SPLIT_RE.search(location):
         return None
     city, *parts = (part.strip() for part in location.split(","))
-    if not city or not any(char.isalpha() for char in city) or _PLACE_EXCLUSION.search(city):
+    if not city or not any(char.isalpha() for char in city) or _PLACE_ALTERNATIVE_OR_EXCLUSION.search(city):
         return None
     match parts:
         case ["IN", pin] if _INDIAN_PIN.fullmatch(pin):

@@ -417,6 +417,7 @@ def apply_hard_filters(
             body_text=job.body_text,
             target_regions=target_regions or (),
             home_countries=home_countries,
+            title=job.title,
         )
         if geo == "eu"
         else None
@@ -528,6 +529,7 @@ def pre_filter_candidate(
             target_regions=target_regions or (),
             eligibility_hint=eligibility_hint,
             home_countries=home_countries,
+            title=job.title,
         )
         if geo == "eu"
         else None

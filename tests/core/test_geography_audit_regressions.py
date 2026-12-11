@@ -293,3 +293,19 @@ def test_structured_postal_location_preserves_eligibility_evidence(location, rem
 ])
 def test_structured_postal_country_requires_a_complete_single_address(location):
     assert structured_postal_country(location) is None
+
+
+@pytest.mark.parametrize(("title", "location", "keep"), [
+    ("Engineer (Remote)", "Surat, IN, 395001", True),
+    ("Engineer", "Dublin or Surat, IN, 395001", True),
+    ("Engineer", "Dublin and Surat, IN, 395001", True),
+    ("Engineer", "Surat, IN, 395001", False),
+])
+def test_pipeline_geography_preserves_remote_titles_and_alternative_postal_locations(title, location, keep):
+    profile = {"criteria": {**_crit("Ireland", "Europe"), "role_focus_terms": ["engineer"],
+                            "remote_policy": {"required": "any"}}}
+    job = _job(location, "").model_copy(update={"title": title})
+    result = characterize_job(job, profile, ["greenhouse.io"], target_regions=("Ireland", "Europe"))
+
+    assert result["pre_filter"]["keep"] is keep
+    assert result["hard_filter"]["keep"] is keep

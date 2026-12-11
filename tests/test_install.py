@@ -803,28 +803,168 @@ def test_interrupted_cli_update_keeps_the_previous_install(inst, tmp_path, monke
     assert not list(dest.parent.glob(".ultron-new-*"))
 
 
-def test_dev_link_registration_failure_keeps_previous_copy_for_recovery(inst, tmp_path, monkeypatch):
+@pytest.fixture
+def dev_link_source(tmp_path):
     src = _fake_source(tmp_path)
-    dest = tmp_path / "skills" / "ultron"
-    inst.install_copy(src, dest, inst.runtime_info())
-    (dest / "old-only.md").write_text("recover me", encoding="utf-8")
-
-    def fail(_dest, _source):
-        raise OSError("synthetic registry error")
-
-    # Probe symlink support on the fixture volume, then let install_copy create its own isolated staged link.
     probe = tmp_path / "probe-link"
     try:
         probe.symlink_to(src, target_is_directory=True)
     except OSError as exc:
         pytest.skip(f"directory symlinks unavailable: {exc}")
     probe.unlink()
-    monkeypatch.setattr(inst, "_register_link", fail)
+    return src
+
+
+@pytest.mark.parametrize("previous", ["absent", "copy", "link"])
+def test_failed_dev_link_registration_rolls_back_for_retry(inst, tmp_path, monkeypatch, dev_link_source, previous):
+    src = dev_link_source
+    dest = tmp_path / "skills" / "ultron"
+    prior_source = _fake_source(tmp_path / "prior")
+    if previous != "absent":
+        runtime = inst.runtime_info(mode="dev") if previous == "link" else inst.runtime_info()
+        inst.install_copy(prior_source, dest, runtime)
+        (dest / "old-only.md").write_text("recover me", encoding="utf-8")
+    original_registry = inst._read_registry()
+    replace = os.replace
+
+    def fail_registry_swap(path, target):
+        if target == inst._registry_path():
+            raise OSError("synthetic registry error")
+        replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(inst.os, "replace", fail_registry_swap)
+        with pytest.raises(OSError, match="synthetic registry error"):
+            inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
+
+    assert inst._read_registry() == original_registry
+    assert not list(dest.parent.glob(".ultron-new-*"))
+    if previous == "absent":
+        assert not os.path.lexists(dest)
+    else:
+        assert dest.is_symlink() == (previous == "link")
+        assert (dest / "old-only.md").read_text(encoding="utf-8") == "recover me"
+        assert inst._has_marker(dest)
+    assert (src / "SKILL.md").is_file()
+    status = "installed" if previous == "absent" else "updated"
+    assert inst.install_copy(src, dest, inst.runtime_info(mode="dev")) == status
+    assert dest.is_symlink() and dest.resolve() == src
+    assert inst._has_marker(dest)
+
+
+def test_interrupt_after_dev_registry_commit_keeps_new_install(inst, tmp_path, monkeypatch, dev_link_source):
+    src = dev_link_source
+    prior_source = _fake_source(tmp_path / "prior")
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(prior_source, dest, inst.runtime_info(mode="dev"))
+    replace = os.replace
+
+    def interrupt_after_registry_swap(path, target):
+        replace(path, target)
+        if target == inst._registry_path():
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(inst.os, "replace", interrupt_after_registry_swap)
+        with pytest.raises(KeyboardInterrupt):
+            inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
+
+    assert inst._has_marker(dest)
+    assert dest.is_symlink() and dest.resolve() == src
+    assert not list(dest.parent.glob(".ultron-new-*"))
+    assert (prior_source / "SKILL.md").is_file()
+    assert inst.install_copy(src, dest, inst.runtime_info(mode="dev")) == "updated"
+
+
+@pytest.mark.parametrize("replacement", ["folder", "link"])
+@pytest.mark.parametrize("change_during_rollback", [False, True])
+def test_failed_dev_link_registration_preserves_replaced_destination(
+    inst, tmp_path, monkeypatch, dev_link_source, replacement, change_during_rollback
+):
+    src = dev_link_source
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+    (dest / "old-only.md").write_text("recover me", encoding="utf-8")
+
+    rename = Path.rename
+
+    def replace_destination():
+        rename(dest, tmp_path / "displaced")
+        if replacement == "link":
+            dest.symlink_to(foreign, target_is_directory=True)
+        else:
+            dest.mkdir()
+        (dest / "unrelated.md").write_text("user data", encoding="utf-8")
+
+    def fail_registration(_dest, _source):
+        if not change_during_rollback:
+            replace_destination()
+        raise OSError("synthetic registry error")
+
+    def replace_during_rollback(path, target):
+        if change_during_rollback and path == dest and target.name == "ultron":
+            replace_destination()
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", replace_during_rollback)
+    monkeypatch.setattr(inst, "_register_link", fail_registration)
     with pytest.raises(inst.InstallError, match="previous install kept"):
         inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
 
     [old] = dest.parent.glob(".ultron-new-*/old/old-only.md")
     assert old.read_text(encoding="utf-8") == "recover me"
+    assert dest.is_symlink() == (replacement == "link")
+    assert (dest / "unrelated.md").read_text(encoding="utf-8") == "user data"
+    assert (src / "SKILL.md").is_file()
+
+
+def test_failed_dev_link_rollback_reports_backup_when_restore_fails(inst, tmp_path, monkeypatch, dev_link_source):
+    src = dev_link_source
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+    rename = Path.rename
+
+    def fail_restore(path, target):
+        if path.name == "old" and target == dest:
+            raise OSError("synthetic restore error")
+        return rename(path, target)
+
+    def fail_registration(_dest, _source):
+        raise OSError("synthetic registry error")
+
+    monkeypatch.setattr(Path, "rename", fail_restore)
+    monkeypatch.setattr(inst, "_register_link", fail_registration)
+    with pytest.raises(inst.InstallError, match="synthetic restore error; previous install kept"):
+        inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
+
+    [old] = dest.parent.glob(".ultron-new-*/old")
+    assert inst._read_marker(old)["path"] == str(dest)
+    assert not os.path.lexists(dest)
+    assert (src / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("invalid", ["{", "[]", '{"links": []}'])
+def test_unreadable_dev_registry_preserves_active_link_and_backup(
+    inst, tmp_path, monkeypatch, dev_link_source, invalid
+):
+    src = dev_link_source
+    dest = tmp_path / "skills" / "ultron"
+    inst.install_copy(src, dest, inst.runtime_info())
+
+    def damage_registry(_dest, _source):
+        registry = inst._registry_path()
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_text(invalid, encoding="utf-8")
+        raise OSError("synthetic registry error")
+
+    monkeypatch.setattr(inst, "_register_link", damage_registry)
+    with pytest.raises(inst.InstallError, match="previous install kept"):
+        inst.install_copy(src, dest, inst.runtime_info(mode="dev"))
+
+    [old] = dest.parent.glob(".ultron-new-*/old")
+    assert inst._read_marker(old)["path"] == str(dest)
     assert dest.is_symlink() and dest.resolve() == src
 
 

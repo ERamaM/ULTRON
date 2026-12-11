@@ -58,8 +58,14 @@ failure and it does not consume fix attempts:
   retry 403s or solve/bypass challenges) and **continue the run and remaining session runs** across
   all other providers.
 - Set `ULTRON_STRICT_SOURCE_QUARANTINE=1` before the first network stage of each
-  sweep. The first HTTP 403 or 429 quarantines the exact host for that run, including
-  later stage processes. The vendor-wide limits and cooldowns still apply. Keep manual
+  sweep. In strict mode, the run reserves each exact host on disk before sending a request.
+  Another stage process skips a host with a pending reservation without charging its request
+  budget. HTTP 403 and 429 retain that reservation for the rest of the run. A request that
+  finishes with a permitted response, or fails before dispatch, releases its reservation.
+  If a process stops or a request fails after dispatch, the reservation stays in place. If the
+  reservation store is unavailable, the client refuses the attempt before sending it.
+  The strict setting and host reservations persist across stages independently of the
+  vendor budget file. The vendor-wide limits and cooldowns still apply. Keep manual
   lookups away from quarantined hosts and stop manual access after a challenge page.
 - When an upstream search engine behind the web-search provider (such as Brave or Google behind
   SearXNG) rate-limits that provider, SearXNG falls back to its remaining engines; record it as

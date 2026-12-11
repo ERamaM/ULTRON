@@ -676,3 +676,19 @@ def test_an_unjudged_keep_is_held_to_its_structured_applicant_locations(capsys, 
     rows = _run(capsys, [("Senior Machine Learning Engineer", "Germany", "Remote", ML_BODY + sentence)],
                 applicant_locations="Germany")
     assert rows["Germany"]["evaluation_verdict"] == expected
+
+
+def test_finalize_confirms_a_structured_home_city_without_inventing_remote(capsys):
+    profile = json.loads(json.dumps(PROFILE))
+    profile["criteria"]["remote_policy"] = {"required": "any"}
+    profile["criteria"]["location_scope"] = {"preferred": ["Germany", "Remote Europe"], "eligibility_terms": []}
+    rows = _run(capsys, [
+        ("Senior Machine Learning Engineer", "Munich", "On-site", ML_BODY),
+        ("Senior Machine Learning Engineer", "Paris; Munich", "Hybrid", ML_BODY),
+        ("Senior Machine Learning Engineer", "Vienna", "On-site", ML_BODY + " Our team is based in Munich."),
+    ], profile)
+    for place in ("Munich", "Paris; Munich"):
+        assert rows[place]["eligibility"] == "confirmed"
+        assert rows[place]["remote_policy"] == "unknown"
+        assert "Munich" in rows[place]["eligibility_evidence"]
+    assert rows["Vienna"]["eligibility"] != "confirmed"

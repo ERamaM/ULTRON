@@ -353,7 +353,8 @@ def test_snapshot_projects_toolkit_feedback_and_watch(tmp_path, monkeypatch):
             (key, slug, f"Reason {_SYNTHETIC_GH_TOKEN}"),
         )
         conn.execute(
-            "INSERT INTO watchlist VALUES (?, 'lever:beta', 'Beta Labs', 'blocked', 'user', '2026-11-22')", (slug,),
+            "INSERT INTO watchlist (profile_slug, seed_key, company, state, added_by, added_at)"
+            " VALUES (?, 'lever:beta', 'Beta Labs', 'blocked', 'user', '2026-11-22')", (slug,),
         )
         conn.executemany("INSERT INTO watch_pending (profile_slug, identity_key, candidate_json, found_at, state)"
                          " VALUES (?, ?, ?, '2026-11-22', ?)", [

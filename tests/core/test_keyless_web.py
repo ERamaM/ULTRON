@@ -318,3 +318,17 @@ def test_english_queries_carry_no_spanish_intent_word():
     from ultron.core.web_search.query_builder import _JOB_INTENT
 
     assert "empleo" not in _JOB_INTENT
+
+
+def test_search_execution_filters_blocked_queries_and_results(monkeypatch):
+    attempted = []
+
+    def search(queries):
+        attempted.extend(queries)
+        return [hit("https://jobs.indeed.co.nz/job/1"), hit("https://careers.example.org/jobs/1")], len(queries)
+
+    monkeypatch.setattr(cascade.ddg_html, "search", search)
+    result = cascade.search_web(["engineer site:remote.es", "engineer"], "ddg_html")
+    assert attempted == ["engineer"]
+    assert [hit.url for hit in result.hits] == ["https://careers.example.org/jobs/1"]
+    assert result.raw_hits == 2

@@ -10,6 +10,7 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from math import ceil
+from pathlib import Path
 from urllib.parse import urlparse
 
 from ultron import seeds as seed_store
@@ -72,6 +73,8 @@ TAIL_RESERVE = 0.04
 SEED_ATTEMPTS_FILE = "seed_attempts.jsonl"
 # Per queried board: postings the vendor listed, those that matched the profile, and those the per-board cap cut.
 BOARD_REPORT_FILE = "board_report.jsonl"
+# Demand boards found by earlier discovers of the run: the feed rows that made them demand yield to ATS rows.
+DEMAND_BOARDS_FILE = "demand_boards.jsonl"
 # MARK III ``seed_request_host``: the host group protected by ``max_requests_per_host``.
 _VENDOR_HOSTS = {
     "greenhouse": "boards.greenhouse.io",
@@ -671,6 +674,12 @@ class _BoardMatcher:
         return report, [row for row in rows if row is not None]
 
 
+def _saved_demand(out_dir: Path) -> frozenset[str]:
+    """Demand board keys an earlier discover of this run recorded (none for runs made before the file existed)."""
+    rows = runs.read_jsonl(out_dir / DEMAND_BOARDS_FILE)
+    return frozenset(str(row["board"]) for row in rows if isinstance(row, dict) and row.get("board"))
+
+
 def discover_ats(run_id: str) -> dict:
     """Query ATS board APIs for active profile seeds and record candidate URLs."""
     run = runs.load_run(run_id)
@@ -687,12 +696,13 @@ def discover_ats(run_id: str) -> dict:
     # swept first (demand-pull), ahead of speculative seeds.
     titles = RoleFamilyTitles.from_profile(profile)
     run_candidates = runs.read_jsonl(out_dir / "candidates.jsonl")
-    demand = demand_board_keys(run_candidates, titles)
+    demand = demand_board_keys(run_candidates, titles) | _saved_demand(out_dir)
     search = verify_search_proposals(
         run, out_dir, timeout=timeout, country_scope=profile_seed_scope(profile), demand=demand,
         first_party=first_party_proposals(run_candidates, titles),
     )
     demand |= search.demand  # boards that demanded employer pages link directly
+    runs.write_jsonl(out_dir / DEMAND_BOARDS_FILE, [{"board": key} for key in sorted(demand)])
     prefetched = {seed_id: list(jobs) for seed_id, jobs in search.prefetched.items()}  # cleaned when matched
     verify_requests = search.requests_by_host
     per_host = discover_host_cap(settings)

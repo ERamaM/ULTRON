@@ -6,7 +6,14 @@ import logging
 
 from bs4 import BeautifulSoup
 
-from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsClientError, AtsHTTPClient, AtsPosting, locator_url
+from ultron.core.ats.clients.base import (
+    UNCHECKED_ERRORS,
+    AtsClientError,
+    AtsHTTPClient,
+    AtsPosting,
+    locator_url,
+    regional_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -14,24 +21,17 @@ logger = logging.getLogger(__name__)
 _CAREER_PAGE_MARKERS = ("jv-page", "jv-job-list")
 
 
-def _extract_text_between(text: str, marker: str) -> str:
-    start = text.find(marker)
-    if start == -1:
-        return ""
-    start += len(marker)
-    end = text.find('"', start)
-    if end == -1:
-        return ""
-    return text[start:end].strip()
-
-
 def _parse_jobvite_html(html: str, host: str) -> list[AtsPosting]:
+    """Legacy career pages: each job is an anchor carrying ``data-title`` (and ``data-location``) and its ``href``.
+
+    Title, link and place come from the same tag, so a page with no jobs never pairs a footer link with a title.
+    """
+    soup = BeautifulSoup(html, "html.parser")
     jobs: list[AtsPosting] = []
-    chunks = html.split("jv-job-list")
-    for chunk in chunks[1:]:
-        title = _extract_text_between(chunk, 'data-title="') or _extract_text_between(chunk, 'title="')
-        href = _extract_text_between(chunk, 'href="')
-        location = _extract_text_between(chunk, 'data-location="')
+    for anchor in soup.select("a[data-title][href]"):
+        title = str(anchor.get("data-title") or "").strip()
+        href = str(anchor.get("href") or "").strip()
+        location = str(anchor.get("data-location") or "").strip()
         if title and href:
             apply_url = href if href.startswith(("http://", "https://")) else locator_url(host, href)
             jobs.append(AtsPosting(title=title, apply_url=apply_url, location=location))
@@ -67,22 +67,23 @@ def fetch_jobvite_jobs(
     # primary host errors or yields no postings.
     fetch_text = client.request_text
     fetched = career_page = False
-    last_exc: Exception | None = None
+    failures: list[Exception] = []
     for host in ("jobs.jobvite.com", "jobs.eu.jobvite.com"):
         try:
             html = fetch_text(locator_url(host, board_identifier), timeout=timeout)
         except UNCHECKED_ERRORS:
             raise
         except Exception as exc:
-            last_exc = exc
+            failures.append(exc)
             continue
         fetched = True
         career_page = career_page or any(marker in (html or "") for marker in _CAREER_PAGE_MARKERS)
         jobs = _parse_jobvite_table(html, host) or _parse_jobvite_html(html, host)
         if jobs:
             return jobs
-    if not fetched and last_exc is not None:
-        raise last_exc
+    if failures and (not fetched or not career_page):
+        # A host's failure wins over the other host's 404 or vendor support page: the board may be live.
+        raise regional_failure(failures)
     if not career_page:
         # An unknown tenant redirects to the vendor's support site: never report it as a board with no jobs.
         raise AtsClientError("board_not_found")

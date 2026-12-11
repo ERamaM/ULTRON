@@ -283,8 +283,23 @@ def test_sweep_state_starts_the_grace_when_only_waiting_lanes_are_left():
         state.lane_finished()
         clock[0] += 10
         assert state.grace_left() == 20.0 and state.only_pauses_left.is_set()
+        clock[0] += 40
+        assert state.grace_left() == 0.0
+
+
+def test_resuming_lane_clears_the_grace_and_later_pauses_start_a_new_one():
+    clock = [100.0]
+    state = board_sweep.SweepState(2, grace=30.0, clock=lambda: clock[0])
+    state.lane_finished()
+    with state.waiting():
+        assert state.grace_left() == 30.0
+        assert state.only_pauses_left.is_set()
+    assert state.grace_left() is None
+    assert not state.only_pauses_left.is_set()
     clock[0] += 40
-    assert state.grace_left() == 0.0
+    with state.waiting():
+        assert state.grace_left() == 30.0
+        assert state.only_pauses_left.is_set()
 
 
 def test_board_admission_reuses_profile_aliases_before_workday_runs_dry():

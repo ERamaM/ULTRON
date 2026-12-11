@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 from collections import defaultdict, deque
 from collections.abc import Callable
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, quote_plus, unquote_plus, urlparse, urlunparse
 
 from ultron.core.ats import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.ats.vendors import greenhouse_job_url
+from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.job_identity import _is_tracking_key
 from ultron.core.models import CandidateUrl, SearchHit
-from ultron.infra.urlpolicy import URLRejected, admit_url, safe_url_label
+from ultron.infra.urlpolicy import URLRejected, admit_url, domain_is_denied, safe_url_label
 
 
 def normalize_url(raw_url: str) -> str:
@@ -27,10 +28,20 @@ def normalize_url(raw_url: str) -> str:
     # Strip only known tracking/UTM params. Every other key may identify the posting (Greenhouse
     # embed ``token``, ``ashby_jid``, custom ``req`` ids...), so dropping it would fetch the wrong
     # page and collapse distinct jobs into one URL.
-    pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=False) if not _is_tracking_key(k)]
-    query = urlencode(sorted(pairs, key=lambda item: item[0])) if pairs else ""
+    query = _normalize_query(parsed.query)
     clean = parsed._replace(scheme=scheme, netloc=netloc, path=path, params="", query=query, fragment="")
     return urlunparse(clean)
+
+
+def _normalize_query(query: str) -> str:
+    fields: list[tuple[str, str]] = []
+    for field in filter(None, query.split("&")):
+        raw_key, separator, raw_value = field.partition("=")
+        key = unquote_plus(raw_key)
+        if not _is_tracking_key(key):
+            value = quote_plus(unquote_plus(raw_value))
+            fields.append((key, f"{quote_plus(key)}{separator}{value}"))
+    return "&".join(field for _, field in sorted(fields, key=lambda item: item[0]))
 
 
 def domain_of(url: str) -> str:
@@ -41,11 +52,6 @@ def domain_of(url: str) -> str:
 def is_domain_allowed(domain: str, allowed_domains: list[str]) -> bool:
     """Return True if ``domain`` matches or subdomains any entry in ``allowed_domains``."""
     return any(domain == d or domain.endswith(f".{d}") for d in allowed_domains)
-
-
-
-def _is_domain_blocked(domain: str, blocked_domains: set[str]) -> bool:
-    return any(domain == d or domain.endswith(f".{d}") for d in blocked_domains)
 
 
 def _extract_ats_board(query: str) -> tuple[str, str] | None:
@@ -157,22 +163,19 @@ def filter_candidates(
     for hit in hits:
         if not hit.url:
             continue
-        normalized = canonicalize_url_for_allowlist(hit.url, hit.query, allowed)
-        parsed = urlparse(normalized)
+        parsed = urlparse(normalize_url(hit.url))
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             discards.append({"url": safe_url_label(hit.url), "reason": "invalid_url", "detail": "invalid_url"})
             continue
+        normalized = canonicalize_url_for_allowlist(hit.url, hit.query, allowed)
+        hosts = dict.fromkeys((parsed.hostname or "", urlparse(normalized).hostname or ""))
+        blocked_host = next((host for host in hosts if is_blocked_host(host) or domain_is_denied(host, blocked)), "")
+        if blocked_host:
+            reason = "linkedin_forbidden" if domain_is_denied(blocked_host, ("linkedin.com",)) else "blocked_domain"
+            discards.append({"url": hit.url, "reason": reason, "detail": blocked_host})
+            continue
+
         domain = domain_of(normalized)
-
-        host = (parsed.hostname or "").lower().rstrip(".")  # no port, no trailing dot
-        if host == "linkedin.com" or host.endswith(".linkedin.com"):
-            discards.append({"url": hit.url, "reason": "linkedin_forbidden", "detail": domain})
-            continue
-
-        if _is_domain_blocked(domain, blocked):
-            discards.append({"url": hit.url, "reason": "blocked_domain", "detail": domain})
-            continue
-
         try:
             if allowed and not is_allowed_domain_fn(domain, allowed):
                 raise URLRejected("domain_not_allowed")

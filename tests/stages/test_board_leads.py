@@ -349,3 +349,19 @@ def test_a_domain_lead_that_finds_a_board_stores_it_unconfirmed_and_never_shares
     assert seed.seed_id == "greenhouse:acme" and seeds.is_unconfirmed(seed) and found.verified == 0
     seeds.add_seeds(found.stored, profile_slug="p")
     assert "greenhouse:acme" not in {s.seed_id for s in seeds.inventory_rows("other", extra={"greenhouse:acme"})}
+
+
+def test_a_line_cut_off_mid_write_in_another_run_does_not_stop_harvesting():
+    run_id = "20261201-100000-aaaaaa"
+    _write_run(run_id, {seeds.SEARCH_PROPOSALS_FILE: [{"company": "Gamma", "ats": "greenhouse", "board": "gamma"}]})
+    with (runs.run_dir(run_id) / "candidates.jsonl").open("wb") as handle:
+        handle.write(b'{"source_type": "web_sea\n\xff\xfe broken\n')
+    boards, _domains = harvest_board_leads([run_id], known_boards=frozenset(), known_companies=frozenset())
+    assert [lead.key for lead in boards] == ["board:greenhouse:gamma"]
+
+
+def test_reading_skipping_damaged_lines_keeps_the_whole_rows(tmp_path):
+    path = tmp_path / "rows.jsonl"
+    path.write_bytes(b'{"a": 1}\n[1]\n{"b": \n{"c": 2}\n')
+    assert runs.read_jsonl_skipping_damaged(path) == [{"a": 1}, {"c": 2}]
+    assert runs.read_jsonl_skipping_damaged(tmp_path / "missing.jsonl") == []

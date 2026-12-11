@@ -164,3 +164,17 @@ def test_bundled_profiles_and_default_hosts_name_no_blocked_site_scope():
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         if isinstance(document, dict) and isinstance(document.get("query_templates"), dict):
             assert blocked_site_scopes(document) == [], path.name
+
+
+def test_regional_denials_apply_to_profile_scopes_and_user_search_overrides():
+    from ultron.core.discovery.query_plan import blocked_site_scopes
+    from ultron.core.web_search.query_builder import build_queries
+
+    denied = ["jobs.indeed.co.nz", "https://employers.glassdoor.co.in:443/jobs", "jp.michaelpage.co.jp", "remote.es"]
+    allowed = "indeed.example.com"
+    profile = _scoped_profile([*denied, allowed])
+    assert blocked_site_scopes(profile) == denied
+    for plan in (build_query_plan(profile, 40), build_queries(profile, 40)):
+        assert any(f"site:{allowed}" in query for query in plan)
+        assert not any(scope in query for scope in denied for query in plan)
+    assert build_queries(profile, 10, query='engineer site:"jobs.indeed.co.nz:443"') == []

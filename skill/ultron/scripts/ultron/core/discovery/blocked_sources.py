@@ -1,26 +1,15 @@
-"""Sites whose terms forbid automated access (``blocked_final_domains``): ULTRON never sends them a request."""
+"""URL and host checks for the sources excluded from automated access."""
 
 from __future__ import annotations
 
-import functools
 from urllib.parse import urlsplit
 
-import yaml
-
-from ultron.core.data_paths import data_dir
-
-
-@functools.cache
-def blocked_source_domains() -> tuple[str, ...]:
-    """The ``blocked_final_domains`` of the bundled ``domain_rules.yaml``, lowercased."""
-    rules = yaml.safe_load((data_dir() / "domain_rules.yaml").read_text(encoding="utf-8")) or {}
-    return tuple(str(domain).strip().lower() for domain in rules.get("blocked_final_domains") or [] if str(domain).strip())
+from ultron.infra.urlpolicy import blocked_source_domains, domain_is_denied
 
 
 def is_blocked_host(host: str) -> bool:
-    """Whether ``host`` is a blocked domain or a subdomain of one."""
-    host = str(host or "").strip().lower().rstrip(".")
-    return bool(host) and any(host == d or host.endswith(f".{d}") for d in blocked_source_domains())
+    """Whether the hostname matches an owner-configured blocked domain or family."""
+    return domain_is_denied(host, blocked_source_domains())
 
 
 def is_blocked_source(url: str) -> bool:

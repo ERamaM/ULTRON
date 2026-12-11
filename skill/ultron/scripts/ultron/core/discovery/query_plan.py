@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from urllib.parse import urlsplit
 
 from ultron.core.discovery.blocked_sources import is_blocked_host
 from ultron.core.discovery.localization_data import SEARCH_TERMS
@@ -44,9 +45,12 @@ def work_mode_term(profile: dict) -> str:
 
 def scope_host(scope: object) -> str:
     """The host a ``site:`` scope names, lowercased, without ``site:``, scheme, path or trailing dot."""
-    text = str(scope or "").strip().casefold().removeprefix("site:").strip()
-    text = text.split("://", 1)[-1]
-    return text.split("/", 1)[0].rstrip(".")
+    text = str(scope or "").strip().casefold().removeprefix("site:").strip().strip("\"'()")
+    try:
+        parsed = urlsplit(text if "://" in text or text.startswith("//") else f"//{text}")
+    except ValueError:
+        return ""
+    return (parsed.hostname or "").rstrip(".")
 
 
 def _profile_scopes(profile: dict) -> list[str]:
@@ -71,9 +75,11 @@ def allowed_site_scopes(scopes: list[str]) -> list[str]:
 
 def without_blocked_sites(queries: list[str]) -> list[str]:
     """``queries`` without any query that carries a ``site:`` operator on a blocked host."""
-    return [query for query in queries
-            if not any(word.casefold().startswith("site:") and is_blocked_host(scope_host(word))
-                       for word in query.split())]
+    return [
+        query for query in queries
+        if not any(is_blocked_host(scope_host(word)) for token in query.split()
+                   if (word := token.lstrip("(")).casefold().startswith("site:"))
+    ]
 
 
 def _employer_intent(sector: str) -> str:

@@ -447,3 +447,21 @@ def test_an_agent_keep_outlasts_unjudged_keeps_at_the_role_cap(capsys, tmp_path)
     capsys.readouterr()
     rows = _results(run_id)["rows"]
     assert len(rows) == 1 and "agent judged" in rows[0]["fit_signals"]
+
+
+def test_a_judged_copy_reaches_the_shortlist_cap_with_its_own_verdict(capsys):
+    run_id = _filtered(capsys, KEEP, max_roles=1)
+    directory = runs.run_dir(run_id)
+    entries = runs.read_jsonl(directory / "ambiguous.jsonl")
+    original = entries[-1]
+    judged = {**original, "identity_key": "id:judged-copy"}
+    runs.write_jsonl(directory / "ambiguous.jsonl", [*entries, judged])
+    evaluation = {"keep": True, "verdict": "keep", "is_senior": True, "is_allowed_family": True,
+                  "is_full_remote": True, "eligibility": "medium", "fit_signals": ["agent judged this copy"]}
+    runs.write_jsonl(directory / "evaluations.jsonl", [{"identity_key": judged["identity_key"], "evaluation": evaluation}])
+
+    assert main(["finalize", "--run", run_id]) == 0
+
+    row, = _results(run_id)["rows"]
+    assert row["apply_url"] == original["job"]["apply_url"]
+    assert "agent judged this copy" in row["fit_signals"]

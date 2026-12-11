@@ -26,3 +26,12 @@ def test_api_url_gives_the_tenant_board(url, vendor, board):
 ])
 def test_unrecognised_api_or_app_url_is_no_board(url):
     assert extract_seed_from_url(url, "") is None
+
+
+@pytest.mark.parametrize("base_url", [
+    "https://jobs.ashbyhq.com/",
+    "https://api.ashbyhq.com/posting-api/job-board/",
+])
+@pytest.mark.parametrize("token", ["example%2Bcareers", "example%2Fcareers", "jobs"])
+def test_ashby_board_urls_reject_unsupported_board_tokens(base_url, token):
+    assert extract_seed_from_url(base_url + token, "") is None

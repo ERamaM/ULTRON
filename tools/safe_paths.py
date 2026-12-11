@@ -13,12 +13,15 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import stat
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from ultron.core.privacy import redact
+from ultron.infra.file_lock import open_file_lock
+from ultron.infra.fs import atomic_write_text, is_link
 
 
 def _user_tag() -> str:
@@ -46,7 +49,7 @@ def _report_name(raw: str | os.PathLike[str]) -> str:
     return name
 
 
-def _check_target(path: str) -> None:
+def _check_target(path: str | Path) -> None:
     """An existing report target must be a regular file in the reports folder, never a symlink."""
     if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path) or not inside(path, REPORTS_DIR)):
         raise UnsafePathError(f"{os.path.basename(path)}: existing report target is not a regular file")
@@ -62,7 +65,7 @@ def _private_reports_dir() -> str:
     """Create the reports folder 0700; refuse one that is a symlink or belongs to another user."""
     os.makedirs(REPORTS_DIR, mode=0o700, exist_ok=True)
     info = os.lstat(REPORTS_DIR)
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+    if is_link(Path(REPORTS_DIR)) or not stat.S_ISDIR(info.st_mode):
         raise UnsafePathError(f"{REPORTS_DIR} is not a plain folder")
     if hasattr(os, "getuid"):
         if info.st_uid != os.getuid():
@@ -70,6 +73,16 @@ def _private_reports_dir() -> str:
         if stat.S_IMODE(info.st_mode) & 0o077:
             os.chmod(REPORTS_DIR, 0o700)
     return REPORTS_DIR
+
+
+def open_report_lock(raw_name: str, *, exclusive: bool) -> sqlite3.Connection:
+    """Acquire a lock in the private reports directory; the caller must close it."""
+    # A hidden sidecar is outside the namespace accepted from command-line report names.
+    # Case folding makes alternate spellings of a session share the lock on Windows.
+    name = _report_name(raw_name).casefold()
+    path = Path(_private_reports_dir()) / f".{name}.lock"
+    _check_target(path)
+    return open_file_lock(path, exclusive=exclusive)
 
 
 def _redact_string(text: str) -> str:
@@ -105,16 +118,13 @@ def _redacted(text: str) -> str:
 
 
 def write_report(raw_name: str | os.PathLike[str], text: str) -> Path:
-    """Write redacted ``text`` to ``REPORTS_DIR/<name>`` (0600, never through a symlink); return the path."""
+    """Atomically publish a private, redacted report and return its path."""
     name = _report_name(raw_name)
     folder = _private_reports_dir()
-    path = os.path.join(folder, name)
+    path = Path(folder) / name
     _check_target(path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_redacted(text))
-    return Path(path)
+    atomic_write_text(path, _redacted(text))
+    return path
 
 
 def read_report(raw_name: str | os.PathLike[str]) -> str:
@@ -138,7 +148,7 @@ def remove_report(raw_name: str | os.PathLike[str]) -> bool:
     return True
 
 
-def inside(path: str, folder: str) -> bool:
+def inside(path: str | Path, folder: str) -> bool:
     """Whether ``path`` resolves (symlinks included) inside ``folder``."""
     resolved = os.path.normcase(os.path.realpath(path))
     root = os.path.normcase(os.path.realpath(folder))

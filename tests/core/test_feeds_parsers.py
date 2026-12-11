@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,13 @@ from ultron.core.feeds import collectors, parsers, urls
 from ultron.infra.http_errors import RequestBudgetExceeded
 
 FEEDS = Path(__file__).resolve().parents[1] / "fixtures" / "feeds"
+pytestmark = pytest.mark.usefixtures("fixed_hn_datetime")
+
+
+def _hn_hit(item: str, *, month: int = 12, day: int = 1, title: str = "Ask HN: Who is hiring?",
+            author: str = "whoishiring") -> dict:
+    return {"objectID": item, "title": title, "author": author,
+            "created_at_i": int(datetime(2026, month, day, 16, tzinfo=UTC).timestamp())}
 
 
 class FakeClient:
@@ -64,7 +72,7 @@ def test_collectors_parse_rss_markdown_hn_and_html():
     assert second[0][0]["company_name"] == "Beta"
     github = collectors.collect_github_awesome_companies(1, url="u", request_text=c.request_text)
     assert github[0][0]["company_name"] == "Acme"
-    hn = FakeClient({"hits": [{"objectID": "123", "title": "Ask HN: Who is hiring?"}]},
+    hn = FakeClient({"hits": [_hn_hit("123")]},
                     {"children": [{"text": "Beta | Engineer | Remote | https://beta.example/jobs"}]})
     rows, _ = collectors.collect_hn_who_is_hiring(
         1, max_comments=5, request_json=hn.request_json, search_url="https://hn/search", items_url="https://hn/items/"
@@ -210,20 +218,46 @@ def _hn_rows(search: object, text: str = "Acme | Senior Data Engineer | Remote (
     ("Acme", ""),
 ])
 def test_hn_rows_take_the_role_field_as_title(headline, title):
-    rows = _hn_rows({"hits": [{"objectID": "9", "title": "Ask HN: Who is hiring? (December 2026)"}]}, text=headline)
+    rows = _hn_rows({"hits": [_hn_hit("9")]}, text=headline)
     assert rows[0]["title"] == title
     assert rows[0]["headline"] == headline
 
 
 def test_hn_search_skips_hits_that_are_not_a_hiring_thread():
-    search = {"hits": ["junk", {"objectID": "1", "title": "Ask HN: Who wants to be hired? (December 2026)"},
-                       {"objectID": "2", "title": "Ask HN: Who is hiring? (December 2026)"}]}
+    search = {"hits": ["junk", _hn_hit("1", title="Ask HN: Who wants to be hired?"), _hn_hit("2")]}
     client = FakeClient(search, {"children": [{"text": "Acme | Engineer"}]})
     collectors.collect_hn_who_is_hiring(
         1, max_comments=5, request_json=client.request_json, search_url="https://hn/search", items_url="https://hn/items/"
     )
     assert client.requested[1] == "https://hn/items/2"
     assert _hn_rows({"hits": ["junk"]}) == []
+
+
+def test_hn_items_are_from_the_latest_hiring_thread_in_the_current_month():
+    hits = [
+        _hn_hit("1", month=11), _hn_hit("2"), _hn_hit("3", day=2),
+        _hn_hit("4", day=4, author="other"), _hn_hit("5", day=20),
+    ]
+    client = FakeClient({"hits": hits}, {"children": [{"text": "Acme | Engineer"}]})
+    collectors.collect_hn_who_is_hiring(
+        1, max_comments=5, request_json=client.request_json, search_url="https://hn/search", items_url="https://hn/items/"
+    )
+    assert client.requested == ["https://hn/search", "https://hn/items/3"]
+
+
+def test_hn_does_not_fetch_items_without_a_current_edition():
+    valid = _hn_hit("2")
+    client = FakeClient({"hits": [
+        _hn_hit("1", month=11),
+        {**valid, "created_at_i": "unknown"},
+        {**valid, "objectID": "unknown-item"},
+        _hn_hit("3", author="other"),
+        _hn_hit("4", day=20),
+    ]}, {"children": []})
+    assert collectors.collect_hn_who_is_hiring(
+        1, max_comments=5, request_json=client.request_json, search_url="https://hn/search", items_url="https://hn/items/"
+    ) == ([], [])
+    assert client.requested == ["https://hn/search"]
 
 
 def test_text_links_restore_json_url_delimiters_and_keep_balanced_parentheses():

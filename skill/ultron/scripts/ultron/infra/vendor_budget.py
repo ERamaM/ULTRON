@@ -37,11 +37,13 @@ class VendorBudget:
         self, *, max_requests: int | None, block_threshold: int = 2, state: Mapping[str, Any] | None = None,
         on_change: Callable[[VendorBudget], None] | None = None, max_requests_per_host: int | None = None,
         cooldowns: Mapping[str, float] | None = None, max_pause: float = 1800.0, clock: Callable[[], float] = time.time,
+        strict_source_quarantine: bool = False,
     ) -> None:
         self.max_requests = max_requests
         self.block_threshold = block_threshold
         self.on_change = on_change
         state = state if isinstance(state, Mapping) else {}
+        self.strict_source_quarantine = strict_source_quarantine or state.get("strict_source_quarantine") is True
         self.requests: dict[str, int] = _int_map(state.get("requests"))
         self.max_requests_per_host = max_requests_per_host
         self.host_requests = _int_map(state.get("host_requests"))
@@ -77,12 +79,18 @@ class VendorBudget:
             **({"paused_until": dict(sorted(self.paused_until.items())), "pauses": dict(sorted(self.pauses.items()))}
                if self.pauses else {}),
             **({"guess_stopped": sorted(self.guess_stopped)} if self.guess_stopped else {}),
+            **({"strict_source_quarantine": True} if self.strict_source_quarantine else {}),
             **({"host_requests": dict(sorted(self.host_requests.items())),
-                "host_blocks": dict(sorted(self.host_blocks.items()))} if self.max_requests_per_host is not None else {}),
+                "host_blocks": dict(sorted(self.host_blocks.items()))} if self.tracks_hosts else {}),
         }
 
+    @property
+    def tracks_hosts(self) -> bool:
+        """Whether requests and quarantine are tracked separately for each host."""
+        return self.strict_source_quarantine or self.max_requests_per_host is not None
+
     def check_host(self, host: str) -> None:
-        """Refuse outbound traffic to an exhausted or blocked host in this interactive search."""
+        """Refuse outbound traffic to an exhausted or quarantined host."""
         with self._lock:
             if host in self.host_blocks:
                 raise HostBlocked(host)
@@ -97,7 +105,7 @@ class VendorBudget:
             self._changed()
 
     def block_host(self, host: str, method: str, url: str, status: int, retry_after: float | None) -> None:
-        """Quarantine a host on its first 403 or 429 and retain only bounded diagnostic fields."""
+        """Quarantine an access-denied or challenged host and retain bounded diagnostic fields."""
         with self._lock:
             self.host_blocks.setdefault(host, {
                 "status": status, "method": method, "endpoint": _endpoint_kind(url),

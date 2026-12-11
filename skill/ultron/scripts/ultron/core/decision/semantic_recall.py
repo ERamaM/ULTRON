@@ -19,9 +19,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultron.core.decision.ambiguity import RoleTitleSignal, criteria_strings
+from ultron.core.models import COMPANY_NOT_FOUND
 from ultron.core.rules.lead_titles import recombines_lead_and_field
-from ultron.core.rules.role_matching import role_family_nouns
-from ultron.core.rules.term_matching import find_terms, normalize_text
+from ultron.core.rules.role_matching import role_family_nouns, role_title_without_levels
+from ultron.core.rules.term_matching import contains_term, find_terms, normalize_text
 
 # Title and description characters read: page fields are not capped at extraction, and a description often opens
 # with a long company introduction before the role.
@@ -59,10 +60,13 @@ class RecallMatch:
     score: float
     title_words: tuple[str, ...]
     body_terms: tuple[str, ...]
+    bare_role: bool = False
 
     def reason(self) -> str:
         """One line for the agent: the title words and description terms that matched."""
-        text = f"title words {', '.join(self.title_words)} match the profile's role terms"
+        words = ", ".join(self.title_words)
+        text = (f"the profile lists {words} as an ambiguous role title" if self.bare_role
+                else f"title words {words} match the profile's role terms")
         if self.body_terms:
             text += f"; the description names {', '.join(self.body_terms)}"
         return text
@@ -96,6 +100,12 @@ class SemanticRecall:
         self.role_terms = tuple(criteria_strings(criteria, _TITLE_SOURCES))
         nouns = role_family_nouns(self.role_terms)
         self.nouns = frozenset(normalize_text(noun) for noun in nouns)
+        self.ambiguous_nouns = self.nouns.intersection(
+            normalize_text(term.strip()) for term in criteria_strings(criteria, ("role_ambiguity_terms",))
+        )
+        self.body_signals = tuple(dict.fromkeys(
+            " ".join(normalize_text(term).split()) for term in criteria_strings(criteria, ("role_signal_terms",))
+        ))
         seniority = criteria.get("seniority") if isinstance(criteria.get("seniority"), Mapping) else {}
         self.exclusions = tuple(criteria_strings(criteria, _EXCLUSION_SOURCES)
                                 + criteria_strings(seniority, ("excluded_terms",)))
@@ -137,10 +147,15 @@ class SemanticRecall:
             return RELATED_WEIGHT
         return 0.0
 
-    def match(self, title: str, body: str = "") -> RecallMatch | None:
-        """The match of a posting's title (and description start), or ``None`` when it does not read as the family."""
-        if not self.configured or find_terms(title[:TITLE_CHARS], self.exclusions) or not self._same_role_noun(title):
+    def match(self, title: str, body: str = "", *, company: str = "") -> RecallMatch | None:
+        """Return title-led role evidence or an explicit ambiguous title corroborated by the description."""
+        if not self.configured or find_terms(title[:TITLE_CHARS], self.exclusions):
             return None
+        if self._same_role_noun(title) and (match := self._match_title(title, body)) is not None:
+            return match
+        return self._match_bare_role(title, body, company)
+
+    def _match_title(self, title: str, body: str) -> RecallMatch | None:
         words = list(dict.fromkeys(self._title_words(title)))
         weights = {word: self._weight(word) for word in words}
         matched = tuple(sorted(word for word, weight in weights.items() if weight))
@@ -157,3 +172,29 @@ class SemanticRecall:
         body_score = min(len(body_terms), BODY_TERMS_CAP) / BODY_TERMS_CAP
         score = round(TITLE_SHARE * title_score + (1 - TITLE_SHARE) * body_score, 4)
         return RecallMatch(score=score, title_words=matched, body_terms=body_terms)
+
+    def _match_bare_role(self, title: str, body: str, company: str) -> RecallMatch | None:
+        if (len(title) > TITLE_CHARS or not self.ambiguous_nouns
+                or len(self.body_signals) < MIN_BODY_TERMS_FOR_RELATED):
+            return None
+        title = normalize_text(title.strip())
+        company = normalize_text(company.strip())
+        if company and company != COMPANY_NOT_FOUND:
+            # Employer pages can append this exact attribution to their heading.
+            title = title.removesuffix(f" at {company}")
+        noun = role_title_without_levels(title)
+        if noun not in self.ambiguous_nouns:
+            return None
+        hits = sorted(find_terms(body[:BODY_CHARS], self.body_signals), key=lambda term: (-len(term), term))
+        # A long phrase and one of its words count as one signal.
+        distinct: list[str] = []
+        for term in hits:
+            if any(contains_term(other, term) for other in distinct):
+                continue
+            distinct.append(term)
+            if len(distinct) == BODY_TERMS_CAP:
+                break
+        if len(distinct) < MIN_BODY_TERMS_FOR_RELATED:
+            return None
+        score = round((1 - TITLE_SHARE) * len(distinct) / BODY_TERMS_CAP, 4)
+        return RecallMatch(score=score, title_words=(noun,), body_terms=tuple(sorted(distinct)), bare_role=True)

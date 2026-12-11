@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -212,6 +213,48 @@ def test_web_search_custom_domain_kept_only_with_fingerprint():
     assert discarded["plain"] == "rescued:outside_ats_allowlist"
     assert discarded["feed"] == "outside_ats_allowlist"
     assert discarded.get("fp") not in {"outside_ats_allowlist", "rescued:outside_ats_allowlist"}
+
+
+def test_confirmed_employer_careers_posting_reaches_agent_review(tmp_path, capsys):
+    from ultron.cli import main
+
+    url = "https://careers.example.com/careers"
+    job = _job("en-positive-shape-01", url)
+    page = (f"<html><body><h1>{job['title']}</h1><p>{job['location']}</p><p>{job['remote_text']}</p>"
+            f"<p>{job['body_text']}</p></body></html>")
+
+    def handler(request):
+        assert str(request.url) == url
+        return httpx.Response(200, text=page)
+
+    profiles.install_example()
+    http_factory.set_test_overrides(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"],
+        sleep=lambda s: None, min_interval_per_host=0.0,
+    )
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    run = runs.load_run(run_id)
+    run["profile_snapshot"] = PROFILE
+    runs._write_run(run_id, run)
+    src = tmp_path / "hits.jsonl"
+    runs.write_jsonl(src, [
+        {"url": url, "title": job["title"], "company": job["company"], "posting_confirmed": True},
+    ])
+    assert main(["candidates", "add", "--run", run_id, "--from", str(src)]) == 0
+    assert json.loads(capsys.readouterr().out)["added"] == 1
+    runs.mark_stage(run_id, "discover_ats")
+    fetch(run_id)
+    directory = runs.run_dir(run_id)
+    postings = runs.read_jsonl(directory / "postings.jsonl")
+    assert [row["job"]["apply_url"] for row in postings] == [url]
+    assert postings[0]["ats_fingerprint"] is False
+
+    filter_run(run_id)
+    [entry] = runs.read_jsonl(directory / "ambiguous.jsonl")
+    assert entry["rescued_discard"]["reason"] == "outside_ats_allowlist"
+    assert entry["heuristic"]["verdict"] == "discard"
+    assert entry["heuristic"]["keep"] is False
+    assert runs.read_jsonl(directory / "kept.jsonl") == []
 
 
 def test_fetch_records_ats_fingerprint(pack_dir):

@@ -143,7 +143,7 @@ def test_pinned_proxy_backend_dials_resolved_ip_without_second_lookup(monkeypatc
         dialed.append((host, port))
         return object()
 
-    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    monkeypatch.setattr(net.DeadlineBackend, "connect_tcp", fake_connect)
     backend = net._PinnedProxyBackend("proxy.example", ("10.0.0.10",))
     backend.connect_tcp("proxy.example", 8080)
     assert dialed == [("10.0.0.10", 8080)]
@@ -159,7 +159,7 @@ def test_pinned_proxy_backend_falls_back_on_connect_error_or_timeout(monkeypatch
             raise error
         return "connected"
 
-    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect)
+    monkeypatch.setattr(net.DeadlineBackend, "connect_tcp", fake_connect)
     backend = net._PinnedProxyBackend("proxy.example", ("10.0.0.10", "10.0.0.11"))
     assert backend.connect_tcp("proxy.example", 8080) == "connected"
     assert dialed == [("10.0.0.10", 8080), ("10.0.0.11", 8080)]

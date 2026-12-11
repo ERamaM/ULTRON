@@ -107,3 +107,26 @@ def test_filler_words_fill_one_gap_only():
     assert not names_inverted_phrase("backend engineer", "backend engineer")
     assert not names_inverted_phrase("engineer, backend", "engineer")
     assert not names_inverted_phrase("staff software engineer, ai systems", "ai engineer")
+
+
+@pytest.mark.parametrize(("title", "term", "matched"), [
+    ("Teacher of Science", "science teacher", True),
+    ("Teacher of Physics (cover)", "physics teacher", True),
+    ("Lead of Interaction Design", "interaction design lead", True),
+    ("Assistant to the Teacher of Science", "science teacher", False),
+    ("Teacher of History", "physics teacher", False),
+    ("Teacher of Science Education", "science teacher", False),
+    ("Engineer of C#", "c++ engineer", False),
+])
+def test_prepositional_inversion_requires_the_complete_role_and_field(title, term, matched):
+    from ultron.core.rules.role_matching import reordered_title_hits
+
+    assert reordered_title_hits(title, [term]) == ([term] if matched else [])
+
+
+def test_inverted_subject_title_reaches_the_configured_role_family():
+    from ultron.core.rules.role_matching import is_allowed_family
+
+    terms = ["science teacher", "mathematics teacher", "physics teacher"]
+    assert is_allowed_family("Teacher of Physics", "Teach lessons and assess pupils.", allowed_terms=terms)
+    assert not is_allowed_family("Teacher of History", "Teach lessons and assess pupils.", allowed_terms=terms)

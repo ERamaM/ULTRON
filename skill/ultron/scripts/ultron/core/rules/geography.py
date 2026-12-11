@@ -594,7 +594,9 @@ def _home_in_europe(home: str) -> bool:
     """A home country or locality known to be European; a city resolves through the major-city table."""
     if home in SPAIN_LOCALITY_TERMS or find_terms(home, _EUROPEAN_COUNTRY_TERMS):
         return True
-    return CITY_COUNTRIES.get(normalize_text(home)) in _EUROPEAN_COUNTRIES
+    normalized_home = normalize_text(home)
+    home_country = CITY_COUNTRIES.get(normalized_home) or _country_spellings(normalized_home)[0]
+    return home_country in _EUROPEAN_COUNTRIES
 
 
 def other_country_restriction(

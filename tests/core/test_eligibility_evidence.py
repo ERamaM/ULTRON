@@ -5,6 +5,10 @@ from ultron.core.rules.eligibility_evidence import eligibility_quotes
 
 @pytest.mark.parametrize("sentence", [
     "Candidates must reside in Germany.",
+    "You must be based in Canada.",
+    "You must be based in Canada to support our office in Germany.",
+    "You are required to live in Australia.",
+    "To qualify, you need to be located in Switzerland.",
     "Remote work is permitted only within Germany.",
     "We cannot sponsor work visas for this position.",
     "Visa sponsorship is not available.",
@@ -40,6 +44,8 @@ def test_explicit_eligibility_keeps_the_complete_source_quote(sentence):
     "Create AI products for clients in Germany and Spain.",
     "We are a global technology company with a distributed architecture.",
     "Our customers are located in Germany and Spain.",
+    "You must help clients based in Switzerland.",
+    "You are not required to live in Australia.",
     "You must have proficiency in Microsoft Office.",
     "Work on a hybrid model ranking financial time series.",
     "Build a document classifier for work permit PDFs.",

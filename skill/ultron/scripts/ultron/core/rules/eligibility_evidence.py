@@ -17,8 +17,23 @@ _RESIDENCE = (
     r"\b(?:resid\w*|live in|located in|based in|not eligible|not open|n'acceptons pas|limited to|en dehors de)\b",
     r"\b(?:must|required|only|not|deb\w*|se aceptan|doivent|limite\w*|limited|n'acceptons pas)\b",
 )
+# Direct instructions may omit "candidate". Keep the location verb adjacent to the requirement so
+# "you must help clients based in ..." does not become an applicant residence condition.
+_REQUIRED_RESIDENCE = (
+    r"\b(?:must|need to|have to|are required to) (?:currently |already )?"
+    r"(?:live|reside|be based|be located) (?:in|within)\b"
+)
+_DIRECT_RESIDENCE = (rf"(?:^|\byou ){_REQUIRED_RESIDENCE}",)
+_REQUIRED_RESIDENCE_RE = re.compile(_REQUIRED_RESIDENCE, re.IGNORECASE)
+_EMPLOYER_PURPOSE = re.compile(
+    r"\b(?:to|and|while) (?:support|assist|serve|"
+    r"[a-z]{2,24} (?:with |for |alongside )?(?:our|their|its))\b", re.IGNORECASE,
+)
 _REMOTE = (
-    r"\b(?:only (?:from|within|in)|no geographic restrictions|solo desde|uniquement depuis)\b",
+    (
+        r"\b(?:only (?:from|within|in)|no geographic restrictions|solo desde|uniquement depuis|"
+        r"(?:remote|available) (?:from|within|in) [^.!?\n]{1,60}\bonly)\b"
+    ),
     r"\b(?:remote|remoto|teletravail|role|position|poste)\b",
 )
 _WORKSITE = (
@@ -26,7 +41,21 @@ _WORKSITE = (
     r"\b(?:attend|attendance|obligatori\w*|must|requires?|requiere|required|presence|hybride)\b",
     r"\b(?:attend|attendance|days?|day|jours?|dias?|asistencia|presencial\w*|presence|you|employees)\b",
 )
-_RULES = tuple(tuple(re.compile(term) for term in group) for group in (_VISA, _RESIDENCE, _REMOTE, _WORKSITE))
+_RULES = tuple(
+    tuple(re.compile(term) for term in group) for group in (_VISA, _RESIDENCE, _DIRECT_RESIDENCE, _REMOTE, _WORKSITE)
+)
+
+
+def applicant_location_clause(sentence: str) -> str:
+    """Isolate a residence condition from work for the employer, keeping the source quote intact elsewhere."""
+    required = _REQUIRED_RESIDENCE_RE.search(sentence)
+    if not required:
+        return sentence
+    # "To support our office in X, you must live in Y" and the opposite order both constrain Y.
+    # A workplace inside the condition ("must be located in our warehouse in X") still counts.
+    start = required.start() if _EMPLOYER_PURPOSE.match(sentence) else 0
+    purpose = _EMPLOYER_PURPOSE.search(sentence, required.end())
+    return sentence[start:purpose.start() if purpose else None].strip(" ,")
 
 
 def eligibility_quotes(sentences: Iterable[str], max_chars: int) -> tuple[list[str], bool]:

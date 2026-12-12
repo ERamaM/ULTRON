@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 
@@ -43,6 +44,8 @@ class VendorBudget:
         self.block_threshold = block_threshold
         self.on_change = on_change
         state = state if isinstance(state, Mapping) else {}
+        marker = state.get("session_marker")
+        self._marker = marker if isinstance(marker, str) and len(marker) == 32 else ""
         self.strict_source_quarantine = strict_source_quarantine or state.get("strict_source_quarantine") is True
         self.requests: dict[str, int] = _int_map(state.get("requests"))
         self.max_requests_per_host = max_requests_per_host
@@ -69,9 +72,18 @@ class VendorBudget:
         # Clients in parallel threads may share one budget: its counters change under this lock.
         self._lock = threading.RLock()
 
+    def session_marker(self) -> str:
+        """Bind related interactive requests to this budget, persisting a marker only on first use."""
+        with self._lock:
+            if not self._marker:
+                self._marker = uuid4().hex
+                self._changed()
+            return self._marker
+
     def to_dict(self) -> dict[str, Any]:
         """Export request, rate-limit, and block counters as a sorted dictionary."""
         return {
+            **({"session_marker": self._marker} if self._marker else {}),
             "requests": dict(sorted(self.requests.items())),
             "rate_limited": dict(sorted(self.rate_limited.items())),
             "forbidden_streak": dict(sorted(self.forbidden_streak.items())),

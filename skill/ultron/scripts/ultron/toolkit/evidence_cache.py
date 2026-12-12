@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from ultron.core.models import ExtractedJob
@@ -23,12 +24,31 @@ def recent_gather_rows(path: Path, cache: dict[str, dict]) -> dict[str, dict]:
     try:
         if not 0 <= time.time() - path.stat().st_mtime < GATHER_EVIDENCE_SECONDS:
             return {}
-        delivered = set(json.loads(path.read_text(encoding="utf-8"))["open_identities"])
-    except (OSError, ValueError, KeyError, TypeError):
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        # A follow-up must not renew old evidence simply by writing new coverage totals.
+        if "gathered_at" in snapshot and not 0 <= time.time() - snapshot["gathered_at"] < GATHER_EVIDENCE_SECONDS:
+            return {}
+        delivered = set(snapshot["open_identities"])
+        initial = snapshot.get("initial_evidence")
+        if initial and 0 <= time.time() - initial["at"] < GATHER_EVIDENCE_SECONDS:
+            delivered.update(initial["ids"])
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError):
         return {}
     return {row["url"]: row for identity, row in cache.items()
             if row.get("status") == "open" and row.get("url") and row.get("job", {}).get("body_text")
             and gather_identity(identity) in delivered}
+
+
+def confirmed_closures(dossiers: Iterable[dict], recent: dict[str, dict]) -> list[dict]:
+    """Invalidate previously open evidence when a subsequent read confirms closure."""
+    closed = []
+    for dossier in dossiers:
+        if dossier["status"] != "closed":
+            continue
+        previous = recent.get(dossier["url"]) or recent.get(dossier.get("found_at", ""))
+        if previous:
+            closed.append({**previous, "status": "closed"})
+    return closed
 
 
 def cached_detail(targets: list[tuple[str, str]], available: dict[str, dict], profile: dict) -> tuple[list, list]:

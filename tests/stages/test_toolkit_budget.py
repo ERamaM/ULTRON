@@ -15,7 +15,7 @@ from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded
 from ultron.profiles.store import EXAMPLE_SLUG
 from ultron.stages import http_factory
 from ultron.toolkit import gather
-from ultron.toolkit.inspect import gather_metadata_path
+from ultron.toolkit.gather_session import gather_metadata_path
 from ultron.toolkit.search import SourceDiscovery
 from ultron.toolkit.search_budget import IDLE_SECONDS, SearchBudgetError, cli_search_budget
 

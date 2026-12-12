@@ -16,7 +16,7 @@ from ultron.core import presets
 from ultron.exports import web_data
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
-from ultron.toolkit import dossier, inspect, shortlist
+from ultron.toolkit import dossier, gather_session, inspect, shortlist
 
 SLUG = profiles.EXAMPLE_SLUG
 GONE = "https://careers.example.org/jobs/closed-role"
@@ -168,7 +168,7 @@ def test_redirected_postings_use_the_identity_saving_records():
 
 
 def test_cache_survives_unicode_line_separators():
-    folder = inspect.home.ultron_home() / inspect.CACHE_DIR / SLUG
+    folder = inspect.home.ultron_home() / gather_session.CACHE_DIR / SLUG
     folder.mkdir(parents=True)
     row = {"identity_key": "k", "status": "open", "job": {"title": "Aâ€¨B\u0085C", "apply_url": EMPLOYER}}
     (folder / inspect.CACHE_FILE).write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -212,7 +212,7 @@ def test_a_page_canonical_never_claims_another_postings_identity():
 
 def test_a_board_posting_on_a_custom_domain_keeps_its_board_identity():
     custom = "https://jobs.example.org/o/senior-ml-engineer"
-    folder = inspect.home.ultron_home() / inspect.CACHE_DIR / SLUG
+    folder = inspect.home.ultron_home() / gather_session.CACHE_DIR / SLUG
     folder.mkdir(parents=True)
     listed = {"identity_key": "recruitee:exampleorg:senior-ml-engineer", "status": "listed", "url": custom,
               "source_type": "ats_api", "source_key": "recruitee:exampleorg",
@@ -228,7 +228,7 @@ def test_a_board_posting_on_a_custom_domain_keeps_its_board_identity():
 
 def test_a_kept_custom_domain_posting_records_its_board_identity(capsys):
     custom = "https://jobs.example.org/o/senior-ml-engineer"
-    folder = inspect.home.ultron_home() / inspect.CACHE_DIR / SLUG
+    folder = inspect.home.ultron_home() / gather_session.CACHE_DIR / SLUG
     folder.mkdir(parents=True)
     listed = {"identity_key": "recruitee:exampleorg:senior-ml-engineer", "status": "listed", "url": custom,
               "source_type": "ats_api", "source_key": "recruitee:exampleorg",
@@ -386,7 +386,7 @@ def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
         for n in range(60)
     ]
     verified = [{"id": f"url://acme.example/jobs/{n}"} for n in range(60)]
-    inspect.save_gather_metadata(SLUG, meta, verified)
+    gather_session.save_gather_metadata(SLUG, meta, verified)
     result = shortlist.save_shortlist(SLUG, rows)
     assert result["saved"] == {"keep": 6, "unsure": 4, "discard": 50}
     assert result["discarded"] == 50 and result["verified_finds"] == 10
@@ -413,14 +413,14 @@ def test_shortlist_publishes_gather_coverage_and_all_agent_discards():
 
 
 def test_unrelated_shortlist_does_not_inherit_abandoned_gather():
-    inspect.save_gather_metadata(SLUG, {"web_search": {}, "sources": {}, "inspected": {"open": 20}},
+    gather_session.save_gather_metadata(SLUG, {"web_search": {}, "sources": {}, "inspected": {"open": 20}},
                                  [{"id": "url://acme.example/jobs/previous"}])
     result = shortlist.save_shortlist(SLUG, [
         {"url": "https://acme.example/jobs/new", "company": "Acme", "title": "New", "verdict": "keep"},
     ])
     assert result["coverage"]["dossiers_opened"] == 1
     assert result["coverage"]["web_search"] is None
-    assert not inspect.gather_metadata_path(SLUG).exists()
+    assert not gather_session.gather_metadata_path(SLUG).exists()
 
 
 def test_inspect_uses_one_sap_page_reader_for_known_host(monkeypatch):

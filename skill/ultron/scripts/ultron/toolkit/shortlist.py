@@ -21,7 +21,8 @@ from ultron.stages.scout_finds import add_scout_finds
 from ultron.stages.scout_verified import ELIGIBILITIES, EXPORTED_VERDICTS, REMOTE_POLICIES, final_row, load_verified
 from ultron.storage import maintenance, runs
 from ultron.toolkit.dossier import employer_name
-from ultron.toolkit.inspect import board_aliases, cached_postings, claim_gather_metadata, unverified_posting_identities
+from ultron.toolkit.gather_session import claim_gather_metadata
+from ultron.toolkit.inspect import board_aliases, cached_postings, unverified_posting_identities
 
 MAX_ROWS = 200
 FILLED_FIELDS = ("title", "company", "location")

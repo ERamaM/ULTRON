@@ -52,7 +52,8 @@ from ultron.stages.watch_boards import blocked_seed_keys, watch_seeds
 from ultron.storage import ledger, watchlist
 from ultron.toolkit.boards import NETWORK_ERRORS, PAYLOAD_ERRORS, board_dossiers, list_board
 from ultron.toolkit.dossier import ProfileContext, employer_name, geo_excerpt, role_excerpt
-from ultron.toolkit.inspect import cache_postings, gather_metadata_path, run_context
+from ultron.toolkit.gather_session import gather_metadata_path
+from ultron.toolkit.inspect import cache_postings, run_context
 
 DEFAULT_LIMIT = 60
 WORKERS = 8

@@ -48,17 +48,23 @@ def _initial(base: str, query: str, deadline: float | None) -> tuple[list[Search
     return _page(base, query, 1, deadline), 1
 
 
-def _extend(base: str, query: str, first: list[SearchHit], max_pages: int, deadline: float | None) -> list[SearchHit]:
+def _extend(base: str, query: str, first: list[SearchHit], max_pages: int, deadline: float | None,
+            variants: list[str]) -> list[SearchHit]:
     if first:
         return [*first, *_page(base, query, 2, deadline)] if max_pages == 2 else first
     for variant in relaxed_queries(query):
-        if hits := _page(base, variant, 1, deadline):
+        hits, attempted = _initial(base, variant, deadline)
+        if attempted:
+            variants.append(variant)
+        if hits:
             if max_pages == 2:
                 hits.extend(_page(base, variant, 2, deadline))
             return hits
     return []
 
-def search(queries: list[str], *, max_pages: int = 1, deadline: float | None = None) -> tuple[list[SearchHit], int]:
+
+def search(queries: list[str], *, max_pages: int = 1, deadline: float | None = None,
+           relax: bool = True, variants: list[str] | None = None) -> tuple[list[SearchHit], int]:
     """Run SearXNG queries with four workers and at most two pages per variant."""
     try:
         base = os.environ.get("ULTRON_SEARXNG_URL") or default_url()
@@ -71,9 +77,16 @@ def search(queries: list[str], *, max_pages: int = 1, deadline: float | None = N
         # Give every original query a chance before spending the remaining budget on variants or page two.
         first = list(workers.map(lambda query: _initial(base, query, deadline), queries))
 
-        def extend(item: tuple[str, tuple[list[SearchHit], int]]) -> list[SearchHit]:
-            query, (hits, attempted) = item
-            return _extend(base, query, hits, min(2, max_pages), deadline) if attempted else []
+        if not relax:
+            return [hit for batch, _ in first for hit in batch], sum(attempted for _, attempted in first)
 
-        batches = workers.map(extend, zip(queries, first, strict=True))
-        return [hit for batch in batches for hit in batch], sum(attempted for _, attempted in first)
+        def extend(item: tuple[str, tuple[list[SearchHit], int]]) -> tuple[list[SearchHit], list[str]]:
+            query, (hits, attempted) = item
+            tried: list[str] = []
+            results = _extend(base, query, hits, min(2, max_pages), deadline, tried) if attempted else []
+            return results, tried
+
+        batches = list(workers.map(extend, zip(queries, first, strict=True)))
+        if variants is not None:
+            variants.extend(q for _, tried in batches for q in tried)
+        return [hit for batch, _ in batches for hit in batch], sum(attempted for _, attempted in first)

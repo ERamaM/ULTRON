@@ -1,5 +1,6 @@
 """Build bounded, profile-driven search queries and relaxed variants."""
 
+import unicodedata
 from itertools import product
 
 from ultron.core.discovery.localization_data import SEARCH_TERMS
@@ -14,6 +15,7 @@ from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.rules.geography import location_scope
 
 DEFAULT_QUICK_QUERIES = 20
+MAX_QUERIES = 40
 _WORKDAY_HOST = "myworkdayjobs.com"
 ATS_HOSTS = (
     "boards.greenhouse.io", _WORKDAY_HOST, "jobs.ashbyhq.com", "jobs.lever.co", "apply.workable.com",
@@ -29,6 +31,28 @@ _ALIASES = {
     "jobs.lever.co": "lever.co",
     "lever.co": "jobs.lever.co",
 }
+
+
+MAX_FOLLOW_UP = 3
+MAX_PHRASE_LENGTH = 180
+
+
+def follow_up_queries(values: object, limit: int) -> list[str]:
+    """Accept distinct, complete job searches, never URLs, engine commands or site scopes."""
+    if not isinstance(values, list) or not 1 <= len(values) <= min(MAX_FOLLOW_UP, limit):
+        raise ValueError("follow_up needs 1-3 phrases within max_queries")
+    queries = []
+    for value in values:
+        if not isinstance(value, str) or not 1 <= len(value) <= MAX_PHRASE_LENGTH or not value.isprintable():
+            raise ValueError("give short single-line search phrases")
+        query = collapse_whitespace(unicodedata.normalize("NFKC", value))
+        if (len(query) > MAX_PHRASE_LENGTH or not any(c.isalpha() for c in query)
+                or any(c in query for c in ":!@?=\\%") or "//" in query or "www." in query.casefold()):
+            raise ValueError("give plain role and location phrases without URLs, operators or contact details")
+        queries.append(query)
+    if len({q.casefold() for q in queries}) != len(queries):
+        raise ValueError("follow_up phrases must be distinct")
+    return queries
 
 
 def _terms(*values: object) -> tuple[str, ...]:
@@ -89,7 +113,7 @@ def _specialty_queries(
 
 def build_queries(profile: dict, max_queries: int, *, query: str | None = None) -> list[str]:
     """Build up to 40 queries from role, region and work mode preferences."""
-    limit = min(40, max(0, max_queries))
+    limit = min(MAX_QUERIES, max(0, max_queries))
     templates = profile.get("query_templates") or {}
     criteria = profile.get("criteria") or {}
     titles = _terms(templates.get("core_titles"), criteria.get("target_titles"),

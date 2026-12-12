@@ -97,8 +97,10 @@ def _gather(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
     try:
+        if args.follow_up and args.new_search:
+            raise ValueError("--follow-up requires the current search budget")
         result = _discover_with_budget(args, lambda budget: gather_candidates(
-            args.profile, args.query, limit=args.limit, max_queries=args.max_queries,
+            args.profile, args.query, limit=args.limit, max_queries=args.max_queries, follow_up=args.follow_up,
             web_provider=args.web_provider, new_only=args.new_only, detail=args.detail,
             preset=args.preset, allow_fallback=args.allow_fallback, vendor_budget=budget, compact=args.compact,
         ))
@@ -152,8 +154,10 @@ def register(subparsers) -> None:
     gather = subparsers.add_parser("gather", help="discover and inspect candidates for one round of judging")
     gather.add_argument("--profile", required=True)
     gather.add_argument("--query", default="", help="an additional role query for the profile")
+    gather.add_argument("--follow-up", action="append", metavar="PHRASE",
+                        help="search only the web for additional postings, once per gather (repeat for 1-3 phrases)")
     gather.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="maximum dossiers to return (1-100)")
-    gather.add_argument("--max-queries", type=int, default=DEFAULT_QUERIES, help="maximum web queries (1-40)")
+    gather.add_argument("--max-queries", type=int, default=DEFAULT_QUERIES, help="maximum phrases in the initial plan or follow-up (1-40)")
     gather.add_argument("--web-provider", choices=WEB_PROVIDERS, help="keyless web provider, or none")
     gather.add_argument("--allow-fallback", action="store_true",
                         help="continue without SearXNG using fallback sources after user confirmation")

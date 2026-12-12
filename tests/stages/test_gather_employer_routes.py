@@ -13,7 +13,7 @@ from ultron.core.ranker.lexical import LexicalRanker
 from ultron.core.web_search.models import SearchHit, WebSearchResult
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
-from ultron.toolkit import gather
+from ultron.toolkit import gather, gather_links
 from ultron.toolkit.inspect import cached_postings
 from ultron.toolkit.search import SourceDiscovery
 
@@ -35,7 +35,7 @@ def _web(*hits):
 def _plan(*hits, limit=112):
     opened, pool = gather._candidate_pool([], _web(*hits), {})
     assert not opened
-    return gather._target_plan(pool, LexicalRanker({}, query=ROLE), limit, {})
+    return gather_links.target_plan(pool, LexicalRanker({}, query=ROLE), limit, {})
 
 
 @pytest.mark.parametrize(("path", "title"), [
@@ -217,7 +217,7 @@ def test_tentative_evidence_cannot_change_existing_listing_priorities():
 
     def first(web):
         _, pool = gather._candidate_pool([dict(row) for row in local], web, {})
-        [winner] = gather._target_plan(pool, LexicalRanker({}, query="robotics"), 1, {})
+        [winner] = gather_links.target_plan(pool, LexicalRanker({}, query="robotics"), 1, {})
         return winner["target"]
 
     assert first(_web()) == DIRECT

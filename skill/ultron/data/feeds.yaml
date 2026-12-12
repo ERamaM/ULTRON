@@ -4,6 +4,7 @@
 # (max_pages, max_items, max_comments, max_companies, urls, items_url, exclude_names).
 # scope_locations: explicit preferred locations for a regional source; absent means unrestricted.
 # extended_paging: set a role-matched max_pages for discovery, bounded by the run's per-host limit.
+# quick_listings: true -> gather may use full approved postings within this source's scope.
 # company_hints: false -> use listings without proposing the employers for ATS verification.
 # company_list: true  -> rows are company names (or board links), not job postings: every named
 #                        company without a recognised ATS board becomes a seed proposal.
@@ -17,6 +18,7 @@ sources:
     max_pages: 6
     extended_paging: {max_pages: 20, role_terms: [teacher, teaching assistant, headteacher, lecturer]}
     scope_locations: [united kingdom, uk, england, great britain, britain]
+    quick_listings: true
     company_hints: false
   - {id: himalayas, kind: json, url: "https://himalayas.app/jobs/api", parser: himalayas, enabled: true, max_pages: 3}
   - {id: remotive, kind: json, url: "https://remotive.com/api/remote-jobs", parser: remotive, enabled: true}

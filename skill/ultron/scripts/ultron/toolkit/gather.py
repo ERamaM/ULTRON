@@ -34,6 +34,7 @@ from ultron.toolkit import gather_links
 from ultron.toolkit.aggregators import lookup_query, matches_lookup
 from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.evidence_cache import confirmed_closures, recent_gather_rows
+from ultron.toolkit.feed_dossiers import Catalog
 from ultron.toolkit.gather_session import (
     GatherBatch,
     begin_batch,
@@ -164,9 +165,9 @@ def _persist(profile: str, returned: list[dict], caches: list[dict], boards: set
 
 
 def _mark_gather_watch(profile: str, returned: list[dict], candidates: list[dict]) -> None:
-    watched = [row for row in returned if row.get("source") == "watch"]
+    watched = [row for row in returned if row.get("source") == "watch" or row.get("listing_url")]
     returned_ids = {row["id"] for row in watched}
-    returned_urls = {row.get("found_at") or row["url"] for row in watched}
+    returned_urls = {normalize_url(row.get("found_at") or row["url"]) for row in watched}
     originals = [row for row in candidates if row["source"] == "watch"
                  and (row["id"] in returned_ids or normalize_url(row["url"]) in returned_urls)]
     mark_watch_served(profile, originals, origin="gather")
@@ -301,7 +302,7 @@ def _discover(run: dict, query: str, queries: list[str], mode: str, batch: Gathe
     with ThreadPoolExecutor(max_workers=2) as pool:
         web_task = pool.submit(search_web, queries, mode, deadline=deadline, variants=batch.extra_queries)
         sources = discover_sources(run, terms, gate, budget, detail=detail, deadline=deadline,
-                                   role_terms=role_query_terms(profile, query))
+                                   role_terms=role_query_terms(profile, query), include_listings=True)
         return web_task.result(), sources
 
 
@@ -343,6 +344,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     aliases = board_aliases(cache)
     aliases.update(board_aliases({row["identity_key"]: row for row in sources.cache}))
     opened, candidates = _candidate_pool(sources.dossiers, web, aliases)
+    resolved = known_resolutions()
+    catalog = Catalog(sources.listings, resolved)
+    candidates = [row for row in candidates if not catalog.covers(row)]
     pool_size = len(candidates)
     if batch.previous:
         candidates = [row for row in candidates if not batch.shown(row)]
@@ -355,7 +359,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     searx_enabled = (not batch.previous and web.provider_used in {"searxng", "multi"}
                      and any(hit.provider == "searxng" for hit in web.hits))
     slots = MAX_INSPECTIONS - (MAX_LOOKUPS if searx_enabled else 0)
-    targets = gather_links.target_plan(eligible, ranker, slots, known_resolutions(), postings_only=bool(batch.previous))
+    targets = gather_links.target_plan(eligible, ranker, slots, resolved, postings_only=bool(batch.previous))
 
     def skip(key: str) -> bool:
         return batch.skip_identity(key) or _blocked(memory_flags(profile_slug, [key])[key], new_only=batch.new_only)
@@ -373,6 +377,15 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
         cache_postings(profile_slug, confirmed_closures(rows, recent))
     safe = _reviewable(profile_slug, rows, eligible, inspector.detail_titles, batch)
     ranked = ranker.review_order(safe)
+    additions = catalog.eligible(caches, ranked)
+    supplement = [item.dossier for item in additions]
+    if supplement:
+        flag_memory(profile_slug, supplement)
+        eligible_listings = [d for d in supplement if not _blocked(d["memory"], new_only=batch.new_only)]
+        skipped += len(supplement) - len(eligible_listings)
+        ranked.extend(ranker.review_order(eligible_listings))
+        caches.extend(item.cache for item in additions)
+        rows.extend(supplement)
     returned = [{key: value for key, value in row.items() if key not in {"snippet", "kind"}}
                 for row in ranked[:limit]]
     _persist(profile_slug, returned, caches, sources.boards)
@@ -381,6 +394,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     usable_web = [row["id"] for row in safe if row.get("source") == "web" or row["url"] in usable_web_urls]
     metadata = web_coverage(web, docker_status, batch, usable_web, already_delivered)
     inspected = {status: counts[status] for status in ("open", "listed", "closed", "failed", "unresolved_aggregator")}
+    if catalog.by_url:
+        inspected["feed_read"] = len(catalog.by_url)
+        inspected["closed"] += sum(item.dossier["status"] == "closed" for item in catalog.by_url.values())
     inspected["failed"] += counts["unusable"] + counts["rejected"]
     inspected["unresolved_aggregator"] = len(readings.unresolved)
     inspected.update(attempted=readings.attempted,

@@ -21,7 +21,9 @@ from ultron.stages.scout_finds import add_scout_finds
 from ultron.stages.scout_verified import ELIGIBILITIES, EXPORTED_VERDICTS, REMOTE_POLICIES, final_row, load_verified
 from ultron.storage import maintenance, runs
 from ultron.toolkit.dossier import employer_name
-from ultron.toolkit.gather_session import claim_gather_metadata
+from ultron.toolkit.evidence_cache import recent_gather_rows
+from ultron.toolkit.feed_dossiers import listing_evidence
+from ultron.toolkit.gather_session import claim_gather_metadata, gather_metadata_path
 from ultron.toolkit.inspect import board_aliases, cached_postings, unverified_posting_identities
 
 MAX_ROWS = 200
@@ -109,7 +111,9 @@ def save_shortlist(
     run_id = runs.new_run(profile_slug, preset, mode="scout")
     run = runs.load_run(run_id)
     # Board context comes only from ULTRON's own cache, never from the rows, so a row cannot claim an identity.
+    recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)
     added = add_scout_finds(run_id, run, rows, boards=board_aliases(cache), vendor_budget=vendor_budget,
+                            listings=listing_evidence(cache, recent),
                             unverified_identities=unverified_posting_identities(cache))
     not_saved = [row for row in added["rows"] if row["outcome"] != "verified"] + over
     if not sum(added["verified"].values()):

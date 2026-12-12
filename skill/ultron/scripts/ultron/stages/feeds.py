@@ -217,6 +217,13 @@ def _candidate(source: dict, row: dict, posting: SimpleNamespace, *, urls: list[
     )
 
 
+def listing_candidate(source_id: str, row: dict) -> CandidateUrl | None:
+    """A complete listing on its own source, without following any links from the description."""
+    posting = _posting_like(row)
+    candidate = _candidate({"id": source_id}, row, posting, urls=[posting.apply_url])
+    return candidate if candidate and candidate.board_text else None
+
+
 def _error(source: dict, error: str, **extra) -> dict:
     return {"source": source["id"], "error": error, **extra}
 

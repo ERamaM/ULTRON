@@ -5,8 +5,11 @@ Himalayas asks for its ``applicationLink`` unchanged and a visible link to the p
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
+from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.extractors.text import html_to_text
 from ultron.core.feeds.attribution import listing_url
 
@@ -15,6 +18,20 @@ from ultron.core.feeds.attribution import listing_url
 WORK_MODE = "Remote"
 # Where a Himalayas job carries its application link, in order of preference; ``guid`` (its Himalayas page) last.
 URL_FIELDS = ("applicationLink", "url", "applyUrl", "applicationUrl", "guid")
+
+
+def same_job_links(application: str, listing: object) -> bool:
+    """Bind the unmodified application URL to the API's credited, provider-hosted job page."""
+    if not isinstance(listing, str):
+        return False
+    for url in (application, listing):
+        if not url.startswith("https://himalayas.app/") or len(url) > 2048 or "\\" in url or "#" in url:
+            return False
+        if any(ord(c) <= 32 or ord(c) == 127 for c in url):
+            return False
+        if not re.fullmatch(r"/companies/[\w-]+/jobs/[\w-]+/?", urlsplit(url).path):
+            return False
+    return normalize_url(application) == normalize_url(listing)
 
 
 def _text(value: object) -> str:

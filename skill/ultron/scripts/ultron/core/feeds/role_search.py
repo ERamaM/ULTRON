@@ -51,6 +51,7 @@ class RoleSource:
     build: Callable[[str, str], SourceRequest | None]
     parse: Callable[[object], list[dict]]
     max_terms: int = 3
+    quick_listings: bool = False
 
 
 def _row(source: str, title, company, url, location="", description="", posted="", *,
@@ -147,7 +148,7 @@ def _adzuna_rows(payload: object) -> list[dict]:
 SOURCES: tuple[RoleSource, ...] = (
     RoleSource("remotive", "Remotive", 6.0, False, _remotive_request, _remotive_rows),
     # 6 terms, one request each: most of Himalayas' 20 a minute stay free for another search.
-    RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows, max_terms=6),
+    RoleSource("himalayas", "Himalayas", 1.0, False, _himalayas_request, _himalayas_rows, max_terms=6, quick_listings=True),
     RoleSource("jobicy", "Jobicy", 1.0, False, _jobicy_request, _jobicy_rows),
     RoleSource("adzuna", "Adzuna", 1.0, True, _adzuna_request, _adzuna_rows),
 )

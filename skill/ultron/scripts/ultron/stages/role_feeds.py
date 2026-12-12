@@ -199,8 +199,15 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
 
 def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
     """One keyless feed with no role query, read whole: ``(status, rows)``; the caller filters the rows."""
+    catalog = source.get("quick_listings") is True
+
     def fetch() -> list[dict]:
         rows, errors = COLLECTORS[source["parser"]](client, source, timeout)
+        if catalog:
+            # Keep source deadlines and the description for revalidation, including on a cache hit.
+            if errors:
+                raise IncompleteFetch(rows, len(errors))
+            return rows
         clean = [{"title": r.get("headline") or r.get("title", ""), "company_name": r.get("company_name", ""),
                   "url": r.get("url", ""), "location": r.get("location") or r.get("headline", ""), "posted": "",
                   "description": str(r.get("description") or "")[:2000], "source": source["id"]}
@@ -208,8 +215,11 @@ def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
         if errors:  # the collectors report failed pages instead of raising
             raise IncompleteFetch(clean, len(errors))
         return clean
+    key = source["url"]
+    if catalog:
+        key += f"|listing:{source['parser']}:{source['max_pages']}"
     try:
-        rows, status = cached_rows(source["id"], source["url"], FEED_TTL_HOURS, fetch)
+        rows, status = cached_rows(source["id"], key, FEED_TTL_HOURS, fetch)
     except IncompleteFetch as exc:
         return {"status": "partial" if exc.rows else "failed", "error": "feed_errors"}, exc.rows
     except RateLimited:

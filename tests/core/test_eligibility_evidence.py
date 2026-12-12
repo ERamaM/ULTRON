@@ -1,6 +1,28 @@
 import pytest
 
-from ultron.core.rules.eligibility_evidence import eligibility_quotes
+from ultron.core.rules.eligibility_evidence import applicant_residence_limits, eligibility_quotes
+from ultron.core.rules.geo_eu import RESIDENCE_COUNTRIES
+from ultron.core.rules.geography import COUNTRY_TERMS
+
+
+def test_residence_adjectives_expand_to_locations_recognized_by_the_country_checker():
+    assert set(RESIDENCE_COUNTRIES.values()) <= set(COUNTRY_TERMS)
+
+
+@pytest.mark.parametrize(("place", "country"), [
+    ("Australian", "australia"), ("Austrian", "austria"), ("Indian", "india"),
+    ("Dutch", "netherlands"), ("American", "united states"), ("South African", "south africa"),
+    ("Canadian", "canada"), ("French", "france"), ("German", "germany"), ("British", "united kingdom"),
+    ("JAPANESE", "japan"), ("Irish", "ireland"), ("Spanish", "spain"), ("Mexican", "mexico"),
+    ("permanent Brazilian", "brazil"), ("Australian or Irish", "australia or ireland"),
+    ("Australian, Canadian and UK", "australia, canada and UK"), ("German-speaking", "German-speaking"),
+    ("students from a French school", "students from a French school"), ("New Zealand", "New Zealand"),
+    ("Latin American", "Latin American"), ("Canadian permanent", "canada"),
+    ("French and German-speaking", "French and German-speaking"),
+    ("Australian and New Zealand", "australia and New Zealand"),
+])
+def test_residence_adjectives_are_interpreted_only_as_whole_places(place, country):
+    assert applicant_residence_limits([f"This role is open to {place} residents only."]) == [country]
 
 
 @pytest.mark.parametrize("sentence", [

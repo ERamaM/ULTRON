@@ -296,6 +296,13 @@ def test_an_explicit_role_review_rechecks_eligibility_and_does_not_change_the_pr
         {"location": "Dublin, Ireland", "applicant_locations": "France | Germany | Italy | Portugal"},
         {"location": "Dublin, Ireland", "applicant_locations": "France | Germany | Italy | Ireland"},
         {"location": "Dublin, Ireland", "body_text": "You must live in France, Germany, Italy or Portugal."},
+        {"location": "Dublin, Ireland", "body_text": "This role is open to Australian residents only."},
+        {"location": "Dublin, Ireland", "body_text": "This role is open to Canadian or Irish residents only."},
+        {"location": "Dublin, Ireland", "body_text": "This job is limited to Mexican or Austrian residents only."},
+        {"location": "Dublin, Ireland", "body_text": "This role is open to French-speaking residents only."},
+        {"location": "Dublin, Ireland", "body_text": "This position is open to Irish residents only."},
+        {"location": "Dublin, Ireland", "body_text": "This vacancy is limited to permanent Brazilian residents only."},
+        {"location": "Dublin, Ireland", "body_text": "The grant is available to Australian residents only."},
     ]
     rows = []
     for n, change in enumerate(variations):
@@ -308,7 +315,9 @@ def test_an_explicit_role_review_rechecks_eligibility_and_does_not_change_the_pr
         rows.append(row)
     before = json.dumps(profile)
     kept, queued, rejected, reasons = filter_stage.classify_postings(rows, profile, NO_AMBIGUITY_RESCUE)
-    assert {q["identity_key"] for q in queued if q.get("role_review")} == {"id:0", "id:6", "id:8", "id:9", "id:11"}
+    assert {q["identity_key"] for q in queued if q.get("role_review")} == {
+        "id:0", "id:6", "id:8", "id:9", "id:11", "id:14", "id:16", "id:17", "id:19",
+    }
     assert not kept and len(queued) + len(rejected) == len(rows)
     assert sum(reasons.values()) == len(rejected)
     assert all(q["heuristic"]["verdict"] == "discard" for q in queued)

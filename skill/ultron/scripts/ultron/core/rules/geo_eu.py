@@ -204,6 +204,33 @@ EU_SCOPE_TERMS = {"eea", "european economic area", "schengen", "european union"}
 # locations, but they do give European eligibility ("remote from anywhere in Norway"). "Norge" is Norway's
 # own name; Iceland's ("Island") is left out because it is an ordinary English word.
 EEA_NON_EU_COUNTRY_TERMS = {"iceland", "liechtenstein", "norway", "norge"}
+
+# English place adjectives for an explicit closed list of residents. Keep this vocabulary
+# separate from country names in ordinary prose, where the words can describe a language.
+RESIDENCE_COUNTRIES = {
+    "albanian": "albania", "algerian": "algeria", "american": "united states", "argentine": "argentina",
+    "argentinian": "argentina", "armenian": "armenia", "australian": "australia", "austrian": "austria",
+    "azerbaijani": "azerbaijan", "bahraini": "bahrain", "belarusian": "belarus", "belgian": "belgium",
+    "bosnian": "bosnia and herzegovina", "brazilian": "brazil", "british": "united kingdom", "bulgarian": "bulgaria",
+    "canadian": "canada", "chilean": "chile", "chinese": "china", "colombian": "colombia", "costa rican": "costa rica",
+    "croatian": "croatia", "cypriot": "cyprus", "czech": "czech republic", "danish": "denmark",
+    "dutch": "netherlands", "ecuadorian": "ecuador", "egyptian": "egypt",
+    "emirati": "united arab emirates", "estonian": "estonia", "filipino": "philippines", "finnish": "finland",
+    "french": "france", "german": "germany", "greek": "greece", "guatemalan": "guatemala", "honduran": "honduras",
+    "hungarian": "hungary", "icelandic": "iceland", "indian": "india", "indonesian": "indonesia", "irish": "ireland",
+    "israeli": "israel", "italian": "italy", "japanese": "japan", "kazakhstani": "kazakhstan", "kenyan": "kenya",
+    "kuwaiti": "kuwait", "latvian": "latvia", "lithuanian": "lithuania", "luxembourgish": "luxembourg",
+    "malaysian": "malaysia", "maltese": "malta", "mexican": "mexico", "moldovan": "moldova", "moroccan": "morocco",
+    "nicaraguan": "nicaragua", "nigerian": "nigeria", "north macedonian": "north macedonia", "norwegian": "norway",
+    "omani": "oman", "pakistani": "pakistan", "paraguayan": "paraguay", "peruvian": "peru", "polish": "poland",
+    "portuguese": "portugal", "qatari": "qatar", "romanian": "romania", "russian": "russia",
+    "salvadoran": "el salvador", "saudi": "saudi arabia", "saudi arabian": "saudi arabia", "serbian": "serbia",
+    "singaporean": "singapore", "slovak": "slovakia", "slovenian": "slovenia", "south african": "south africa",
+    "south korean": "south korea", "spanish": "spain", "swedish": "sweden", "swiss": "switzerland",
+    "taiwanese": "taiwan", "thai": "thailand", "tunisian": "tunisia", "turkish": "turkey", "ukrainian": "ukraine",
+    "uruguayan": "uruguay", "venezuelan": "venezuela", "vietnamese": "vietnam",
+}
+
 EU_TIMEZONE_TERMS = {"cet", "cest", "gmt+1", "gmt+2", "utc+1", "utc+2"}
 EU_DIRECT_REMOTE_TERMS = {
     "remote eu",

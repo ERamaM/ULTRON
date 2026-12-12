@@ -486,6 +486,11 @@ _US_BENEFIT = re.compile(
     r"\b401\s?\(?k\)?|\b[HF]SA\s?(?:/\s?[HF]SA\b|(?:plans?|accounts?|contributions?|match)\b)"
     r"|(?i:\bhealth\s+savings\s+accounts?\b|\bflexible\s+spending\s+accounts?\b)"
 )
+# Bare acronyms count as list entries only within the same employee-benefits clause.
+_BENEFIT_LIST = re.compile(
+    r"(?i:\bbenefits?(?::| includes? | including | such as | package))[^.;!?\n]{0,100}"
+    r"\b[HF]SA(?=[,.;!?\n]|$| (?:and|or|&) )"
+)
 _DOLLAR_RANGE = re.compile(r"\$\s?\d{2,3},\d{3}(?:\.\d{2})?\s?(?:-|–|to)\s?\$?\s?\d{2,3},\d{3}(?:\.\d{2})?(?![\w$])")
 _OTHER_DOLLAR = re.compile(r"\s?(?:CAD|AUD|NZD|SGD|HKD|C\$|A\$)\b")
 # The same currency marks before the range: "CAD $100,000 - $120,000", "C$100,000 - $120,000".
@@ -496,7 +501,7 @@ _DOLLAR_HOMES = frozenset({"united states", "canada", "australia", "new zealand"
 
 def _has_us_payroll_signal(body_text: str) -> bool:
     """True when the body offers US payroll benefits or a US-dollar salary range (see above)."""
-    if _US_BENEFIT.search(body_text):
+    if _US_BENEFIT.search(body_text) or _BENEFIT_LIST.search(body_text):
         return True
     return any(
         not _OTHER_DOLLAR.match(body_text, match.end())
@@ -813,7 +818,8 @@ class GeoAssessment:
 
 _BODY_JOB_LOCATION_RE = re.compile(r"^[ \t]*(?:(?:job|work)[ \t]+)?location[ \t]*:", re.IGNORECASE)
 _SCOPE_COUNTRY_RE = re.compile(
-    r"(?<!\w)(?:" + "|".join(re.escape(name) for name in sorted(_COUNTRY_NAMES, key=lambda n: (-len(n), n))) + r")(?!\w)",
+    r"(?<!\w)(?:(?P<noun>[a-z]{1,24}) (?:based |located )?(?:in|across|within) (?:the )?)?"
+    r"(?:" + "|".join(re.escape(name) for name in sorted(_COUNTRY_NAMES, key=lambda n: (-len(n), n))) + r")(?!\w)",
     re.IGNORECASE,
 )
 _CONCISE_REMOTE_SCOPE_PREFIX_RE = re.compile(r"^(?:(?:fully )?remote(?: work)?)[\s:\-\u2013\u2014]+")
@@ -835,13 +841,17 @@ def _body_eligibility_requirements(text: str) -> str:
     return "\n".join(dict.fromkeys(requirement.rstrip(".!?") for requirement in (*quotes, *concise)))
 
 
+def _applicant_country(match: re.Match[str]) -> str:
+    # Neither "our Germany team" nor "our team in Germany" expands an applicant's scope.
+    # Drop the entire "customers in ..." phrase so it cannot make a nearby hiring limit look incidental.
+    if (match["noun"] or "").lower() in _COMPANY_NOUNS:
+        return " "
+    return " " if _modifies_company_noun(_scope_suffix_words(match.string, match)[:2]) else match.group()
+
+
 def _explicit_scope_conflict(remote_text: str, body_text: str, homes: tuple[str, ...]) -> bool:
     requirements = _body_eligibility_requirements(_bounded_body(body_text))
-    # A country name modifying a company noun ("Germany team") cannot expand an applicant's scope.
-    requirements = _SCOPE_COUNTRY_RE.sub(
-        lambda match: " " if _modifies_company_noun(_scope_suffix_words(match.string, match)[:2]) else match.group(),
-        requirements,
-    )
+    requirements = _SCOPE_COUNTRY_RE.sub(_applicant_country, requirements)
     scope_text = f"{remote_text}\n{requirements}"
     if not has_region_red_flags(scope_text, homes):
         return False

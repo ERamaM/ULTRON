@@ -87,7 +87,26 @@ def test_agency_acronyms_are_no_us_payroll(location, preferred, body):
 @pytest.mark.parametrize("body", ["Benefits: medical, dental, HSA/FSA.", "We fund your HSA plan.",
                                   "A Health Savings Account with employer match."])
 def test_hsa_benefits_still_read_as_us_payroll(body):
-    assert other_country_restriction("Remote", "Remote", _crit("Spain"), body) == "united states"
+    assert other_country_restriction("Remote", "Remote", _crit("Spain", "Remote Europe"), body) == "united states"
+
+
+@pytest.mark.parametrize("body", [
+    "Benefits: medical, dental, HSA, FSA, and life insurance.",
+    "Benefits include medical, dental, HSA, and FSA.",
+    "Employee benefits include FSA and HSA.",
+    "Our benefits include dental, vision and HSA.",
+])
+def test_benefits_lists_disambiguate_savings_accounts(body):
+    assert other_country_restriction("Remote", "Remote", _crit("Spain", "Remote Europe"), body) == "united states"
+
+
+@pytest.mark.parametrize("body", [
+    "Experience with HSA and FSA regulations.",
+    "Benefits include health insurance. Lead audits with HSA and FSA.",
+    "Benefits: medical, dental. Experience with HSA required.",
+])
+def test_regulators_outside_the_benefits_list_do_not_imply_us_payroll(body):
+    assert other_country_restriction("Remote", "Remote", _crit("Spain", "Remote Europe"), body) is None
 
 
 # --- The pronoun "us" for a United States home ----------------------------------------------------------
@@ -213,6 +232,11 @@ def test_an_explicit_residence_requirement_can_use_a_us_state_code(required_loca
 @pytest.mark.parametrize(("body", "keep"), [
     ("This is a remote role. Candidates must be based in Canada.", False),
     ("Applicants must reside in Canada.", False),
+    ("You must be based in Canada.", False),
+    ("You need to reside in Canada.", False),
+    ("Must be located in Canada.", False),
+    ("You must be based in Canada or the UK.", True),
+    ("You must support the team based in Canada.", True),
     ("Canada only.", False),
     ("Location: Rochester, NY.", False),
     ("Remote US only.", False),
@@ -220,6 +244,9 @@ def test_an_explicit_residence_requirement_can_use_a_us_state_code(required_loca
     ("Candidates must be based in Canada. Our head office is in the United Kingdom.", False),
     ("Candidates must be based in Canada to collaborate with our UK team.", False),
     ("Candidates must be based in Canada to collaborate with our Germany team.", False),
+    ("Candidates must be based in Canada to support our team in Germany.", False),
+    ("Candidates must be based in Canada to help customers in the UK.", False),
+    ("Candidates must be based in Canada or the UK to support our team in Germany.", True),
     ("Candidates must be based in Canada or the United Kingdom.", True),
     ("Candidates must be based in Canada or the UK.", True),
     ("This role is available from Canada only.", False),

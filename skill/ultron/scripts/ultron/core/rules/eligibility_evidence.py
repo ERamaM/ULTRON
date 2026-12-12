@@ -17,6 +17,14 @@ _RESIDENCE = (
     r"\b(?:resid\w*|live in|located in|based in|not eligible|not open|n'acceptons pas|limited to|en dehors de)\b",
     r"\b(?:must|required|only|not|deb\w*|se aceptan|doivent|limite\w*|limited|n'acceptons pas)\b",
 )
+# Direct instructions may omit "candidate". Keep the location verb adjacent to the requirement so
+# "you must help clients based in ..." does not become an applicant residence condition.
+_DIRECT_RESIDENCE = (
+    (
+        r"(?:^|\byou )(?:must|need to|have to|are required to) (?:currently |already )?"
+        r"(?:live|reside|be based|be located) (?:in|within)\b"
+    ),
+)
 _REMOTE = (
     (
         r"\b(?:only (?:from|within|in)|no geographic restrictions|solo desde|uniquement depuis|"
@@ -29,7 +37,9 @@ _WORKSITE = (
     r"\b(?:attend|attendance|obligatori\w*|must|requires?|requiere|required|presence|hybride)\b",
     r"\b(?:attend|attendance|days?|day|jours?|dias?|asistencia|presencial\w*|presence|you|employees)\b",
 )
-_RULES = tuple(tuple(re.compile(term) for term in group) for group in (_VISA, _RESIDENCE, _REMOTE, _WORKSITE))
+_RULES = tuple(
+    tuple(re.compile(term) for term in group) for group in (_VISA, _RESIDENCE, _DIRECT_RESIDENCE, _REMOTE, _WORKSITE)
+)
 
 
 def eligibility_quotes(sentences: Iterable[str], max_chars: int) -> tuple[list[str], bool]:

@@ -9,9 +9,12 @@ budget already held the first attempt's requests, so 349 postings were skipped a
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX
+from ultron.core.models import CandidateUrl
 from ultron.storage import runs
 
 PROGRESS_FILE = "fetch_progress.jsonl"
@@ -21,6 +24,14 @@ FINAL_ERRORS = ("expired_or_closed", "js_shell", "redirected_to_home_page", "ext
 # Failed requests that answered with a status are final only when the page is gone.
 STATUS_ERRORS = ("http_error", "inaccessible")
 FINAL_HTTP_STATUSES = frozenset({404, 410})
+
+
+def checkpoint_key(candidate: CandidateUrl, identity: str) -> str:
+    """Bind derived links and feed listings to their evidence when a different source can replace them."""
+    if candidate.source_type == EMPLOYER_INDEX or candidate.source_type.startswith("feed:"):
+        signature = hashlib.sha256(candidate.model_dump_json().encode()).hexdigest()
+        return f"{identity}:{signature}"
+    return identity
 
 
 def progress_path(out_dir: Path) -> Path:

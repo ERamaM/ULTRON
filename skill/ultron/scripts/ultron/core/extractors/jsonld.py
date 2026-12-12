@@ -35,7 +35,8 @@ def _schema_type_leaf(value: object) -> str:
     return token[cut + 1 :]
 
 
-def _iter_jobposting_nodes(soup: BeautifulSoup) -> Iterable[dict]:
+def iter_jobposting_nodes(soup: BeautifulSoup) -> Iterable[dict]:
+    """Yield schema.org JobPosting nodes embedded in JSON-LD script elements."""
     scripts = soup.find_all("script", attrs={"type": "application/ld+json"})
     for script in scripts:
         raw = script.string or script.get_text(" ", strip=True)
@@ -231,7 +232,7 @@ def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None) 
     fallback: dict[str, str] = {}
     page_identity = _posting_identity(page_url) if page_url else ""
     identity_checks = 0
-    for job in _iter_jobposting_nodes(soup):
+    for job in iter_jobposting_nodes(soup):
         node_url = job.get("url")
         if page_url and isinstance(node_url, str) and node_url.strip():
             identity_checks += 1
@@ -287,7 +288,7 @@ def _description_node(
     page = canonical_job_identity(page_url)
     if page.fallback_reason:
         return None
-    nodes = list(islice(_iter_jobposting_nodes(soup), _MAX_IDENTITY_CHECKS + 1))
+    nodes = list(islice(iter_jobposting_nodes(soup), _MAX_IDENTITY_CHECKS + 1))
     if not nodes or len(nodes) > _MAX_IDENTITY_CHECKS:
         return None
 

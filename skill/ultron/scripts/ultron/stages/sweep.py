@@ -25,6 +25,7 @@ from ultron import seeds
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.board_catalog import load_catalog_offer
+from ultron.stages.candidates import primary_candidates
 from ultron.stages.demand_snapshot import (
     DEMAND_BOARDS_FILE,
     legacy_report_demand_snapshot,
@@ -176,7 +177,7 @@ def _discover_input(run_id: str) -> tuple[str, bool]:
     retained legacy feed evidence requires discovery before the sweep can record its current input.
     """
     out_dir = runs.run_dir(run_id)
-    candidates = runs.read_jsonl(out_dir / "candidates.jsonl")
+    candidates = primary_candidates(runs.read_jsonl(out_dir / "candidates.jsonl"))
     upstream_rows = [json.dumps(row, sort_keys=True) for row in candidates if row.get("source_type") != "ats_api"]
     parts = (_read_bytes(out_dir / seeds.SEARCH_PROPOSALS_FILE), "\n".join(upstream_rows).encode(),
              _inventory_input(run_id), _leads_input(run_id))
@@ -210,6 +211,8 @@ class _Sweep:
         """Whether a completed stage saw the current input or can adopt it after a standalone command."""
         digest, needs_recovery = observed
         if needs_recovery or not self._done(stage):
+            return False
+        if stage not in self.state and stage in runs.load_run(self.run_id).get("pending_web_inputs", []):
             return False
         recorded = self.state.setdefault(stage, digest)
         return recorded == digest
@@ -261,7 +264,7 @@ class _Sweep:
         if "skipped" not in self.stages["discover"] or (self.out_dir / DEMAND_BOARDS_FILE).exists():
             return
         run = runs.load_run(self.run_id)
-        candidates = runs.read_jsonl(self.out_dir / "candidates.jsonl")
+        candidates = primary_candidates(runs.read_jsonl(self.out_dir / "candidates.jsonl"))
         if boards := legacy_report_demand_snapshot(self.out_dir, run, candidates):
             save_demand_boards(self.out_dir, boards)
 

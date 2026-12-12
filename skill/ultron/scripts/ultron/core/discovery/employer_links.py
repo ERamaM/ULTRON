@@ -1,0 +1,165 @@
+"""Bounded same-host vacancy references from an employer page already read during discovery."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from itertools import chain, islice
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
+
+from bs4 import BeautifulSoup, Tag
+
+from ultron.core.discovery.url_filter import normalize_url
+from ultron.core.extractors.jsonld import iter_jobposting_nodes, valid_through_expired
+from ultron.core.extractors.page_title import url_slug_title_line
+from ultron.core.extractors.text import collapse_whitespace, is_challenge_text
+from ultron.core.feeds.urls import feed_link_kind, has_employer_job_path
+from ultron.core.job_identity import canonical_job_identity, has_requisition_query
+from ultron.infra.urlpolicy import admit_url
+
+EMPLOYER_INDEX = "employer_index"
+MAX_PAGE_CHARS = 1_000_000
+MAX_LINKS = 300
+_MAX_ANCHORS = 1200
+_MAX_DEPTH = 32
+_CARD_TAGS = {"li", "tr", "article"}
+_HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_MAX_URL = 2048
+_MAX_TITLE = 200
+_ID = re.compile(r"[\w.-]{1,128}")
+_NON_PAGE = (".pdf", ".doc", ".docx", ".zip", ".jpg", ".png", ".xml", ".json")
+_BAD_PATH = frozenset({"login", "logout", "register", "delete", "subscribe", "unsubscribe", "redirect", "apply"})
+Opening = tuple[str, str]  # URL, title
+
+
+def _safe_query(query: str) -> bool:
+    # Only a single, explicit requisition key: no tokens, filters, redirects or form actions.
+    if not query:
+        return True
+    pairs = parse_qsl(query, keep_blank_values=True)
+    return len(pairs) == 1 and has_requisition_query(query) and bool(_ID.fullmatch(pairs[0][1]))
+
+
+def _page_host(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.port not in {None, 443}:
+        return ""
+    return admit_url(url, allowed_ports=(443,)).hostname
+
+
+def _target(page: str, host: str, raw: str) -> str:
+    if not raw or len(raw) > _MAX_URL or raw.startswith("#") or not raw.isprintable():
+        return ""
+    try:
+        url = urljoin(page, raw)
+        if len(url) > _MAX_URL or _page_host(url) != host:
+            return ""
+        path = unquote(urlsplit(url).path).lower()
+        if not path.strip("/") or path.endswith(_NON_PAGE) or _BAD_PATH.intersection(path.split("/")):
+            return ""
+        if any(c in path for c in ("\\", ";", "%", "?", "#")) or not path.isprintable():
+            return ""
+        normalized = normalize_url(url)
+        if not _safe_query(urlsplit(normalized).query) or feed_link_kind(normalized) == "company_page":
+            return ""
+        # A redirect is never followed for an automatic detail. Preserve the advertised slash.
+        return urlsplit(normalized)._replace(path=urlsplit(url).path).geturl()
+    except ValueError:
+        return ""
+
+
+def _individual_route(url: str, title: str) -> bool:
+    parsed = urlsplit(url)
+    last = unquote(parsed.path.rstrip("/").rsplit("/", 1)[-1])
+    if parsed.query or url_slug_title_line(url, [title]):
+        return True
+    slug = re.findall(r"\w+", last.replace("_", " ").casefold())
+    if len(slug) >= 2 and len(last) >= 12 and re.findall(r"\w+", title.casefold())[:len(slug)] == slug:
+        return True
+    return has_employer_job_path(url) and bool(_ID.fullmatch(last)) and any(ch.isdigit() for ch in last)
+
+
+def _hidden(tag: Tag) -> bool:
+    return (tag.name in {"nav", "footer", "template", "form"} or tag.has_attr("hidden")
+            or tag.get("aria-hidden") == "true" or tag.get("role") == "navigation")
+
+
+def _visible(tag: Tag) -> bool:
+    # Do not let an arbitrarily deep tree turn bounded link inspection into an unbounded walk.
+    return all(depth < _MAX_DEPTH and not _hidden(parent) for depth, parent in enumerate(chain([tag], tag.parents)))
+
+
+def _anchor_titles(anchor: Tag) -> Iterator[str]:
+    if any(rel.casefold() == "nofollow" for rel in anchor.get("rel", [])) or anchor.has_attr("download"):
+        return
+    if not _visible(anchor):
+        return
+    yield anchor.get_text(" ", strip=True)
+    # A single-action vacancy card can put the role in a heading and use a generic link caption.
+    card = anchor.find_parent(_CARD_TAGS)
+    if card and len(card.find_all("a", href=True, limit=2)) == 1:
+        headings = card.find_all(_HEADING_TAGS, limit=2)
+        if len(headings) == 1 and _visible(headings[0]):
+            yield headings[0].get_text(" ", strip=True)
+
+
+def _references(soup: BeautifulSoup) -> Iterator[tuple[str, str, bool]]:
+    for anchor in soup.find_all("a", href=True, limit=_MAX_ANCHORS):
+        for title in _anchor_titles(anchor):
+            yield str(anchor["href"]), title, False
+    for node in islice(iter_jobposting_nodes(soup), MAX_LINKS):
+        url, title = node.get("url"), node.get("title")
+        if isinstance(url, str) and isinstance(title, str) and not valid_through_expired(node.get("validThrough")):
+            yield url, title, True
+
+
+def _base_url(page: str, host: str, soup: BeautifulSoup) -> str:
+    base = soup.find("base", href=True)
+    if not base:
+        return page
+    try:
+        resolved = urljoin(page, str(base["href"]))
+        if len(resolved) <= _MAX_URL and _page_host(resolved) == host:
+            return resolved
+    except ValueError:
+        return ""
+    return ""
+
+
+def _skip_page(soup: BeautifulSoup) -> bool:
+    if is_challenge_text(soup.get_text(" ", strip=True)):
+        return True
+    return any(
+        {"nofollow", "none"}.intersection(str(meta.get("content", "")).casefold().replace(",", " ").split())
+        for meta in soup.find_all("meta") if str(meta.get("name", "")).casefold() == "robots"
+    )
+
+
+def employer_openings(page: str, html: str) -> tuple[Opening, ...]:
+    """Collect distinct vacancy link and title pairs without visiting them or treating them as postings."""
+    try:
+        host = _page_host(page)
+    except ValueError:
+        return ()
+    if not host or not urlsplit(page).path.strip("/") or not html or len(html) > MAX_PAGE_CHARS:
+        return ()
+    soup = BeautifulSoup(html, "html.parser")
+    base = _base_url(page, host, soup)
+    if not base or _skip_page(soup):
+        return ()
+    current = canonical_job_identity(page).identity_key
+    seen: set[tuple[str, str]] = set()
+    openings = []
+    for raw, text, structured in islice(_references(soup), MAX_LINKS):
+        title = collapse_whitespace(text)
+        if not title or len(title) > _MAX_TITLE or not title.isprintable():
+            continue
+        url = _target(base, host, raw.strip())
+        if not url or not (structured or _individual_route(url, title)):
+            continue
+        identity = canonical_job_identity(url).identity_key
+        # A generic caption may precede the matching heading or JobPosting for the same URL.
+        if identity != current and (identity, title) not in seen:
+            seen.add((identity, title))
+            openings.append((url, title))
+    return tuple(openings)

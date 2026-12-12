@@ -51,6 +51,7 @@ from ultron.seeds import (
 )
 from ultron.stages import request_limits, role_feeds
 from ultron.stages.candidates import candidate_identity as _identity
+from ultron.stages.candidates import primary_candidates, unmatched_openings
 from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_listing import listing_fields
 from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, feed_for_search, load_sources, source_matches_profile
@@ -441,7 +442,7 @@ def discover_feeds(run_id: str) -> dict:
 
     # Rewrite only this stage's rows (other stages' rows stay); the first row per identity wins.
     existing = runs.read_jsonl(out_dir / "candidates.jsonl")
-    kept_rows = [r for r in existing if not str(r.get("source_type") or "").startswith(FEED_PREFIX)]
+    kept_rows = [r for r in primary_candidates(existing) if not str(r.get("source_type") or "").startswith(FEED_PREFIX)]
     seen = {_identity(r) for r in kept_rows}
     candidates: list[CandidateUrl] = []
     for _score, candidate in sorted(found, key=lambda item: item[0], reverse=True):
@@ -451,7 +452,7 @@ def discover_feeds(run_id: str) -> dict:
         seen.add(identity)
         candidates.append(candidate)
 
-    runs.write_jsonl(out_dir / "candidates.jsonl", [*kept_rows, *candidates])
+    runs.write_jsonl(out_dir / "candidates.jsonl", [*kept_rows, *candidates, *unmatched_openings(existing, seen)])
     # Companies a role search answered first (their postings match the profile's role, in its home country),
     # then the most mentioned: `seeds verify` and the unattended mode verify only the first
     # new_companies_per_run lines (stable sort keeps feed order among ties).

@@ -304,7 +304,7 @@ def test_iter_jobposting_nodes_skips_non_jobposting_and_invalid_json():
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    nodes = list(jsonld._iter_jobposting_nodes(soup))
+    nodes = list(jsonld.iter_jobposting_nodes(soup))
     assert len(nodes) == 1
     assert nodes[0]["title"] == "Engineer"
 
@@ -317,7 +317,7 @@ def test_iter_jobposting_nodes_accepts_schema_org_type_iri():
     <script type="application/ld+json">{"@type": ["http://schema.org/JobPosting"], "title": "Listed"}</script>
     <script type="application/ld+json">{"@type": "JobPosting", "title": "Plain"}</script>
     """
-    nodes = list(jsonld._iter_jobposting_nodes(BeautifulSoup(html, "html.parser")))
+    nodes = list(jsonld.iter_jobposting_nodes(BeautifulSoup(html, "html.parser")))
     assert [node["title"] for node in nodes] == ["Engineer", "Listed", "Plain"]
 
 

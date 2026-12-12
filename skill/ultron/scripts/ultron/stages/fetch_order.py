@@ -2,13 +2,15 @@
 
 ``max_pages`` caps how many candidates a fetch reads. Candidates whose listed title already shows the profile's
 role family (``core.discovery.demand.RoleFamilyTitles``) come first, so a cap, when hit, drops the least relevant
-ones. Within each tier the boards, feeds and web queries take turns, so no single board fills the page slots.
+ones. Within each tier the boards, feeds and web queries take turns. Links expanded from an employer's directory
+use only spare slots after those sources, so they cannot displace a direct match.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX
 from ultron.core.models import CandidateUrl
 
 FetchItem = tuple[CandidateUrl, str]
@@ -40,10 +42,14 @@ def listed_title(candidate: CandidateUrl) -> str:
 
 
 def fetch_order(items: list[FetchItem], in_family: Callable[[str], bool]) -> list[FetchItem]:
-    """``items`` with the candidates whose listed title is ``in_family`` first, each tier in round-robin order."""
+    """Prioritize the role family within the original lanes, using spare slots for derived vacancies."""
     first: list[FetchItem] = []
     rest: list[FetchItem] = []
+    openings: list[FetchItem] = []
     for item in items:
+        if item[0].source_type == EMPLOYER_INDEX:
+            openings.append(item)
+            continue
         title = listed_title(item[0])
         (first if title and in_family(title) else rest).append(item)
-    return [*round_robin(first), *round_robin(rest)]
+    return [*round_robin(first), *round_robin(rest), *openings]

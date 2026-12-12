@@ -168,12 +168,22 @@ def list_runs() -> list[dict]:
     return out
 
 
-def mark_stage(run_id: str, stage: str) -> None:
-    """Record ``stage`` as completed on ``run_id``."""
+def mark_stage(run_id: str, stage: str, *, web_inputs_changed: bool = False) -> None:
+    """Record stage completion and track new hits added after a standalone discovery or fetch."""
     data = load_run(run_id)
+    pending = set(data.get("pending_web_inputs", []))
+    if web_inputs_changed:
+        pending.update({"discover_ats", "fetch"}.intersection(data["stages_done"]))
+    pending.discard(stage)
+    if stage in data["stages_done"] and sorted(pending) == data.get("pending_web_inputs", []):
+        return
+    if pending:
+        data["pending_web_inputs"] = sorted(pending)
+    else:
+        data.pop("pending_web_inputs", None)
     if stage not in data["stages_done"]:
         data["stages_done"].append(stage)
-        _write_run(run_id, data)
+    _write_run(run_id, data)
 
 
 def invalidate_stages(run_id: str, *stages: str) -> None:

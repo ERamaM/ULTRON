@@ -85,10 +85,15 @@ def test_seed_proposal_examples_match_proposal_fields():
         assert row["company"]
 
 
-def test_candidate_examples_have_url_title_company_query():
+def test_candidate_examples_separate_individual_hits_and_authorized_indexes():
     rows = _jsonl_rows(REFERENCES / "search-workflow.md")
     assert rows
+    assert any(row.get("employer_index") is True for row in rows)
     for row in rows:
+        if "employer_index" in row:
+            assert set(row) == {"url", "company", "employer_index"}
+            assert row["employer_index"] is True and row["company"] and row["url"].startswith("https://")
+            continue
         assert {"url", "title", "company", "query"} <= set(row) <= {
             "url", "title", "company", "query", "posting_confirmed",
         }

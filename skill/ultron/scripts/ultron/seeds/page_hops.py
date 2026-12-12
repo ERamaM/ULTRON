@@ -8,6 +8,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.ats.vendors import SUPPORTED_ATS_DOMAINS
+from ultron.core.discovery.employer_links import Opening, employer_openings
 from ultron.core.feeds.urls import AGGREGATOR_DOMAINS, looks_like_company_jobs_url
 from ultron.infra.net import HttpClient
 from ultron.seeds.custom_domain import served_vendors
@@ -60,6 +61,14 @@ class DomainScopedPages:
         # The site root of a gone (404/410) first-party page that a custom-domain vendor serves; "" otherwise.
         self.gone_root = ""
 
+    def openings(self, proposal: Proposal) -> tuple[Opening, ...]:
+        """Collect links only on the proposed employer host, never on a gone posting's fallback root."""
+        if not self.page or self.gone_root or not proposal.careers_url or proposal.ats or proposal.board:
+            return ()
+        if urlsplit(self.page[0]).hostname != urlsplit(proposal.careers_url).hostname:
+            return ()
+        return employer_openings(*self.page)
+
     def get_text(self, url: str) -> tuple[int, str, str]:
         """Fetch ``url`` within the page's domain or a supported ATS domain (first-party pages: HTTPS only)."""
         status, final_url, text = self._client.get_text(url, allowed_domains=self._domains)
@@ -67,7 +76,7 @@ class DomainScopedPages:
             return 400, "", ""
         if self._first_party and registrable_domain(final_url) != self._domain:
             text = ""  # An ATS redirect identifies the destination, never links on its tenant page.
-        elif self._first_party and status < 400:
+        elif self._first_party and status == 200:
             self.page = (final_url, text or "")
         elif self._first_party and status in {404, 410} and served_vendors(text or ""):
             self.gone_root = site_root(final_url)
@@ -106,15 +115,16 @@ def page_hop_target(p: Proposal, *, explicit: bool) -> tuple[str, str, str] | No
         return url, reg, "aggregator"
     own = registrable_domain(p.domain)
     if own:
-        return (_first_party_url(url), reg, "company") if reg == own and url.startswith("https://") else None
+        return (first_party_url(url), reg, "company") if reg == own and url.startswith("https://") else None
     if explicit and url.startswith("https://") and domain_slug(reg).replace("-", "") in company_keys(p.company):
-        return _first_party_url(url), reg, "company"
+        return first_party_url(url), reg, "company"
     if explicit and looks_like_company_jobs_url(url):
         return url, reg, "aggregator"
     return None
 
 
-def _first_party_url(url: str) -> str:
+def first_party_url(url: str) -> str:
+    """URL actually requested by the employer-page hop, keeping only its origin and path."""
     parsed = urlsplit(url)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
 

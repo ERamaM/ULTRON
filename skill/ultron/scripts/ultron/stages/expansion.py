@@ -25,10 +25,13 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles, candidate_title, demanded_hint, has_board_evidence
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX, Opening
+from ultron.core.extractors.text import strict_challenge_html
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.net import HttpClient
 from ultron.seeds.ownership import company_keys
+from ultron.seeds.page_hops import first_party_url
 from ultron.stages.board_leads import BoardLead, collect_board_leads, record_lead_outcomes, verify_board_leads
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
@@ -58,6 +61,8 @@ class SearchVerification:
     added: int = 0
     prefetched: dict[str, list] = field(default_factory=dict)
     demand: set[str] = field(default_factory=set)
+    openings: list[tuple[str, tuple[Opening, ...]]] = field(default_factory=list)
+    suggestions: list[tuple[str, tuple[Opening, ...]]] = field(default_factory=list)
     requests_by_host: dict[str, int] = field(default_factory=dict)
     requests_by_vendor: dict[str, int] = field(default_factory=dict)
 
@@ -74,7 +79,7 @@ def _demanded(row: Mapping[str, Any], demand: frozenset[str]) -> bool:
     return board is not None and ":".join(board) in demand
 
 
-def _first_party_site(url: str, company: str) -> str:
+def first_party_site(url: str, company: str) -> str:
     """The registrable domain of ``url`` when it is the employer's own site, else ``""``.
 
     The site must not be an ATS, an aggregator or a blocked source, and its domain label must be the company's
@@ -97,11 +102,11 @@ def first_party_proposals(candidates: Iterable[Mapping[str, Any]], titles: RoleF
     """
     proposals: dict[str, dict] = {}
     for row in candidates:
-        if row.get("source_type") == _BOARD_SOURCE_TYPE or not titles.matches(candidate_title(row)):
+        if row.get("source_type") in {_BOARD_SOURCE_TYPE, EMPLOYER_INDEX} or not titles.matches(candidate_title(row)):
             continue
         url = str(row.get("source_url") or "").strip()
         company = str(row.get("company_hint") or row.get("ats_company") or "").strip()
-        site = _first_party_site(url, company) if company else ""
+        site = first_party_site(url, company) if company else ""
         if site and site not in proposals:
             proposals[site] = {"company": company, "careers_url": url}
     return list(proposals.values())
@@ -112,7 +117,17 @@ def _ordered_proposals(rows: list, demand: frozenset[str], first_party: list[dic
     valid = [row for row in rows if isinstance(row, dict)]
     demanded = [(row, True) for row in valid if _demanded(row, demand)]
     others = [(row, False) for row in valid if not _demanded(row, demand)]
-    return [*demanded, *((row, True) for row in first_party), *others]
+    # Only the very same page may also be a role-backed proposal. Sharing a company or host
+    # does not transfer a posting's demand to a separate index.
+    sites = {first_party_url(row["careers_url"]): row for row in first_party}
+    remaining = []
+    for row, _ in others:
+        url = str(row.get("careers_url") or "")
+        if row.get("employer_index") is True and url in sites:
+            sites[url] = {**sites[url], "employer_index": True}
+        else:
+            remaining.append((row, False))
+    return [*demanded, *((row, True) for row in sites.values()), *remaining]
 
 
 @dataclass
@@ -130,6 +145,9 @@ class _Pass:
 
         A board that a ``demanded`` proposal's careers page confirms becomes a demand board.
         """
+        if result.openings and first_party_site(result.proposal.careers_url, result.proposal.company):
+            target = self.result.openings if row.get("employer_index") is True else self.result.suggestions
+            target.append((result.proposal.company, result.openings))
         seed = result.seed if result.status == "verified" else seed_store.stored_seed(result)
         if seed is not None:
             self.known.add(seed_identity(seed.ats, seed.board_identifier))
@@ -221,7 +239,7 @@ def verify_search_proposals(
     if not rows and not leads:
         return SearchVerification()
     client = client_for_run(run, block_threshold=HOST_BLOCK_THRESHOLD, vendor_share=VERIFY_VENDOR_SHARE,
-                            stage="search_proposals")
+                            stage="search_proposals", challenge_detector=strict_challenge_html)
     planned = _plan_rows(rows, state.known, run["settings"]["new_companies_per_run"])
     budget_spent = _verify_planned(state, planned, client=client, timeout=timeout)
     if rows:

@@ -28,6 +28,7 @@ from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import (
@@ -42,6 +43,7 @@ from ultron.core.extractors.text import (
     html_to_text,
     is_challenge_text,
     script_placeholder,
+    strict_challenge_html,
 )
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
@@ -50,6 +52,7 @@ from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.core.text_clean import clean_text
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.net import HttpClient, URLRejected, top_hosts
+from ultron.infra.robots import RobotsCache
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
 from ultron.stages import fetch_progress, http_factory
@@ -486,23 +489,6 @@ def has_ats_fingerprint(html: str) -> bool:
 
 
 _SCRIPT_TAG_RE = re.compile(r"<script\b", re.IGNORECASE)
-_CHALLENGE_TITLES = frozenset({
-    "attention required", "just a moment", "one more step", "security check",
-    "client challenge", "verify you are human", "checking your browser",
-})
-_CHALLENGE_INSTRUCTIONS = ("verify you are human", "checking your browser", "complete the captcha")
-
-
-def _strict_challenge_html(html: str) -> bool:
-    if not html.lstrip().startswith("<"):
-        return False
-    visible = html_to_text(html)
-    if not is_challenge_text(visible):
-        return False
-    soup = BeautifulSoup(html, "html.parser")
-    title = " ".join(soup.title.get_text().lower().split()) if soup.title else ""
-    title = title.partition("|")[0].rstrip(".!?… ")
-    return title in _CHALLENGE_TITLES or visible.lower().removeprefix("please ").startswith(_CHALLENGE_INSTRUCTIONS)
 
 
 def unusable_page_reason(html: str, job: ExtractedJob) -> str | None:
@@ -622,7 +608,7 @@ def _fetch_successfactors(candidate: CandidateUrl, board: str, client, pages: Su
 
 def fetch_posting(
     candidate: CandidateUrl, client, allowed_domains: list[str], *,
-    successfactors_pages: SuccessFactorsPages | None = None,
+    successfactors_pages: SuccessFactorsPages | None = None, robots: RobotsCache | None = None,
 ) -> PostingFetch:
     """Fetch and extract one candidate posting, with the vendor API enrichers and fallbacks ``fetch`` uses.
 
@@ -643,7 +629,11 @@ def fetch_posting(
     if reads_job_api(candidate) and (listed := _job_api_posting(candidate, client, allowed_domains)) is not None:
         return listed
     try:
-        if _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
+        if candidate.source_type == EMPLOYER_INDEX:
+            if not (robots or RobotsCache()).allows(client, url):
+                return PostingFetch(error={"url": url, "error": "robots_restricted"}, sent=False)
+            status, final_url, html = client.get_text(url, follow_redirects=False, retry_rate_limited=False)
+        elif _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
             # Try the job API after the first 429, before an HTML retry can trip the vendor breaker.
             status, final_url, html = client.get_text(url, retry_rate_limited=False)
         else:
@@ -661,7 +651,7 @@ def fetch_posting(
         # With no network, name resolution fails first.
         return PostingFetch(error={"url": url, "error": f"url_rejected: {exc}"},
                             navigation_failure=str(exc) == "dns_resolution_failed")
-    if status >= 400:
+    if status >= 300:
         error = {"url": url, "error": "expired_or_closed" if status in {404, 410} else "inaccessible", "status": status}
         if status in {403, 429} or status >= 500:
             return _fallback_or(candidate, client, error)
@@ -820,10 +810,11 @@ def fetch(run_id: str) -> dict:
     # Per-host caps limit seeds per API host in discovery, not page fetching: shared ATS hosts are bounded by max_pages.
     client = client_for_run(
         run, max_requests_per_host=max_pages, block_threshold=HOST_BLOCK_THRESHOLD, stage="fetch",
-        challenge_detector=_strict_challenge_html,
+        challenge_detector=strict_challenge_html,
     )
     allowed_domains = load_allowed_domains()
     successfactors_pages = successfactors_pages_for_inventory()
+    robots = RobotsCache()
 
     unique: list[tuple[CandidateUrl, str]] = []
     seen: set[str] = set()
@@ -863,7 +854,9 @@ def fetch(run_id: str) -> dict:
             capped.append((candidate, identity))
             continue
         slots += 1
-        if (previous := done.get(identity)) is not None:
+        # Direct URL submissions replace derived links, with different evidence and redirect policy.
+        checkpoint = fetch_progress.checkpoint_key(candidate, identity)
+        if (previous := done.get(checkpoint)) is not None:
             resumed += 1
             (postings if "posting" in previous else errors).append(previous.get("posting") or previous["error"])
             continue
@@ -874,7 +867,7 @@ def fetch(run_id: str) -> dict:
         if direct and (listed := _listed_posting_row(candidate, identity, allowed_domains)) is not None:
             # The board listing already gave the posting: no request, so no budget or failure stop applies.
             postings.append(listed)
-            fetch_progress.record_posting(out_dir, identity, listed)
+            fetch_progress.record_posting(out_dir, checkpoint, listed)
             continue
         if nav_stopped:
             errors.append({"url": url, "error": "skipped_navigation_failures"})
@@ -896,7 +889,8 @@ def fetch(run_id: str) -> dict:
         attempted += 1
         requests_before = client.requests_made
         try:
-            result = fetch_posting(candidate, client, allowed_domains, successfactors_pages=successfactors_pages)
+            result = fetch_posting(candidate, client, allowed_domains,
+                                   successfactors_pages=successfactors_pages, robots=robots)
         except VendorBlocked as exc:
             # Any tenant of this vendor answered 429/403 too often in this run: no request was sent.
             slots -= 1
@@ -931,10 +925,10 @@ def fetch(run_id: str) -> dict:
             nav_stopped = should_stop_on_nav_failures(nav_failures, attempted)
         if result.job is None:
             errors.append(result.error)
-            fetch_progress.record_error(out_dir, identity, result.error)
+            fetch_progress.record_error(out_dir, checkpoint, result.error)
             continue
         postings.append(_posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
-        fetch_progress.record_posting(out_dir, identity, postings[-1])
+        fetch_progress.record_posting(out_dir, checkpoint, postings[-1])
 
     recovered: set[int] = set()
     for index, (candidate, identity) in skipped_listings.items():

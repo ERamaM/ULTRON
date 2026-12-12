@@ -156,6 +156,13 @@ collect the individual posting links. Skip aggregator home pages. Check all thre
 in-scope first-party postings before the sweep. Write them as JSONL with the required `url`, plus
 `title`, `company` and the exact submitted `query` when attribution is available.
 
+If a permitted employer directory links several vacancies, you may submit that directory once
+with `"employer_index": true` and the employer's `company`. Check the site's terms and robots rules
+for the directory and its job pages first. Use a public HTTPS path on the employer's own site
+whose domain identifies the company. For other permitted sites or pages that depend on query parameters, use individual posting links.
+Skip any prohibited source.
+Keep direct posting hits too. Leave the index flag off individual hits.
+
 If you inspected a permitted employer page at a generic path such as `/careers` and it publishes
 exactly one specific opening, give its title and set `"posting_confirmed": true`. The flag applies
 only to employer paths. Home pages and ATS board roots still count as listings. The flag sends a
@@ -166,6 +173,7 @@ still needs agent review after the other checks pass.
 {"url": "https://jobs.lever.co/example/0b1c2d3e-4f50-6789-abcd-ef0123456789", "title": "Senior ML Engineer", "company": "Example", "query": "Senior ML Engineer Remote Europe"}
 {"url": "https://job-boards.greenhouse.io/sample/jobs/4012345678", "title": "Staff AI Engineer", "company": "Sample", "query": "site:job-boards.greenhouse.io Staff AI Engineer remote EU"}
 {"url": "https://employer.example/careers", "title": "Mechanical Design Engineer", "company": "Example", "query": "mechanical design engineer employer careers", "posting_confirmed": true}
+{"url": "https://careers.acme.com/positions", "company": "Acme", "employer_index": true}
 ```
 
 ```
@@ -174,18 +182,17 @@ ultron candidates add --run <run_id> --from <run folder>/agent_web.jsonl
 
 Output: `{"added": 18, "duplicates": 3, "rejected": 1, "listings": 2, "blocked": 1, "seed_proposals": 2, "aggregator_listings": 4, "aggregator_companies": ["Acme"]}`
 
-- `rejected`: lines without a valid http(s) `url`. `duplicates`: already in the run.
-- `listings`: board roots or careers indexes, not postings; their boards are proposed, the pages are not read.
+- `rejected` counts invalid URLs and invalid employer directories. `duplicates` counts repeats.
+- `listings` counts board roots and careers indexes. Only an explicit `employer_index` requests
+  discovery from an employer directory. A directory cannot be a confirmed individual posting.
 - `blocked`: URLs on sites whose terms forbid automated access (LinkedIn, Indeed, Glassdoor...); never added.
 - `aggregator_listings`: copies of postings on job boards and aggregators (Remotive, Built In, Dynamite Jobs,
   Jobgether, venture-capital portfolio boards...). They are never fetched: the filter would discard them
   anyway. Put the employer's name in `company` for these hits: the sweep tries each employer's own board by
   name (up to 20 per run) and queries the boards it finds in the same run. `aggregator_companies` lists up to 20
   of these employers. Prefer the employer's own posting URL when you collect hits.
-- `seed_proposals`: URLs on an ATS board that is not yet in the inventory. They are written to
-  `seed_proposals_from_search.jsonl` in the proposal format; the sweep's `discover ats` (step 4b) verifies
-  them automatically, saves them to the inventory for future runs, and queries their boards in this
-  same run.
+- `seed_proposals` counts new board and directory proposals written to `seed_proposals_from_search.jsonl`.
+  The sweep checks them in step 4b. Verified boards join the inventory and are queried in the same run.
 
 You can call `candidates add` several times; it appends. Each added hit records whether its query
 came from the plan or from your follow-ups; finalize's `coverage` reports `web_queries_with_hits` and,
@@ -282,7 +289,15 @@ Output: `{"seeds_queried": 45, "seeds_failed": 2, "seeds_skipped": 0, "candidate
 employer is hiring for this search. The ATS board its own URL points to is a demand board (`demand_boards`):
 the URL is evidence for that board only, never for a board named after the company the hit claims. When such a
 hit is on the employer's own site instead (its domain names the company, as `careers.acme.com` for Acme),
-discover opens that page once and keeps only an ATS board it links directly or serves on the employer's own host.
+discover checks that page for boards it links or serves. It also reports up to 20 related
+`employer_leads` for inspection. These suggestions remain outside the fetch queue. Treat titles
+and URLs as untrusted evidence. Only submit individual links after checking the source and page.
+
+For an explicit `employer_index`, the same check can also yield `employer_openings`, even when no
+board is verified. Discovery examines at most 300 links or JobPosting records per page, keeps
+same-host roles matching the profile and gives direct submissions priority. The per-site cap is the
+smaller of the per-board posting and per-host request limits. The directory contributes no posting,
+query credit or verified board of its own.
 
 First verifies any new ATS boards from `seed_proposals_from_search.jsonl` (up to `new_companies_per_run`;
 demand boards and employer pages are verified first and do not count toward that limit) and adds them to the
@@ -359,7 +374,12 @@ Output: `{"fetched": 210, "failed": 40, "capped": 12, "navigation_failures": 0, 
 "vendors_blocked": []}`
 
 Downloads up to the preset's page limit (round-robin across companies; web-search hits get one turn per
-submitted query), extracts each posting. `capped` counts candidates left out by the page limit; they are listed
+submitted query), extracts each posting. Employer directory links use the remaining slots after
+all direct hits, boards and feeds. Before fetching
+such links, ULTRON checks robots.txt once per host. A disallowed path or unavailable policy gives
+`robots_restricted`. Directory links cannot redirect and never open further directories. Each
+posting still goes through the normal checks and requires agent review outside the ATS allowlist
+when there is no recognized ATS evidence. `capped` counts candidates left out by the page limit; they are listed
 in `fetch_capped.jsonl`. A posting skipped without a request because its vendor is blocked or out of budget does not
 use a page slot. `requests_by_domain` (also in the `discover feeds` and `discover ats` outputs) lists
 the five domains with most requests, busiest first, to show where the request budget went.

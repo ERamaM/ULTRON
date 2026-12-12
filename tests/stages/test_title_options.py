@@ -46,7 +46,7 @@ def board(tmp_path, monkeypatch):
         requests.append(str(request.url))
         if request.url.path == "/robots.txt":
             return httpx.Response(200, text="User-agent: *\nAllow: /")
-        if "boards-api.greenhouse.io" in request.url.host:
+        if request.url.host == "boards-api.greenhouse.io":
             jobs = [{"id": number, "absolute_url": f"{_HOST}/acme/jobs/{number}", "title": name,
                      "location": {"name": place}}
                     for number, name, place in (
@@ -112,7 +112,8 @@ def test_a_later_relevant_aggregator_title_supplies_demand_only(board, initial, 
     assert lead["title"] == initial
     result = sweep.sweep_run(run_id, suggest_titles=True)
     assert [entry["title"] for entry in result["title_options"]] == [_TITLE]
-    assert all(url.startswith("https://remotive.com/api/") for url in seen if "remotive.com" in url)
+    calls = [httpx.URL(url) for url in seen]
+    assert all(url.path.startswith("/api/") for url in calls if url.host == "remotive.com")
     assert result["stages"]["feed_companies"].get("aggregator_leads", 0) == 0
 
 
@@ -136,7 +137,7 @@ def test_a_second_title_pass_does_not_spend_a_second_board_request(board, capsys
     summary = json.loads(capsys.readouterr().out)
     assert summary["failed"] == 1
     assert seen[len(before):].count(_URL) == 1
-    assert not any("boards-api.greenhouse.io" in u for u in seen[len(before):])
+    assert all(httpx.URL(u).host != "boards-api.greenhouse.io" for u in seen[len(before):])
 
 
 def _page(company, title):

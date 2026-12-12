@@ -71,8 +71,10 @@ def _listing_result(row: dict, evidence: dict) -> Resolution:
     """Only the judged vacancy delivered by Quick can use the feed reading in place of a page."""
     url = str(row.get("url") or "").strip()
     job = evidence.get("job") or {}
+    display = evidence.get("feed_display") or {}
     if (url != evidence.get("url") or row.get("listing_url") != evidence.get("listing_url")
-            or any(clean_text(row.get(key)) != clean_text(job.get(key)) for key in ("company", "title"))):
+            or any(clean_text(row.get(key)) not in {clean_text(job.get(key)), clean_text(display.get(key))}
+                   for key in ("company", "title"))):
         return Resolution("rejected", reason="missing_or_changed_feed_evidence")
     return Resolution("feed_listing", url=url, source_type=evidence["source_type"])
 

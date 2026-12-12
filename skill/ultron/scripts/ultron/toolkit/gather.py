@@ -344,22 +344,21 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     aliases = board_aliases(cache)
     aliases.update(board_aliases({row["identity_key"]: row for row in sources.cache}))
     opened, candidates = _candidate_pool(sources.dossiers, web, aliases)
-    resolved = known_resolutions()
-    catalog = Catalog(sources.listings, resolved)
-    candidates = [row for row in candidates if not catalog.covers(row)]
+    catalog = Catalog(sources.listings, known_resolutions())
+    candidates = catalog.reuse(candidates, opened, sources.cache)
     pool_size = len(candidates)
     if batch.previous:
         candidates = [row for row in candidates if not batch.shown(row)]
     already_delivered = pool_size - len(candidates)
     usable_web_urls = {normalize_url(row["url"]) for row in gather_links.web_candidates(web) if not row.get("needs_confirmation")}
-    flag_memory(profile_slug, candidates)
+    flag_memory(profile_slug, candidates, resolutions=catalog.routes)
     eligible = [row for row in candidates if not _blocked(row["memory"], new_only=batch.new_only)]
     skipped = len(candidates) - len(eligible)
     ranker = LexicalRanker(profile, query=query)
     searx_enabled = (not batch.previous and web.provider_used in {"searxng", "multi"}
                      and any(hit.provider == "searxng" for hit in web.hits))
     slots = MAX_INSPECTIONS - (MAX_LOOKUPS if searx_enabled else 0)
-    targets = gather_links.target_plan(eligible, ranker, slots, resolved, postings_only=bool(batch.previous))
+    targets = gather_links.target_plan(eligible, ranker, slots, catalog.routes, postings_only=bool(batch.previous))
 
     def skip(key: str) -> bool:
         return batch.skip_identity(key) or _blocked(memory_flags(profile_slug, [key])[key], new_only=batch.new_only)
@@ -394,9 +393,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     usable_web = [row["id"] for row in safe if row.get("source") == "web" or row["url"] in usable_web_urls]
     metadata = web_coverage(web, docker_status, batch, usable_web, already_delivered)
     inspected = {status: counts[status] for status in ("open", "listed", "closed", "failed", "unresolved_aggregator")}
-    if catalog.by_url:
-        inspected["feed_read"] = len(catalog.by_url)
-        inspected["closed"] += sum(item.dossier["status"] == "closed" for item in catalog.by_url.values())
+    if catalog.by_identity:
+        inspected["feed_read"] = len(catalog.by_identity)
+        inspected["closed"] += sum(item.dossier["status"] == "closed" for item in catalog.by_identity.values())
     inspected["failed"] += counts["unusable"] + counts["rejected"]
     inspected["unresolved_aggregator"] = len(readings.unresolved)
     inspected.update(attempted=readings.attempted,

@@ -214,10 +214,11 @@ def test_prior_decisions_apply_to_full_feed_postings(verdict, new_only):
     assert not follow["dossiers"]
 
 
-def test_previously_resolved_listing_uses_the_employer_route():
+@pytest.mark.parametrize("lookup", [LINK, GUID])
+def test_previously_resolved_listing_uses_the_employer_route(lookup):
     from ultron.stages.role_feeds import remember_resolutions
 
-    remember_resolutions({LINK: EMPLOYER})
+    remember_resolutions({lookup: EMPLOYER})
     requests = _api(_role())
     item, = _gather()["dossiers"]
     assert item["company"] == "Example Org" and item["status"] == "open"
@@ -247,15 +248,19 @@ def test_feed_and_board_copy_prefers_the_verified_board():
     from ultron.toolkit.feed_dossiers import Catalog, read_listing
 
     row = {"title": TITLE, "company_name": "Cedar", "description": BODY, "location": "Spain",
-           "url": LINK, "listing_url": GUID, "full_description": True}
+           "url": LINK, "listing_url": GUID, "full_description": True, "valid_through": ""}
     profile = profiles.load_profile(SLUG)
     item = read_listing(row, "role_himalayas", profile, detail=False)
     assert item is not None
     catalog = Catalog([item], {})
     board = {"source_type": "ats_api", "identity_key": "board-posting",
              "job": {"company": "Cedar", "title": TITLE}}
-    assert not catalog.eligible([board], [])
-    assert catalog.eligible([{**board, "unverified_employer": True}], []) == [item]
+    other = {"id": "board-posting", "company": "Cedar", "title": TITLE, "location": "Remote - Spain",
+             "status": "open"}
+    assert not catalog.eligible([board], [other])
+    assert catalog.eligible([{**board, "unverified_employer": True}], [other]) == [item]
+    assert catalog.eligible([{**board, "status": "closed"}], []) == [item]
+    assert catalog.eligible([{**board, "status": "listed"}], []) == [item]
     assert not catalog.eligible([], [{**item.dossier, "id": "employer"}])
     assert not catalog.eligible([], [{**item.dossier, "title": "Another title"}])
     assert read_listing(row, "role_other", profile, detail=False) is None
@@ -293,3 +298,135 @@ def test_credits_are_bound_to_matching_https_postings(link):
 
     assert not same_job_links(link, link)
     assert not same_job_links(link, None)
+
+
+@pytest.mark.parametrize("location", ["Australia", "Mexico"])
+def test_complete_posting_checks_the_actual_applicant_country(location):
+    profile = profiles.load_profile(SLUG)
+    profile["criteria"] = {"target_titles": [TITLE], "role_focus_terms": [TITLE],
+                           "remote_policy": {"required": "any"}, "location_scope": {"preferred": ["Mexico"]}}
+    profiles.save_profile(profile, force=True)
+    requests = _api(_role(locationRestrictions=[location],
+                          description="Applicants must be based in Australia. Australia only. " + BODY[:235]))
+    result = _gather()
+    assert not result["dossiers"]
+    assert result["inspected"]["attempted"] == 0
+    assert not any(url.path.startswith("/companies/") for url in requests)
+
+
+def test_overlapping_web_posting_keeps_its_review_position_and_evidence(monkeypatch):
+    from ultron.core.web_search.models import SearchHit, WebSearchResult
+
+    _school_profile()
+    requests = _api(pages=[{"data": [_school()]}])
+    web = WebSearchResult("ok", "ddg_html", 2, 1, (
+        SearchHit("School Administrator", CATALOG, "", "q", "ddg_html"),
+        SearchHit(TITLE, EMPLOYER, "", "q", "ddg_html"),
+    ))
+    monkeypatch.setattr(gather, "search_web", lambda *_a, **_kw: web)
+    result = gather.gather_candidates(SLUG, web_provider="ddg_html", limit=1)
+    item, = result["dossiers"]
+    assert item["url"] == item["listing_url"] == CATALOG
+    assert result["web_search"]["usable_candidates"] == 2
+    assert not result["web_search"]["fallback_to_agent_web_search"]
+    assert not [r for r in requests if r.host == HOST and r.path.startswith("/jobs/")]
+    assert save_shortlist(SLUG, [{"id": item["id"], "verdict": "keep"}])["run_id"]
+
+
+@pytest.mark.parametrize("include_projection", [True, False])
+def test_long_feed_names_can_be_saved_by_id_or_as_actually_displayed(include_projection):
+    _api(_role(companyName="Cedar " + "Acme " * 56, title=TITLE + " " + "Development " * 22))
+    item, = _gather()["dossiers"]
+    data = {"id": item["id"], "verdict": "keep"}
+    if include_projection:
+        data.update(title=item["title"], company=item["company"])
+    assert save_shortlist(SLUG, [data])["run_id"]
+
+
+@pytest.mark.parametrize("value", [1_700_000_000, "1700000000", "2024-01-01T00:00:00Z"])
+def test_role_api_expiry_prevents_an_open_posting_without_a_page_visit(value):
+    requests = _api(_role(expiryDate=value))
+    result = _gather()
+    assert not result["dossiers"]
+    assert result["inspected"]["closed"] == 1
+    assert not any(url.path.startswith("/companies/") for url in requests)
+
+
+def test_api_keeps_exact_deadline_and_checks_it_again_before_save(monkeypatch):
+    from ultron.core.extractors.jsonld import valid_through_expired
+    from ultron.toolkit import evidence_cache
+
+    future = (datetime.now(UTC) + timedelta(days=2)).replace(hour=11, minute=31, second=21, microsecond=0)
+    _api(_role(expiryDate=int(future.timestamp())))
+    item, = _gather()["dossiers"]
+    deadline = cached_postings(SLUG)[item["id"]]["feed_valid_through"]
+    assert datetime.fromisoformat(deadline) == future
+    monkeypatch.setattr(evidence_cache, "valid_through_expired", lambda s: valid_through_expired(s, now=future))
+    result = save_shortlist(SLUG, [{"id": item["id"], "verdict": "keep"}])
+    assert result["run_id"] is None
+
+
+def test_a_legacy_response_that_discarded_deadlines_has_no_full_listing_authority(monkeypatch):
+    from ultron.core.feeds.role_search import SOURCES
+    from ultron.stages import role_feeds
+
+    requests = _api()
+    source = next(s for s in SOURCES if s.name == "himalayas")
+    row, = source.parse({"jobs": [_role(expiryDate=1_700_000_000)]})
+    row.pop("valid_through", None)
+    monkeypatch.setattr(role_feeds, "_fresh", lambda path, _ttl: [row] if path.name.startswith("himalayas-") else [])
+    result = _gather()
+    assert not result["dossiers"]
+    assert not any(r.path == "/jobs/api/search" for r in requests)
+
+
+def test_same_identity_closure_beats_another_query_spelling():
+    _school_profile()
+    _api(pages=[{"data": [_school(url=CATALOG + "?a="), _school(url=CATALOG + "?a", validThrough="2000-01-01")]}])
+    result = _gather()
+    assert not result["dossiers"]
+    assert result["inspected"]["closed"] == 1
+
+
+def test_expired_phase_does_not_read_cached_postings(monkeypatch):
+    from ultron.toolkit import search
+
+    _api(_role())
+    assert _gather()["returned"] == 1
+    monkeypatch.setattr(search, "read_listing", lambda *_a, **_kw: pytest.fail("read beyond deadline"))
+    monkeypatch.setattr(gather, "DISCOVERY_SECONDS", 0)
+    status = _gather()["sources"]["himalayas"]
+    assert status["status"] == "partial" and status["listing_timeout"] is True
+
+
+def test_overlapping_role_api_responses_read_one_copy(monkeypatch):
+    from ultron.toolkit import search
+
+    seen = []
+    read = search.read_listing
+
+    def counted(*args, **kwargs):
+        seen.append(args[1])
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(search, "read_listing", counted)
+    _api(_role(), _role())
+    assert _gather()["returned"] == 1
+    assert seen == ["role_himalayas"]
+
+
+@pytest.mark.parametrize("role", [True, False])
+def test_truncated_text_is_never_presented_as_a_full_reading(role):
+    text = "Detailed duties. " * 1820 + "Applicants must be based in Australia."
+    if role:
+        _api(_role(description=text))
+    else:
+        _school_profile()
+        _api(pages=[{"data": [_school(description=text)]}])
+    assert not _gather()["dossiers"]
+
+
+def test_a_non_date_is_not_treated_as_an_expiry_or_a_publication():
+    _api(_role(expiryDate="not supplied", pubDate="not supplied"))
+    item, = _gather()["dossiers"]
+    assert item["status"] == "open" and not item.get("posted")

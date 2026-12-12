@@ -84,6 +84,7 @@ def _row(item: object) -> dict | None:
     organisation = item.get("hiringOrganization")
     return {
         "title": title, "url": item["url"], "source": SOURCE_ID, "description": body,
+        **({"description_truncated": True} if len(description) > _MAX_DESCRIPTION_CHARS else {}),
         "company_name": _text(organisation.get("name")) if isinstance(organisation, dict) else "",
         "location": _location(item.get("jobLocation")),
         "remote_hint": "Remote" if _text(item.get("jobLocationType")).casefold() == "telecommute" else "",

@@ -53,13 +53,16 @@ def _location(item: dict) -> str:
     return _text(places or item.get("location"))
 
 
-def _posted(value: object) -> str:
+def _date(value: object, *, deadline: bool = False) -> str:
+    if deadline and isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 11:
+        value = int(value)
     if isinstance(value, int | float) and not isinstance(value, bool):
         try:
-            return datetime.fromtimestamp(value, UTC).date().isoformat()
+            moment = datetime.fromtimestamp(value, UTC)
+            return moment.isoformat() if deadline else moment.date().isoformat()
         except (OverflowError, OSError, ValueError):
             return ""
-    return _text(value)[:10]
+    return _text(value) if deadline else _text(value)[:10]
 
 
 def _description(item: dict) -> tuple[str, bool]:
@@ -81,7 +84,7 @@ def himalayas_job_fields(item: dict) -> dict | None:
     description, full = _description(item)
     fields = {"title": _text(item.get("title") or item.get("jobTitle")), "company_name": _company(item), "url": url,
               "location": _location(item), "description": description, "full_description": full,
-              "posted": _posted(item.get("pubDate"))}
+              "posted": _date(item.get("pubDate")), "valid_through": _date(item.get("expiryDate"), deadline=True)}
     if listing := listing_url(item.get("guid")):
         fields["listing_url"] = listing
     return fields

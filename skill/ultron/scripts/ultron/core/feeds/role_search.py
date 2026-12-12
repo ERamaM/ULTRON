@@ -99,6 +99,9 @@ def _himalayas_rows(payload: object) -> list[dict]:
                      text_chars=LISTING_TEXT_CHARS, keep_lines=True):
             # Only the API's full description can stand for the posting; an excerpt leaves the row a company hint.
             r["full_description"] = fields["full_description"]
+            r["valid_through"] = fields["valid_through"]
+            if len(fields["description"]) > LISTING_TEXT_CHARS:
+                r["description_truncated"] = True
             # The terms ask for ``applicationLink`` unchanged and a visible link to the posting on Himalayas.
             if fields.get("listing_url"):
                 r["listing_url"] = fields["listing_url"]

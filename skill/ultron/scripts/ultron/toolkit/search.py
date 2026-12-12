@@ -17,6 +17,7 @@ host to one request at a time.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -135,11 +136,24 @@ class _Searcher:
         found = [_listed_row(row, source.label) for row in matched]
         result = _SourceResult(source.name, {**status, "results": len(found)} if rows else status, found)
         if source.quick_listings and self.include_listings:
-            result.listings = self._listings(matched, ROLE_SOURCE_PREFIX + source.name)
+            self._read_listings(result, matched, ROLE_SOURCE_PREFIX + source.name)
         return result
 
-    def _listings(self, rows: list[dict], source_id: str) -> list[FeedPosting]:
-        return [item for row in rows if (item := read_listing(row, source_id, self.profile, detail=self.detail))]
+    def _read_listings(self, result: _SourceResult, rows: list[dict], source_id: str) -> None:
+        # Role variants can return the very same posting. Retain any changed deadline, text or location.
+        fields = ("url", "listing_url", "title", "company_name", "location", "remote_hint", "posted",
+                  "description", "valid_through", "full_description", "description_truncated")
+        seen = set()
+        for row in rows:
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                result.status.update(status="partial", listing_timeout=True)
+                break
+            key = tuple(row.get(field) for field in fields)
+            if key in seen:
+                continue
+            seen.add(key)
+            if item := read_listing(row, source_id, self.profile, detail=self.detail):
+                result.listings.append(item)
 
     def local_feed(self, source: dict) -> _SourceResult:
         """One keyless feed, filtered by the profile and the role terms."""
@@ -147,8 +161,10 @@ class _Searcher:
             status, rows = local_feed_rows(source, client, self.timeout)
         name = source["id"]
         if source.get("quick_listings") is True:
-            listings = self._listings(_matches(rows, self.profile), name)
-            return _SourceResult(name, {**status, "results": len(listings)}, listings=listings)
+            result = _SourceResult(name, status)
+            self._read_listings(result, _matches(rows, self.profile), name)
+            result.status["results"] = len(result.listings)
+            return result
         found = [d for d in matching_rows(rows, self.profile, name) if relevance(d["title"], self.terms) > 0]
         return _SourceResult(name, {**status, "results": len(found)}, found)
 
@@ -265,9 +281,9 @@ def listed_cache_row(dossier: dict, boards: set[str]) -> dict:
     return row
 
 
-def flag_memory(profile_slug: str, dossiers: list[dict]) -> None:
+def flag_memory(profile_slug: str, dossiers: list[dict], *, resolutions: dict[str, str] | None = None) -> None:
     """Memory flags; an aggregator listing ULTRON already followed takes its employer posting's flag."""
-    links = known_resolutions()
+    links = known_resolutions() if resolutions is None else resolutions
     resolved = {}
     for dossier in dossiers:
         if target := links.get(dossier["url"]):

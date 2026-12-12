@@ -8,6 +8,7 @@ page itself is behind a browser challenge, so the posting is built from the API 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -33,6 +34,9 @@ SLUG = "finance-fpna-remote-eu"
 
 @pytest.fixture(autouse=True)
 def _no_feeds(tmp_path, monkeypatch):
+    # The archived example has a real deadline. These tests exercise an active vacancy.
+    future = int((datetime.now(UTC) + timedelta(days=30)).timestamp())
+    monkeypatch.setitem(VETA_JOB, "expiryDate", future)
     empty = tmp_path / "no_packs"
     empty.mkdir()
     monkeypatch.setattr(seeds.inventory, "packs_dir", lambda: empty)

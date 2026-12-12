@@ -13,6 +13,7 @@ from ultron.core.decision.unit import characterize_job, load_allowed_domains, pr
 from ultron.core.discovery.employer_links import EMPLOYER_INDEX
 from ultron.core.discovery.localized_queries import explicit_local_titles
 from ultron.core.discovery.title_vocabulary import build_title_vocabulary
+from ultron.core.extractors.notice import EMPLOYER_DOCUMENT
 from ultron.core.extractors.text import evidence_sentences
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
@@ -516,6 +517,47 @@ def semantic_rescues(
     return entries
 
 
+def _document_reviews(
+    documents: list[dict], profile: dict, allowed: list[str], level_roles: tuple[str, ...], threshold: float,
+    discarded: list[dict], reasons: Counter,
+) -> list[dict]:
+    """Consider notices independently so they cannot replace a page, consume rescue slots or change recall scores."""
+    reviews = []
+    criteria = profile.get("criteria")
+    seen: set[str] = set()
+    for row in documents:
+        identity = row["identity_key"]
+        job = ExtractedJob(**row["job"])
+        result = characterize_job(job, profile, allowed, allow_outside_ats_allowlist=True)
+        decision = result["pipeline_characterization"]
+        reason = "document_requires_review"
+        if job.body_text in seen:
+            reason = "duplicate_role"
+        elif decision["outcome"] == "discard":
+            reason = decision["reason"] or "unknown"
+        elif not in_review_scope(job, criteria):
+            reason = SCOPE_DISCARD_REASON
+        elif names_excluded_title(job.title, criteria) or names_excluded_level(job.title, criteria, level_roles):
+            reason = "excluded_title"
+        else:
+            seen.add(job.body_text)
+            heuristic = result["_evaluation"].model_copy(update={
+                "keep": False, "verdict": "discard", "discard_reason": reason, "discard_category": "other",
+            })
+            reviews.append({
+                "job": row["job"], "identity_key": identity, "heuristic": heuristic.model_dump(mode="json"),
+                "ambiguity": threshold, "document_review": True, "requested_review": True,
+                "rescued_discard": {"reason": reason, "stage": "document"},
+            })
+        record = DiscardRecord(
+            apply_url=job.apply_url, reason=reason, title=job.title, company=job.company,
+            location=job.location, remote_text=job.remote_text,
+        ).model_dump(mode="json")
+        discarded.append({**record, "identity_key": identity, "stage": "document"})
+        reasons[reason] += 1
+    return reviews
+
+
 def filter_run(run_id: str) -> dict:
     """Apply deterministic filters and ambiguity scoring to fetched postings."""
     runs.require_stage(run_id, "filter")
@@ -554,6 +596,9 @@ def classify_postings(
     slot.
     """
     rows = list(rows)
+    notices = [row for row in rows if (row.get("candidate") or {}).get("source_type") == EMPLOYER_DOCUMENT]
+    if notices:
+        rows = [row for row in rows if (row.get("candidate") or {}).get("source_type") != EMPLOYER_DOCUMENT]
     copies = {index: (EMPLOYER_COPY_REASON, key) for index, key in employer_copies(rows).items()}
     for index, key in same_job_id_copies(rows, skip=copies.keys()).items():
         copies[index] = (EMPLOYER_COPY_REASON, key)
@@ -719,6 +764,11 @@ def classify_postings(
         discarded = _move_alternatives(localized, kept, ambiguous, discarded, reasons, limit=MAX_LOCAL_REVIEWS)
     if is_remote_required(profile.get("criteria") or {}):
         ambiguous = _merge_location_copies(ambiguous, profile.get("criteria"), discarded=discarded, reasons=reasons)
+    if notices:
+        proposals = _document_reviews(notices, profile, allowed, level_roles, threshold, discarded, reasons)
+        # Different notices for the same title and place can have different terms or deadlines.
+        # Let finalize deduplicate approved jobs. Only identical text is redundant before reading.
+        discarded = _move_to_queue(proposals, ambiguous, discarded, reasons)
     return kept, ambiguous, discarded, reasons
 
 

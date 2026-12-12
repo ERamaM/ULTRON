@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from ultron.core.decision.unit import load_allowed_domains
+from ultron.core.discovery.employer_links import is_document_link
+from ultron.core.extractors.notice import EMPLOYER_DOCUMENT
 from ultron.core.extractors.text import strict_challenge_html
 from ultron.core.feeds.urls import SHORTENER_DOMAINS
 from ultron.core.job_identity import canonical_job_identity
@@ -23,7 +25,7 @@ from ultron.infra.host_gate import normalize_host
 from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
 from ultron.infra.net import TOP_HOSTS_REPORTED, HttpClient, top_hosts
 from ultron.infra.robots import RobotsCache
-from ultron.stages import candidates, fetch, http_factory, title_options
+from ultron.stages import candidates, employer_notices, fetch, http_factory, title_options
 from ultron.stages.candidates import MAX_EXTENSION_LINKS
 from ultron.stages.filter import classify_postings
 from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies
@@ -112,6 +114,10 @@ def _classify(row: object, plan: set[str], index: int) -> CandidateUrl | str:
     except ValueError:
         return "rejected"
     item = candidates.web_candidate(row, url, plan, index)
+    if EMPLOYER_DOCUMENT in row:
+        return employer_notices.nomination(row, item)
+    if is_document_link(url):
+        return "rejected"
     clean = item.model_copy(update={"source_url": item.normalized_url})
     if candidates.is_listing(item, posting_confirmed=False) or candidates.is_listing(clean, posting_confirmed=False):
         return "listings"
@@ -143,6 +149,10 @@ class Batch:
               review_role: bool = False) -> None:
         """Admit a new link once or restore the original metadata for a requested freshness check."""
         key = candidates.candidate_identity(item.model_dump())
+        if key in seen and (item.source_type == EMPLOYER_DOCUMENT or (
+                key in self.links and self.links[key].source_type == EMPLOYER_DOCUMENT)):
+            self.counts["duplicates"] += 1
+            return
         if (existing := checkable.get(key)) and item.normalized_url == existing.normalized_url:
             self.rechecks[key] = checkable.pop(key)
             item = existing.model_copy(update={"query_bucket": "extension"})
@@ -165,7 +175,8 @@ class Batch:
         """Show input positions and hosts only. Search titles, queries and URL parameters stay local."""
         return [
             {"row": self.positions[key], "host": _host(self.links[key].normalized_url), "recheck": key in self.rechecks,
-             **({"review_role": True} if key in self.role_reviews else {})}
+             **({"review_role": True} if key in self.role_reviews else {}),
+             **({EMPLOYER_DOCUMENT: True} if self.links[key].source_type == EMPLOYER_DOCUMENT else {})}
             for key in self.ordered()
         ]
 
@@ -224,6 +235,8 @@ def prepare(
     batch = Batch()
     denied = _previous_denials(directory, budget) if preview else set()
     rows = _read_links(source, _MAX_PREVIEW_ROWS if preview else MAX_EXTENSION_LINKS)
+    if sum(isinstance(row, dict) and row.get(EMPLOYER_DOCUMENT) is True for row in rows) > employer_notices.MAX_DOCUMENTS:
+        raise ValueError(f"At most {employer_notices.MAX_DOCUMENTS} employer documents in one extension")
     for position, row in enumerate(title_options.resolve(rows, budget), 1):
         item = _classify(row, plan, len(prior) + position)
         if isinstance(item, str):
@@ -251,6 +264,8 @@ def _fetch_extra(item: CandidateUrl, client: HttpClient, allowed: list[str], pag
     try:
         if not robots.allows(client, url):
             return fetch.PostingFetch(error={"url": url, "error": "robots_restricted"})
+        if item.source_type == EMPLOYER_DOCUMENT:
+            return employer_notices.read_notice(item, client)
         # Vendor selectors may prefer the search hint even to structured data. Read nominations independently.
         return fetch.fetch_posting(item, client, allowed, successfactors_pages=pages, robots=robots, use_hints=not review_role)
     except VendorBlocked as exc:
@@ -339,7 +354,11 @@ def _combine(run: dict, directory: Path, batch: Batch) -> tuple[dict, dict]:
     previous = load("evaluations")
     retained = [row for row in previous if row["identity_key"] in unchanged]
     records = {
-        "candidates": load("candidates") + [item for key, item in batch.links.items() if key not in batch.rechecks],
+        # The posting already retains its original link. A subsequent fetch must never request a PDF as HTML.
+        "candidates": load("candidates") + [
+            item for key, item in batch.links.items()
+            if key not in batch.rechecks and item.source_type != EMPLOYER_DOCUMENT
+        ],
         "postings": postings, "fetch_errors": load("fetch_errors") + batch.errors,
         "kept": kept, "ambiguous": ambiguous, "discarded": discarded, "evaluations": retained,
     }

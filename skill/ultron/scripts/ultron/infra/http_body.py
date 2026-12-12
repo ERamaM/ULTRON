@@ -15,6 +15,21 @@ _MAX_ENCODING_LAYERS = 4
 _INTERMEDIATE_OVERHEAD = 64 * 1024
 
 
+def is_pdf_response(body: bytes, content_type: str) -> bool:
+    """Identify a PDF before decoding, including a file served with a generic or incorrect media type."""
+    media = content_type.partition(";")[0].strip().casefold()
+    return media == "application/pdf" or body[:1024].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"%PDF-")
+
+
+def require_text(body: str | bytes, status: int) -> str:
+    """Reject binary documents on the text path while preserving HTTP error status for the caller."""
+    if isinstance(body, str):
+        return body
+    if status >= 300:
+        return ""
+    raise HttpError("PDF response where text was expected", status_code=status)
+
+
 class _BodyLayer:
     def __init__(self, content_encoding: str) -> None:
         """Prepare a decoder for one ``Content-Encoding`` value; unsupported encodings raise ``HttpError``."""

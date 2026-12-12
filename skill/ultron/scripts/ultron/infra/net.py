@@ -24,7 +24,7 @@ import httpx
 from ultron import __version__
 from ultron.infra.host_gate import HostGate, normalize_host
 from ultron.infra.host_quarantine import HostAttempt, HostQuarantine
-from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder
+from ultron.infra.http_body import ACCEPT_ENCODING, BoundedBodyDecoder, is_pdf_response, require_text
 from ultron.infra.http_deadline import DeadlineBackend, set_wire_backend, wire_deadline
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, SourceChallenge, VendorBlocked
 from ultron.infra.pinned_transport import MAX_PINNED_ATTEMPTS, PINNED_ADDRESSES, PinnedTransport
@@ -558,7 +558,7 @@ class HttpClient:
     def _send_once(
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
         headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
-    ) -> tuple[int, httpx.Headers, str]:
+    ) -> tuple[int, httpx.Headers, str | bytes]:
         """Send one request, never in parallel with another request to ``host`` or to another tenant of its vendor:
         from another thread using this client, or with a shared gate from another client (spaced across clients)."""
         vendor = self.vendor_for(host)
@@ -579,7 +579,7 @@ class HttpClient:
         self, method: str, url: str, host: str, timeout: float, json_body: Any, max_bytes: int,
         headers: Mapping[str, str] | None = None, *, use_proxy: bool = False, require_complete: bool = False,
         attempt: HostAttempt | None = None,
-    ) -> tuple[int, httpx.Headers, str]:
+    ) -> tuple[int, httpx.Headers, str | bytes]:
         self._remaining(timeout)
         vendor = self.vendor_for(host)
         if vendor is not None:
@@ -666,7 +666,9 @@ class HttpClient:
             if isinstance(exc, httpx.TimeoutException):
                 self._check_attempt_time(attempt_stop)
             raise HttpError(f"request failed: {type(exc).__name__}") from exc
-        text = "" if exceeded_limit else _decode_body(bytes(body), encoding)
+        raw = bytes(body)
+        document = is_pdf_response(raw, headers.get("Content-Type", ""))
+        text = "" if exceeded_limit or (document and detector is None) else _decode_body(raw, encoding)
         if detector is not None and not exceeded_limit:
             # This still holds the exact-host lock. No other request can pass the shared budget first.
             if detector(text):
@@ -679,7 +681,7 @@ class HttpClient:
             self._adapt_response_delays(host, vendor, status)
         if exceeded_limit:
             raise HttpError("response body exceeds byte limit")
-        return status, headers, text
+        return status, headers, raw if document else text
 
     def _resolve(self, host: str, port: int) -> tuple[str, ...]:
         def resolve() -> tuple[str, ...]:
@@ -697,7 +699,7 @@ class HttpClient:
         allowed_domains: tuple[str, ...] = (), *, max_bytes: int | None = None,
         headers: Mapping[str, str] | None = None, retry_rate_limited: bool = True,
         follow_redirects: bool = True, require_complete: bool = False, exact_host: str = "",
-    ) -> tuple[int, str, str]:
+    ) -> tuple[int, str, str | bytes]:
         effective_timeout = self.timeout if timeout is None else timeout
         byte_limit = self.max_bytes if max_bytes is None else max_bytes
         exact_host = normalize_host(exact_host)
@@ -777,8 +779,25 @@ class HttpClient:
     def get_text(self, url: str, *, allowed_domains: tuple[str, ...] = (),
                  retry_rate_limited: bool = True, follow_redirects: bool = True) -> tuple[int, str, str]:
         """Return status, URL and text, optionally stopping at the first redirect or rate limit."""
-        return self._fetch("GET", url, None, allowed_domains=allowed_domains, retry_rate_limited=retry_rate_limited,
-                           follow_redirects=follow_redirects)
+        status, final_url, body = self._fetch(
+            "GET", url, None, allowed_domains=allowed_domains, retry_rate_limited=retry_rate_limited,
+            follow_redirects=follow_redirects,
+        )
+        return status, final_url, require_text(body, status)
+
+    def request_pdf(self, url: str, *, max_bytes: int) -> bytes:
+        """Read a complete bounded PDF at this exact URL without following redirects or retrying rate limits."""
+        if max_bytes <= 0:
+            raise ValueError("A positive PDF byte limit is required")
+        status, _, data = self._fetch(
+            "GET", url, None, follow_redirects=False, retry_rate_limited=False,
+            max_bytes=min(max_bytes, self.max_bytes), require_complete=True,
+        )
+        if status != 200:
+            raise HttpError(f"HTTP {status} reading PDF", status_code=status)
+        if not isinstance(data, bytes) or not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
+            raise HttpError("Expected a complete PDF", status_code=status)
+        return data
 
     def request_text(
         self, url: str, timeout: float | None = None, *,
@@ -799,7 +818,7 @@ class HttpClient:
         )
         if status >= 300:
             raise HttpError(f"HTTP {status} for {urlsplit(final_url).netloc}", status_code=status)
-        return text
+        return require_text(text, status)
 
     def request_json(
         self,
@@ -822,7 +841,7 @@ class HttpClient:
         if status >= 300:
             raise HttpError(f"HTTP {status} for {urlsplit(final_url).netloc}", status_code=status)
         try:
-            return json.loads(text)
+            return json.loads(require_text(text, status))
         except ValueError as exc:
             raise HttpError("response was not valid JSON", status_code=status) from exc
 

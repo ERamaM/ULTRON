@@ -35,6 +35,7 @@ from ultron.profiles.families import load_saved_profiles, related_profiles, rela
 from ultron.seeds import FEED_HINT_SOURCE_TYPE, inventory_rows, load_inventory
 from ultron.seeds.inventory import confirmed_board_claims, is_unconfirmed_board
 from ultron.seeds.recovery import BoardRecovery
+from ultron.stages import employer_notices
 from ultron.stages.board_catalog import CatalogOffer, listing_row, load_catalog_offer
 from ultron.stages.board_leads import LEAD_SOURCE_TYPE
 from ultron.stages.board_listing import board_listing_fields
@@ -793,6 +794,9 @@ def discover_ats(run_id: str, *, options: list[dict] | None = None) -> dict:
     seen = ats_identities | {_identity(row) for row in kept_rows}
     openings = employer_candidates(search.openings, titles, seen, per_site=min(per_seed, settings["max_requests_per_host"]))
     suggestions = employer_candidates(search.suggestions, titles, seen, per_site=5)
+    documents = employer_candidates(
+        [*search.openings, *search.suggestions], titles, seen, per_site=employer_notices.MAX_DOCUMENTS, documents=True,
+    )
     merged = [*candidates, *kept_rows, *openings]
     if panel and options is not None:
         options.extend(panel.remaining(run_id, merged))
@@ -836,6 +840,7 @@ def discover_ats(run_id: str, *, options: list[dict] | None = None) -> dict:
         "seeds_exploration_reserved": yield_stats["exploration_reserved"],
         "seeds_tail_reserved": yield_stats["tail_reserved"],
         "employer_openings": len(openings),
+        "employer_documents": employer_notices.suggestions(documents),
         "employer_leads": [{"url": c.source_url, "title": c.hit_title, "company": c.company_hint}
                            for c in suggestions[:20]],
         "search_proposals_verified": search.verified,

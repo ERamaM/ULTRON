@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 from ultron.core.decision.decision import DecisionFinalizer
 from ultron.core.decision.heuristics import HeuristicConfig
 from ultron.core.discovery.localized_queries import market_languages
+from ultron.core.extractors.notice import current_approval
 from ultron.core.final_row import _assemble_final_row, fallback_fit_signals, prepare_geography
 from ultron.core.models import DiscardRecord, ExtractedJob, FinalRow, JobEvaluation, RunSummary
 from ultron.core.ranker import dedupe_final_rows, rank_final_rows
@@ -91,11 +92,10 @@ def finalize(run_id: str) -> dict:
     entries = [*runs.read_jsonl(out_dir / "kept.jsonl"), *runs.read_jsonl(out_dir / "ambiguous.jsonl")]
     current = {e["identity_key"] for e in entries}
     # Evaluations for identity keys outside the current filter output are stale; ignore them.
-    agent = {
-        r["identity_key"]: JobEvaluation.model_validate(r["evaluation"])
-        for r in runs.read_jsonl(out_dir / "evaluations.jsonl")
-        if r["identity_key"] in current
+    decisions = {
+        r["identity_key"]: r for r in runs.read_jsonl(out_dir / "evaluations.jsonl") if r["identity_key"] in current
     }
+    agent = {key: JobEvaluation.model_validate(r["evaluation"]) for key, r in decisions.items()}
     candidates = {r["identity_key"]: r.get("candidate") for r in runs.read_jsonl(out_dir / "postings.jsonl")}
 
     finalizer = DecisionFinalizer(HeuristicConfig(recall_mode_active=False, geo=geo), is_llama_cpp=lambda: False)
@@ -118,6 +118,7 @@ def finalize(run_id: str) -> dict:
 
     raw_rows: list[FinalRow] = []
     row_keys: dict[int, str] = {}
+    opening_references: dict[int, str] = {}
     requisition_keys: dict[int, tuple[str, str, str, str]] = {}  # id(row) -> its requisition (``requisition_key``)
     remote_rows: set[int] = set()  # id() of rows whose posting is fully remote
     stage_discards: list[dict] = []
@@ -134,9 +135,19 @@ def finalize(run_id: str) -> dict:
         key = entry["identity_key"]
         job = ExtractedJob(**entry["job"])
         heuristic = JobEvaluation.model_validate(entry["heuristic"])
+        if entry.get("document_review") and not current_approval(
+            entry, decisions.get(key, {}).get("document_approval"), today=datetime.now(UTC).date(),
+        ):
+            choice = agent.get(key)
+            reason = "document_not_confirmed"
+            if choice and not choice.keep and choice.verdict == "discard":
+                reason = choice.discard_reason or "llm_rejected"
+            record(discard_record(job, reason), key, "document")
+            continue
         if key in agent:
             evaluation = finalizer.finalize(
-                agent[key], from_llm=True, heuristic_baseline=heuristic, allow_recovery=not entry.get("role_review"),
+                agent[key], from_llm=True, heuristic_baseline=heuristic,
+                allow_recovery=not (entry.get("role_review") or entry.get("document_review")),
             )
         else:
             evaluation = finalizer.finalize(heuristic, from_llm=False)
@@ -237,6 +248,8 @@ def finalize(run_id: str) -> dict:
         if limited_to or language_limited:
             row.eligibility = "unknown"
         row_keys[id(row)] = key
+        if entry.get("document_review"):
+            opening_references[id(row)] = decisions[key]["document_approval"]["reference"]
         if requisition is not None:
             requisition_keys[id(row)] = requisition
         if remote_job:
@@ -249,6 +262,7 @@ def finalize(run_id: str) -> dict:
     deduped, duplicates = dedupe_final_rows(
         raw_rows, merge_locations=is_remote_required(criteria), remote_rows=remote_rows,
         home_rank=lambda row: home_match_rank(row.location, row.title, criteria), agent_keeps=agent_keeps,
+        opening_references=opening_references,
     )
     for row in duplicates:
         record(DiscardRecord(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, date, datetime
 
 from ultron.core.feeds.attribution import credited_source
@@ -55,9 +55,10 @@ _UNKNOWN_LOCATIONS = ("", LOCATION_NOT_SHOWN)
 class RoleIdentityIndex:
     """Own the arrival-based identities shared by capacity and final deduplication."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, references: Mapping[int, str] | None = None) -> None:
+        self._references = references or {}
         self._urls: dict[str, str] = {}
-        self._roles: dict[tuple[str, str], dict[str, str]] = {}
+        self._roles: dict[tuple[str, str, str], dict[str, str]] = {}
         self._count = 0
 
     @staticmethod
@@ -71,11 +72,15 @@ class RoleIdentityIndex:
         )
         return url_key, (company_key, title_key) if dedup_eligible else None, location_key
 
+    def _index_keys(self, row: FinalRow) -> tuple[str, tuple[str, str, str] | None, str]:
+        url, role, location = self._keys(row)
+        return url, (*role, self._references.get(id(row), "")) if role else None, location
+
     def group_key(self, row: FinalRow) -> str | None:
         """Return an existing deduplication group key matching ``row``, or None."""
-        return self._group_key(*self._keys(row))
+        return self._group_key(*self._index_keys(row))
 
-    def _group_key(self, url: str, role: tuple[str, str] | None, location: str) -> str | None:
+    def _group_key(self, url: str, role: tuple[str, str, str] | None, location: str) -> str | None:
         if url and url in self._urls:
             return self._urls[url]
         locations = self._roles.get(role) if role is not None else None
@@ -87,7 +92,7 @@ class RoleIdentityIndex:
 
     def add(self, row: FinalRow) -> bool:
         """Register ``row`` and return True, or return False if already seen."""
-        url, role, location = self._keys(row)
+        url, role, location = self._index_keys(row)
         existing = self._group_key(url, role, location)
         if existing is not None:
             if url:
@@ -103,7 +108,7 @@ class RoleIdentityIndex:
             self._roles.setdefault(role, {})[location] = group
         return True
 
-    def _bind_location(self, role: tuple[str, str], location: str, group: str) -> None:
+    def _bind_location(self, role: tuple[str, str, str], location: str, group: str) -> None:
         locations = self._roles.get(role, {})
         for unknown in _UNKNOWN_LOCATIONS:
             if locations.get(unknown) == group:
@@ -142,9 +147,19 @@ def _duplicate_quality(row: FinalRow, agent_keeps: Collection[int]) -> tuple[int
     )
 
 
+def _distinct_openings(rows: list[FinalRow], references: Mapping[int, str] | None) -> dict[int, str]:
+    """Partition a role only when every source for it has an independently confirmed reference."""
+    if not references:
+        return {}
+    roles = {id(row): RoleIdentityIndex._keys(row)[1] for row in rows}
+    ambiguous = {role for key, role in roles.items() if not references.get(key)}
+    return {key: references[key] for key, role in roles.items() if role and role not in ambiguous}
+
+
 def dedupe_final_rows(
     rows: list[FinalRow], *, merge_locations: bool = False, remote_rows: Collection[int] = frozenset(),
     home_rank: Callable[[FinalRow], tuple[int, ...]] | None = None, agent_keeps: set[int] | None = None,
+    opening_references: Mapping[int, str] | None = None,
 ) -> tuple[list[FinalRow], list[FinalRow]]:
     """Keep each group's best row in its first arrival's position.
 
@@ -163,7 +178,7 @@ def dedupe_final_rows(
     agent_keeps = set() if agent_keeps is None else agent_keeps
     kept: list[FinalRow] = []
     duplicates: list[FinalRow] = []
-    identities = RoleIdentityIndex()
+    identities = RoleIdentityIndex(references=_distinct_openings(rows, opening_references))
     positions: list[int] = []  # index group -> position in ``kept``
     for row in rows:
         group = identities.group_key(row)

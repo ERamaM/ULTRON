@@ -267,7 +267,7 @@ def extract_text_lines(text: str) -> list[str]:
     return [line for line in lines if line]
 
 
-def _is_location_like_line(line: str) -> bool:
+def _is_location_like_line(line: str, *, unicode_places: bool = False) -> bool:
     clean = clean_text(line)
     if not clean:
         return False
@@ -280,7 +280,8 @@ def _is_location_like_line(line: str) -> bool:
         return False
     if clean.count(".") >= 2:
         return False
-    has_brief_comma_location = "," in clean and len(clean.split()) <= 8 and bool(re.search(r"[a-z].*,\s*[a-z]", low))
+    pair = r"[^\W\d_][^,]{0,80},\s{0,80}[^\W\d_]" if unicode_places else r"[a-z].*,\s*[a-z]"
+    has_brief_comma_location = "," in clean and len(clean.split()) <= 8 and bool(re.search(pair, low))
     has_strong_location_signal = (
         looks_remote_workplace(clean)
         or bool(LOCATION_COMPENSATION_OVERRIDE_RE.search(low))
@@ -327,6 +328,18 @@ def _extract_location_from_lines(lines: list[str]) -> str:
 def _extract_remote_lines(lines: list[str]) -> str:
     remote_lines = [ln for ln in lines if looks_remote_workplace(ln) and len(clean_text(ln)) <= 100]
     return dedupe_join(remote_lines, limit=4)
+
+
+def posting_places(lines: list[str]) -> tuple[str, str]:
+    """Read the work location and remote hints of a plain-text posting without treating it as markup."""
+    location = _extract_location_from_lines(lines)
+    if not location:
+        # Keep HTML selection unchanged. A plain-text notice can use a non-ASCII country or city initial.
+        location = next((s for s in lines if "," in s and _is_location_like_line(s, unicode_places=True)), "")
+    remote = _extract_remote_lines(lines)
+    if location_names_remote_work(location, remote):
+        remote = dedupe_join([location, remote], limit=4)
+    return location, remote
 
 
 def _normalized_key(value: str) -> str:

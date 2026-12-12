@@ -75,7 +75,8 @@ def _posting_link(posting: AtsPosting, board: str) -> str:
     return listed if canonical_job_identity(listed).identity_key == canonical_job_identity(url).identity_key else ""
 
 
-def _short(text: str) -> bool:
+def short_label(text: str) -> bool:
+    """Whether a short label is printable and contains no markup, email or apparent URL."""
     return len(text) <= _MAX_TITLE and text.isprintable() and not any(
         marker in text for marker in ("@", "://", "<", ">", "www.")
     )
@@ -121,7 +122,7 @@ class BoardOptions:
 
     def _eligible(self, posting: AtsPosting) -> bool:
         title = posting.title
-        if not title or not _short(title) or find_terms(title, self.titles.title_vocabulary.excluded_terms):
+        if not title or not short_label(title) or find_terms(title, self.titles.title_vocabulary.excluded_terms):
             return False
         if names_excluded_title(title, self.criteria) or names_excluded_level(title, self.criteria, self.titles.role_terms):
             return False
@@ -136,7 +137,7 @@ class BoardOptions:
         for posting in misses:
             location = clean_text(" | ".join(x for x in (posting.location, posting.remote_hint) if x))
             key = posting.title.casefold(), location.casefold()
-            if key in seen or not _short(location) or not self._eligible(posting):
+            if key in seen or not short_label(location) or not self._eligible(posting):
                 continue
             url = _posting_link(posting, board)
             if not _usable(url, board) or not matches_listing_source(seed, posting, sibling):
@@ -185,7 +186,7 @@ def resolve(rows: list, budget: dict) -> list:
             if type(row.get("review_role", False)) is not bool:
                 raise ValueError("review_role must be a boolean")
             if row.get("review_role"):
-                if not isinstance(title := row.get("title"), str) or not title.strip() or not _short(title):
+                if not isinstance(title := row.get("title"), str) or not title.strip() or not short_label(title):
                     raise ValueError("A role review needs the exact posting title (up to 160 characters)")
                 count += 1
         resolved.append(row)
@@ -210,7 +211,7 @@ def local_title_evidence(item: CandidateUrl, job: ExtractedJob, titles: tuple[st
     if not titles or not item.hit_title or not find_terms(job.title, titles):
         return ""
     if (item.source_type != "web_search" or item.query_bucket == "extension" or item.unverified_employer
-            or not item.normalized_url.startswith("https://") or not _short(job.title)):
+            or not item.normalized_url.startswith("https://") or not short_label(job.title)):
         return ""
     employer = confirms_employer(item, job)
     if not confirms_role_title(item, job, employer=employer):

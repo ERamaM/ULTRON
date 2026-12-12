@@ -56,7 +56,7 @@ from ultron.toolkit.boards import (
 from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.dossier import ProfileContext, failed_dossier, posting_dossier
 from ultron.toolkit.evidence_cache import cached_detail, confirmed_closures, recent_gather_rows
-from ultron.toolkit.gather_session import CACHE_DIR, gather_metadata_path
+from ultron.toolkit.gather_session import CACHE_DIR, discard_pending, gather_metadata_path
 from ultron.toolkit.posting_cache import append_cache_rows, read_cache_rows
 
 MAX_URLS = 100
@@ -186,6 +186,7 @@ class InspectionSession:
         self.vendor_budget = vendor_budget or load_vendor_budget(run)
         # Aggregator pages followed, written to disk once at the end of the call (never from parallel threads).
         self.resolutions: dict[str, str] = {}
+        self.closures: list[dict] = []
         self.fallbacks: set[str] = set()
         self._lock = threading.Lock()
 
@@ -385,6 +386,7 @@ class InspectionSession:
             for row in rows:
                 if row.get(key) in self.unverified_identities:
                     row["unverified_employer"] = True
+        self.closures.extend(row for row in dossiers if row["status"] == "closed")
         return InspectionBatch(_unique(dossiers), cache, misses, requests)
 
 
@@ -549,10 +551,12 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)
     available = recent if detail and not refresh else {}
     reused, targets = cached_detail(as_targets(urls), available, run["profile_snapshot"])
+    companies = list(companies)
     result = inspector.inspect(targets, companies)
     result.cache.extend(confirmed_closures(result.dossiers, recent))
     partial = deadline is not None and time.monotonic() >= deadline
-    cache_postings(profile_slug, result.cache)
+    if result.requests or result.cache or inspector.closures:
+        discard_pending(profile_slug, persist=lambda: cache_postings(profile_slug, result.cache))
     remember_resolutions(inspector.resolutions)
     # Requested postings served from the gather cache come before board expansions, so a trimmed response keeps them.
     dossiers = _unique([*reused, *result.dossiers])

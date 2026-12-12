@@ -420,7 +420,8 @@ def test_mcp_leaves_undelivered_watch_postings_pending(monkeypatch, tool, limit)
         }) for url in urls])
 
     arguments = {"profile": SLUG, "web_provider": "none"} if tool == "gather_candidates" else {"profile": SLUG}
-    result = call_tool(tool, arguments)
+    budgets = {}
+    result = call_tool(tool, arguments, budgets=budgets)
     assert not result["isError"]
     payload = json.loads(result["content"][0]["text"])
     assert payload["returned"] == payload["dossiers_omitted"] == 1 and payload["truncated"]
@@ -429,6 +430,20 @@ def test_mcp_leaves_undelivered_watch_postings_pending(monkeypatch, tool, limit)
     with closing(ledger.connect()) as conn:
         pending, = watchlist.pending(conn, SLUG)
     assert pending["normalized_url"] == next(url for url in urls if url != delivered["url"])
+    if tool == "gather_candidates":
+        from ultron.toolkit.search import defer_watch_delivery
+
+        with defer_watch_delivery() as acknowledgments:
+            page = call_tool(tool, {"profile": SLUG, "more": True}, budgets=budgets)
+        assert not page["isError"]
+        extra = json.loads(page["content"][0]["text"])
+        assert [d["url"] for d in extra["dossiers"]] == [pending["normalized_url"]]
+        with closing(ledger.connect()) as conn:
+            assert len(watchlist.pending(conn, SLUG)) == 1
+        acknowledge, = acknowledgments
+        acknowledge()
+        with closing(ledger.connect()) as conn:
+            assert not watchlist.pending(conn, SLUG)
 
 
 def test_gather_marks_delivered_watch_identity_despite_board_host_alias():

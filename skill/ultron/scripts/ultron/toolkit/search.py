@@ -55,7 +55,7 @@ from ultron.storage import ledger, watchlist
 from ultron.toolkit.boards import NETWORK_ERRORS, PAYLOAD_ERRORS, board_dossiers, list_board
 from ultron.toolkit.dossier import ProfileContext, employer_name, geo_excerpt, role_excerpt
 from ultron.toolkit.feed_dossiers import FeedPosting, read_listing
-from ultron.toolkit.gather_session import gather_metadata_path
+from ultron.toolkit.gather_session import discard_pending
 from ultron.toolkit.inspect import cache_postings, run_context
 
 DEFAULT_LIMIT = 60
@@ -393,7 +393,6 @@ def search_jobs(profile_slug: str, query: str = "", *, new_only: bool = False, l
     ``inspect``.
     """
     run = run_context(profile_slug, preset)
-    gather_metadata_path(profile_slug).unlink(missing_ok=True)
     terms = query_terms(run["profile_snapshot"], query)
     role_terms = role_query_terms(run["profile_snapshot"], query)
     if query.strip():  # match titles against the asked role; location and eligibility rules stay the profile's
@@ -406,10 +405,11 @@ def search_jobs(profile_slug: str, query: str = "", *, new_only: bool = False, l
         dossiers = [d for d in dossiers if d["memory"] == "new"]
     ranked = _rank(dossiers, terms)
     board_rows = {(row["identity_key"], row["status"]): row for row in found.cache}
-    cache_postings(profile_slug, [
+    rows = [
         board_rows.get((d["id"], d["status"])) or listed_cache_row(d, found.boards)
         for d in ranked if d.get("url")
-    ])
+    ]
+    discard_pending(profile_slug, end_search=True, persist=lambda: cache_postings(profile_slug, rows))
     returned = ranked[:max(1, limit)]
     payload = {"profile": profile_slug, "queries": terms, "sources": found.sources, "results": len(ranked),
                "dossiers": returned}

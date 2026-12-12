@@ -430,3 +430,33 @@ def test_a_non_date_is_not_treated_as_an_expiry_or_a_publication():
     _api(_role(expiryDate="not supplied", pubDate="not supplied"))
     item, = _gather()["dossiers"]
     assert item["status"] == "open" and not item.get("posted")
+
+
+def test_local_pages_keep_links_evidence_and_rank_without_new_requests(capsys, monkeypatch):
+    from toolkit_helpers import cli
+
+    from ultron.toolkit.gather_session import gather_metadata_path
+
+    requests = _api(*(_role(companyName=f"Cedar {i}", guid=f"{GUID}-{i}",
+                            applicationLink=f"{GUID}-{i}?utm_source=api") for i in range(5)))
+    control = _gather()["dossiers"]
+    assert len(control) == 5
+    args = ("gather", "--profile", SLUG, "--limit", "2")
+    first = cli(capsys, *args, "--web-provider", "none", "--new-search")
+    assert first["inspected"]["candidate_limit_omitted"] == 3
+    before = requests.copy()
+    monkeypatch.setattr(gather, "prepare_search", lambda: pytest.fail("unexpected provider startup"))
+    pages = [cli(capsys, *args, "--more") for _ in range(3)]
+    assert [page["pending_open"] for page in pages] == [1, 0, 0]
+    assert all(page["requests"] == 0 and page["search_budget"] == first["search_budget"] for page in pages)
+    delivered = first["dossiers"] + [d for page in pages for d in page["dossiers"]]
+    assert delivered == control
+    for d in delivered:
+        result = inspect_jobs(SLUG, [d["url"]], detail=True)
+        assert result["cache_hits"] == 1 and result["dossiers"][0]["listing_url"] == d["listing_url"]
+    assert requests == before
+    meta = gather_metadata_path(SLUG).read_text(encoding="utf-8")
+    assert not any(d["id"] in meta or d["url"] in meta for d in delivered)
+    saved = save_shortlist(SLUG, [{"id": d["id"], "verdict": "keep"} for d in delivered])
+    rows = runs.read_jsonl(runs.run_dir(saved["run_id"]) / "judged_finds.jsonl")
+    assert {(r["listing_url"], r["apply_url"]) for r in rows} == {(d["listing_url"], d["url"]) for d in delivered}

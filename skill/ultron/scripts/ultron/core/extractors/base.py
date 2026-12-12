@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 
 from ultron.core.ats.vendors import canonical_domain_for_vendor, match_vendor_by_fingerprint
-from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired, verified_description
+from ultron.core.extractors.jsonld import posting_fields, valid_through_expired, verified_description
 from ultron.core.extractors.location_labels import (
     is_location_label,
     postal_location_after_hybrid,
@@ -121,6 +121,7 @@ LOCATION_COMPENSATION_OVERRIDE_RE = re.compile(
 SOURCE_PRIORITY = {
     "ats_hint": 95,
     "jsonld": 90,
+    "microdata": 90,
     "url_slug": 85,
     "meta_og": 75,
     "meta_twitter": 72,
@@ -455,7 +456,7 @@ def _parse_generic_with_provenance(
     soup = BeautifulSoup(page.html, "html.parser")
     text = soup.get_text("\n", strip=True)
     lines = extract_text_lines(text)
-    structured = extract_structured_fields(soup, page.final_url)
+    structured, source = posting_fields(soup, page.final_url)
 
     h1_text = ""
     h1 = soup.find("h1")
@@ -470,8 +471,7 @@ def _parse_generic_with_provenance(
         _fallback_company_from_domain(page.final_url),
     )
     page_title_candidates = [
-        (structured.get("title", ""), "jsonld"),
-        (structured.get("title", ""), "jsonld"),
+        (structured.get("title", ""), source),
         (_meta_content(soup, property_name="og:title"), "meta_og"),
         (
             _meta_content(soup, name="twitter:title") or _meta_content(soup, property_name="twitter:title"),
@@ -493,7 +493,7 @@ def _parse_generic_with_provenance(
     title, title_source = _pick_best_candidate_with_source(title_candidates, page_url=page.final_url, field="title")
 
     company_candidates = [
-        (structured.get("company", ""), "jsonld"),
+        (structured.get("company", ""), source),
         (_meta_content(soup, property_name="og:site_name"), "meta_og"),
         (_fallback_company_from_domain(page.final_url), "domain_fallback"),
     ]
@@ -502,7 +502,7 @@ def _parse_generic_with_provenance(
     )
 
     location_candidates = [
-        (structured.get("location", ""), "jsonld"),
+        (structured.get("location", ""), source),
         (_extract_location_from_lines(lines), "line_heuristic"),
     ]
     location, location_source = _pick_best_candidate_with_source(
@@ -512,7 +512,7 @@ def _parse_generic_with_provenance(
         location, location_source = postal_location, "line_heuristic"
 
     remote_candidates = [
-        (structured.get("remote_text", ""), "jsonld"),
+        (structured.get("remote_text", ""), source),
         (_extract_remote_lines(lines), "line_heuristic"),
     ]
     remote_text, remote_source = _pick_best_candidate_with_source(
@@ -568,7 +568,7 @@ def recover_structured_body(
     """Supply a missing posting body after the provider's own details have had priority."""
     visible = (job.body_text or "").strip()
     if (len(visible) >= SHELL_TEXT_LIMIT or not job.is_open_hint or job.valid_through_expired
-            or "application/ld+json" not in page.html):
+            or ("application/ld+json" not in page.html and "itemscope" not in page.html.lower())):
         return job
     if is_challenge_text(html_to_text(page.html)):
         return job
@@ -591,7 +591,7 @@ def recover_structured_body(
 
 
 def parse_generic(page: JobRawPage, ats_hints: dict[str, str] | None = None) -> ExtractedJob:
-    """Extract a job with the generic HTML/JSON-LD parser and ATS hints."""
+    """Extract a job with the generic HTML and structured posting parser and ATS hints."""
     extracted, _ = _parse_generic_with_provenance(page, ats_hints=ats_hints)
     return extracted
 

@@ -129,4 +129,4 @@ def confirms_employer_detail(job: ExtractedJob, expected_title: str) -> bool:
     expected = _title_words(expected_title, job.company, job.domain)
     if not expected or expected != _title_words(job.title, job.company, job.domain):
         return False
-    return job._field_provenance.get("title") == "jsonld" or bool(_APPLY.search(normalize_text(job.body_text)))
+    return job._field_provenance.get("title") in {"jsonld", "microdata"} or bool(_APPLY.search(normalize_text(job.body_text)))

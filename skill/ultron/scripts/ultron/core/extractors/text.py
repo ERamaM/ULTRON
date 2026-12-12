@@ -5,10 +5,23 @@ from __future__ import annotations
 import html as html_lib
 import re
 from collections.abc import Iterable
+from itertools import chain
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from ultron.core.rules.hard_filters_data import STRONG_REMOTE_POSITIVE_TERMS
+
+
+def hidden_job_element(tag: Tag) -> bool:
+    """Recognize hidden, navigational or inert sections of employer pages."""
+    return (tag.name in {"nav", "footer", "template", "form", "script", "style", "noscript"} or tag.has_attr("hidden")
+            or tag.get("aria-hidden") == "true" or tag.get("role") == "navigation")
+
+
+def visible_job_element(tag: Tag) -> bool:
+    """Check a potential vacancy and its ancestors without walking an arbitrarily deep tree."""
+    return all(depth < 32 and not hidden_job_element(node) for depth, node in enumerate(chain([tag], tag.parents)))
+
 
 REMOTE_HINT_TERMS = ("remote", "remoto", "telecommute", "distributed", "work from home")
 # Explicit workplace-conflict terms (hybrid/onsite). A bare "office" mention is NOT a

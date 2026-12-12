@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from itertools import chain, islice
+from itertools import islice
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
@@ -18,8 +18,9 @@ from ultron.core.discovery.employer_catalog import (
 )
 from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.extractors.jsonld import iter_jobposting_nodes
+from ultron.core.extractors.microdata import directory_items
 from ultron.core.extractors.page_title import url_slug_title_line
-from ultron.core.extractors.text import collapse_whitespace, is_challenge_text
+from ultron.core.extractors.text import collapse_whitespace, is_challenge_text, visible_job_element
 from ultron.core.feeds.urls import feed_link_kind
 from ultron.core.job_identity import canonical_job_identity, has_requisition_query
 from ultron.infra.urlpolicy import admit_url
@@ -28,7 +29,6 @@ EMPLOYER_INDEX = "employer_index"
 MAX_PAGE_CHARS = 1_000_000
 MAX_LINKS = 300
 _MAX_ANCHORS = 1200
-_MAX_DEPTH = 32
 _CARD_TAGS = {"li", "tr", "article"}
 _HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _MAX_URL = 2048
@@ -86,20 +86,10 @@ def _individual_route(url: str, title: str) -> bool:
     return catalog_job_route(url) and bool(_ID.fullmatch(last)) and any(ch.isdigit() for ch in last)
 
 
-def _hidden(tag: Tag) -> bool:
-    return (tag.name in {"nav", "footer", "template", "form"} or tag.has_attr("hidden")
-            or tag.get("aria-hidden") == "true" or tag.get("role") == "navigation")
-
-
-def _visible(tag: Tag) -> bool:
-    # Do not let an arbitrarily deep tree turn bounded link inspection into an unbounded walk.
-    return all(depth < _MAX_DEPTH and not _hidden(parent) for depth, parent in enumerate(chain([tag], tag.parents)))
-
-
 def _anchor_titles(anchor: Tag) -> Iterator[str]:
     if any(rel.casefold() == "nofollow" for rel in anchor.get("rel", [])) or anchor.has_attr("download"):
         return
-    if not _visible(anchor):
+    if not visible_job_element(anchor):
         return
     yield anchor.get_text(" ", strip=True)
     # A single-action vacancy card can put the role in a heading and use a generic link caption.
@@ -109,7 +99,7 @@ def _anchor_titles(anchor: Tag) -> Iterator[str]:
     if len(card.find_all("a", href=True, limit=2)) != 1:
         return
     headings = card.find_all(_HEADING_TAGS, limit=2)
-    if len(headings) == 1 and _visible(headings[0]):
+    if len(headings) == 1 and visible_job_element(headings[0]):
         yield headings[0].get_text(" ", strip=True)
 
 
@@ -118,6 +108,7 @@ def _references(soup: BeautifulSoup) -> Iterator[Reference]:
         for title in _anchor_titles(anchor):
             yield str(anchor["href"]), title, False
     yield from job_references(iter_jobposting_nodes(soup), MAX_LINKS)
+    yield from job_references(directory_items(soup, MAX_LINKS), MAX_LINKS)
 
 
 def _base_url(page: str, host: str, soup: BeautifulSoup) -> str:

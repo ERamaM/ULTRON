@@ -11,10 +11,12 @@ from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.semantic_recall import RecallMatch, SemanticRecall
 from ultron.core.decision.unit import characterize_job, load_allowed_domains, profile_role_terms
 from ultron.core.discovery.employer_links import EMPLOYER_INDEX
+from ultron.core.extractors.text import evidence_sentences
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
 from ultron.core.remote_requirement import is_remote_required
+from ultron.core.rules.eligibility_evidence import applicant_residence_limits
 from ultron.core.rules.geography import (
     COUNTRY_TERMS,
     body_states_open_eligibility,
@@ -27,6 +29,7 @@ from ultron.core.rules.geography import (
     names_open_country_list,
     open_region_includes,
     other_country_restriction,
+    profile_home_places,
 )
 from ultron.core.rules.hard_filters import is_full_remote_only, location_excluded
 from ultron.core.rules.hard_filters_data import STUDENT_LEVEL_TRIGGER_TERMS, WORK_FROM_HOME_TERMS
@@ -371,6 +374,52 @@ def with_title_as_role_term(profile: dict, title: str) -> dict:
     return {**profile, "criteria": criteria}
 
 
+def _alternative_scope(job: ExtractedJob, criteria: dict | None) -> bool:
+    """Check applicant restrictions separately from office locations and ground a physical role at home."""
+    if outside_profile_scope(job, criteria):
+        return False
+    limits = applicant_residence_limits(evidence_sentences(job.body_text))
+    if job.applicant_locations:
+        limits.append(job.applicant_locations)
+    for limit in limits:
+        restriction = job.model_copy(update={
+            "location": limit, "remote_text": "", "body_text": "", "applicant_locations": "",
+        })
+        if outside_profile_scope(restriction, criteria):
+            return False
+    if not profile_home_places(criteria) or is_full_remote_only(job.remote_text, job.body_text, job.title):
+        return True
+    if names_home_place(job.location, job.remote_text, criteria):
+        return True
+    return any(open_region_includes(criteria, country) for country in listed_countries(job.location, job.remote_text))
+
+
+def _alternative_role(
+    row: dict, job: ExtractedJob, reason: str, *, profile: dict, role_terms: tuple[str, ...],
+    level_roles: tuple[str, ...], excluded_locations: tuple[str, ...], characterize: Callable[[dict], dict],
+) -> dict | None:
+    """Let an explicit, corroborated title fill only the missing role signal for manual review."""
+    if reason == "outside_ats_allowlist" and row.get("confirmed_extension") is not True:
+        return None
+    if reason not in {SEMANTIC_RESCUE_REASON, "outside_ats_allowlist"}:
+        return None
+    criteria = profile.get("criteria")
+    if (not _alternative_scope(job, criteria) or names_excluded_title(job.title, criteria)
+            or names_excluded_level(job.title, criteria, level_roles) or other_family_head(job.title, role_terms)
+            or location_excluded(job.applicant_locations, excluded_locations)):
+        return None
+    original = characterize(profile)
+    if (original["pipeline_characterization"]["reason"] != SEMANTIC_RESCUE_REASON
+            or not _passes_hard_gates(original, job, excluded_locations)):
+        return None
+    # The first reason may have hidden a later failure. Never relax the original profile for another row.
+    second = characterize(with_title_as_role_term(profile, job.title))
+    if second["pipeline_characterization"]["outcome"] == "discard":
+        return None
+    return {"identity_key": row["identity_key"], "job": job.model_dump(mode="json"), "role_review": True,
+            "heuristic": original["_evaluation"].model_dump(mode="json")}
+
+
 def _passes_with_title_as_role(result: dict) -> bool:
     """Whether a posting checked with its title as a role term is kept, or discarded only on a soft evaluator reason.
 
@@ -511,6 +560,7 @@ def classify_postings(
     rescue_candidates: list[_RescueCandidate] = []
     weak_role_rescues: list[_RescueCandidate] = []
     requested: list[_RescueCandidate] = []
+    alternatives: list[dict] = []
     role_discards: list[_RoleDiscard] = []
     titles: list[str] = []
     reasons: Counter[str] = Counter()
@@ -554,10 +604,23 @@ def classify_postings(
                     and not names_excluded_level(job.title, profile.get("criteria"), level_roles)
                     and not names_excluded_title(job.title, profile.get("criteria"))):
                 role_discards.append(role_discard(job, row, result, discard))
-            web_entry = _web_find_rescue(row, job, reason, characterize=lambda job=job: characterize_job(
-                job, profile, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
-                allow_outside_ats_allowlist=True, target_regions=target_regions,
-            ))
+            def check(other: dict = profile, job=job) -> dict:
+                return characterize_job(
+                    job, other, allowed, vocabulary=pack, geo=geo, role_negatives=role_negatives,
+                    allow_outside_ats_allowlist=True, target_regions=target_regions,
+                )
+
+            web_entry = _web_find_rescue(row, job, reason, characterize=check)
+            if web_entry is None and row.get("role_review") is True:
+                alternative = _alternative_role(
+                    row, job, reason, profile=profile, role_terms=role_terms, level_roles=level_roles,
+                    excluded_locations=location_scope(profile)["excluded_terms"], characterize=check,
+                )
+                if alternative:
+                    alternative["ambiguity"] = threshold
+                    alternative["requested_review"] = True
+                    alternative["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
+                    alternatives.append(alternative)
             if web_entry is not None and outside_profile_scope(job, profile.get("criteria")):
                 web_entry = None
             if web_entry is not None:
@@ -625,6 +688,8 @@ def classify_postings(
     recall = SemanticRecall(profile.get("criteria"), titles)
     discarded = _move_semantic_rescues(role_discards, recall, profile.get("criteria"), taken,
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
+    if alternatives:
+        discarded = _move_alternatives(alternatives, kept, ambiguous, discarded, reasons)
     if is_remote_required(profile.get("criteria") or {}):
         ambiguous = _merge_location_copies(ambiguous, profile.get("criteria"), discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
@@ -682,10 +747,31 @@ def _move_semantic_rescues(
     still_discarded = {discard["identity_key"] for discard in discarded}
     semantic = semantic_rescues([item for item in role_discards if item.discard["identity_key"] in still_discarded],
                                 recall, criteria, taken)
-    moved = {entry["identity_key"] for entry in semantic}
+    return _move_to_queue(semantic, ambiguous, discarded, reasons)
+
+
+def _move_alternatives(
+    proposals: list[dict], kept: list[dict], ambiguous: list[dict], discarded: list[dict], reasons: Counter,
+) -> list[dict]:
+    """Fill a separate manual queue only after ordinary and semantic rescues have claimed their places."""
+    pending = {row["identity_key"] for row in discarded}
+    taken = {_requested_group(entry) for entry in (*kept, *ambiguous)}
+    additions = []
+    for entry in proposals:
+        if entry["identity_key"] not in pending:
+            continue
+        group = _requested_group(entry)
+        if group is not None and group not in taken:
+            additions.append(entry)
+            taken.add(group)
+    return _move_to_queue(additions, ambiguous, discarded, reasons)
+
+
+def _move_to_queue(additions: list[dict], ambiguous: list[dict], discarded: list[dict], reasons: Counter) -> list[dict]:
+    moved = {entry["identity_key"] for entry in additions}
     if not moved:
         return discarded
-    ambiguous.extend(semantic)
+    ambiguous.extend(additions)
     reasons.subtract(discard["reason"] for discard in discarded if discard["identity_key"] in moved)
     for reason in [reason for reason, count in reasons.items() if count <= 0]:
         del reasons[reason]

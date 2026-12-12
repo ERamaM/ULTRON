@@ -11,6 +11,7 @@ import yaml
 from ultron.cli import main
 from ultron.core import presets
 from ultron.profiles import store as profiles
+from ultron.stages import extension
 from ultron.stages import filter as filter_stage
 from ultron.storage import runs
 
@@ -261,3 +262,63 @@ def test_a_bare_role_does_not_displace_a_title_led_rescue(monkeypatch):
     _kept, ambiguous, discarded, _reasons = filter_stage.classify_postings(rows, profile, NO_AMBIGUITY_RESCUE)
     assert [entry["job"]["title"] for entry in ambiguous] == ["Supply Chain Logistics"]
     assert [entry["title"] for entry in discarded] == ["Planner II"]
+
+
+def test_an_extra_title_request_leaves_existing_semantic_reviews_unchanged():
+    rows = _rows(RELEVANT)
+    for row in rows:
+        row["candidate"] = {"source_type": "web_search", "query_bucket": "extension"}
+    before = _classify(rows)
+    assert len(before[1]) == len(RELEVANT)
+    marked = [{**row, "role_review": True} for row in rows]
+    assert _classify(marked) == before
+
+
+def test_an_explicit_role_review_rechecks_eligibility_and_does_not_change_the_profile():
+    criteria = {
+        "target_titles": ["Goldsmith"], "role_focus_terms": ["Goldsmith"],
+        "location_scope": {"preferred": ["Ireland"], "excluded_terms": ["Other Province"]},
+        "remote_policy": {"required": "any"}, "seniority": {"required": False},
+    }
+    profile = {"criteria": criteria}
+    variations = [
+        {"location": "Dublin, Ireland"},
+        {"location": "Other City | US"},
+        {"location": "Unknown City | CA"},
+        {"location": "Dublin, Ireland", "applicant_locations": "Brazil", "remote_text": "Remote"},
+        {"location": "Dublin, Ireland", "applicant_locations": "Other Province"},
+        {"location": "Dublin, Ireland", "body_text": "You must live in Australia to support our teams in Ireland."},
+        {"location": "Dublin, Ireland", "body_text": "You must be based in Ireland to support clients in Australia."},
+        {"location": "Dublin, Ireland", "body_text": "This role is open to Australian residents only.",
+         "applicant_locations": "Australia"},
+        {"location": "Dublin, Ireland", "body_text": "Your customers must live in Australia."},
+        {"location": "Dublin, Ireland", "body_text": "You will assist clients based in Australia."},
+    ]
+    rows = []
+    for n, change in enumerate(variations):
+        body = change.get("body_text", "Produce jewellery in small batches in our metals workshop.")
+        row = _row(n, "Precious Metals Artisan", body)
+        row["job"].update({"remote_text": "", **change,
+                           "body_text": f"Applications open. {body} Prepare bespoke pieces in our workshop. Apply now."})
+        row["candidate"] = {"source_type": "web_search", "query_bucket": "extension"}
+        row["role_review"] = True
+        rows.append(row)
+    before = json.dumps(profile)
+    kept, queued, rejected, reasons = filter_stage.classify_postings(rows, profile, NO_AMBIGUITY_RESCUE)
+    assert {q["identity_key"] for q in queued if q.get("role_review")} == {"id:0", "id:6", "id:8", "id:9"}
+    assert not kept and len(queued) + len(rejected) == len(rows)
+    assert sum(reasons.values()) == len(rejected)
+    assert all(q["heuristic"]["verdict"] == "discard" for q in queued)
+    assert json.dumps(profile) == before
+
+
+def test_a_change_in_semantic_sort_score_alone_preserves_a_manual_verdict():
+    rows = _rows(RELEVANT)
+    _, original, _, _ = _classify(rows)
+    _, updated, _, _ = _classify([*rows, _row(42, "Strategic Consultant", "Own the strategy practice.")])
+    key = "id:2"
+    assert original != updated
+    assert extension._reviews(original)[key] == extension._reviews(updated)[key]
+    previous = extension._reviews(original)[key]
+    next(entry for entry in updated if entry["identity_key"] == key)["job"]["body_text"] += " Conditions changed."
+    assert extension._reviews(updated)[key] != previous

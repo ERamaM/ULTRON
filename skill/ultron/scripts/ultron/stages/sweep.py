@@ -19,12 +19,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from ultron import seeds
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
-from ultron.stages import extension
+from ultron.stages import extension, title_options
 from ultron.stages.board_catalog import load_catalog_offer
 from ultron.stages.candidates import primary_candidates
 from ultron.stages.demand_snapshot import (
@@ -259,9 +260,10 @@ class _Sweep:
         self.state[_AGGREGATOR_TRIED] = sorted({*tried, *(name.casefold() for name in started)})
         self._save()
 
-    def discover(self) -> None:
+    def discover(self, options: list[dict] | None = None) -> None:
         """Run discovery when due, or restore recorded demand without querying boards already swept."""
-        self.step("discover", "discover_ats", discover_ats, _discover_input)
+        operation = discover_ats if options is None else partial(discover_ats, options=options)
+        self.step("discover", "discover_ats", operation, _discover_input)
         if "skipped" not in self.stages["discover"] or (self.out_dir / DEMAND_BOARDS_FILE).exists():
             return
         run = runs.load_run(self.run_id)
@@ -276,12 +278,12 @@ class _Sweep:
         if evaluations and "skipped" not in self.stages["fetch"]:
             self.stages["fetch"]["evaluations_cleared"] = evaluations
 
-    def save_extension(self, first_fetch: bool) -> None:
+    def save_extension(self, first_fetch: bool, options: list[dict] | None = None) -> None:
         """Attach headroom only to the initial complete pass. Later sweeps cannot replenish it."""
         fetched = self.stages["fetch"]
         if "skipped" not in fetched:
             run = runs.load_run(self.run_id)
-            self.state["extension"] = extension.allowance(run, self.out_dir, fetched) if first_fetch else {}
+            self.state["extension"] = extension.allowance(run, self.out_dir, fetched, options) if first_fetch else {}
             self._save()
 
     def _record_extension(self) -> None:
@@ -311,7 +313,7 @@ class _Sweep:
         return {**result, "fetched": len(batch.postings), "failed": len(batch.errors)}
 
 
-def run_deterministic_stages(run_id: str) -> dict[str, dict]:
+def run_deterministic_stages(run_id: str, *, suggest_titles: bool = False) -> dict[str, dict]:
     """Feeds, feed-company verification, seed coverage, ``discover ats``, ``fetch`` and ``filter`` for ``run_id``.
 
     Each stage's output is keyed by stage; a stage that did not need to run is ``{"skipped": "already_done"}``.
@@ -323,24 +325,25 @@ def run_deterministic_stages(run_id: str) -> dict[str, dict]:
         sweep.feed_companies()
         # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
         sweep.stages["seed_coverage"] = seed_rounds.coverage(runs.load_run(run_id))
-        sweep.discover()
+        options = [] if suggest_titles and first_fetch else None
+        sweep.discover(options)
         sweep.fetch()
         sweep.step("filter", "filter", filter_run)
-        sweep.save_extension(first_fetch)
+        sweep.save_extension(first_fetch, options)
         return sweep.stages
 
 
-def sweep_run(run_id: str) -> dict:
+def sweep_run(run_id: str, *, suggest_titles: bool = False) -> dict:
     """Run every deterministic stage of ``run_id`` that is due, then report the evaluation queue.
 
     Raises ``SweepRunning`` when another command holds the run's candidate inputs.
     """
     try:
-        stages = run_deterministic_stages(run_id)
+        stages = run_deterministic_stages(run_id, suggest_titles=True) if suggest_titles else run_deterministic_stages(run_id)
     except runs.RunInputBusy as exc:
         raise SweepRunning(str(exc)) from exc
     return {
-        **_next_steps(run_id),
+        **_next_steps(run_id, suggest_titles=suggest_titles),
         "stages": stages,
         "ran": [key for key, out in stages.items() if "skipped" not in out and key != "seed_coverage"],
     }
@@ -356,11 +359,15 @@ def extend_run(run_id: str, source: Path, *, recheck_keeps: bool = False, previe
         raise SweepRunning(str(exc)) from exc
 
 
-def _next_steps(run_id: str) -> dict:
+def _next_steps(run_id: str, *, suggest_titles: bool = False) -> dict:
+    run = runs.load_run(run_id)
+    budget = _Sweep(run_id).state.get("extension") or {}
+    capacity = extension.capacity(run, budget)
     pending = pending_batch(run_id, limit=0)["pending"]
     return {
         "run_id": run_id,
-        "extension_capacity": extension.capacity(runs.load_run(run_id), _Sweep(run_id).state.get("extension") or {}),
+        "extension_capacity": capacity,
+        **({"title_options": title_options.visible(budget) if capacity else []} if suggest_titles else {}),
         "evaluation_queue": {"pending": pending},
         "next": "evaluate pending" if pending else "finalize",
     }

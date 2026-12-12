@@ -192,6 +192,8 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
         evidence = posting_decision_evidence(body, excerpt, prompt_terms) | evaluation_salary_evidence(body)
         if evidence:
             item["decision_evidence"] = evidence
+        if row.get("role_review"):
+            item["role_review"] = True
         if "semantic_rescue" in row:
             item["semantic_rescue"] = str((row["semantic_rescue"] or {}).get("why") or "")
         items.append(item)

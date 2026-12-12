@@ -86,6 +86,19 @@ def _hosted_listing(vendor: str, board: str, url: str) -> bool:
             and not is_blocked_source(url) and not is_aggregator_board(url))
 
 
+def matches_listing_source(candidate: CandidateUrl, posting: AtsPosting) -> bool:
+    """Check the exact public board of a sibling Ashby or Lever opening against a matched listing."""
+    vendor, _, board = candidate.source_key.partition(":")
+    if vendor not in _HOSTS:
+        return True
+    if not _hosted_listing(vendor, board, candidate.source_url):
+        return False
+    source = candidate.source_url.rpartition("/")[0]
+    return (_hosted_listing(vendor, board, posting.apply_url)
+            and _same_board(vendor, source, posting.apply_url.rpartition("/")[0])
+            and (not posting.listing_board or _same_board(vendor, source, posting.listing_board)))
+
+
 def _complete_body(text: str) -> bool:
     return (MIN_BOARD_TEXT_CHARS <= len(text) <= MAX_BOARD_TEXT_CHARS
             and not is_challenge_text(text) and not script_placeholder(text))

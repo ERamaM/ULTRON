@@ -58,6 +58,26 @@ def applicant_location_clause(sentence: str) -> str:
     return sentence[start:purpose.start() if purpose else None].strip(" ,")
 
 
+_RESIDENTS_ONLY = re.compile(
+    r"(?:^|\b(?:role|position|job|vacancy|opening|applications?) (?:is |are )?)"
+    r"(?:open|limited|restricted|available) to ([^\n;:!?]{1,96}) residents? only\b", re.IGNORECASE,
+)
+_RESIDENCE_SUBJECT = re.compile(r"\b(?:you|candidates?|applicants?|employees?)\s*$", re.IGNORECASE)
+
+
+def applicant_residence_limits(sentences: Iterable[str]) -> list[str]:
+    """Isolate explicit residence conditions, without the location of the customers a role supports."""
+    limits = []
+    for sentence in sentences:
+        if match := _RESIDENTS_ONLY.search(sentence):
+            limits.append(match[1])
+        elif required := _REQUIRED_RESIDENCE_RE.search(sentence):
+            before = sentence[:required.start()].strip()
+            if not before or _RESIDENCE_SUBJECT.search(before):
+                limits.append(applicant_location_clause(sentence[required.start():]).rstrip(".!?"))
+    return limits
+
+
 def eligibility_quotes(sentences: Iterable[str], max_chars: int) -> tuple[list[str], bool]:
     """Return bounded complete source sentences and whether a detected quote could not fit."""
     quotes: list[str] = []

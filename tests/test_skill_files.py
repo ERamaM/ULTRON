@@ -92,7 +92,17 @@ def test_candidate_examples_separate_individual_hits_and_authorized_indexes():
     guidance = (REFERENCES / "search-workflow.md").read_text(encoding="utf-8")
     for term in ("RSS", "Atom", "job sitemap", "JSON-LD", "same host", "Never guess"):
         assert term in guidance
+    assert any("title_choice" in row for row in rows)
+    assert any(row.get("review_role") is True for row in rows)
     for row in rows:
+        if "title_choice" in row:
+            assert set(row) == {"title_choice"} and re.fullmatch(r"[a-f0-9]{16}", row["title_choice"])
+            continue
+        if "review_role" in row:
+            assert set(row) == {"url", "company", "title", "query", "review_role"}
+            assert row["review_role"] is True and row["url"].startswith("https://")
+            assert 0 < len(row["title"].strip()) <= 160
+            continue
         if "employer_index" in row:
             assert set(row) == {"url", "company", "employer_index"}
             assert row["employer_index"] is True and row["company"] and row["url"].startswith("https://")

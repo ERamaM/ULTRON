@@ -8,6 +8,7 @@ employer's name. It can only rule a board out (it names another company) or rank
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Literal, Protocol
 
 from ultron.seeds.naming import ascii_fold, company_key, core_company_words
@@ -59,6 +60,14 @@ def _reported_names(job) -> list[str]:
 def company_keys(company: str) -> set[str]:
     """The company key with and without legal forms ("acme", "acmegmbh" for "Acme GmbH")."""
     return {company_key(company), "".join(re.findall(r"[a-z0-9]+", ascii_fold(company)))} - {""}
+
+
+def observed_company_keys(company: str) -> set[str]:
+    """Preserve the complete name when transliteration would drop letters or numbers."""
+    name = unicodedata.normalize("NFKC", company).casefold()
+    if any(not c.isascii() and c.isalnum() and not ascii_fold(c) for c in name):
+        return {" ".join(name.split())}
+    return company_keys(name)
 
 
 def is_short_name(company: str) -> bool:

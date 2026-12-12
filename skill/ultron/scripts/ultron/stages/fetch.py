@@ -609,6 +609,7 @@ def _fetch_successfactors(candidate: CandidateUrl, board: str, client, pages: Su
 def fetch_posting(
     candidate: CandidateUrl, client, allowed_domains: list[str], *,
     successfactors_pages: SuccessFactorsPages | None = None, robots: RobotsCache | None = None,
+    use_hints: bool = True,
 ) -> PostingFetch:
     """Fetch and extract one candidate posting, with the vendor API enrichers and fallbacks ``fetch`` uses.
 
@@ -670,7 +671,7 @@ def fetch_posting(
         if job is None:
             return PostingFetch(error={"url": url, "error": reason, "status": status})
         return PostingFetch(job=job, ats_fingerprint=True, final_url=normalize_url(final_url))
-    result = _extract_page(candidate, client, allowed_domains, (status, final_url, html))
+    result = _extract_page(candidate, client, allowed_domains, (status, final_url, html), use_hints=use_hints)
     result.final_url = normalize_url(final_url)
     return result
 
@@ -697,7 +698,8 @@ def _spell_workday_url(job: ExtractedJob, url: str) -> None:
         job.location = place
 
 
-def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], page_data: tuple) -> PostingFetch:
+def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], page_data: tuple, *,
+                  use_hints: bool = True) -> PostingFetch:
     """Parse a fetched posting page, enrich it from the vendor API and settle its apply URL."""
     url = candidate.normalized_url
     status, final_url, html = page_data
@@ -713,7 +715,7 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
         "remote_hint": candidate.ats_remote_hint,
     }
     try:
-        job = parse_ats_page(page, ats_hints=ats_hints)
+        job = parse_ats_page(page, ats_hints=ats_hints if use_hints else None)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return PostingFetch(error={"url": url, "error": f"extract_failed: {exc!r}"})
     job.title, job.company, job.location = clean_text(job.title), clean_text(job.company), clean_text(job.location)

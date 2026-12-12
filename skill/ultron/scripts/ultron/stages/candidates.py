@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlparse
@@ -9,6 +10,8 @@ from urllib.parse import urlparse
 from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
+from ultron.core.discovery.demand import RoleFamilyTitles
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX, Opening
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.urls import feed_link_kind, is_aggregator_board, is_aggregator_host, is_aggregator_name
 from ultron.core.job_identity import canonical_job_identity
@@ -16,7 +19,7 @@ from ultron.core.models import CandidateUrl
 from ultron.core.text_clean import clean_text
 from ultron.infra.urlpolicy import URLRejected, admit_url
 from ultron.seeds import Proposal, load_inventory
-from ultron.stages.expansion import record_aggregator_employers
+from ultron.stages.expansion import first_party_site, record_aggregator_employers
 from ultron.storage import runs
 
 # ``search_pass`` of an agent web hit: its query is one of the run's stored ``query_plan`` strings, or any other
@@ -70,7 +73,7 @@ def add_candidates(run_id: str, path: Path) -> dict:
     rows = runs.read_jsonl(path)
     with runs.lock_candidate_inputs(run_id) as out_dir:
         result = _add_candidates(run, out_dir, rows)
-        runs.mark_stage(run_id, "candidates")
+        runs.mark_stage(run_id, "candidates", web_inputs_changed=bool(result["added"] or result["seed_proposals"]))
         return result
 
 
@@ -114,8 +117,65 @@ def _is_listing(candidate: CandidateUrl, posting_confirmed: bool) -> bool:
     )
 
 
+def _index_proposal(
+    row: dict, url: str, sites: set[str], proposals: list[dict],
+) -> str:
+    """Record one explicitly submitted directory per employer, without promoting it to a posting."""
+    company = clean_text(row.get("company"))
+    parts = urlparse(url)
+    if row["employer_index"] is not True or row.get("posting_confirmed") is True or not company:
+        return "rejected"
+    if not parts.path.strip("/") or parts.params or parts.port not in {None, 443} or urlparse(normalize_url(url)).query:
+        return "rejected"
+    page = parts._replace(query="", fragment="").geturl()
+    site = first_party_site(page, company)
+    if not site:
+        return "rejected"
+    if site in sites:
+        return "duplicates"
+    sites.add(site)
+    proposals.append({**asdict(Proposal(company=company, careers_url=page)), "employer_index": True})
+    return "listings"
+
+
+def primary_candidates(rows: list[dict]) -> list[dict]:
+    """Rows supplied directly or by a board or feed, excluding links discovery itself can rebuild."""
+    return [row for row in rows if row.get("source_type") != EMPLOYER_INDEX]
+
+
+def unmatched_openings(rows: list[dict], seen: set[str]) -> list[dict]:
+    """Retain a derived candidate only until the run has a direct source for its posting."""
+    return [row for row in rows if row.get("source_type") == EMPLOYER_INDEX and candidate_identity(row) not in seen]
+
+
+def employer_candidates(
+    pages: list[tuple[str, tuple[Opening, ...]]], titles: RoleFamilyTitles, seen: set[str], *, per_site: int,
+) -> list[CandidateUrl]:
+    """Unverified links that name this role family, without inherited board evidence or query attribution."""
+    candidates = []
+    for company, openings in pages:
+        count = 0
+        for url, title in openings:
+            if count >= per_site:
+                break
+            key = canonical_job_identity(url).identity_key
+            if key in seen or not titles.matches(title) or hit_drop_reason(url):
+                continue
+            seen.add(key)
+            count += 1
+            query_id = hashlib.sha256(key.encode()).hexdigest()[:16]
+            candidates.append(CandidateUrl(
+                query_id=f"employer:{query_id}", query="", source_url=url, normalized_url=url, domain=domain_of(url),
+                hit_title=title, company_hint=company, source_type=EMPLOYER_INDEX, source_key=EMPLOYER_INDEX,
+                source_label="Employer careers page",
+            ))
+    return candidates
+
+
 def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
-    existing = runs.read_jsonl(out_dir / "candidates.jsonl")
+    previous = runs.read_jsonl(out_dir / "candidates.jsonl")
+    existing = primary_candidates(previous)
+    hints = {candidate_identity(r): r.get("hit_title") for r in previous if r.get("source_type") == EMPLOYER_INDEX}
     seen_candidates = {candidate_identity(row) for row in existing}
     # A later hit can confirm an opening at a URL initially seen as an index.
     seen_listings: set[str] = set()
@@ -123,19 +183,23 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
     proposals_path = out_dir / runs.SEARCH_PROPOSALS_FILE
     previous_proposals = runs.read_jsonl(proposals_path)
     proposed = {(r.get("ats"), r.get("board")) for r in previous_proposals}
+    sites = {first_party_site(str(r.get("careers_url") or ""), str(r.get("company") or ""))
+             for r in previous_proposals if r.get("employer_index") is True}
     plan = {str(query).strip() for query in run.get("query_plan") or []}
 
     added: list[CandidateUrl] = []
-    duplicates = listings = 0
-    dropped = dict.fromkeys(("blocked", "rejected", "aggregator"), 0)
+    counts = dict.fromkeys(("blocked", "rejected", "aggregator", "duplicates", "listings"), 0)
     aggregator_companies: dict[str, str] = {}  # employer name -> the hit's title
     new_proposals: list[dict] = []
     for row in rows:
         url = str(row.get("url") or "").strip() if isinstance(row, dict) else ""
         drop = hit_drop_reason(url)
         if drop:
-            dropped[drop] += 1
+            counts[drop] += 1
             _record_aggregator_company(aggregator_companies, row, drop)
+            continue
+        if "employer_index" in row:
+            counts[_index_proposal(row, url, sites, new_proposals)] += 1
             continue
         title = clean_text(row.get("title"))
         company = clean_text(row.get("company"))
@@ -159,12 +223,14 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
         identity = candidate_identity(candidate.model_dump())
         listing = _is_listing(candidate, row.get("posting_confirmed") is True)
         if identity in seen_candidates or (listing and identity in seen_listings):
-            duplicates += 1
+            counts["duplicates"] += 1
         elif listing:
             seen_listings.add(identity)
-            listings += 1
+            counts["listings"] += 1
         else:
             seen_candidates.add(identity)
+            if not candidate.hit_title and hints.get(identity):
+                candidate.hit_title = hints[identity]
             added.append(candidate)
         # A retry can still owe the board proposal for a previously saved candidate.
         if proposal := _search_proposal(candidate, listing, known_seeds, proposed):
@@ -173,8 +239,9 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
     if new_proposals:
         runs.write_jsonl(proposals_path, [*previous_proposals, *new_proposals])
     if added or not (out_dir / "candidates.jsonl").is_file():
-        runs.write_jsonl(out_dir / "candidates.jsonl", [*existing, *added])
+        runs.write_jsonl(out_dir / "candidates.jsonl", [*existing, *added, *unmatched_openings(previous, seen_candidates)])
     record_aggregator_employers(out_dir, aggregator_companies)  # the sweep tries their own boards
-    return {"added": len(added), "duplicates": duplicates, "rejected": dropped["rejected"], "listings": listings,
-            "blocked": dropped["blocked"], "seed_proposals": len(new_proposals), "aggregator_listings": dropped["aggregator"],
+    return {"added": len(added), "duplicates": counts["duplicates"], "rejected": counts["rejected"],
+            "listings": counts["listings"],
+            "blocked": counts["blocked"], "seed_proposals": len(new_proposals), "aggregator_listings": counts["aggregator"],
             "aggregator_companies": sorted(aggregator_companies, key=str.casefold)[:AGGREGATOR_COMPANIES_SHOWN]}

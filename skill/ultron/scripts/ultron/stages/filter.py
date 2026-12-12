@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.semantic_recall import RecallMatch, SemanticRecall
 from ultron.core.decision.unit import characterize_job, load_allowed_domains, profile_role_terms
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
 from ultron.core.ranker.final_rows import normalize_title_for_dedup
@@ -298,14 +299,16 @@ def _take_rescues(
 
 
 def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize) -> dict | None:
-    """A web-search posting on a site outside the ATS allowlist that passes every other check, for the agent.
+    """A web or employer-site posting outside the ATS allowlist that passes every other check, for the agent.
 
     Employers in some sectors (public hospitals, say) publish on their own sites or local boards, so a web find
     there is sent to the agent as a rescued discard instead of being dropped. Its heuristic verdict stays
     ``discard``: without an agent verdict it is still discarded. Aggregator pages are never rescued.
     """
     candidate = row.get("candidate") or {}
-    if reason != "outside_ats_allowlist" or candidate.get("source_type") != "web_search" or is_aggregator_host(job.domain):
+    if reason != "outside_ats_allowlist" or candidate.get("source_type") not in {"web_search", EMPLOYER_INDEX}:
+        return None
+    if is_aggregator_host(job.domain):
         return None
     second = characterize()
     if second["pipeline_characterization"]["outcome"] == "discard":

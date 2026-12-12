@@ -468,3 +468,16 @@ def test_invalid_feed_description_link_preserves_valid_rows(capsys):
     assert {first, sibling, second} <= {row["normalized_url"] for row in candidates}
     errors = runs.read_jsonl(runs.run_dir(run_id) / "feed_errors.jsonl")
     assert any(row["error"] == "invalid_feed_url" and row["source"] == "arbeitnow" for row in errors)
+
+
+def test_feed_candidate_replaces_the_derived_link_and_preserves_other_employer_openings():
+    run_id = _new_run(make_handler())
+    feeds_stage.discover_feeds(run_id)
+    path = runs.run_dir(run_id) / "candidates.jsonl"
+    original = runs.read_jsonl(path)
+    hit = original[0]
+    shared = {**hit, "source_type": "employer_index", "source_key": "employer_index"}
+    other = {**shared, "source_url": "https://example.org/jobs/2005", "normalized_url": "https://example.org/jobs/2005"}
+    runs.write_jsonl(path, [shared, other])
+    feeds_stage.discover_feeds(run_id)
+    assert runs.read_jsonl(path) == [*original, other]

@@ -40,6 +40,7 @@ from ultron.stages.board_leads import LEAD_SOURCE_TYPE
 from ultron.stages.board_listing import board_listing_fields
 from ultron.stages.board_sweep import BoardFetch, sweep_boards
 from ultron.stages.candidates import candidate_identity as _identity
+from ultron.stages.candidates import employer_candidates, primary_candidates
 from ultron.stages.demand_snapshot import (
     BOARD_REPORT_FILE,
     DEMAND_BOARDS_FILE,
@@ -698,7 +699,7 @@ def discover_ats(run_id: str) -> dict:
     # Employer expansion: boards that this run's role-family web hits and feed postings point to are verified and
     # swept first (demand-pull), ahead of speculative seeds.
     titles = RoleFamilyTitles.from_profile(profile)
-    run_candidates = runs.read_jsonl(out_dir / "candidates.jsonl")
+    run_candidates = primary_candidates(runs.read_jsonl(out_dir / "candidates.jsonl"))
     demand = (demand_board_keys(run_candidates, titles) | _saved_demand(out_dir)
               | recover_legacy_feed_demand(out_dir, run, run_candidates)
               | legacy_report_demand_snapshot(out_dir, run, run_candidates))
@@ -770,14 +771,17 @@ def discover_ats(run_id: str) -> dict:
 
     # Keep candidates added by other stages (web search, feeds); ATS rows are rebuilt on every run.
     # A feed row for a posting this run also found through its ATS board yields to the ATS row.
-    previous = runs.read_jsonl(out_dir / "candidates.jsonl")
+    previous = primary_candidates(runs.read_jsonl(out_dir / "candidates.jsonl"))
     ats_identities = {_identity(c.model_dump()) for c in candidates}
     kept_rows = [
         r for r in previous
         if r.get("source_type") != "ats_api"
         and not (str(r.get("source_type") or "").startswith("feed:") and _identity(r) in ats_identities)
     ]
-    merged = [*candidates, *kept_rows]
+    seen = ats_identities | {_identity(row) for row in kept_rows}
+    openings = employer_candidates(search.openings, titles, seen, per_site=min(per_seed, settings["max_requests_per_host"]))
+    suggestions = employer_candidates(search.suggestions, titles, seen, per_site=5)
+    merged = [*candidates, *kept_rows, *openings]
     runs.write_jsonl(out_dir / "candidates.jsonl", merged)
     runs.write_jsonl(out_dir / "seed_errors.jsonl", errors)
     runs.write_jsonl(out_dir / BOARD_REPORT_FILE, board_report)
@@ -817,6 +821,9 @@ def discover_ats(run_id: str) -> dict:
         "seeds_deprioritized": yield_stats["deprioritized"],
         "seeds_exploration_reserved": yield_stats["exploration_reserved"],
         "seeds_tail_reserved": yield_stats["tail_reserved"],
+        "employer_openings": len(openings),
+        "employer_leads": [{"url": c.source_url, "title": c.hit_title, "company": c.company_hint}
+                           for c in suggestions[:20]],
         "search_proposals_verified": search.verified,
         "search_proposals_added": search.added,
         "demand_boards": len(demand),

@@ -58,6 +58,26 @@ def is_challenge_text(visible: str) -> bool:
     )
 
 
+_CHALLENGE_TITLES = frozenset({
+    "attention required", "just a moment", "one more step", "security check",
+    "client challenge", "verify you are human", "checking your browser",
+})
+_CHALLENGE_INSTRUCTIONS = ("verify you are human", "checking your browser", "complete the captcha")
+
+
+def strict_challenge_html(html: str) -> bool:
+    """Confirm an interstitial before quarantining its host across stages."""
+    if not html.lstrip().startswith("<"):
+        return False
+    visible = html_to_text(html)
+    if not is_challenge_text(visible):
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    title = " ".join(soup.title.get_text().lower().split()) if soup.title else ""
+    title = title.partition("|")[0].rstrip(".!?… ")
+    return title in _CHALLENGE_TITLES or visible.lower().removeprefix("please ").startswith(_CHALLENGE_INSTRUCTIONS)
+
+
 _BLOCK_TAGS = frozenset({
     "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "footer", "form",
     "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",

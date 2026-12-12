@@ -201,11 +201,12 @@ def test_ats_api_custom_domain_posting_is_kept():
     assert discarded.get("a") != "outside_ats_allowlist"
 
 
-def test_web_search_custom_domain_kept_only_with_fingerprint():
+@pytest.mark.parametrize("source", ["web_search", "employer_index"])
+def test_web_search_custom_domain_kept_only_with_fingerprint(source):
     url = "https://www.example-corp.com/careers/1"
     discarded = _filter_rows([
-        {"candidate": {"source_type": "web_search"}, "job": _job("en-positive-shape-01", url), "identity_key": "plain"},
-        {"candidate": {"source_type": "web_search"}, "job": _job("en-positive-shape-01", url), "identity_key": "fp",
+        {"candidate": {"source_type": source}, "job": _job("en-positive-shape-01", url), "identity_key": "plain"},
+        {"candidate": {"source_type": source}, "job": _job("en-positive-shape-01", url), "identity_key": "fp",
          "ats_fingerprint": True},
         {"candidate": {"source_type": "feed:remotive"}, "job": _job("en-positive-shape-01", url), "identity_key": "feed"},
     ])

@@ -11,11 +11,11 @@ from threading import Event
 import httpx
 import pytest
 
+from ultron.core.extractors.text import strict_challenge_html
 from ultron.infra.host_quarantine import HostQuarantine
 from ultron.infra.http_errors import HostBlocked, RequestBudgetExceeded, SourceChallenge
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
-from ultron.stages.fetch import _strict_challenge_html
 from ultron.storage import runs
 
 
@@ -71,7 +71,7 @@ def test_host_with_pending_attempt_is_refused_by_another_client(strict_run, chal
                 return httpx.Response(200, text="<html><head><title>Attention required</title></head><body>Please verify you are human.</body></html>")
         return httpx.Response(200, json={"ok": True})
 
-    with (_client(strict_run, handle, challenge_detector=_strict_challenge_html) as first,
+    with (_client(strict_run, handle, challenge_detector=strict_challenge_html) as first,
           _client(strict_run, handle) as second,
           ThreadPoolExecutor(max_workers=1) as executor):
         if challenge:

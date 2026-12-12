@@ -14,6 +14,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
 from ultron.core.discovery.blocked_sources import is_blocked_host
+from ultron.core.discovery.employer_links import Opening
 from ultron.core.feeds.urls import fetch_page_links
 from ultron.core.models import AtsBoardSeed
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
@@ -101,6 +102,7 @@ class VerifyResult:
     jobs: tuple = field(default=(), repr=False, compare=False)
     # For ``ownership_unknown`` / ``wrong_tenant``: the guessed board that answered ({ats, board, postings}).
     candidate: dict | None = None
+    openings: tuple[Opening, ...] = field(default=(), repr=False, compare=False)
 
 
 # Guessed boards not proven to be the proposal's are still stored (their postings are real and every result's
@@ -254,15 +256,17 @@ def verify_proposal(
     ``include_content`` lists a Greenhouse board with its postings' text, for a caller that hands the verified
     board's postings on to ``discover`` (``VerifyResult.jobs``) instead of having it listed again.
     """
+    openings: tuple[Opening, ...] = ()
+
     def unresolved(reason: str) -> VerifyResult:
-        return VerifyResult(p, "unresolved", None, 0, reason)
+        return VerifyResult(p, "unresolved", None, 0, reason, openings=openings)
 
     def budget_exhausted() -> VerifyResult:
         """Stop on the global budget, keeping a guessed board that already answered (stored tagged, unconfirmed)."""
         if doubtful is None:
             return unresolved("budget_exhausted")
         _rank, _verdict, candidate, seed = doubtful
-        return VerifyResult(p, "unresolved", seed, candidate["postings"], "budget_exhausted", candidate=candidate)
+        return VerifyResult(p, "unresolved", seed, candidate["postings"], "budget_exhausted", candidate=candidate, openings=openings)
 
     successfactors = p.ats.strip().lower() == SUCCESSFACTORS_VENDOR
     pairs: list[tuple[str, str]] = []
@@ -403,7 +407,7 @@ def verify_proposal(
                 continue
             if source_url:
                 seed.source_url = source_url
-            return VerifyResult(p, "verified", seed, len(jobs), "", tuple(jobs))
+            return VerifyResult(p, "verified", seed, len(jobs), "", tuple(jobs), openings=openings)
         return None
 
     found = probe(pairs, "explicit" if has_explicit else "guess")
@@ -450,6 +454,8 @@ def verify_proposal(
             boards = linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
             found = None
             if pages.page is not None:  # a vendor serving the employer's own host outranks other boards it links
+                if include_content:
+                    openings = pages.openings(p)
                 page_url, html = pages.page
                 shown = page_posting_urls(page_url, html)
                 served = custom_domain_boards(p.company, page_url, html, linked=frozenset(ats for ats, _ in boards))
@@ -476,7 +482,7 @@ def verify_proposal(
     if doubtful is not None:
         _rank, verdict, candidate, seed = doubtful
         reason = "wrong_tenant" if verdict == "wrong_tenant" else "ownership_unknown"
-        return VerifyResult(p, "unresolved", seed, candidate["postings"], reason, candidate=candidate)
+        return VerifyResult(p, "unresolved", seed, candidate["postings"], reason, candidate=candidate, openings=openings)
     if invalid:
         return unresolved("invalid_board")
     if unsupported:

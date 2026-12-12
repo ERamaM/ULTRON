@@ -117,3 +117,47 @@ def test_a_write_cut_inside_a_multibyte_character_keeps_the_finished_outcomes(tm
     assert list(fetch_progress.load_progress(tmp_path)) == ["a"]
     fetch_progress.record_posting(tmp_path, "c", {"title": "Diseño"})
     assert list(fetch_progress.load_progress(tmp_path)) == ["a", "c"]
+
+
+@pytest.mark.parametrize("old_status", [200, 404])
+@pytest.mark.parametrize("old_source", ["feed:alpha", "employer_index"])
+def test_resume_after_replacing_a_source_keeps_only_compatible_progress(old_status, old_source, monkeypatch):
+    first, unchanged, stop = _web(3)
+    old = first.model_copy(update={"source_type": old_source, "source_key": old_source})
+    replacement = first.model_copy(update={"source_type": "feed:replacement", "source_key": "feed:replacement"})
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /internal")
+        if request.url.path == "/job/1" and asked.count("/job/1") == 1:
+            return httpx.Response(old_status, text=PAGE)
+        return httpx.Response(200, text=PAGE)
+
+    run_id, out = _run(handler, [old, unchanged, stop])
+    record = fetch_progress.record_posting
+
+    def stop_after_two(directory, identity, posting):
+        record(directory, identity, posting)
+        if len(fetch_progress.load_progress(directory)) == 3:
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fetch_progress, "record_posting", stop_after_two)
+        save_error = fetch_progress.record_error
+
+        def stop_after_error(directory, identity, error):
+            save_error(directory, identity, error)
+            if len(fetch_progress.load_progress(directory)) == 3:
+                raise KeyboardInterrupt
+
+        patch.setattr(fetch_progress, "record_error", stop_after_error)
+        with pytest.raises(KeyboardInterrupt):
+            fetch(run_id)
+    runs.write_jsonl(out / "candidates.jsonl", [replacement, unchanged, stop])
+    assert fetch(run_id)["resumed"] == 2
+    assert (asked.count("/job/1"), asked.count("/job/2"), asked.count("/job/3")) == (2, 1, 1)
+    assert [r["candidate"]["source_type"] for r in runs.read_jsonl(out / "postings.jsonl")] == [
+        "feed:replacement", "web_search", "web_search",
+    ]

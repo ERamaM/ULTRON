@@ -767,9 +767,10 @@ class HttpClient:
     # -- public API ------------------------------------------------------
 
     def get_text(self, url: str, *, allowed_domains: tuple[str, ...] = (),
-                 retry_rate_limited: bool = True) -> tuple[int, str, str]:
-        """Return status, URL and text. Set ``retry_rate_limited=False`` to handle a 429 immediately."""
-        return self._fetch("GET", url, None, allowed_domains=allowed_domains, retry_rate_limited=retry_rate_limited)
+                 retry_rate_limited: bool = True, follow_redirects: bool = True) -> tuple[int, str, str]:
+        """Return status, URL and text, optionally stopping at the first redirect or rate limit."""
+        return self._fetch("GET", url, None, allowed_domains=allowed_domains, retry_rate_limited=retry_rate_limited,
+                           follow_redirects=follow_redirects)
 
     def request_text(
         self, url: str, timeout: float | None = None, *,

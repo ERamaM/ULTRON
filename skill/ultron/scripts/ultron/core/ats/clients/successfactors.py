@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
@@ -17,9 +16,9 @@ from ultron.core.ats.clients.base import AtsClientError, AtsPosting
 from ultron.core.ats.successfactors_host import SUCCESSFACTORS_VENDOR, successfactors_host
 from ultron.infra.http_errors import HostBlocked, HttpError
 from ultron.infra.net import USER_AGENT, HttpClient
+from ultron.infra.robots import ROBOTS_BYTES, request_interval
 from ultron.infra.urlpolicy import URLRejected
 
-_ROBOTS_BYTES = 512_000
 _SITEMAP_BYTES = 2_000_000
 _JOB_BYTES = 5_000_000
 _MAX_ENTRIES = 1_500
@@ -51,16 +50,6 @@ def _job_url(url: str, host: str) -> bool:
             and parts.path.count("/") == path.count("/"))
 
 
-def _polite_interval(robots: Protego) -> float:
-    rate = robots.request_rate(USER_AGENT)
-    if robots.visit_time(USER_AGENT) is not None or (rate and (rate.start_time or rate.end_time or rate.requests <= 0)):
-        raise AtsClientError("successfactors_robots_schedule")
-    interval = max(robots.crawl_delay(USER_AGENT) or 0, rate.seconds / rate.requests if rate else 0)
-    if not math.isfinite(interval) or interval > 60:
-        raise AtsClientError("successfactors_robots_schedule")
-    return interval
-
-
 def _parse_sitemap(text: str, host: str, robots: Protego) -> dict[str, _Listing]:
     try:
         root = ET.fromstring(text, forbid_dtd=True)
@@ -83,14 +72,17 @@ def _parse_sitemap(text: str, host: str, robots: Protego) -> dict[str, _Listing]
 def _listings(client: VendorScopedClient, timeout: float | None) -> dict[str, _Listing]:
     host = client.exact_host
     origin = f"https://{host}"
-    rules = client.request_text(f"{origin}/robots.txt", timeout=timeout, max_bytes=_ROBOTS_BYTES)
+    rules = client.request_text(f"{origin}/robots.txt", timeout=timeout, max_bytes=ROBOTS_BYTES)
     if not rules.strip() or "<html" in rules[:512].casefold():
         raise AtsClientError("invalid_successfactors_robots")
     robots = Protego.parse(rules)
     sitemap = f"{origin}/sitemap.xml"
     if not all(robots.can_fetch(url, USER_AGENT) for url in (sitemap, f"{origin}/job/")):
         raise AtsClientError("successfactors_robots_disallows_board")
-    client.require_host_interval(_polite_interval(robots))
+    interval = request_interval(robots)
+    if interval is None:
+        raise AtsClientError("successfactors_robots_schedule")
+    client.require_host_interval(interval)
     text = client.request_text(sitemap, timeout=timeout, max_bytes=_SITEMAP_BYTES)
     return _parse_sitemap(text, host, robots)
 

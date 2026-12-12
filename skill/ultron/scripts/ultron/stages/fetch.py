@@ -29,6 +29,7 @@ from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.discovery.employer_links import EMPLOYER_INDEX
+from ultron.core.discovery.localized_queries import explicit_local_titles
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
 from ultron.core.extractors.base import (
@@ -55,7 +56,7 @@ from ultron.infra.net import HttpClient, URLRejected, top_hosts
 from ultron.infra.robots import RobotsCache
 from ultron.infra.urlpolicy import admit_url
 from ultron.seeds.inventory import successfactors_inventory_hosts
-from ultron.stages import fetch_progress, http_factory
+from ultron.stages import fetch_progress, http_factory, title_options
 from ultron.stages.board_listing import (
     BOARD_LISTING_FIELDS,
     MIN_BOARD_TEXT_CHARS,
@@ -836,6 +837,7 @@ def fetch(run_id: str) -> dict:
 
     # The profile's role family first: if ``max_pages`` is hit, the least relevant candidates are the ones capped.
     queue = deque(fetch_order(unique, RoleFamilyTitles.from_profile(run.get("profile_snapshot")).matches))
+    local_titles = explicit_local_titles(run.get("profile_snapshot") or {})
     done = fetch_progress.load_progress(out_dir)  # outcomes of an earlier fetch of this run that was cut short
     resumed = 0
     deferred: set[str] = set()
@@ -934,6 +936,8 @@ def fetch(run_id: str) -> dict:
             fetch_progress.record_error(out_dir, checkpoint, result.error)
             continue
         postings.append(posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
+        if origin := title_options.local_title_evidence(candidate, result.job, local_titles):
+            postings[-1]["local_title_evidence"] = origin
         fetch_progress.record_posting(out_dir, checkpoint, postings[-1])
 
     recovered: set[int] = set()

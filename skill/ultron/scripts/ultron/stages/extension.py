@@ -14,11 +14,10 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from ultron.core.decision.unit import load_allowed_domains
-from ultron.core.discovery.employer_routes import confirms_employer_detail
 from ultron.core.extractors.text import strict_challenge_html
 from ultron.core.feeds.urls import SHORTENER_DOMAINS
 from ultron.core.job_identity import canonical_job_identity
-from ultron.core.models import CandidateUrl, ExtractedJob
+from ultron.core.models import CandidateUrl
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.host_gate import normalize_host
 from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
@@ -26,7 +25,6 @@ from ultron.infra.net import TOP_HOSTS_REPORTED, HttpClient, top_hosts
 from ultron.infra.robots import RobotsCache
 from ultron.stages import candidates, fetch, http_factory, title_options
 from ultron.stages.candidates import MAX_EXTENSION_LINKS
-from ultron.stages.expansion import first_party_site
 from ultron.stages.filter import classify_postings
 from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies
 from ultron.storage import extension_recovery, run_publication, runs
@@ -261,17 +259,6 @@ def _fetch_extra(item: CandidateUrl, client: HttpClient, allowed: list[str], pag
         return fetch.PostingFetch(error={"url": url, "error": f"{exc.scope}_budget_exhausted"})
 
 
-def _corroborated(item: CandidateUrl, job: ExtractedJob) -> bool:
-    # Search hints and a guessed company name from the domain are not independent page evidence.
-    sources = job._field_provenance
-    return (
-        sources.get("company") in {"jsonld", "microdata", "selector", "meta_og"}
-        and sources.get("title") not in {None, "ats_hint", "unknown"}
-        and bool(first_party_site(item.normalized_url, job.company))
-        and confirms_employer_detail(job, item.hit_title)
-    )
-
-
 def visit(run: dict, directory: Path, budget: dict, batch: Batch) -> dict:
     """Check individual new openings with the sweep's vendor spend, robots rules and host quarantine."""
     denied = _previous_denials(directory, budget)
@@ -297,7 +284,7 @@ def _visit_links(batch: Batch, client: HttpClient, denied: set[str]) -> dict:
         if result.job is not None:
             original = batch.rechecks.get(key, item)
             row = fetch.posting_row(original, result.job, key, ats_fingerprint=result.ats_fingerprint)
-            employer = key not in batch.rechecks and _corroborated(item, result.job)
+            employer = key not in batch.rechecks and title_options.confirms_employer(item, result.job)
             if employer:
                 row["confirmed_extension"] = True
             if key in batch.role_reviews and title_options.confirms_role_title(item, result.job, employer=employer):

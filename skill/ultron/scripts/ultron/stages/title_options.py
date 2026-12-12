@@ -33,6 +33,7 @@ from ultron.core.text_clean import clean_text
 from ultron.seeds.ownership import observed_company_keys
 from ultron.stages.board_listing import matches_listing_source
 from ultron.stages.candidates import candidate_identity, hit_drop_reason, is_listing, web_candidate
+from ultron.stages.expansion import first_party_site
 from ultron.stages.filter import names_excluded_level
 
 MAX_OPTIONS = 300
@@ -191,6 +192,30 @@ def resolve(rows: list, budget: dict) -> list:
     if count > MAX_ROLE_REVIEWS:
         raise ValueError(f"At most {MAX_ROLE_REVIEWS} role reviews in one extension")
     return resolved
+
+
+def confirms_employer(item: CandidateUrl, job: ExtractedJob) -> bool:
+    """Check independent job and organization evidence on the named employer’s own site."""
+    sources = job._field_provenance
+    return (
+        sources.get("company") in {"jsonld", "microdata", "selector", "meta_og"}
+        and sources.get("title") not in {None, "ats_hint", "unknown"}
+        and bool(first_party_site(item.normalized_url, job.company))
+        and confirms_employer_detail(job, item.hit_title)
+    )
+
+
+def local_title_evidence(item: CandidateUrl, job: ExtractedJob, titles: tuple[str, ...]) -> str:
+    """Identify a corroborated, active local title while the page's field provenance is still available."""
+    if not titles or not item.hit_title or not find_terms(job.title, titles):
+        return ""
+    if (item.source_type != "web_search" or item.query_bucket == "extension" or item.unverified_employer
+            or not item.normalized_url.startswith("https://") or not _short(job.title)):
+        return ""
+    employer = confirms_employer(item, job)
+    if not confirms_role_title(item, job, employer=employer):
+        return ""
+    return "employer" if employer else "ats"
 
 
 def _active_evidence(job: ExtractedJob) -> bool:

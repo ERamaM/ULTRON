@@ -562,6 +562,10 @@ the profile's exclusions. Use either format, one entry per line.
   and employer, with application evidence or a recent verified posting date. The extra review
   applies only to a role mismatch after the other checks pass. Existing matches keep their
   usual review path.
+- The first sweep can already have up to 12 extra role reviews for explicit
+  `query_templates.localized_titles` on corroborated web hits. Give the exact posting title and
+  company when submitting hits. Do not resubmit those links for extension. The initial reviews
+  leave all 12 extension nominations available.
 - In `evaluate pending`, a `role_review` item remains discarded without your decision. Judge the
   work described in the body against the original profile. Check duties, seniority, location,
   restrictions, languages and current availability. Discard jobs that only sound similar and

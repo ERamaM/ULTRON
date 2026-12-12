@@ -185,16 +185,18 @@ Quick search and Full sweep use a few early queries to find employer careers pag
 region and `criteria.sectors` where supplied. The plan also uses general job searches and ATS site
 scopes when available.
 
-Quick search and Full sweep also include local-language queries when the preferred or eligible
-regions identify a supported market. Add authentic local role names to
-`query_templates.localized_titles` when drafting or editing profiles for markets such as Spain,
-Mexico, Germany, or France. Local wording is especially helpful for specialized roles such as
-industrial R&D or healthcare. For example, use `[Ingeniero de Desarrollo de Producto, Ingeniero de
-Procesos I+D]` for a Spanish materials profile. Include only titles that name the target role.
-When employers use a distinct compound or shortened title for the same role, include that wording
-in `criteria.role_focus_terms` as well. For example, `Mechanikentwickler` is an alternative to
-`Entwicklungsingenieur Mechanik`. This lets the board filter recognize the compound in longer
-postings, even when the full posting title differs from a search title.
+For any market, put up to three strong local names of the agreed role first in
+`query_templates.localized_titles`. Use the words employers put in titles. Preserve specialization,
+licensing and level. For example, a materials profile might use `Ingeniero de Desarrollo de Producto`.
+Omit guesses and related professions. These are discovery terms. They do not change the accepted
+roles or the candidate's languages.
+
+Quick and Full generate additional local wording in supported markets. Elsewhere, if languages
+are left to inference, up to three literal names can use spare queries or replace repeated site
+variants of one phrase. A search explicitly restricted to English skips the local names. Check
+both plans. In Full, a corroborated web result matching a declared title can also reach the end of
+the review queue when it would otherwise fail on role. It needs your judgment. Add a term to
+`criteria.role_focus_terms` only if it independently describes work the user accepts.
 
 If the candidate confirms a complete list of their workplace languages, set
 `criteria.spoken_languages` to lowercase ISO 639-1 codes such as `[en, es]`. Omit it when the list is incomplete or unknown. The deterministic filter checks explicit requirements for supported language names in English posting text. Language levels still require evaluation of the evidence. Without the list, when the location scope names a market such as Spain, Germany, France, Portugal or Italy, finalize marks a kept posting `unsure` when it requires a language other than English or that market's language.

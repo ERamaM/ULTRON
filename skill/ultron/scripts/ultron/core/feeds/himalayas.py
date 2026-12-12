@@ -5,8 +5,11 @@ Himalayas asks for its ``applicationLink`` unchanged and a visible link to the p
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
+from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.extractors.text import html_to_text
 from ultron.core.feeds.attribution import listing_url
 
@@ -15,6 +18,20 @@ from ultron.core.feeds.attribution import listing_url
 WORK_MODE = "Remote"
 # Where a Himalayas job carries its application link, in order of preference; ``guid`` (its Himalayas page) last.
 URL_FIELDS = ("applicationLink", "url", "applyUrl", "applicationUrl", "guid")
+
+
+def same_job_links(application: str, listing: object) -> bool:
+    """Bind the unmodified application URL to the API's credited, provider-hosted job page."""
+    if not isinstance(listing, str):
+        return False
+    for url in (application, listing):
+        if not url.startswith("https://himalayas.app/") or len(url) > 2048 or "\\" in url or "#" in url:
+            return False
+        if any(ord(c) <= 32 or ord(c) == 127 for c in url):
+            return False
+        if not re.fullmatch(r"/companies/[\w-]+/jobs/[\w-]+/?", urlsplit(url).path):
+            return False
+    return normalize_url(application) == normalize_url(listing)
 
 
 def _text(value: object) -> str:
@@ -36,13 +53,16 @@ def _location(item: dict) -> str:
     return _text(places or item.get("location"))
 
 
-def _posted(value: object) -> str:
+def _date(value: object, *, deadline: bool = False) -> str:
+    if deadline and isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 11:
+        value = int(value)
     if isinstance(value, int | float) and not isinstance(value, bool):
         try:
-            return datetime.fromtimestamp(value, UTC).date().isoformat()
+            moment = datetime.fromtimestamp(value, UTC)
+            return moment.isoformat() if deadline else moment.date().isoformat()
         except (OverflowError, OSError, ValueError):
             return ""
-    return _text(value)[:10]
+    return _text(value) if deadline else _text(value)[:10]
 
 
 def _description(item: dict) -> tuple[str, bool]:
@@ -64,7 +84,7 @@ def himalayas_job_fields(item: dict) -> dict | None:
     description, full = _description(item)
     fields = {"title": _text(item.get("title") or item.get("jobTitle")), "company_name": _company(item), "url": url,
               "location": _location(item), "description": description, "full_description": full,
-              "posted": _posted(item.get("pubDate"))}
+              "posted": _date(item.get("pubDate")), "valid_through": _date(item.get("expiryDate"), deadline=True)}
     if listing := listing_url(item.get("guid")):
         fields["listing_url"] = listing
     return fields

@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from ultron.core.extractors.jsonld import valid_through_expired
 from ultron.core.models import ExtractedJob
 from ultron.toolkit.dossier import posting_dossier
 
@@ -36,7 +37,8 @@ def recent_gather_rows(path: Path, cache: dict[str, dict]) -> dict[str, dict]:
         return {}
     return {row["url"]: row for identity, row in cache.items()
             if row.get("status") == "open" and row.get("url") and row.get("job", {}).get("body_text")
-            and gather_identity(identity) in delivered}
+            and gather_identity(identity) in delivered
+            and not valid_through_expired(row.get("feed_valid_through") or "")}
 
 
 def confirmed_closures(dossiers: Iterable[dict], recent: dict[str, dict]) -> list[dict]:
@@ -72,6 +74,8 @@ def cached_detail(targets: list[tuple[str, str]], available: dict[str, dict], pr
             dossier["board"] = row["source_key"]
         if row.get("unverified_employer") is True:
             dossier["unverified_employer"] = True
+        if row.get("listing_url"):
+            dossier["listing_url"] = row["listing_url"]
         dossier["via"] = "gather_cache"
         dossiers.append(dossier)
     return dossiers, pending

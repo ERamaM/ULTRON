@@ -9,6 +9,9 @@
    After ordinary inspections and targeted lookups, Quick can use spare capacity for up to 12 other
    likely employer postings (two per host). It requires a matching title and a structured posting or
    explicit application text on the page. A search snippet alone cannot confirm a vacancy.
+   Quick also reads complete postings from approved role APIs and scoped vacancy catalogs. They fill
+   remaining review slots after ordinary candidates. `inspected.feed_read` counts these distinct
+   readings, including closed ones. No detail request is needed for the provider's own posting.
 2. **Judge in one pass.** Assess every `open` dossier for role, seniority, eligibility, work mode, language and
    exclusions from the profile. Keep strong fits, mark material uncertainty and discard clear mismatches.
    Read the factual excerpts first. When confirmed matches fall short, batch promising postings whose
@@ -199,8 +202,10 @@ A row names a posting by the `id` of its dossier, or by `url` with `title` and `
 ```
 
 Report the keeps you found and list any unresolved cases separately. A
-posting known only from an aggregator page cannot be saved: save its employer's posting. Save your discards too:
-memory keeps them out of later searches. The reply has the `run_id`, `saved` (keeps,
+posting known only from an aggregator page needs its employer's posting. When Quick returns an
+`open` dossier from a full API listing, save it by unchanged `id` within 15 minutes. Keep the credited
+listing link beside the application link. If the reading expires, gather fresh evidence before saving.
+Save discards too so they stay out of later searches. The reply has the `run_id`, `saved` (keeps,
 unsures and discards), `not_saved` (rows that were `invalid`, `already_rejected` or `already_applied`, with the
 reason) and the finalize summary with `results.md` and `results.json`. The boards of kept postings join the
 profile's watchlist.

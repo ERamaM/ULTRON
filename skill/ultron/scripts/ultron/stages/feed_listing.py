@@ -67,6 +67,7 @@ def listing_fields(row: dict, posting: SimpleNamespace, *, source_id: str) -> di
         "board_published_at": str(row.get("posted") or "").strip(),
         # Himalayas asks for its application link exactly as given, even when it is its own page.
         "application_url": link,
+        "feed_valid_through": str(row.get("valid_through") or ""),
     }
 
 
@@ -108,8 +109,7 @@ def feed_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     ):
         # The feed's original estimate stays on candidate.ats_location, outside applicant restrictions.
         job.location = location
-    if teaching:
-        job.valid_through_expired = valid_through_expired(candidate.feed_valid_through)
+    job.valid_through_expired = valid_through_expired(candidate.feed_valid_through)
     job.apply_available = not job.valid_through_expired
     return job
 

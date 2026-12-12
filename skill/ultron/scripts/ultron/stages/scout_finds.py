@@ -67,6 +67,18 @@ def seed_proposal(url: str, company: str, known: set, proposed: set) -> dict | N
     return asdict(Proposal(company=company or seed.company, ats=seed.ats, board=seed.board_identifier, careers_url=url))
 
 
+def _listing_result(row: dict, evidence: dict) -> Resolution:
+    """Only the judged vacancy delivered by Quick can use the feed reading in place of a page."""
+    url = str(row.get("url") or "").strip()
+    job = evidence.get("job") or {}
+    display = evidence.get("feed_display") or {}
+    if (url != evidence.get("url") or row.get("listing_url") != evidence.get("listing_url")
+            or any(clean_text(row.get(key)) not in {clean_text(job.get(key)), clean_text(display.get(key))}
+                   for key in ("company", "title"))):
+        return Resolution("rejected", reason="missing_or_changed_feed_evidence")
+    return Resolution("feed_listing", url=url, source_type=evidence["source_type"])
+
+
 def _resolve(row: dict, run: dict, client_box: list, vendor_budget: VendorBudget | None) -> Resolution:
     url = str(row.get("url") or "").strip()
     found = classify_find(url)
@@ -126,7 +138,7 @@ class _Batch:
 
 def _first_pass(
     rows: list, run: dict, batch: _Batch, boards: dict[str, str], vendor_budget: VendorBudget | None,
-    unverified_identities: frozenset[str],
+    unverified_identities: frozenset[str], listings: dict[str, dict],
 ) -> list[dict]:
     """Validate, resolve and identify every row; nothing is written yet.
 
@@ -144,7 +156,11 @@ def _first_pass(
             except scout_verified.InvalidFind as exc:
                 items.append({**item, "outcome": "invalid", "reason": str(exc)})
                 continue
-        result = _resolve(row, run, client_box, vendor_budget)
+        key = str(row.get("id") or "")
+        if "_judgment" in item and key in listings:
+            result = _listing_result(row, listings[key])
+        else:
+            result = _resolve(row, run, client_box, vendor_budget)
         item["outcome"] = result.outcome
         if result.reason:
             item["reason"] = result.reason
@@ -159,6 +175,8 @@ def _first_pass(
                 result.url, {**row, "listing_url": listing_url(row.get("listing_url"), item["url"])}, f"scout:{len(batch.candidates) + number:03d}", result.source_type,
                 scout_verified.JUDGED_PASS if judged else "",
             )
+            if result.outcome == "feed_listing":
+                item["_candidate"].application_url = result.url
             if board := boards.get(item["_candidate"].normalized_url):
                 item["_candidate"].source_type, item["_candidate"].source_key = "ats_api", board
             candidate = item["_candidate"]
@@ -214,6 +232,7 @@ def _summary(items: list[dict], batch: _Batch, verified: dict[str, dict]) -> dic
 def add_scout_finds(
     run_id: str, run: dict, rows: list, *, boards: dict[str, str] | None = None,
     vendor_budget: VendorBudget | None = None, unverified_identities: frozenset[str] = frozenset(),
+    listings: dict[str, dict] | None = None,
 ) -> dict:
     """Resolve the agent's finds in a scout run and report the outcome and memory flag of every row.
 
@@ -223,10 +242,11 @@ def add_scout_finds(
     Every new supported board is proposed as a seed (never one of a staffing agency) for ``discover ats``.
     ``boards`` (trusted posting URL -> ``vendor:board``) keeps the board identity of postings ULTRON listed.
     The trusted cache may also supply canonical identities of postings with unconfirmed board ownership.
+    Only a recent full feed posting from that cache can substitute for resolving an aggregator.
     """
     with runs.lock_candidate_inputs(run_id):
         batch = _Batch(run_id, run)
-        items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_identities)
+        items = _first_pass(rows, run, batch, boards or {}, vendor_budget, unverified_identities, listings or {})
         flags = memory_flags(run["profile_slug"], [item["identity_key"] for item in items if "identity_key" in item])
         for item in items:
             if "identity_key" in item:

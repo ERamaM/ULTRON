@@ -376,7 +376,7 @@ def with_title_as_role_term(profile: dict, title: str) -> dict:
     return {**profile, "criteria": criteria}
 
 
-def _alternative_scope(job: ExtractedJob, criteria: dict | None) -> bool:
+def in_review_scope(job: ExtractedJob, criteria: dict | None) -> bool:
     """Check applicant restrictions separately from office locations and ground a physical role at home."""
     if outside_profile_scope(job, criteria):
         return False
@@ -406,7 +406,7 @@ def _alternative_role(
     if reason not in {SEMANTIC_RESCUE_REASON, "outside_ats_allowlist"}:
         return None
     criteria = profile.get("criteria")
-    if (not _alternative_scope(job, criteria) or names_excluded_title(job.title, criteria)
+    if (not in_review_scope(job, criteria) or names_excluded_title(job.title, criteria)
             or names_excluded_level(job.title, criteria, level_roles) or other_family_head(job.title, role_terms)
             or location_excluded(job.applicant_locations, excluded_locations)):
         return None

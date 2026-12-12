@@ -17,12 +17,13 @@ host to one request at a time.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ultron.core import presets
@@ -36,6 +37,7 @@ from ultron.infra.vendor_budget import VendorBudget
 from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import profile_seeds, seed_key, seed_request_host
+from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, quick_catalogs
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run, load_vendor_budget
 from ultron.stages.role_feeds import (
     known_resolutions,
@@ -52,6 +54,7 @@ from ultron.stages.watch_boards import blocked_seed_keys, watch_seeds
 from ultron.storage import ledger, watchlist
 from ultron.toolkit.boards import NETWORK_ERRORS, PAYLOAD_ERRORS, board_dossiers, list_board
 from ultron.toolkit.dossier import ProfileContext, employer_name, geo_excerpt, role_excerpt
+from ultron.toolkit.feed_dossiers import FeedPosting, read_listing
 from ultron.toolkit.gather_session import gather_metadata_path
 from ultron.toolkit.inspect import cache_postings, run_context
 
@@ -80,21 +83,36 @@ def listed(identity: str, row: dict, source: str) -> dict[str, Any]:
 
 def matching_rows(rows: list[dict], profile: dict, label: str) -> list[dict]:
     """Dossiers of the feed ``rows`` that match the profile's titles and location rules."""
-    by_url = {r["url"]: r for r in rows}
-    out = []
-    for posting in profile_matches(as_postings(rows), profile):
-        row = by_url[posting.apply_url]
-        candidate = web_candidate(posting.apply_url, {"title": posting.title, "company": row.get("company_name", ""),
-                                                      "location": posting.location}, f"search:{label}")
-        out.append(listed(candidate_identity(candidate.model_dump()), row, label))
-    return out
+    return [_listed_row(row, label) for row in _matches(rows, profile)]
+
+
+def _matches(rows: list[dict], profile: dict) -> list[dict]:
+    postings = as_postings(rows)
+    selected = {id(p) for p in profile_matches(postings, profile)}
+    return [row for row, posting in zip(rows, postings, strict=True) if id(posting) in selected]
+
+
+def _listed_row(row: dict, label: str) -> dict:
+    candidate = web_candidate(row["url"], {"title": row["title"], "company": row.get("company_name", ""),
+                                            "location": row.get("location", "")}, f"search:{label}")
+    return listed(candidate_identity(candidate.model_dump()), row, label)
+
+
+@dataclass(slots=True)
+class _SourceResult:
+    name: str
+    status: dict
+    found: list[dict] = field(default_factory=list)
+    cache: list[dict] = field(default_factory=list)
+    listings: list[FeedPosting] = field(default_factory=list)
 
 
 class _Searcher:
     """Queries each source with its own client; all clients share one host gate and one vendor budget."""
 
     def __init__(self, run: dict, terms: list[str], gate: HostGate, vendor_budget: VendorBudget | None,
-                 *, detail: bool = False, deadline: float | None = None, role_terms: list[str] | None = None) -> None:
+                 *, detail: bool = False, deadline: float | None = None, role_terms: list[str] | None = None,
+                 include_listings: bool = False) -> None:
         self.run, self.terms = run, terms
         self.role_terms = role_terms or terms
         self.profile = run["profile_snapshot"]
@@ -102,43 +120,71 @@ class _Searcher:
         self.timeout = run["settings"]["ats_api_timeout"]
         self.gate, self.vendor_budget = gate, vendor_budget
         self.detail, self.deadline = detail, deadline
+        self.include_listings = include_listings
         self.claims = confirmed_board_claims(inventory_rows(None))
 
     def _client(self):
         return client_for_run(self.run, block_threshold=HOST_BLOCK_THRESHOLD, gate=self.gate,
                               vendor_budget=self.vendor_budget, deadline=self.deadline)
 
-    def role_source(self, source: RoleSource) -> tuple[str, dict, list[dict], list[dict]]:
-        """One role API; ``(name, status, dossiers)``."""
+    def role_source(self, source: RoleSource) -> _SourceResult:
+        """Read one role API with the profile's country when available."""
         with self._client() as client:
             country = profile_home_country(self.profile.get("criteria")) or ""
             status, rows = role_source_rows(source, self.role_terms, client, self.timeout, country=country)
-        found = matching_rows(rows, self.profile, source.label)
-        return source.name, {**status, "results": len(found)} if rows else status, found, []
+        matched = _matches(rows, self.profile)
+        found = [_listed_row(row, source.label) for row in matched]
+        result = _SourceResult(source.name, {**status, "results": len(found)} if rows else status, found)
+        if source.quick_listings and self.include_listings:
+            self._read_listings(result, matched, ROLE_SOURCE_PREFIX + source.name)
+        return result
 
-    def local_feed(self, source: dict) -> tuple[str, dict, list[dict], list[dict]]:
-        """One keyless feed, filtered by the profile and the role terms; ``(name, status, dossiers)``."""
+    def _read_listings(self, result: _SourceResult, rows: list[dict], source_id: str) -> None:
+        # Role variants can return the very same posting. Retain any changed deadline, text or location.
+        fields = ("url", "listing_url", "title", "company_name", "location", "remote_hint", "posted",
+                  "description", "valid_through", "full_description", "description_truncated")
+        seen = set()
+        for row in rows:
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                result.status.update(status="partial", listing_timeout=True)
+                break
+            key = tuple(row.get(field) for field in fields)
+            if key in seen:
+                continue
+            seen.add(key)
+            if item := read_listing(row, source_id, self.profile, detail=self.detail):
+                result.listings.append(item)
+
+    def local_feed(self, source: dict) -> _SourceResult:
+        """One keyless feed, filtered by the profile and the role terms."""
         with self._client() as client:
             status, rows = local_feed_rows(source, client, self.timeout)
-        found = [d for d in matching_rows(rows, self.profile, source["id"]) if relevance(d["title"], self.terms) > 0]
-        return source["id"], {**status, "results": len(found)}, found, []
+        name = source["id"]
+        if source.get("quick_listings") is True:
+            result = _SourceResult(name, status)
+            self._read_listings(result, _matches(rows, self.profile), name)
+            result.status["results"] = len(result.listings)
+            return result
+        found = [d for d in matching_rows(rows, self.profile, name) if relevance(d["title"], self.terms) > 0]
+        return _SourceResult(name, {**status, "results": len(found)}, found)
 
-    def board(self, seed) -> tuple[str, dict, list[dict], list[dict]]:
-        """One ATS board's postings that match the profile; ``(seed key, status, dossiers)``."""
+    def board(self, seed) -> _SourceResult:
+        """Read one ATS board and return its matching dossiers and cached evidence."""
         try:
             with self._client() as client:
                 postings = list_board(seed, client, self.timeout)
         except NETWORK_ERRORS as exc:
-            return seed_key(seed), {"status": "failed", "error": type(exc).__name__}, [], []
+            return _SourceResult(seed_key(seed), {"status": "failed", "error": type(exc).__name__})
         except PAYLOAD_ERRORS as exc:
-            return seed_key(seed), {"status": "failed", "error": f"unexpected_payload: {type(exc).__name__}"}, [], []
+            return _SourceResult(seed_key(seed), {"status": "failed", "error": f"unexpected_payload: {type(exc).__name__}"})
         dossiers, cache = board_dossiers(seed, postings, self.context, detail=self.detail, limit=None,  # ranked later
                                          unverified_employer=is_unconfirmed_board(seed, self.claims))
         dossiers = [d for d in dossiers if d["status"] != "closed"]
         for dossier in dossiers:
             dossier["source"] = seed_key(seed)
-        return seed_key(seed), {"status": "ok", "results": len(dossiers), "listed": len(postings),
-                                "prefiltered": len(postings) - len(cache)}, dossiers, cache
+        status = {"status": "ok", "results": len(dossiers), "listed": len(postings),
+                  "prefiltered": len(postings) - len(cache)}
+        return _SourceResult(seed_key(seed), status, dossiers, cache)
 
 
 def _ledger_ready() -> bool:
@@ -235,9 +281,9 @@ def listed_cache_row(dossier: dict, boards: set[str]) -> dict:
     return row
 
 
-def flag_memory(profile_slug: str, dossiers: list[dict]) -> None:
+def flag_memory(profile_slug: str, dossiers: list[dict], *, resolutions: dict[str, str] | None = None) -> None:
     """Memory flags; an aggregator listing ULTRON already followed takes its employer posting's flag."""
-    links = known_resolutions()
+    links = known_resolutions() if resolutions is None else resolutions
     resolved = {}
     for dossier in dossiers:
         if target := links.get(dossier["url"]):
@@ -277,6 +323,7 @@ class SourceDiscovery:
     cache: list[dict]
     sources: dict[str, dict]
     boards: set[str]
+    listings: list[FeedPosting] = field(default_factory=list)
 
 
 def search_seeds(run: dict) -> tuple[list, int, int]:
@@ -297,21 +344,25 @@ def search_seeds(run: dict) -> tuple[list, int, int]:
 
 def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget: VendorBudget | None, *,
                      detail: bool = False, deadline: float | None = None,
-                     role_terms: list[str] | None = None) -> SourceDiscovery:
+                     role_terms: list[str] | None = None, include_listings: bool = False) -> SourceDiscovery:
     """Discover pending watch postings, ATS boards and feeds with shared network budgets.
 
     ``role_terms`` are what the role APIs are asked (default: ``terms``).
     """
-    searcher = _Searcher(run, terms, gate, vendor_budget, detail=detail, deadline=deadline, role_terms=role_terms)
+    searcher = _Searcher(run, terms, gate, vendor_budget, detail=detail, deadline=deadline,
+                         role_terms=role_terms, include_listings=include_listings)
     profile_slug = run["profile_slug"]
     seeds, watched_count, inventory_count = search_seeds(run)
     boards_to_query = [(searcher.board, seed) for seed in seeds]
     feeds_to_query = [(searcher.role_source, source) for source in SOURCES]
     feeds_to_query += [(searcher.local_feed, source) for source in local_feeds()]
+    if include_listings:
+        catalogs = quick_catalogs(run["profile_snapshot"], run["settings"]["max_requests_per_host"])
+        feeds_to_query.extend((searcher.local_feed, source) for source in catalogs)
     jobs = (boards_to_query + feeds_to_query if deadline is None else
             feeds_to_query + boards_to_query)
     sources: dict[str, dict] = {}
-    dossiers, cache = [], []
+    dossiers, cache, listings = [], [], []
     boards: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         pending = pool.submit(_pending, profile_slug, run["profile_snapshot"])
@@ -319,15 +370,16 @@ def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget:
         watched = pending.result()
         sources["watch"] = {"status": "ok", "results": len(watched)}
         dossiers.extend(watched)
-        for name, status, found, rows in discovered:
-            (boards if ":" in name else sources)[name] = status
-            dossiers.extend(found)
-            cache.extend(rows)
+        for result in discovered:
+            (boards if ":" in result.name else sources)[result.name] = result.status
+            dossiers.extend(result.found)
+            cache.extend(result.cache)
+            listings.extend(result.listings)
     sources["boards"] = {"queried": len(boards), "watched": watched_count, "inventory": inventory_count,
                          "failed": sum(1 for s in boards.values() if s["status"] == "failed"),
                          **{key: sum(s.get(key, 0) for s in boards.values())
                             for key in ("listed", "prefiltered", "results")}}
-    return SourceDiscovery(dossiers, cache, sources, {seed_key(seed) for seed in seeds})
+    return SourceDiscovery(dossiers, cache, sources, {seed_key(seed) for seed in seeds}, listings)
 
 
 def search_jobs(profile_slug: str, query: str = "", *, new_only: bool = False, limit: int = DEFAULT_LIMIT,

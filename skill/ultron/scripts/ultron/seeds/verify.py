@@ -453,9 +453,9 @@ def verify_proposal(
                 links = []
             boards = linked_boards(links, first_party=first_party)[:PAGE_HOP_MAX_BOARDS]
             found = None
+            if include_content:
+                openings = pages.openings(p)
             if pages.page is not None:  # a vendor serving the employer's own host outranks other boards it links
-                if include_content:
-                    openings = pages.openings(p)
                 page_url, html = pages.page
                 shown = page_posting_urls(page_url, html)
                 served = custom_domain_boards(p.company, page_url, html, linked=frozenset(ats for ats, _ in boards))

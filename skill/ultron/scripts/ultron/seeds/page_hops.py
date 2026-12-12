@@ -8,6 +8,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from ultron.core.ats.registry import extract_seed_from_url, is_direct_supported_ats_host
 from ultron.core.ats.vendors import SUPPORTED_ATS_DOMAINS
+from ultron.core.discovery.employer_catalog import is_catalog
 from ultron.core.discovery.employer_links import Opening, employer_openings
 from ultron.core.feeds.urls import AGGREGATOR_DOMAINS, looks_like_company_jobs_url
 from ultron.infra.net import HttpClient
@@ -58,16 +59,18 @@ class DomainScopedPages:
         self._first_party = first_party
         # (final URL, HTML) of the last first-party page read on the employer's own domain.
         self.page: tuple[str, str] | None = None
+        self._catalog: tuple[str, str] | None = None
         # The site root of a gone (404/410) first-party page that a custom-domain vendor serves; "" otherwise.
         self.gone_root = ""
 
     def openings(self, proposal: Proposal) -> tuple[Opening, ...]:
         """Collect links only on the proposed employer host, never on a gone posting's fallback root."""
-        if not self.page or self.gone_root or not proposal.careers_url or proposal.ats or proposal.board:
+        source = self._catalog or self.page
+        if not source or self.gone_root or not proposal.careers_url or proposal.ats or proposal.board:
             return ()
-        if urlsplit(self.page[0]).hostname != urlsplit(proposal.careers_url).hostname:
+        if urlsplit(source[0]).hostname != urlsplit(proposal.careers_url).hostname:
             return ()
-        return employer_openings(*self.page)
+        return employer_openings(*source)
 
     def get_text(self, url: str) -> tuple[int, str, str]:
         """Fetch ``url`` within the page's domain or a supported ATS domain (first-party pages: HTTPS only)."""
@@ -77,6 +80,10 @@ class DomainScopedPages:
         if self._first_party and registrable_domain(final_url) != self._domain:
             text = ""  # An ATS redirect identifies the destination, never links on its tenant page.
         elif self._first_party and status == 200:
+            if is_catalog(final_url, text or ""):
+                # A description can contain arbitrary HTML, including links to unrelated boards.
+                self._catalog = (final_url, text or "")
+                return status, final_url, ""
             self.page = (final_url, text or "")
         elif self._first_party and status in {404, 410} and served_vendors(text or ""):
             self.gone_root = site_root(final_url)

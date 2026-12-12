@@ -9,11 +9,18 @@ from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
+from ultron.core.discovery.employer_catalog import (
+    Reference,
+    catalog_job_route,
+    catalog_references,
+    is_catalog,
+    job_references,
+)
 from ultron.core.discovery.url_filter import normalize_url
-from ultron.core.extractors.jsonld import iter_jobposting_nodes, valid_through_expired
+from ultron.core.extractors.jsonld import iter_jobposting_nodes
 from ultron.core.extractors.page_title import url_slug_title_line
 from ultron.core.extractors.text import collapse_whitespace, is_challenge_text
-from ultron.core.feeds.urls import feed_link_kind, has_employer_job_path
+from ultron.core.feeds.urls import feed_link_kind
 from ultron.core.job_identity import canonical_job_identity, has_requisition_query
 from ultron.infra.urlpolicy import admit_url
 
@@ -76,7 +83,7 @@ def _individual_route(url: str, title: str) -> bool:
     slug = re.findall(r"\w+", last.replace("_", " ").casefold())
     if len(slug) >= 2 and len(last) >= 12 and re.findall(r"\w+", title.casefold())[:len(slug)] == slug:
         return True
-    return has_employer_job_path(url) and bool(_ID.fullmatch(last)) and any(ch.isdigit() for ch in last)
+    return catalog_job_route(url) and bool(_ID.fullmatch(last)) and any(ch.isdigit() for ch in last)
 
 
 def _hidden(tag: Tag) -> bool:
@@ -106,14 +113,11 @@ def _anchor_titles(anchor: Tag) -> Iterator[str]:
         yield headings[0].get_text(" ", strip=True)
 
 
-def _references(soup: BeautifulSoup) -> Iterator[tuple[str, str, bool]]:
+def _references(soup: BeautifulSoup) -> Iterator[Reference]:
     for anchor in soup.find_all("a", href=True, limit=_MAX_ANCHORS):
         for title in _anchor_titles(anchor):
             yield str(anchor["href"]), title, False
-    for node in islice(iter_jobposting_nodes(soup), MAX_LINKS):
-        url, title = node.get("url"), node.get("title")
-        if isinstance(url, str) and isinstance(title, str) and not valid_through_expired(node.get("validThrough")):
-            yield url, title, True
+    yield from job_references(iter_jobposting_nodes(soup), MAX_LINKS)
 
 
 def _base_url(page: str, host: str, soup: BeautifulSoup) -> str:
@@ -146,14 +150,18 @@ def employer_openings(page: str, html: str) -> tuple[Opening, ...]:
         return ()
     if not host or not urlsplit(page).path.strip("/") or not html or len(html) > MAX_PAGE_CHARS:
         return ()
-    soup = BeautifulSoup(html, "html.parser")
-    base = _base_url(page, host, soup)
-    if not base or _skip_page(soup):
-        return ()
+    if is_catalog(page, html):
+        base, references = page, catalog_references(html, MAX_LINKS)
+    else:
+        soup = BeautifulSoup(html, "html.parser")
+        base = _base_url(page, host, soup)
+        if not base or _skip_page(soup):
+            return ()
+        references = _references(soup)
     current = canonical_job_identity(page).identity_key
     seen: set[tuple[str, str]] = set()
     openings = []
-    for raw, text, structured in islice(_references(soup), MAX_LINKS):
+    for raw, text, structured in islice(references, MAX_LINKS):
         title = collapse_whitespace(text)
         if not title or len(title) > _MAX_TITLE or not title.isprintable():
             continue

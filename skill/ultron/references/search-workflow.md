@@ -157,11 +157,16 @@ in-scope first-party postings before the sweep. Write them as JSONL with the req
 `title`, `company` and the exact submitted `query` when attribution is available.
 
 If a permitted employer directory links several vacancies, you may submit that directory once
-with `"employer_index": true` and the employer's `company`. Check the site's terms and robots rules
-for the directory and its job pages first. Use a public HTTPS path on the employer's own site
-whose domain identifies the company. For other permitted sites or pages that depend on query parameters, use individual posting links.
-Skip any prohibited source.
-Keep direct posting hits too. Leave the index flag off individual hits.
+with `"employer_index": true` and the employer's `company`. Use a public HTTPS path on the
+employer's own site whose domain identifies the company. Check the site's terms and robots rules
+for the directory and its job pages first. Skip prohibited sources.
+
+Use a published HTML directory, RSS or Atom feed, a single job sitemap, or a JSON-LD catalogue
+of JobPosting records. Use only a URL you found on the site or in search results. Never guess a
+feed path or submit a sitemap index. ULTRON can follow individual job links on that same host.
+Sitemap titles inferred from paths only guide discovery. Keep direct posting hits too, without
+the index flag. For other permitted sites or pages that depend on query parameters, use
+individual posting links.
 
 If you inspected a permitted employer page at a generic path such as `/careers` and it publishes
 exactly one specific opening, give its title and set `"posting_confirmed": true`. The flag applies

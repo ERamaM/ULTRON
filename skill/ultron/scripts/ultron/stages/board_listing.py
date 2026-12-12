@@ -30,7 +30,7 @@ from ultron.core.extractors.jsonld import matches_empty_board_posting
 from ultron.core.extractors.posting_date import iso_vacancy_date
 from ultron.core.extractors.text import SHELL_TEXT_LIMIT, html_to_text, is_challenge_text, same_text, script_placeholder
 from ultron.core.feeds.urls import is_aggregator_board
-from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
+from ultron.core.models import AtsBoardSeed, CandidateUrl, ExtractedJob, JobRawPage
 from ultron.core.rules.hard_filters_data import (
     DISALLOWED_REMOTE_TERMS,
     ONSITE_TERMS,
@@ -84,6 +84,19 @@ def _hosted_listing(vendor: str, board: str, url: str) -> bool:
         return False
     return (any(_same_board(vendor, prefix, f"https://{host}/{board}") for host in _HOSTS[vendor])
             and not is_blocked_source(url) and not is_aggregator_board(url))
+
+
+def matches_listing_source(seed: AtsBoardSeed, posting: AtsPosting, sibling_url: str) -> bool:
+    """Bind Ashby and Lever alternatives to the confirmed seed and the board that supplied them."""
+    vendor, board = seed.ats, seed.board_identifier
+    if vendor not in _HOSTS:
+        return True
+    if sibling_url and not _hosted_listing(vendor, board, sibling_url):
+        return False
+    source = sibling_url.rpartition("/")[0] or posting.listing_board
+    return (_hosted_listing(vendor, board, posting.apply_url)
+            and _same_board(vendor, source, posting.apply_url.rpartition("/")[0])
+            and (not posting.listing_board or _same_board(vendor, source, posting.listing_board)))
 
 
 def _complete_body(text: str) -> bool:

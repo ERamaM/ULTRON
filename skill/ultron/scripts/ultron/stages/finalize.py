@@ -135,7 +135,9 @@ def finalize(run_id: str) -> dict:
         job = ExtractedJob(**entry["job"])
         heuristic = JobEvaluation.model_validate(entry["heuristic"])
         if key in agent:
-            evaluation = finalizer.finalize(agent[key], from_llm=True, heuristic_baseline=heuristic)
+            evaluation = finalizer.finalize(
+                agent[key], from_llm=True, heuristic_baseline=heuristic, allow_recovery=not entry.get("role_review"),
+            )
         else:
             evaluation = finalizer.finalize(heuristic, from_llm=False)
         if not (evaluation.keep or evaluation.verdict == "unsure"):

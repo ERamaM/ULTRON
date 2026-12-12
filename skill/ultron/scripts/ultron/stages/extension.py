@@ -24,7 +24,7 @@ from ultron.infra.host_gate import normalize_host
 from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
 from ultron.infra.net import TOP_HOSTS_REPORTED, HttpClient, top_hosts
 from ultron.infra.robots import RobotsCache
-from ultron.stages import candidates, fetch, http_factory
+from ultron.stages import candidates, fetch, http_factory, title_options
 from ultron.stages.candidates import MAX_EXTENSION_LINKS
 from ultron.stages.expansion import first_party_site
 from ultron.stages.filter import classify_postings
@@ -38,16 +38,18 @@ _FILTER_FILES = ("kept", "ambiguous", "discarded")
 _RESULTS = ("candidates", "postings", "fetch_errors", "fetch_capped", *_FILTER_FILES)
 
 
-def _fingerprint(run: dict, directory: Path) -> str:
+def _fingerprint(run: dict, directory: Path, options: list[dict] | None = None) -> str:
     fields = ("run_id", "created_at", "profile_snapshot", "settings", "query_plan")
     digest = hashlib.sha256(json.dumps([run[k] for k in fields], sort_keys=True).encode())
+    if options:
+        digest.update(hashlib.sha256(json.dumps(options, sort_keys=True).encode()).digest())
     for stem in _RESULTS:
         path = directory / f"{stem}.jsonl"
         digest.update(hashlib.sha256(path.read_bytes()).digest() if path.is_file() else bytes(32))
     return digest.hexdigest()
 
 
-def allowance(run: dict, directory: Path, summary: dict) -> dict:
+def allowance(run: dict, directory: Path, summary: dict, options: list[dict] | None = None) -> dict:
     """Reserve only unused slots of the first uninterrupted sweep, without renewing any HTTP limit."""
     if summary.get("stopped") or summary.get("capped") or summary.get("resumed"):
         return {}
@@ -62,7 +64,8 @@ def allowance(run: dict, directory: Path, summary: dict) -> dict:
         "requests": http_factory.stage_request_limit(settings) - summary["requests"],
         "per_host": settings["max_pages"] - floor,
         "prior_requests": {host: count - floor for host, count in totals.items()},
-        "fingerprint": _fingerprint(run, directory),
+        "fingerprint": _fingerprint(run, directory, options),
+        **({"options": options} if options else {}),
         "denied_hosts": summary.get("denied_hosts", []),
     }
 
@@ -136,8 +139,10 @@ class Batch:
     postings: list[dict] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
+    role_reviews: set[str] = field(default_factory=set)
 
-    def offer(self, item: CandidateUrl, position: int, seen: set[str], checkable: dict[str, CandidateUrl]) -> None:
+    def offer(self, item: CandidateUrl, position: int, seen: set[str], checkable: dict[str, CandidateUrl], *,
+              review_role: bool = False) -> None:
         """Admit a new link once or restore the original metadata for a requested freshness check."""
         key = candidates.candidate_identity(item.model_dump())
         if (existing := checkable.get(key)) and item.normalized_url == existing.normalized_url:
@@ -145,10 +150,14 @@ class Batch:
             item = existing.model_copy(update={"query_bucket": "extension"})
         elif key in seen:
             self.counts["duplicates"] += 1
-            return
+            if not review_role or key in self.rechecks or key in self.role_reviews or key not in self.links:
+                return
+            # Equivalent URLs can be on different public hosts. Replace the entire row, including its host.
         seen.add(key)
         self.links[key] = item
         self.positions[key] = position
+        if review_role and key not in self.rechecks:
+            self.role_reviews.add(key)
 
     def ordered(self) -> list[str]:
         """Honor requests to refresh previous approvals before spending remaining requests on new links."""
@@ -157,7 +166,8 @@ class Batch:
     def selected(self) -> list[dict]:
         """Show input positions and hosts only. Search titles, queries and URL parameters stay local."""
         return [
-            {"row": self.positions[key], "host": _host(self.links[key].normalized_url), "recheck": key in self.rechecks}
+            {"row": self.positions[key], "host": _host(self.links[key].normalized_url), "recheck": key in self.rechecks,
+             **({"review_role": True} if key in self.role_reviews else {})}
             for key in self.ordered()
         ]
 
@@ -206,7 +216,7 @@ def prepare(
 ) -> Batch:
     """Deduplicate before applying the page limit. Do not propose boards or change any run files."""
     room = capacity(run, budget)
-    if not room or budget.get("fingerprint") != _fingerprint(run, directory):
+    if not room or budget.get("fingerprint") != _fingerprint(run, directory, budget.get("options")):
         raise ValueError("No current sweep capacity for an extension")
     prior = runs.read_jsonl(directory / "candidates.jsonl")
     postings = runs.read_jsonl(directory / "postings.jsonl")
@@ -216,14 +226,14 @@ def prepare(
     batch = Batch()
     denied = _previous_denials(directory, budget) if preview else set()
     rows = _read_links(source, _MAX_PREVIEW_ROWS if preview else MAX_EXTENSION_LINKS)
-    for position, row in enumerate(rows, 1):
+    for position, row in enumerate(title_options.resolve(rows, budget), 1):
         item = _classify(row, plan, len(prior) + position)
         if isinstance(item, str):
             batch.counts[item] += 1
         elif _host(item.normalized_url) in denied:
             batch.counts["blocked"] += 1
         else:
-            batch.offer(item, position, seen, checkable)
+            batch.offer(item, position, seen, checkable, review_role=row.get("review_role", False))
     _limit_batch(batch, postings, room)
     return batch
 
@@ -237,12 +247,14 @@ def _previous_denials(directory: Path, budget: dict) -> set[str]:
     }
 
 
-def _fetch_extra(item: CandidateUrl, client: HttpClient, allowed: list[str], pages, robots: RobotsCache):
+def _fetch_extra(item: CandidateUrl, client: HttpClient, allowed: list[str], pages, robots: RobotsCache, *,
+                 review_role: bool):
     url = item.normalized_url
     try:
         if not robots.allows(client, url):
             return fetch.PostingFetch(error={"url": url, "error": "robots_restricted"})
-        return fetch.fetch_posting(item, client, allowed, successfactors_pages=pages, robots=robots)
+        # Vendor selectors may prefer the search hint even to structured data. Read nominations independently.
+        return fetch.fetch_posting(item, client, allowed, successfactors_pages=pages, robots=robots, use_hints=not review_role)
     except VendorBlocked as exc:
         return fetch.PostingFetch(error={"url": url, "error": "vendor_blocked", "vendor": exc.vendor})
     except RequestBudgetExceeded as exc:
@@ -281,12 +293,15 @@ def _visit_links(batch: Batch, client: HttpClient, denied: set[str]) -> dict:
         if _host(item.normalized_url) in denied:
             batch.errors.append({"url": item.normalized_url, "error": "host_blocked"})
             continue
-        result = _fetch_extra(item, client, allowed, pages, robots)
+        result = _fetch_extra(item, client, allowed, pages, robots, review_role=key in batch.role_reviews)
         if result.job is not None:
             original = batch.rechecks.get(key, item)
             row = fetch.posting_row(original, result.job, key, ats_fingerprint=result.ats_fingerprint)
-            if key not in batch.rechecks and _corroborated(item, result.job):
+            employer = key not in batch.rechecks and _corroborated(item, result.job)
+            if employer:
                 row["confirmed_extension"] = True
+            if key in batch.role_reviews and title_options.confirms_role_title(item, result.job, employer=employer):
+                row["role_review"] = True
             batch.postings.append(row)
         elif result.error:
             batch.errors.append(result.error)
@@ -297,7 +312,15 @@ def _visit_links(batch: Batch, client: HttpClient, denied: set[str]) -> dict:
 
 
 def _reviews(entries: list[dict]) -> dict[str, dict]:
-    return {entry["identity_key"]: entry for entry in entries}
+    indexed = {}
+    for entry in entries:
+        if recall := entry.get("semantic_rescue"):
+            # The batch-dependent IDF score orders the queue. A new job can change it without
+            # changing the title, matched terms, body, eligibility, or any evidence shown for this job.
+            evidence = {k: v for k, v in recall.items() if k != "score"}
+            entry = {**entry, "semantic_rescue": evidence}
+        indexed[entry["identity_key"]] = entry
+    return indexed
 
 
 def _combine(run: dict, directory: Path, batch: Batch) -> tuple[dict, dict]:

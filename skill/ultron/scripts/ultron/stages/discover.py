@@ -48,7 +48,7 @@ from ultron.stages.demand_snapshot import (
     recover_legacy_feed_demand,
     save_demand_boards,
 )
-from ultron.stages.expansion import first_party_proposals, verify_search_proposals
+from ultron.stages.expansion import AGGREGATOR_EMPLOYERS_FILE, first_party_proposals, verify_search_proposals
 from ultron.stages.http_factory import (
     DISCOVER_VENDOR_LIMIT,
     DISCOVER_VENDOR_SHARE,
@@ -56,6 +56,7 @@ from ultron.stages.http_factory import (
     client_for_run,
     discover_host_cap,
 )
+from ultron.stages.title_options import BoardOptions
 from ultron.storage import ledger, runs
 from ultron.storage.board_catalog import LISTINGS_FILE
 
@@ -643,15 +644,20 @@ class _BoardMatcher:
     per_seed: int
     claims: object
 
-    def __call__(self, seed, group: str, postings: list) -> tuple[dict, list[CandidateUrl]]:
+    def __call__(
+        self, seed, group: str, postings: list, *, panel: BoardOptions | None = None,
+    ) -> tuple[dict, list[CandidateUrl]]:
         """Return the board's report row and the candidates of its first ``per_seed`` matching postings."""
         scope = self.scope
         vocabulary = self.titles.vocabulary
         title_vocabulary = self.titles.title_vocabulary
         kept = []
+        misses = []
         for posting in postings:
             coarse_match = passes_coarse_prefilter(posting, title_vocabulary=title_vocabulary, vocabulary=vocabulary)
             if not (coarse_match or self.titles.matches_board_alias(posting.title)):
+                if panel is not None:
+                    misses.append(posting)
                 continue
             if not is_clearly_ineligible_at_discovery(
                 posting, geo=self.geo, remote_required=self.remote_required, excluded_location_terms=scope["excluded_terms"],
@@ -675,7 +681,10 @@ class _BoardMatcher:
                   "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - self.per_seed)}
         unverified = is_unconfirmed_board(seed, self.claims)
         rows = [posting_candidate(seed, posting, unverified_employer=unverified) for _, posting in kept[:self.per_seed]]
-        return report, [row for row in rows if row is not None]
+        matches = [row for row in rows if row is not None]
+        if panel is not None and not unverified:
+            panel.collect(seed, matches, misses)
+        return report, matches
 
 
 def _saved_demand(out_dir: Path) -> frozenset[str]:
@@ -684,7 +693,7 @@ def _saved_demand(out_dir: Path) -> frozenset[str]:
     return frozenset(str(row["board"]) for row in rows if isinstance(row, dict) and row.get("board"))
 
 
-def discover_ats(run_id: str) -> dict:
+def discover_ats(run_id: str, *, options: list[dict] | None = None) -> dict:
     """Query ATS board APIs for active profile seeds and record candidate URLs."""
     run = runs.load_run(run_id)
     settings = run["settings"]
@@ -748,6 +757,9 @@ def discover_ats(run_id: str) -> dict:
 
     # Assembled in selection order (recovered boards last), whatever order the vendor lanes finished in.
     match = _BoardMatcher(titles, geo, remote_required, scope, per_seed, claims)
+    panel = None if options is None else BoardOptions(
+        profile, titles, demand, runs.read_jsonl(out_dir / AGGREGATOR_EMPLOYERS_FILE),
+    )
     candidates: list[CandidateUrl] = []
     seen_urls: set[str] = set()
     errors: list[dict] = []
@@ -761,7 +773,7 @@ def discover_ats(run_id: str) -> dict:
         if outcome.postings is None:
             continue
         postings = [clean_posting(p) for p in outcome.postings]
-        report, board_candidates = match(seed, group, postings)
+        report, board_candidates = match(seed, group, postings, panel=panel)
         board_report.append(report)
         listings.append(listing_row(seed_key(seed), seed.company, [p.title for p in postings], profile, titles))
         for candidate in board_candidates:
@@ -782,6 +794,8 @@ def discover_ats(run_id: str) -> dict:
     openings = employer_candidates(search.openings, titles, seen, per_site=min(per_seed, settings["max_requests_per_host"]))
     suggestions = employer_candidates(search.suggestions, titles, seen, per_site=5)
     merged = [*candidates, *kept_rows, *openings]
+    if panel and options is not None:
+        options.extend(panel.remaining(run_id, merged))
     runs.write_jsonl(out_dir / "candidates.jsonl", merged)
     runs.write_jsonl(out_dir / "seed_errors.jsonl", errors)
     runs.write_jsonl(out_dir / BOARD_REPORT_FILE, board_report)

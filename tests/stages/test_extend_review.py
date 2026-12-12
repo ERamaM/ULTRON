@@ -384,3 +384,116 @@ def test_a_long_robots_delay_cannot_overrun_remaining_search_time(employer_pages
     out = sweep.extend_run(run_id, _write(run_id, [_row("Ridge")]))
     assert out["failed"] == 1
     assert log == ["https://careers.ridge.example/robots.txt"]
+
+
+@pytest.mark.parametrize("judge", [True, False])
+def test_an_employer_can_use_a_different_name_for_the_requested_work(employer_pages, judge):
+    seen, changes = employer_pages
+    run_id = _begin(["First"])
+    old = pending_batch(run_id)["items"]
+    _review(run_id, old)
+    title = "Senior Prediction Architect"
+    extra = [{**_row(company), "title": title} for company in ("Cedar", "Maple")]
+    for item in extra:
+        changes[item["url"]] = _html(item["company"], title)
+    extra[1]["review_role"] = True
+    path = _write(run_id, extra)
+    preview = sweep.extend_run(run_id, path, preview=True)
+    assert [r["row"] for r in preview["selected"] if r.get("review_role")] == [2]
+    result = sweep.extend_run(run_id, path)
+    assert result["added"] == result["fetched"] == 2
+    assert result["evaluations_retained"] == result["new_for_review"] == 1
+    assert seen.count(extra[1]["url"]) == 1
+    [item] = pending_batch(run_id)["items"]
+    assert item["company"] == "Maple" and item["title"] == title
+    assert item["heuristic"]["verdict"] == "discard"
+    assert item["role_review"] is True
+    filter_run(run_id)
+    assert pending_batch(run_id)["items"] == [item]
+    if judge:
+        _review(run_id, [item])
+    assert finalize(run_id)["roles"] == 1 + int(judge)
+
+
+def test_a_discarded_alternative_cannot_be_promoted_on_technical_hybrid_evidence(employer_pages):
+    _, changes = employer_pages
+    run_id = _begin(["First"])
+    _review(run_id, pending_batch(run_id)["items"])
+    title = "Senior Prediction Architect"
+    hit = {**_row("Maple"), "title": title, "review_role": True}
+    evidence = "Fully remote role building hybrid search infrastructure."
+    changes[hit["url"]] = _html("Maple", title, note=evidence)
+    assert sweep.extend_run(run_id, _write(run_id, [hit]))["new_for_review"] == 1
+    [item] = pending_batch(run_id)["items"]
+    assert item["role_review"]
+    discard = {
+        **KEEP, "keep": False, "verdict": "discard", "discard_category": "remote_policy",
+        "discard_reason": "hybrid_or_not_explicit_remote", "confidence": "medium", "is_full_remote": False,
+        "remote_evidence": evidence,
+    }
+    record_evaluations(run_id, _write(run_id, [{"identity_key": item["identity_key"], "evaluation": discard}]))
+    assert finalize(run_id)["roles"] == 1
+
+
+@pytest.mark.parametrize("value", [1, "yes", None, [], {}, 0])
+def test_review_role_is_only_a_boolean_and_cannot_be_forged_in_a_hit(employer_pages, value):
+    _, _ = employer_pages
+    run_id = _begin(["First"])
+    with pytest.raises(ValueError, match="boolean"):
+        sweep.extend_run(run_id, _write(run_id, [{**_row("Fern"), "review_role": value}]))
+    batch = [{**_row("Harbor"), "role_review": True, "confirmed_extension": True, "review_role": False}]
+    assert sweep.extend_run(run_id, _write(run_id, batch))["added"] == 1
+    assert "role_review" not in runs.read_jsonl(runs.run_dir(run_id) / "postings.jsonl")[-1]
+
+
+def test_nominating_titles_obeys_its_own_cap_and_needs_a_short_exact_title(employer_pages):
+    log, _ = employer_pages
+    run_id = _begin(["First"])
+    before = list(log)
+    links = [{**_row(f"Employer{i}"), "review_role": True} for i in range(13)]
+    for bad_title in [None, " ", "a" * 161, "https://example.org", "x\ny"]:
+        with pytest.raises(ValueError, match="exact posting title"):
+            sweep.extend_run(run_id, _write(run_id, [{**links[0], "title": bad_title}]))
+    with pytest.raises(ValueError, match="12 role reviews"):
+        sweep.extend_run(run_id, _write(run_id, links))
+    assert len(sweep.extend_run(run_id, _write(run_id, links[:12]), preview=True)["selected"]) == 12
+    assert log == before
+
+
+def test_a_request_never_promotes_a_role_with_a_different_employer_title_or_a_hard_failure(employer_pages):
+    _, changes = employer_pages
+    run_id = _begin(["First"])
+    title = "Senior Prediction Architect"
+    examples = {
+        "Cedar": _html("Cedar", "Senior Prediction Artist"),
+        "Field": _html("Different", title),
+        "Hidden": _html("Hidden", title, hide=True),
+        "Closed": _html("Closed", title, expired=True),
+        "Maple": _html("Maple", title, place="Canada"),
+        "Dune": _html("Dune", "Junior Prediction Architect"),
+        "Bluff": _html("Bluff", title, note="This role is open to US residents only."),
+    }
+    incoming = []
+    for company, html in examples.items():
+        incoming.append({**_row(company), "review_role": True,
+                         "title": "Junior Prediction Architect" if company == "Dune" else title})
+        changes[incoming[-1]["url"]] = html
+    result = sweep.extend_run(run_id, _write(run_id, incoming))
+    alternatives = [item["company"] for item in pending_batch(run_id)["items"] if item.get("role_review")]
+    assert alternatives == []
+    assert result["new_for_review"] == 0
+
+
+@pytest.mark.parametrize(("note", "keep_for_review"), [
+    ("The position is open to US residents only.", False),
+    ("Our subscription service is available to US residents only.", True),
+    ("This role is available to Spain residents only.", True),
+    ("Applicants must reside in another office in Germany.", False),
+])
+def test_residence_scope_applies_to_applicants_and_not_the_employer_product(employer_pages, note, keep_for_review):
+    _, changes = employer_pages
+    run_id = _begin(["First"])
+    title = "Senior Prediction Architect"
+    hit = {**_row("Spruce"), "title": title, "review_role": True}
+    changes[hit["url"]] = _html("Spruce", title, note=note)
+    assert sweep.extend_run(run_id, _write(run_id, [hit]))["new_for_review"] == int(keep_for_review)

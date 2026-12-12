@@ -79,13 +79,18 @@ def add_candidates(run_id: str, path: Path) -> dict:
         return result
 
 
-def _record_aggregator_company(companies: dict[str, str], row: dict, drop: str) -> None:
+def _record_aggregator_company(
+    companies: dict[str, str], row: dict, drop: str, titles: RoleFamilyTitles, demand: dict[str, str],
+) -> None:
     if drop != "aggregator":
         return
     # A reseller's own name on its hit (a posting "on behalf of a partner company") names no employer.
     name = clean_text(row.get("company"))
     if name and not is_aggregator_name(name):
-        companies.setdefault(name, clean_text(row.get("title")))
+        title = clean_text(row.get("title"))
+        companies.setdefault(name, title)
+        if title and titles.matches(title):
+            demand.setdefault(name.casefold(), title)
 
 
 def _search_proposal(
@@ -216,13 +221,15 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
     added: list[CandidateUrl] = []
     counts = dict.fromkeys(("blocked", "rejected", "aggregator", "duplicates", "listings"), 0)
     aggregator_companies: dict[str, str] = {}  # employer name -> the hit's title
+    demand: dict[str, str] = {}
+    titles = RoleFamilyTitles.from_profile(run["profile_snapshot"])
     new_proposals: list[dict] = []
     for row in rows:
         url = str(row.get("url") or "").strip() if isinstance(row, dict) else ""
         drop = hit_drop_reason(url)
         if drop:
             counts[drop] += 1
-            _record_aggregator_company(aggregator_companies, row, drop)
+            _record_aggregator_company(aggregator_companies, row, drop, titles, demand)
             continue
         if "employer_index" in row:
             counts[_index_proposal(row, url, sites, new_proposals)] += 1
@@ -248,7 +255,7 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
         runs.write_jsonl(proposals_path, [*previous_proposals, *new_proposals])
     if added or not (out_dir / "candidates.jsonl").is_file():
         runs.write_jsonl(out_dir / "candidates.jsonl", [*existing, *added, *unmatched_openings(previous, seen_candidates)])
-    record_aggregator_employers(out_dir, aggregator_companies)  # the sweep tries their own boards
+    record_aggregator_employers(out_dir, aggregator_companies, demand=demand)
     return {"added": len(added), "duplicates": counts["duplicates"], "rejected": counts["rejected"],
             "listings": counts["listings"],
             "blocked": counts["blocked"], "seed_proposals": len(new_proposals), "aggregator_listings": counts["aggregator"],

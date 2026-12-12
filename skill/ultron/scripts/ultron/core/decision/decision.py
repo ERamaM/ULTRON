@@ -88,9 +88,10 @@ class DecisionFinalizer:
         self._is_llama_cpp = is_llama_cpp
 
     def finalize(
-        self, evaluation: JobEvaluation, *, from_llm: bool, heuristic_baseline: JobEvaluation | None = None
+        self, evaluation: JobEvaluation, *, from_llm: bool, heuristic_baseline: JobEvaluation | None = None,
+        allow_recovery: bool = True,
     ) -> JobEvaluation:
-        """Normalize an evaluation verdict and reconcile model discards against heuristics."""
+        """Normalize the verdict. An explicit veto disables promotion of model discards."""
         verdict = normalize_verdict(evaluation.verdict)
         category = normalize_discard_category(evaluation.discard_category, evaluation.discard_reason)
         evaluation.verdict = verdict
@@ -103,9 +104,9 @@ class DecisionFinalizer:
             evaluation.discard_reason = None
             return evaluation
         if verdict == "discard":
-            if self._should_soften_llm_discard(evaluation, category, heuristic_baseline, from_llm):
+            if allow_recovery and self._should_soften_llm_discard(evaluation, category, heuristic_baseline, from_llm):
                 return self._soften(evaluation, category)
-            if self._is_technical_hybrid(evaluation, category, from_llm):
+            if allow_recovery and self._is_technical_hybrid(evaluation, category, from_llm):
                 evaluation.keep = True
                 evaluation.verdict = "keep"
                 evaluation.discard_reason = None

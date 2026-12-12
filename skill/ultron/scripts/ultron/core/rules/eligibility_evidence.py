@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from ultron.core.rules.geo_eu import RESIDENCE_COUNTRIES
 from ultron.core.rules.term_matching import normalize_text
 
 # Each expression is a bounded set of word alternatives. A group must match in full before a sentence is quoted.
@@ -56,6 +57,41 @@ def applicant_location_clause(sentence: str) -> str:
     start = required.start() if _EMPLOYER_PURPOSE.match(sentence) else 0
     purpose = _EMPLOYER_PURPOSE.search(sentence, required.end())
     return sentence[start:purpose.start() if purpose else None].strip(" ,")
+
+
+_RESIDENTS_ONLY = re.compile(
+    r"(?:^|\b(?:role|position|job|vacancy|opening|applications?) (?:is |are )?)"
+    r"(?:open|limited|restricted|available) to ([^\n;:!?]{1,96}) residents? only\b", re.IGNORECASE,
+)
+_RESIDENCE_SUBJECT = re.compile(r"\b(?:you|candidates?|applicants?|employees?)\s*$", re.IGNORECASE)
+_RESIDENCE_LIST = re.compile(r"([,/&|]|\b(?:and|or)\b)", re.IGNORECASE)
+_RESIDENCE_QUALIFIER = re.compile(r"(?:^(?:current|existing|legal|permanent) )|(?: (?:legal|permanent)$)")
+_RESIDENCE_LANGUAGE = re.compile(r"\b(?:speaking|speakers?|fluent|bilingual|language)\b", re.IGNORECASE)
+
+
+def _residence_places(text: str) -> str:
+    """Map whole list entries in an explicit residents-only clause, retaining other place spellings."""
+    if _RESIDENCE_LANGUAGE.search(text):
+        return text
+    parts = _RESIDENCE_LIST.split(text)
+    for i in range(0, len(parts), 2):
+        name = parts[i].strip()
+        if country := RESIDENCE_COUNTRIES.get(_RESIDENCE_QUALIFIER.sub("", name.casefold())):
+            parts[i] = parts[i].replace(name, country)
+    return "".join(parts)
+
+
+def applicant_residence_limits(sentences: Iterable[str]) -> list[str]:
+    """Isolate explicit residence conditions, without the location of the customers a role supports."""
+    limits = []
+    for sentence in sentences:
+        if match := _RESIDENTS_ONLY.search(sentence):
+            limits.append(_residence_places(match[1]))
+        elif required := _REQUIRED_RESIDENCE_RE.search(sentence):
+            before = sentence[:required.start()].strip()
+            if not before or _RESIDENCE_SUBJECT.search(before):
+                limits.append(applicant_location_clause(sentence[required.start():]).rstrip(".!?"))
+    return limits
 
 
 def eligibility_quotes(sentences: Iterable[str], max_chars: int) -> tuple[list[str], bool]:

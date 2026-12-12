@@ -79,7 +79,7 @@ def _run_sweep(args: argparse.Namespace) -> int:
         if args.run_command == "extend":
             payload = extend_run(args.run, Path(args.source), recheck_keeps=args.recheck_keeps, preview=args.preview)
         else:
-            payload = sweep_run(args.run)
+            payload = sweep_run(args.run, suggest_titles=True) if args.title_options else sweep_run(args.run)
     except runs.RunNotFoundError as exc:
         return fail("run_not_found", str(exc))
     except SweepRunning as exc:
@@ -121,10 +121,12 @@ def register(subparsers) -> None:
         "sweep", help="run every deterministic stage (feeds, verification, ATS boards, fetch, filter) up to evaluation",
     )
     sweep.add_argument("--run", required=True)
+    sweep.add_argument("--title-options", action="store_true",
+                       help="also offer alternative titles from confirmed boards on the first sweep")
     sweep.set_defaults(func=_run_sweep)
     extend = run_sub.add_parser("extend", help="check one additional batch of individual openings after a sweep")
     extend.add_argument("--run", required=True)
-    extend.add_argument("--from", dest="source", required=True, help="JSONL of up to 40 direct job links")
+    extend.add_argument("--from", dest="source", required=True, help="JSONL of up to 40 direct links or title choices")
     extend.add_argument("--recheck-keeps", action="store_true",
                         help="also refresh earlier accepted web postings explicitly repeated in this file")
     extend.add_argument("--preview", action="store_true",

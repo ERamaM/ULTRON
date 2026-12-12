@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -14,12 +15,12 @@ from urllib.parse import urlsplit
 
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.employer_routes import confirms_employer_detail
-from ultron.core.discovery.url_filter import domain_of
 from ultron.core.extractors.text import strict_challenge_html
 from ultron.core.feeds.urls import SHORTENER_DOMAINS
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob
 from ultron.infra.fs import atomic_write_text
+from ultron.infra.host_gate import normalize_host
 from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
 from ultron.infra.net import TOP_HOSTS_REPORTED, HttpClient, top_hosts
 from ultron.infra.robots import RobotsCache
@@ -28,9 +29,10 @@ from ultron.stages.candidates import MAX_EXTENSION_LINKS
 from ultron.stages.expansion import first_party_site
 from ultron.stages.filter import classify_postings
 from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies
-from ultron.storage import run_publication, runs
+from ultron.storage import extension_recovery, run_publication, runs
 
 _MAX_FILE_BYTES = 512_000
+_MAX_PREVIEW_ROWS = 500
 _FRESH_SECONDS = 3600
 _FILTER_FILES = ("kept", "ambiguous", "discarded")
 _RESULTS = ("candidates", "postings", "fetch_errors", "fetch_capped", *_FILTER_FILES)
@@ -61,7 +63,16 @@ def allowance(run: dict, directory: Path, summary: dict) -> dict:
         "per_host": settings["max_pages"] - floor,
         "prior_requests": {host: count - floor for host, count in totals.items()},
         "fingerprint": _fingerprint(run, directory),
+        "denied_hosts": summary.get("denied_hosts", []),
     }
+
+
+def _seconds_left(run: dict) -> float:
+    try:
+        age = (datetime.now(UTC) - datetime.fromisoformat(run["created_at"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return 0
+    return _FRESH_SECONDS - age if 0 <= age < _FRESH_SECONDS else 0
 
 
 def capacity(run: dict, budget: dict) -> int:
@@ -70,18 +81,18 @@ def capacity(run: dict, budget: dict) -> int:
         return 0
     if not budget or "finalized_at" in run or run.get("pending_web_inputs") or runs.run_mode(run) != "sweep":
         return 0
-    age = (datetime.now(UTC) - datetime.fromisoformat(run["created_at"])).total_seconds()
-    if not 0 <= age < _FRESH_SECONDS or budget.get("per_host", 0) <= 0:
+    counts = [budget.get(k) for k in ("pages", "requests", "per_host")]
+    if not _seconds_left(run) or any(not isinstance(value, int) or value <= 0 for value in counts):
         return 0
-    return max(0, min(MAX_EXTENSION_LINKS, budget.get("pages", 0), budget.get("requests", 0)))
+    return min(MAX_EXTENSION_LINKS, budget["pages"], budget["requests"])
 
 
-def _read_links(source: Path) -> list:
+def _read_links(source: Path, limit: int) -> list:
     if not source.is_file() or source.stat().st_size > _MAX_FILE_BYTES:
         raise ValueError("Expected a small JSONL file of individual openings")
     rows = runs.read_jsonl(source)
-    if not 1 <= len(rows) <= MAX_EXTENSION_LINKS:
-        raise ValueError(f"Supply 1 to {MAX_EXTENSION_LINKS} individual postings")
+    if not 1 <= len(rows) <= limit:
+        raise ValueError(f"Supply 1 to {limit} individual postings")
     return rows
 
 
@@ -91,10 +102,13 @@ def _classify(row: object, plan: set[str], index: int) -> CandidateUrl | str:
     url = str(row.get("url") or "").strip()
     if len(url) > 4096 or not url.lower().startswith("https://"):
         return "rejected"
-    if reason := candidates.hit_drop_reason(url):
-        return reason
-    parsed = urlsplit(url)
-    if parsed.port not in {None, 443} or parsed.hostname in SHORTENER_DOMAINS:
+    try:
+        parsed = urlsplit(url)
+        if parsed.port not in {None, 443} or normalize_host(parsed.hostname or "") in SHORTENER_DOMAINS:
+            return "rejected"
+        if reason := candidates.hit_drop_reason(url):
+            return reason
+    except ValueError:
         return "rejected"
     item = candidates.web_candidate(row, url, plan, index)
     clean = item.model_copy(update={"source_url": item.normalized_url})
@@ -117,10 +131,39 @@ class Batch:
     """Admitted openings and their individually checked outcomes in source order."""
 
     links: dict[str, CandidateUrl] = field(default_factory=dict)
+    positions: dict[str, int] = field(default_factory=dict)
     rechecks: dict[str, CandidateUrl] = field(default_factory=dict)
     postings: list[dict] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
+
+    def offer(self, item: CandidateUrl, position: int, seen: set[str], checkable: dict[str, CandidateUrl]) -> None:
+        """Admit a new link once or restore the original metadata for a requested freshness check."""
+        key = candidates.candidate_identity(item.model_dump())
+        if (existing := checkable.get(key)) and item.normalized_url == existing.normalized_url:
+            self.rechecks[key] = checkable.pop(key)
+            item = existing.model_copy(update={"query_bucket": "extension"})
+        elif key in seen:
+            self.counts["duplicates"] += 1
+            return
+        seen.add(key)
+        self.links[key] = item
+        self.positions[key] = position
+
+    def ordered(self) -> list[str]:
+        """Honor requests to refresh previous approvals before spending remaining requests on new links."""
+        return sorted(self.links, key=lambda key: key not in self.rechecks)
+
+    def selected(self) -> list[dict]:
+        """Show input positions and hosts only. Search titles, queries and URL parameters stay local."""
+        return [
+            {"row": self.positions[key], "host": _host(self.links[key].normalized_url), "recheck": key in self.rechecks}
+            for key in self.ordered()
+        ]
+
+
+def _host(url: str) -> str:
+    return normalize_host(urlsplit(url).hostname or "")
 
 
 def _limit_batch(batch: Batch, postings: list[dict], room: int) -> None:
@@ -158,10 +201,12 @@ def _keeps(directory: Path, postings: list[dict]) -> dict[str, CandidateUrl]:
     }
 
 
-def prepare(run: dict, directory: Path, source: Path, budget: dict, *, recheck_keeps: bool = False) -> Batch:
+def prepare(
+    run: dict, directory: Path, source: Path, budget: dict, *, recheck_keeps: bool = False, preview: bool = False,
+) -> Batch:
     """Deduplicate before applying the page limit. Do not propose boards or change any run files."""
     room = capacity(run, budget)
-    if not room or budget["fingerprint"] != _fingerprint(run, directory):
+    if not room or budget.get("fingerprint") != _fingerprint(run, directory):
         raise ValueError("No current sweep capacity for an extension")
     prior = runs.read_jsonl(directory / "candidates.jsonl")
     postings = runs.read_jsonl(directory / "postings.jsonl")
@@ -169,28 +214,23 @@ def prepare(run: dict, directory: Path, source: Path, budget: dict, *, recheck_k
     checkable = _keeps(directory, postings) if recheck_keeps else {}
     plan = set(run["query_plan"])
     batch = Batch()
-    for row in _read_links(source):
-        item = _classify(row, plan, len(prior) + len(batch.links) + 1)
+    denied = _previous_denials(directory, budget) if preview else set()
+    rows = _read_links(source, _MAX_PREVIEW_ROWS if preview else MAX_EXTENSION_LINKS)
+    for position, row in enumerate(rows, 1):
+        item = _classify(row, plan, len(prior) + position)
         if isinstance(item, str):
             batch.counts[item] += 1
-            continue
-        key = candidates.candidate_identity(item.model_dump())
-        if (existing := checkable.get(key)) and item.normalized_url == existing.normalized_url:
-            # Fetch the original URL and hints under extension policy, ignoring new user-supplied hints.
-            batch.rechecks[key] = checkable.pop(key)
-            batch.links[key] = existing.model_copy(update={"query_bucket": "extension"})
-        elif key in seen:
-            batch.counts["duplicates"] += 1
+        elif _host(item.normalized_url) in denied:
+            batch.counts["blocked"] += 1
         else:
-            batch.links[key] = item
-            seen.add(key)
+            batch.offer(item, position, seen, checkable)
     _limit_batch(batch, postings, room)
     return batch
 
 
-def _previous_denials(directory: Path) -> set[str]:
-    return {
-        domain_of(error["url"])
+def _previous_denials(directory: Path, budget: dict) -> set[str]:
+    return set(budget["denied_hosts"]) | {
+        _host(error["url"])
         for error in runs.read_jsonl(directory / "fetch_errors.jsonl")
         if error.get("url") and (error.get("policy_unavailable") or error.get("status") in {403, 429}
                                  or error.get("error") in {"blocked", "host_blocked"})
@@ -222,17 +262,23 @@ def _corroborated(item: CandidateUrl, job: ExtractedJob) -> bool:
 
 def visit(run: dict, directory: Path, budget: dict, batch: Batch) -> dict:
     """Check individual new openings with the sweep's vendor spend, robots rules and host quarantine."""
-    client = http_factory.client_for_run(
+    denied = _previous_denials(directory, budget)
+    with http_factory.client_for_run(
         run, stage="fetch", strict=True, max_requests=budget["requests"], require_https=True,
+        deadline=time.monotonic() + _seconds_left(run),
         max_requests_per_host=budget["per_host"], prior_requests_by_host=budget["prior_requests"],
-        block_threshold=1, challenge_detector=strict_challenge_html,
-    )
+        block_threshold=1, challenge_detector=strict_challenge_html, denied_domains=denied,
+    ) as client:
+        return _visit_links(batch, client, denied)
+
+
+def _visit_links(batch: Batch, client: HttpClient, denied: set[str]) -> dict:
     allowed = load_allowed_domains()
     pages = fetch.successfactors_pages_for_inventory()
     robots = RobotsCache()
-    denied = _previous_denials(directory)
-    for key, item in batch.links.items():
-        if item.domain in denied:
+    for key in batch.ordered():
+        item = batch.links[key]
+        if _host(item.normalized_url) in denied:
             batch.errors.append({"url": item.normalized_url, "error": "host_blocked"})
             continue
         result = _fetch_extra(item, client, allowed, pages, robots)
@@ -290,6 +336,8 @@ def _combine(run: dict, directory: Path, batch: Batch) -> tuple[dict, dict]:
     return records, {
         "evaluations_retained": len(retained), "evaluations_cleared": len(previous) - len(retained),
         "new_for_review": len(after.keys() - before.keys()), "changed_for_review": len(changed),
+        "unrechecked_keeps": sum(row["identity_key"] not in batch.rechecks and row["evaluation"].get("keep") is True
+                                  for row in retained),
     }
 
 
@@ -299,13 +347,10 @@ def publish(run: dict, directory: Path, batch: Batch, update_inputs: Callable[[]
     with TemporaryDirectory(prefix=".extend-", dir=directory) as work:
         staged = Path(work) / "staged"
         staged.mkdir()
-        # If interrupted between replacements, never allow finalization of half-written results.
-        interrupted = [s for s in run["stages_done"] if s not in {"fetch", "filter", "evaluate"}]
-        atomic_write_text(staged / "run.json", json.dumps({**run, "stages_done": interrupted}))
+        extension_recovery.stage_marker(directory, staged, run)
         for stem, rows in records.items():
             runs.write_jsonl(staged / f"{stem}.jsonl", rows)
-        names = ("run.json", *(stem + ".jsonl" for stem in records))
-        with run_publication.publish_files(staged, directory, names):
+        with run_publication.publish_files(staged, directory, extension_recovery.FILES):
             update_inputs()
             if not records["evaluations"]:
                 run["stages_done"] = [s for s in run["stages_done"] if s != "evaluate"]

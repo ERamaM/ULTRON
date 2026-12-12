@@ -91,6 +91,9 @@ def allows_outside_allowlist(row: dict) -> bool:
     domain = str((row.get("job") or {}).get("domain") or "")
     if is_feed_listing(candidate, domain):
         return True  # built from a job feed's API answer, never from the aggregator page (``stages.feed_listing``)
+    if candidate.get("query_bucket") == "extension":
+        # A vendor link in an employer page's footer cannot authorize automatic publication.
+        return False
     return row.get("ats_fingerprint") is True and not is_aggregator_host(domain)
 
 
@@ -299,6 +302,14 @@ def _take_rescues(
     return [entry for _position, entry in rescued], [discard for _order, discard in left]
 
 
+def _requested_group(entry: dict) -> tuple | None:
+    job = ExtractedJob(**entry["job"])
+    if group := rescue_group(job):
+        # A local employer may be hiring for the same role in more than one eligible place.
+        return (*group, normalize_text(job.location[:_GROUP_FIELD_CHARS]))
+    return None
+
+
 def _queue_requested_reviews(requested: list[_RescueCandidate], rescued: list[dict], left: list[dict]) -> None:
     """Append corroborated employer postings from the explicit batch, keeping ordinary rescues first.
 
@@ -307,13 +318,14 @@ def _queue_requested_reviews(requested: list[_RescueCandidate], rescued: list[di
     """
     if not requested:
         return
-    groups = {rescue_group(ExtractedJob(**entry["job"])) for entry in rescued}
+    groups = {_requested_group(entry) for entry in rescued}
     for _, _, _, entry, discard in requested[:MAX_EXTENSION_LINKS]:
-        group = rescue_group(ExtractedJob(**entry["job"]))
+        group = _requested_group(entry)
         if group is None or group in groups:
             left.append(discard)
         else:
             groups.add(group)
+            entry["requested_review"] = True
             rescued.append(entry)
     left.extend(item[4] for item in requested[MAX_EXTENSION_LINKS:])
 

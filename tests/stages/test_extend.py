@@ -85,6 +85,7 @@ def test_extend_preserves_judgments_and_does_not_repeat_the_sweep(traffic, capsy
     out = json.loads(capsys.readouterr().out)
     assert out["added"] == out["fetched"] == out["evaluations_retained"] == 1
     assert out["duplicates"] == 2 and out["evaluation_queue"]["pending"] == 1
+    assert out["unrechecked_keeps"] == 1
     assert traffic == ["https://open.example.com/robots.txt", NEW + "two"]
     [added] = pending_batch(run_id)["items"]
     assert added["identity_key"] != key
@@ -283,7 +284,8 @@ def test_standalone_read_consumes_the_prior_allowance_even_for_identical_results
     assert not traffic
 
 
-def test_previously_denied_robot_host_is_not_touched(traffic, monkeypatch):
+@pytest.mark.parametrize("port", ["", ":443"])
+def test_previously_denied_robot_host_is_not_touched(traffic, monkeypatch, port):
     from ultron.core.discovery.employer_links import EMPLOYER_INDEX
 
     def missing(request):
@@ -304,7 +306,8 @@ def test_previously_denied_robot_host_is_not_touched(traffic, monkeypatch):
     sweep.sweep_run(run_id)
     assert traffic == ["https://open.example.com/robots.txt"]
     traffic.clear()
-    out = sweep.extend_run(run_id, _file(run_id, NEW + "other"))
+    url = NEW.replace(".com/", f".com{port}/") + "other"
+    out = sweep.extend_run(run_id, _file(run_id, url))
     assert not traffic and out["failed"] == 1
 
 

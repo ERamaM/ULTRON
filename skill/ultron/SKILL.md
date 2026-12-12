@@ -98,7 +98,8 @@ Order is enforced: fetch needs `discover ats` or `discover feeds` (running both 
 The sweep runs them in that order. The stage commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`,
 `ultron filter`) still work, for example to re-run one stage.
 In step 5 `evaluate pending` serves heuristic `unsure` items first, then rescued discards, keeps
-and semantic rescues. Evaluate the unsure items and as many remaining entries as the preset's
+and semantic rescues. Extra corroborated employer pages from an extension come last.
+Evaluate the unsure items and as many remaining entries as the preset's
 budget allows. Rescued discards need your verdict to appear. See the workflow reference for
 the budget. Unevaluated postings keep their heuristic verdict at finalize. Say how many were left to
 the heuristic.

@@ -318,6 +318,8 @@ class HttpClient:
         self._last_request: dict[str, float] = {}
         self._host_delay: dict[str, float] = {}
         self._block_streak: dict[str, int] = {}
+        # Preserve the responding host even when a redirect or later fallback hides its denial.
+        self.denied_hosts: set[str] = set()
         self._validated: dict[str, tuple[str, ...]] = {}  # hostname -> addresses validated for the current hop
         # Vendor level (``vendor_of`` maps a host to its ATS vendor, or None): the run-wide ``vendor_budget`` caps and
         # blocks every tenant host of a vendor together; this client stops at ``vendor_share`` of the run's cap.
@@ -629,6 +631,7 @@ class HttpClient:
                 blocked = status in (403, 429)
                 detector = self._challenge_detector if status == 200 and self.strict_source_quarantine else None
                 if blocked:
+                    self.denied_hosts.add(host)
                     self._adapt_response_delays(host, vendor, status)
                     if self._host_budget is not None:
                         retry_after = _retry_after(response, self._wall_clock(), cap=86_400)
@@ -667,6 +670,7 @@ class HttpClient:
         if detector is not None and not exceeded_limit:
             # This still holds the exact-host lock. No other request can pass the shared budget first.
             if detector(text):
+                self.denied_hosts.add(host)
                 self._host_budget.block_host(host, method, url, status, None)
                 raise SourceChallenge(host)
             if vendor is not None:

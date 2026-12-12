@@ -163,8 +163,9 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
     # R15: heuristic "unsure" rows first, then rescued heuristic discards (they stay discarded unless evaluated),
     # then the keeps, and the semantic rescues of role-family discards last (stable sort keeps file order, which is
     # best score first for the semantic rescues, within each group).
-    todo.sort(key=lambda r: ("semantic_rescue" in r, (r.get("heuristic") or {}).get("verdict") != "unsure",
-                             "rescued_discard" not in r))
+    # The additional employer reviews cannot push earlier items out of a fixed agent budget.
+    todo.sort(key=lambda r: (r.get("requested_review", False), "semantic_rescue" in r,
+                             (r.get("heuristic") or {}).get("verdict") != "unsure", "rescued_discard" not in r))
     items = []
     profile = run.get("profile_snapshot") or {}
     homes = _scope_terms(profile)

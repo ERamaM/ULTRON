@@ -467,11 +467,13 @@ Rules:
 
 - `pending` returns unrecorded items with heuristic `unsure` first, then the rescued discards
   (`heuristic.verdict: "discard"`), then the heuristic keeps, then the semantic rescues (their item has a
-  `semantic_rescue` line saying why the title may fit; file order within each group). The queue only moves when you record: record every item of a batch
+  `semantic_rescue` line saying why the title may fit). Extra corroborated employer postings from
+  `run extend` follow those groups. The queue only moves when you record. Record every item of a batch
   before asking for the next one.
 - `record` is all-or-nothing: one bad line rejects the whole file with
   `{"error": "invalid_evaluation", "line": N, "identity_key": "...", "reason": "..."}`. Fix that line
-  and record the same file again. Recording the same `identity_key` again replaces the earlier verdict.
+  and record the same file again. After changed evidence, read the current item before judging and
+  include its new `review_token`. Recording the same `identity_key` replaces its previous verdict.
 - Budget: evaluate at least all the `unsure` items (they come first). Then evaluate the rescued
   discards and heuristic keeps as far as the preset allows: `fast` unsure only; `balanced` about 5
   batches in total; `deep` / `seed_boost` until done or the user's patience runs out. Heuristic keeps
@@ -487,7 +489,19 @@ one additional batch of individual openings. Start with permitted leads from the
 If there are unused queries, a fresh search from the original role, location and requirements can
 cover gaps the plan missed. Count those queries in the same log and against the same limit as step 3.
 With no queries left, use only results already obtained. The capacity counts posting links.
-It never grants additional searches or time.
+It never grants additional searches or time. Make sure you have time to judge these extra jobs.
+
+For a long list, you can first screen up to 500 JSONL records (512,000 bytes) locally, without
+opening any link or claiming the extension.
+
+```
+ultron run extend --run <run_id> --from <run folder>/agent_leads.jsonl --preview
+```
+
+`selected` gives one-based row numbers (ignoring blank lines), hosts and recheck flags in
+priority order. Duplicates and recognized indexes take no slots. The preview cannot check terms,
+robots, redirects, remaining host limits or whether jobs are still open. Verify permission and use
+only the approved rows in the actual batch. Include `--recheck-keeps` in both commands when needed.
 
 1. Choose up to the reported capacity (at most 40). Check the site's terms and robots rules first.
    Write one direct HTTPS job URL per JSONL row in your preferred order, using the step 3 format.
@@ -506,12 +520,13 @@ ultron run extend --run <run_id> --from <run folder>/agent_extra.jsonl
    rechecked still reflect their original read time.
 4. Review `added`, `rechecked`, `duplicates`, `capped`, `fetched` and `failed`. Robots checks and
    page reads share the remaining request allowance. Discovery does not repeat. The combined filter
-   reports `evaluations_retained`, `evaluations_cleared`, `new_for_review` and `changed_for_review`.
+   reports `evaluations_retained`, `evaluations_cleared`, `unrechecked_keeps`, `new_for_review` and
+   `changed_for_review`.
    Read a fresh `evaluate pending` batch and apply the same evaluation rules and total budget before
    finalizing. Reassess changed evidence, including other listed cities. Copy any `review_token`
    alongside `identity_key` in your verdict.
 5. On employer sites outside the ATS allowlist, a matching title and company backed by the page
-   can earn a separate review slot after the ordinary rescue queue fills. Each still needs your
+   can earn a separate review slot at the end of the queue. Each still needs your
    verdict. Report how many you could review and any earlier results you did not recheck.
 
 Only an uninterrupted initial sweep with unchanged inputs has capacity. Avoid concurrent commands.

@@ -39,7 +39,9 @@ def publish_files(staged: Path, dest: Path, names: tuple[str, ...]) -> Iterator[
         for name in reversed(replaced):
             saved = previous / name
             if saved.exists():
-                os.replace(saved, dest / name)
+                # Preserve all backups if the process dies during rollback of an extension.
+                shutil.copyfile(saved, staged / name)
+                os.replace(staged / name, dest / name)
             else:
                 (dest / name).unlink(missing_ok=True)
         raise

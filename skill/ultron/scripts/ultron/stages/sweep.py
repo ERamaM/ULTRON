@@ -41,8 +41,8 @@ from ultron.stages.fetch import fetch
 from ultron.stages.filter import filter_run
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
+from ultron.storage.extension_recovery import SWEEP_STATE_FILE
 
-SWEEP_STATE_FILE = "sweep_state.json"
 _SKIPPED = {"skipped": "already_done"}
 _FEED_COMPANIES = "feed_companies"
 _AGGREGATOR_TRIED = "aggregator_employers_tried"  # case-folded names, in the sweep fingerprint
@@ -290,15 +290,17 @@ class _Sweep:
         self.state["fetch"], _ = _fetch_input(self.run_id)
         self._save()
 
-    def extend(self, source: Path, *, recheck_keeps: bool) -> dict:
+    def extend(self, source: Path, *, recheck_keeps: bool, preview: bool) -> dict:
         """Reserve the run's single extension before visiting any new or repeated links."""
         run = runs.load_run(self.run_id)
         runs.require_stage(self.run_id, "extend")
         budget = self.state.get("extension") or {}
         if _discover_input(self.run_id) != (self.state.get("discover_ats"), False):
             raise ValueError("Sweep inputs changed since discovery")
-        batch = extension.prepare(run, self.out_dir, source, budget, recheck_keeps=recheck_keeps)
+        batch = extension.prepare(run, self.out_dir, source, budget, recheck_keeps=recheck_keeps, preview=preview)
         result = {k: batch.counts[k] for k in ("duplicates", "rejected", "blocked", "aggregator", "listings", "capped")}
+        if preview:
+            return {**result, "selected": batch.selected(), "requests": 0}
         result.update(added=len(batch.links) - len(batch.rechecks), rechecked=len(batch.rechecks), requests=0)
         if batch.links:
             # Claim before the first request. A failed operation can never reset its request allowance.
@@ -344,11 +346,11 @@ def sweep_run(run_id: str) -> dict:
     }
 
 
-def extend_run(run_id: str, source: Path, *, recheck_keeps: bool = False) -> dict:
+def extend_run(run_id: str, source: Path, *, recheck_keeps: bool = False, preview: bool = False) -> dict:
     """Visit one extra batch of direct job links before finalizing, without repeating the sweep."""
     try:
         with runs.lock_candidate_inputs(run_id):
-            outcome = _Sweep(run_id).extend(source, recheck_keeps=recheck_keeps)
+            outcome = _Sweep(run_id).extend(source, recheck_keeps=recheck_keeps, preview=preview)
             return {**_next_steps(run_id), **outcome}
     except runs.RunInputBusy as exc:
         raise SweepRunning(str(exc)) from exc

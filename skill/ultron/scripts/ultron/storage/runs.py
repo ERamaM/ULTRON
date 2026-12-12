@@ -20,6 +20,7 @@ from ultron.core.discovery.query_plan import blocked_site_scopes, build_query_pl
 from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
 from ultron.profiles import store as profiles
+from ultron.storage import extension_recovery
 
 GATHER_META_FILE = "gather_meta.json"
 SEARCH_PROPOSALS_FILE = "seed_proposals_from_search.jsonl"
@@ -65,6 +66,7 @@ def lock_candidate_inputs(run_id: str) -> Iterator[Path]:
     except sqlite3.OperationalError as exc:
         raise RunInputBusy(f"candidate inputs for run {run_id} are already in use") from exc
     with closing(lease):
+        extension_recovery.recover(out_dir)
         _recover_candidate_inputs(out_dir)
         yield out_dir
 

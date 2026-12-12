@@ -961,6 +961,8 @@ def fetch(run_id: str) -> dict:
                "requests_by_domain": top_hosts(client.requests_by_host()),
                "requests_by_vendor": dict(sorted(client.requests_by_vendor().items())),
                "vendors_blocked": client.vendors_blocked()}
+    if client.denied_hosts:
+        summary["denied_hosts"] = sorted(client.denied_hosts)
     if nav_stopped:
         summary["stopped"] = "navigation_failures"
     if resumed:

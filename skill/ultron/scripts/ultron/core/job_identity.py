@@ -121,6 +121,16 @@ def _query_pairs(query: str) -> list[tuple[str, str]]:
     return sorted(pairs, key=lambda item: (item[0].casefold(), item[1]))
 
 
+# Generic "id" and "job" keys can name an entire listing or a category. They count for a vendor
+# that documents them as job IDs, but cannot independently corroborate a JobPosting body.
+_REQUISITION_QUERY_KEYS = (_JOB_ID_QUERY_KEYS - {"id", "job"}) | {"req", "reqid", "req_id", "vacancyid"}
+
+
+def has_requisition_query(query: str) -> bool:
+    """Whether a posting URL's query explicitly names a job or requisition ID."""
+    return any(key.casefold() in _REQUISITION_QUERY_KEYS and value.strip() for key, value in parse_qsl(query))
+
+
 def _query_job_id(pairs: list[tuple[str, str]]) -> str:
     values: dict[str, str] = {}
     for key, value in pairs:
@@ -321,7 +331,7 @@ def canonical_job_identity(url: str, *, source_type: str = "", source_key: str =
         return _fallback(raw, str(exc) or type(exc).__name__)
 
 
-__all__ = ["CanonicalJobIdentity", "canonical_job_identity"]
+__all__ = ["CanonicalJobIdentity", "canonical_job_identity", "has_requisition_query"]
 
 
 def _row_field(row: Any, name: str) -> str:

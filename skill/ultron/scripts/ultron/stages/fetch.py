@@ -30,8 +30,19 @@ from ultron.core.discovery.blocked_sources import is_blocked_host, is_blocked_so
 from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.discovery.url_filter import canonicalize_url_for_allowlist, domain_of, is_domain_allowed, normalize_url
 from ultron.core.extractors import parse_ats_page
-from ultron.core.extractors.base import ats_canonical_domain, detect_ats_fingerprint, parse_generic
-from ultron.core.extractors.text import html_to_text
+from ultron.core.extractors.base import (
+    ats_canonical_domain,
+    detect_ats_fingerprint,
+    parse_generic,
+    recover_structured_body,
+)
+from ultron.core.extractors.text import (
+    CHALLENGE_TEXT_LIMIT,
+    SHELL_TEXT_LIMIT,
+    html_to_text,
+    is_challenge_text,
+    script_placeholder,
+)
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import CandidateUrl, ExtractedJob, JobRawPage
@@ -473,30 +484,7 @@ def has_ats_fingerprint(html: str) -> bool:
     return bool(vendor and ats_canonical_domain(vendor))
 
 
-# Thresholds stay low so short real postings are kept; a false positive would drop a posting.
-_CHALLENGE_MAX_VISIBLE_CHARS = 1000
-_SHELL_MAX_VISIBLE_CHARS = 120
-# Whole words only: "recaptcha" badges on real forms, "captchaless" or "security checker" do not count.
-_CHALLENGE_RE = re.compile(r"(?<![a-z])(?:captchas?|verify you are human|just a moment|checking your browser)(?![a-z])")
-# "security check" also appears in real postings ("applicants must pass a security check"), so it only counts
-# together with browser-challenge wording.
-_SECURITY_CHECK_RE = re.compile(r"(?<![a-z])security check(?![a-z])")
-_CHALLENGE_CONTEXT_RE = re.compile(r"(?<![a-z])(?:browser|javascript|cookies|cloudflare|ray id|robot)(?![a-z])")
-# A "Client Challenge" interstitial asks to enable JavaScript; "client challenge" alone is ordinary posting prose.
-_CLIENT_CHALLENGE_RE = re.compile(r"(?<![a-z])client challenge(?![a-z])")
-_JAVASCRIPT_RE = re.compile(r"(?<![a-z])javascript(?![a-z])")
 _SCRIPT_TAG_RE = re.compile(r"<script\b", re.IGNORECASE)
-
-
-def _challenge_text(visible: str) -> bool:
-    low = " ".join(visible.lower().split())  # join text nodes even when a phrase spans tags
-    return len(visible) < _CHALLENGE_MAX_VISIBLE_CHARS and bool(
-        _CHALLENGE_RE.search(low)
-        or (_SECURITY_CHECK_RE.search(low) and _CHALLENGE_CONTEXT_RE.search(low))
-        or (_CLIENT_CHALLENGE_RE.search(low) and _JAVASCRIPT_RE.search(low))
-    )
-
-
 _CHALLENGE_TITLES = frozenset({
     "attention required", "just a moment", "one more step", "security check",
     "client challenge", "verify you are human", "checking your browser",
@@ -508,7 +496,7 @@ def _strict_challenge_html(html: str) -> bool:
     if not html.lstrip().startswith("<"):
         return False
     visible = html_to_text(html)
-    if not _challenge_text(visible):
+    if not is_challenge_text(visible):
         return False
     soup = BeautifulSoup(html, "html.parser")
     title = " ".join(soup.title.get_text().lower().split()) if soup.title else ""
@@ -519,15 +507,22 @@ def _strict_challenge_html(html: str) -> bool:
 def unusable_page_reason(html: str, job: ExtractedJob) -> str | None:
     """``blocked`` for a short bot-challenge page, ``js_shell`` for a script-rendered page with almost no text."""
     body = (job.body_text or "").strip()
-    if len(body) >= _CHALLENGE_MAX_VISIBLE_CHARS:
+    if len(body) >= CHALLENGE_TEXT_LIMIT:
         return None
     visible = html_to_text(html)
-    if _challenge_text(visible):
+    if is_challenge_text(visible):
         return "blocked"
-    shell = len(visible) < _SHELL_MAX_VISIBLE_CHARS and len(body) < _SHELL_MAX_VISIBLE_CHARS
-    # A recognized ATS embed is still useful downstream (fingerprint, ATS hints), so only unknown shells are dropped.
-    if shell and _SCRIPT_TAG_RE.search(html) and not has_ats_fingerprint(html):
-        return "js_shell"
+    shell = len(visible) < SHELL_TEXT_LIMIT and len(body) < SHELL_TEXT_LIMIT
+    if shell and _SCRIPT_TAG_RE.search(html):
+        if job.valid_through_expired:
+            return "expired_or_closed"
+        # A vendor embed can still provide hints. A bare metadata page without a usable description
+        # must not look open just because a URL in its own script names an ATS.
+        empty_posting = (
+            (not body or script_placeholder(body)) and "application/ld+json" in html and "jobposting" in html.lower()
+        )
+        if empty_posting or not has_ats_fingerprint(html):
+            return "js_shell"
     return None
 
 
@@ -616,6 +611,7 @@ def _fetch_successfactors(candidate: CandidateUrl, board: str, client, pages: Su
         job = parse_generic(page, ats_hints={"company": candidate.ats_company})
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return PostingFetch(error={"url": url, "error": f"extract_failed: {exc!r}"})
+    job = recover_structured_body(page, job)
     if reason := unusable_page_reason(html, job):
         return PostingFetch(error={"url": url, "error": reason, "status": 200})
     job.apply_url = normalize_url(final_url)
@@ -749,6 +745,8 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
         # vendor API answered for it: the posting is gone, and that page's text would be stored as the job's.
         return PostingFetch(error={"url": url, "error": "redirected_to_home_page", "final_url": final_url,
                                    "status": status})
+    if not enriched:
+        job = recover_structured_body(page, job)
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
     if not enriched and is_bodiless_workday_posting(url, job):
@@ -765,7 +763,7 @@ def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:
     closure notice ("This job is no longer available.") is evidence, not an empty page: it stays a closed job.
     """
     body = (job.body_text or "").strip()
-    if not posting_hints_from_url(url)[0] or len(body) >= _SHELL_MAX_VISIBLE_CHARS:
+    if not posting_hints_from_url(url)[0] or len(body) >= SHELL_TEXT_LIMIT:
         return False
     return is_open_status_ok(body, job.apply_available, job.is_open_hint, expired=job.valid_through_expired)
 

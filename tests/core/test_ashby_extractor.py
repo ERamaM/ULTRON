@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from ultron.core.extractors import ashby
 from ultron.core.models import JobRawPage
 
@@ -131,3 +133,32 @@ def test_explicit_ashby_workplace_overrides_generic_telecommute():
     """
     assert ashby.parse(_page(html)).remote_text == "Hybrid"
     assert ashby.parse(_page(html), {"remote_hint": "Hybrid"}).remote_text == "Hybrid"
+
+
+def test_vendor_body_fallback_is_not_the_first_of_two_identical_urls():
+    first = {"@type": "JobPosting", "title": "Field Educator", "description": "Deliver classes.",
+             "url": "/acme/senior-ml-engineer"}
+    second = dict(first, title="Field Officer")
+    html = f'<script type="application/ld+json">{json.dumps([first, second])}</script>'
+    assert not ashby.parse(_page(html)).body_text
+
+
+def test_vendor_body_keeps_single_description_on_a_vacancy_without_a_node_url():
+    node = {"@type": "JobPosting", "title": "Data Engineer", "description": "Build data pipelines."}
+    html = f'<script type="application/ld+json">{json.dumps(node)}</script>'
+    url = "https://jobs.ashbyhq.com/acme/d5cd0549-2bd9-41e5-bc99-b58c32d01918"
+    page = JobRawPage(url=url, final_url=url, html=html, status_code=200)
+    assert ashby.parse(page).body_text == "Build data pipelines."
+    assert not ashby.parse(_page(html)).body_text  # Unrelated title, no requisition ID.
+
+
+def test_vendor_body_fallback_never_crops_a_closing_notice_or_ignores_a_publication_label():
+    node = {"@type": "JobPosting", "title": "Senior ML Engineer",
+            "description": "Deliver classes. " * 2000 + "This job is no longer available."}
+    html = f'<script type="application/ld+json">{json.dumps(node)}</script>'
+    assert not ashby.parse(_page(html)).body_text
+
+    node["description"] = "Date posted: 2020-05-01. Build ML systems."
+    html = f'<script type="application/ld+json">{json.dumps(node)}</script>'
+    parsed = ashby.parse(_page(html))
+    assert parsed.posting_date_verified and parsed.posting_date == "2020-05-01"

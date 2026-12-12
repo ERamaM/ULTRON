@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
-from urllib.parse import urljoin
+from itertools import islice
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from ultron.core.extractors.page_title import url_slug_title_line
 from ultron.core.extractors.text import collapse_whitespace as clean_text
-from ultron.core.extractors.text import dedupe_join, looks_remote_workplace
-from ultron.core.job_identity import canonical_job_identity
+from ultron.core.extractors.text import dedupe_join, html_to_text, looks_remote_workplace, same_text
+from ultron.core.job_identity import canonical_job_identity, has_requisition_query
 from ultron.core.json_walk import iter_json_dicts, load_json_or_none
 
 
@@ -213,6 +215,17 @@ def _posting_identity(url: str) -> str:
 _MAX_IDENTITY_CHECKS = 50
 
 
+def _node_identity(raw: object, page_url: str) -> str:
+    """Resolve the same bounded posting identity for metadata and for its description."""
+    if not isinstance(raw, str) or not raw.strip() or len(raw) > _MAX_IDENTITY_URL_CHARS:
+        return ""
+    try:
+        resolved = urljoin(page_url, raw.strip())
+    except ValueError:
+        return ""
+    return _posting_identity(resolved)
+
+
 def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None) -> dict[str, str]:
     """Read structured facts from this posting or a JobPosting without a URL."""
     fallback: dict[str, str] = {}
@@ -222,13 +235,11 @@ def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None) 
         node_url = job.get("url")
         if page_url and isinstance(node_url, str) and node_url.strip():
             identity_checks += 1
-            if page_identity and identity_checks <= _MAX_IDENTITY_CHECKS:
-                try:
-                    resolved = urljoin(page_url, node_url.strip())
-                except ValueError:
-                    continue
-                if _posting_identity(resolved) == page_identity:
-                    return _structured_fields_from_node(job)
+            if (
+                page_identity and identity_checks <= _MAX_IDENTITY_CHECKS
+                and _node_identity(node_url, page_url) == page_identity
+            ):
+                return _structured_fields_from_node(job)
             continue
         if not fallback.get("title"):
             fields = _structured_fields_from_node(job)
@@ -240,3 +251,71 @@ def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None) 
         fallback["valid_through"] = ""  # too many postings to tell which deadline belongs to the page
     return fallback
 
+
+# A metadata fallback must be able to identify a specific vacancy. An employer's index may have dozens of
+# JobPosting nodes, all with links back to the same list. Do not recover any body on oversized lists.
+_MAX_DESCRIPTION_HTML = 120000
+
+
+def _requisition_matches(identifier: object, last: str) -> bool:
+    """A sole URL-less posting can identify itself by the last component of the vacancy route."""
+    if isinstance(identifier, dict):
+        identifier = identifier.get("value")
+    if not isinstance(identifier, str | int):
+        return False
+    value = str(identifier).strip()
+    if not 4 <= len(value) <= 128 or not any(c.isdigit() for c in value):
+        return False
+    return last == value or last.endswith("_" + value)
+
+
+def _unlinked_job(
+    node: dict, last: str, *, named: bool, query: str, vendor_detail: bool,
+) -> dict | None:
+    if "identifier" in node:
+        return node if not query and _requisition_matches(node["identifier"], last) else None
+    if vendor_detail or (named and not query):
+        return node
+    return None
+
+
+def _description_node(
+    soup: BeautifulSoup, page_url: str, title: str, *, vendor_detail: bool,
+) -> dict | None:
+    if len(page_url) > _MAX_IDENTITY_URL_CHARS or "#" in page_url:
+        return None
+    page = canonical_job_identity(page_url)
+    if page.fallback_reason:
+        return None
+    nodes = list(islice(_iter_jobposting_nodes(soup), _MAX_IDENTITY_CHECKS + 1))
+    if not nodes or len(nodes) > _MAX_IDENTITY_CHECKS:
+        return None
+
+    parsed = urlsplit(page.canonical_url)
+    last = parsed.path.rstrip("/").rsplit("/", 1)[-1]
+    named = bool(url_slug_title_line(page.canonical_url, (title,)))
+    vendor_id = not page.identity_key.startswith("url:")
+    if len(nodes) == 1 and nodes[0].get("url") in (None, ""):
+        return _unlinked_job(nodes[0], last, named=named, query=parsed.query, vendor_detail=vendor_detail and vendor_id)
+
+    if not (vendor_id or named or has_requisition_query(parsed.query) or any(c.isdigit() for c in last)):
+        return None
+    matches = [node for node in nodes if _node_identity(node.get("url"), page_url) == page.identity_key]
+    if len(matches) != 1 or "#" in matches[0]["url"]:
+        return None
+    return matches[0]
+
+
+def verified_description(
+    soup: BeautifulSoup, page_url: str, title: str, *, vendor_detail: bool = False,
+) -> str:
+    """Read the plain-text description only when one JobPosting identifies the selected vacancy."""
+    node = _description_node(soup, page_url, title, vendor_detail=vendor_detail)
+    if not node or not isinstance(node.get("title"), str) or not title:
+        return ""
+    if not same_text(title, _schema_text(node["title"])):
+        return ""
+    description = node.get("description")
+    if not isinstance(description, str) or len(description) > _MAX_DESCRIPTION_HTML:
+        return ""
+    return html_to_text(description)

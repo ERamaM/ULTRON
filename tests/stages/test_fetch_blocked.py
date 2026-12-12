@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from urllib.parse import urlsplit
 
 import httpx
@@ -214,3 +215,43 @@ def test_fetch_rejects_blocked_careers_sources_before_request(host):
     postings, errors = _fetch_single(SHORT_REAL_POSTING, url)
     assert postings == []
     assert errors == [{"url": url, "error": "blocked_source"}]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_long_structured_description_cannot_mask_a_challenge(strict, monkeypatch):
+    if strict:
+        monkeypatch.setenv("ULTRON_STRICT_SOURCE_QUARANTINE", "1")
+    postings, errors = _fetch_single(_embedded_job() + CAPTCHA_PAGE)
+    assert not postings and errors[0]["error"] == "blocked"
+
+
+def _embedded_job(*, deadline=""):
+    data = json.dumps({
+        "@type": "JobPosting",
+        "url": "/jobs/42",
+        "title": "Field Educator",
+        "hiringOrganization": {"name": "Example Learning"},
+        "jobLocation": "Nairobi",
+        "validThrough": deadline,
+        "description": "Deliver classes and organize outreach workshops. " * 32,
+    })
+    return f'<script type="application/ld+json">{data}</script>'
+
+
+def test_script_rendered_vacancy_with_its_own_substantive_description_is_fetchable():
+    postings, errors = _fetch_single(_embedded_job())
+    assert not errors
+    assert len(postings) == 1
+    assert "outreach workshops" in postings[0]["job"]["body_text"]
+    assert postings[0]["job"]["apply_available"] is False
+
+
+def test_a_known_expiry_takes_priority_over_a_script_shell():
+    html = _embedded_job(deadline="2001-01-01")
+    postings, errors = _fetch_single(html)
+    assert not postings and errors[0]["error"] == "expired_or_closed"
+
+
+def test_an_expired_posting_is_not_a_way_to_hide_a_challenge():
+    postings, errors = _fetch_single(_embedded_job(deadline="2001-01-01") + CAPTCHA_PAGE)
+    assert not postings and errors[0]["error"] == "blocked"

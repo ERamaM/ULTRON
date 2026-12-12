@@ -29,6 +29,35 @@ REMOTE_TECH_CONTEXT = (
 STRONG_REMOTE_PHRASES = (*STRONG_REMOTE_POSITIVE_TERMS, "remote position", "work from home")
 
 
+# Thresholds stay low so short real postings are kept; a false positive would drop a posting.
+CHALLENGE_TEXT_LIMIT = 1000
+SHELL_TEXT_LIMIT = 120
+# Whole words only: "recaptcha" badges on real forms, "captchaless" or "security checker" do not count.
+_CHALLENGE_RE = re.compile(r"(?<![a-z])(?:captchas?|verify you are human|just a moment|checking your browser)(?![a-z])")
+# "security check" also appears in real postings ("applicants must pass a security check"), so it only counts
+# together with browser-challenge wording.
+_SECURITY_CHECK_RE = re.compile(r"(?<![a-z])security check(?![a-z])")
+_CHALLENGE_CONTEXT_RE = re.compile(r"(?<![a-z])(?:browser|javascript|cookies|cloudflare|ray id|robot)(?![a-z])")
+# A "Client Challenge" interstitial asks to enable JavaScript; "client challenge" alone is ordinary posting prose.
+_CLIENT_CHALLENGE_RE = re.compile(r"(?<![a-z])client challenge(?![a-z])")
+_JAVASCRIPT_RE = re.compile(r"(?<![a-z])javascript(?![a-z])")
+
+
+def script_placeholder(text: str) -> bool:
+    """Whether the only visible content is the app's request to enable JavaScript."""
+    return collapse_whitespace(text).casefold().rstrip(".") == "you need to enable javascript to run this app"
+
+
+def is_challenge_text(visible: str) -> bool:
+    """Identify a short browser challenge in rendered page text."""
+    low = " ".join(visible.lower().split())  # join text nodes even when a phrase spans tags
+    return len(visible) < CHALLENGE_TEXT_LIMIT and bool(
+        _CHALLENGE_RE.search(low)
+        or (_SECURITY_CHECK_RE.search(low) and _CHALLENGE_CONTEXT_RE.search(low))
+        or (_CLIENT_CHALLENGE_RE.search(low) and _JAVASCRIPT_RE.search(low))
+    )
+
+
 _BLOCK_TAGS = frozenset({
     "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "footer", "form",
     "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",

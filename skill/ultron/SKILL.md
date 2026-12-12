@@ -97,9 +97,10 @@ A named saved search uses its saved profile. A standalone unattended command use
 Order is enforced: fetch needs `discover ats` or `discover feeds` (running both gives the best coverage), filter needs fetch, evaluate and finalize need filter.
 The sweep runs them in that order. The stage commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`,
 `ultron filter`) still work, for example to re-run one stage.
-In step 5 `evaluate pending` serves heuristic `unsure` items first, then heuristic keeps. Evaluate at
-least all the unsure ones, then as many keeps as the preset's budget allows (see the workflow
-reference); unevaluated postings keep the heuristic verdict at finalize. Say how many were left to
+In step 5 `evaluate pending` serves heuristic `unsure` items first, then rescued discards, keeps
+and semantic rescues. Evaluate the unsure items and as many remaining entries as the preset's
+budget allows. Rescued discards need your verdict to appear. See the workflow reference for
+the budget. Unevaluated postings keep their heuristic verdict at finalize. Say how many were left to
 the heuristic.
 
 On later days, `ultron watch --profile <slug>` finds what is new and what closed with no agent and no

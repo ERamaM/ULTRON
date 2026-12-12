@@ -630,8 +630,12 @@ def fetch_posting(
         return listed
     try:
         if candidate.source_type == EMPLOYER_INDEX or candidate.query_bucket == "extension":
-            if not (robots or RobotsCache()).allows(client, url):
-                return PostingFetch(error={"url": url, "error": "robots_restricted"}, sent=False)
+            policy = robots or RobotsCache()
+            if not policy.allows(client, url):
+                error = {"url": url, "error": "robots_restricted"}
+                if policy.unavailable(url):
+                    error["policy_unavailable"] = True
+                return PostingFetch(error=error, sent=False)
             status, final_url, html = client.get_text(url, follow_redirects=False, retry_rate_limited=False)
         elif _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
             # Try the job API after the first 429, before an HTML retry can trip the vendor breaker.
@@ -804,7 +808,7 @@ def _listed_posting_row(
 def fetch(run_id: str) -> dict:
     """Fetch candidate job pages for ``run_id``, parse postings, and record outcomes."""
     runs.require_stage(run_id, "fetch")
-    run = runs.load_run(run_id)
+    run = runs.begin_fetch(run_id)
     out_dir = runs.run_dir(run_id)
     max_pages = run["settings"]["max_pages"]
     # Per-host caps limit seeds per API host in discovery, not page fetching: shared ATS hosts are bounded by max_pages.

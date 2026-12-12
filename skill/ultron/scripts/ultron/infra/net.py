@@ -259,6 +259,7 @@ class HttpClient:
         *,
         max_requests: int,
         max_requests_per_host: int,
+        prior_requests_by_host: Mapping[str, int] | None = None,
         max_bytes: int = 5_000_000,
         timeout: float = 20.0,
         deadline: float | None = None,
@@ -311,6 +312,8 @@ class HttpClient:
         self._sleep = sleep
         self._clock = clock
         self._wall_clock = wall_clock
+        # A continuation shares the original host limits but reports only its own traffic.
+        self._prior_host_requests = dict(prior_requests_by_host or {})
         self._per_host: dict[str, int] = {}
         self._last_request: dict[str, float] = {}
         self._host_delay: dict[str, float] = {}
@@ -411,7 +414,8 @@ class HttpClient:
         """Refuse an attempt the client or shared host budget disallows."""
         if self.requests_made >= self.max_requests:
             raise RequestBudgetExceeded(f"global request budget of {self.max_requests} exhausted", scope="global")
-        if self._per_host.get(host, 0) >= self.max_requests_per_host:
+        spent = self._per_host.get(host, 0) + self._prior_host_requests.get(host, 0)
+        if spent >= self.max_requests_per_host:
             raise RequestBudgetExceeded(f"request budget of {self.max_requests_per_host} exhausted for {host}", scope="host", host=host)
         if self._host_budget is not None:
             self._host_budget.check_host(host)

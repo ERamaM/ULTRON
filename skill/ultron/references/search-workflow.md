@@ -499,12 +499,20 @@ It never grants additional searches or time.
 ultron run extend --run <run_id> --from <run folder>/agent_extra.jsonl
 ```
 
-3. Review `added`, `duplicates`, `capped`, `fetched`, `failed` and `new_for_review`. The command
-   uses remaining page and request allowances. It checks robots and the new links without repeating
-   discovery or reloading earlier postings. It filters the combined evidence and reports
-   `evaluations_retained` and `evaluations_cleared` when it adds links. If evidence changes, such
-   as a different set of cities for one role, reassess that entry. Read a fresh `evaluate pending`
-   batch and apply the same evaluation rules and total budget before finalizing.
+3. To refresh particular web postings you already marked `keep`, repeat their original URLs
+   in that same file and add `--recheck-keeps` to the command. These checks use the same capacity
+   and take priority over new links. A failed check removes the old posting. Only unchanged evidence
+   retains a verdict. By default, repeated links are skipped. Earlier observations that were never
+   rechecked still reflect their original read time.
+4. Review `added`, `rechecked`, `duplicates`, `capped`, `fetched` and `failed`. Robots checks and
+   page reads share the remaining request allowance. Discovery does not repeat. The combined filter
+   reports `evaluations_retained`, `evaluations_cleared`, `new_for_review` and `changed_for_review`.
+   Read a fresh `evaluate pending` batch and apply the same evaluation rules and total budget before
+   finalizing. Reassess changed evidence, including other listed cities. Copy any `review_token`
+   alongside `identity_key` in your verdict.
+5. On employer sites outside the ATS allowlist, a matching title and company backed by the page
+   can earn a separate review slot after the ordinary rescue queue fills. Each still needs your
+   verdict. Report how many you could review and any earlier results you did not recheck.
 
 Only an uninterrupted initial sweep with unchanged inputs has capacity. Avoid concurrent commands.
 After a failed extension, check the existing queue before continuing. A batch that started checking

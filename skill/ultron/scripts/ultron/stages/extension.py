@@ -13,20 +13,23 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from ultron.core.decision.unit import load_allowed_domains
+from ultron.core.discovery.employer_routes import confirms_employer_detail
 from ultron.core.discovery.url_filter import domain_of
 from ultron.core.extractors.text import strict_challenge_html
 from ultron.core.feeds.urls import SHORTENER_DOMAINS
 from ultron.core.job_identity import canonical_job_identity
-from ultron.core.models import CandidateUrl
+from ultron.core.models import CandidateUrl, ExtractedJob
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
-from ultron.infra.net import HttpClient, top_hosts
+from ultron.infra.net import TOP_HOSTS_REPORTED, HttpClient, top_hosts
 from ultron.infra.robots import RobotsCache
 from ultron.stages import candidates, fetch, http_factory
+from ultron.stages.candidates import MAX_EXTENSION_LINKS
+from ultron.stages.expansion import first_party_site
 from ultron.stages.filter import classify_postings
+from ultron.stages.posting_copies import same_job_id_copies, same_job_url_copies
 from ultron.storage import run_publication, runs
 
-MAX_LINKS = 40
 _MAX_FILE_BYTES = 512_000
 _FRESH_SECONDS = 3600
 _FILTER_FILES = ("kept", "ambiguous", "discarded")
@@ -49,32 +52,36 @@ def allowance(run: dict, directory: Path, summary: dict) -> dict:
     settings = run["settings"]
     # Count even candidates skipped without dispatch. This cannot free up slots from vendor failures.
     spent = summary["fetched"] + summary["failed"]
-    # Applying the busiest host's spend to every host is conservative even for extra API calls.
-    peak = max((x["requests"] for x in summary["requests_by_domain"]), default=0)
+    # The summary retains the busiest hosts. Unreported hosts spent at most the last reported count.
+    totals = {x["host"]: x["requests"] for x in summary["requests_by_domain"]}
+    floor = min(totals.values()) if len(totals) >= TOP_HOSTS_REPORTED else 0
     return {
-        "pages": min(MAX_LINKS, settings["max_pages"] - spent),
+        "pages": min(MAX_EXTENSION_LINKS, settings["max_pages"] - spent),
         "requests": http_factory.stage_request_limit(settings) - summary["requests"],
-        "per_host": settings["max_pages"] - peak,
+        "per_host": settings["max_pages"] - floor,
+        "prior_requests": {host: count - floor for host, count in totals.items()},
         "fingerprint": _fingerprint(run, directory),
     }
 
 
 def capacity(run: dict, budget: dict) -> int:
     """Report the number of links a current, unfinished sweep can still admit."""
+    if run.get("fetch_attempts") != 1 or not isinstance(budget, dict):
+        return 0
     if not budget or "finalized_at" in run or run.get("pending_web_inputs") or runs.run_mode(run) != "sweep":
         return 0
     age = (datetime.now(UTC) - datetime.fromisoformat(run["created_at"])).total_seconds()
     if not 0 <= age < _FRESH_SECONDS or budget.get("per_host", 0) <= 0:
         return 0
-    return max(0, min(MAX_LINKS, budget.get("pages", 0), budget.get("requests", 0)))
+    return max(0, min(MAX_EXTENSION_LINKS, budget.get("pages", 0), budget.get("requests", 0)))
 
 
 def _read_links(source: Path) -> list:
     if not source.is_file() or source.stat().st_size > _MAX_FILE_BYTES:
         raise ValueError("Expected a small JSONL file of individual openings")
     rows = runs.read_jsonl(source)
-    if not 1 <= len(rows) <= MAX_LINKS:
-        raise ValueError(f"Supply 1 to {MAX_LINKS} individual postings")
+    if not 1 <= len(rows) <= MAX_EXTENSION_LINKS:
+        raise ValueError(f"Supply 1 to {MAX_EXTENSION_LINKS} individual postings")
     return rows
 
 
@@ -90,15 +97,16 @@ def _classify(row: object, plan: set[str], index: int) -> CandidateUrl | str:
     if parsed.port not in {None, 443} or parsed.hostname in SHORTENER_DOMAINS:
         return "rejected"
     item = candidates.web_candidate(row, url, plan, index)
-    if candidates.is_listing(item, posting_confirmed=False):
+    clean = item.model_copy(update={"source_url": item.normalized_url})
+    if candidates.is_listing(item, posting_confirmed=False) or candidates.is_listing(clean, posting_confirmed=False):
         return "listings"
     item.query_bucket = "extension"
     return item
 
 
-def _seen(directory: Path, prior: list[dict]) -> set[str]:
+def _seen(postings: list[dict], prior: list[dict]) -> set[str]:
     seen = {candidates.candidate_identity(c) for c in prior}
-    for row in runs.read_jsonl(directory / "postings.jsonl"):
+    for row in postings:
         if url := row["job"].get("apply_url"):
             seen.add(canonical_job_identity(url).identity_key)
     return seen
@@ -109,18 +117,56 @@ class Batch:
     """Admitted openings and their individually checked outcomes in source order."""
 
     links: dict[str, CandidateUrl] = field(default_factory=dict)
+    rechecks: dict[str, CandidateUrl] = field(default_factory=dict)
     postings: list[dict] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
 
 
-def prepare(run: dict, directory: Path, source: Path, budget: dict) -> Batch:
+def _limit_batch(batch: Batch, postings: list[dict], room: int) -> None:
+    room -= len(batch.rechecks)
+    if room < 0:
+        raise ValueError("Too many requested rechecks for this sweep's remaining capacity")
+    # Match the filter's employer and slug rules using the URL alone, never an unverified company hint.
+    rows = postings + [
+        {"candidate": item.model_dump(), "identity_key": key, "job": {"apply_url": item.normalized_url}}
+        for key, item in batch.links.items()
+    ]
+    copies = same_job_id_copies(rows)
+    copies.update(same_job_url_copies(rows, skip=copies))
+    for index, key in enumerate(list(batch.links), start=len(postings)):
+        if key in batch.rechecks:
+            continue
+        if index in copies:
+            batch.counts["duplicates"] += 1
+        elif room:
+            room -= 1
+            continue
+        else:
+            batch.counts["capped"] += 1
+        del batch.links[key]
+
+
+def _keeps(directory: Path, postings: list[dict]) -> dict[str, CandidateUrl]:
+    keys = {
+        row["identity_key"] for row in runs.read_jsonl(directory / "evaluations.jsonl")
+        if row["evaluation"].get("keep") and row["evaluation"].get("verdict") == "keep"
+    }
+    return {
+        row["identity_key"]: CandidateUrl.model_validate(row["candidate"]) for row in postings
+        if row["identity_key"] in keys and row["candidate"].get("source_type") == "web_search"
+    }
+
+
+def prepare(run: dict, directory: Path, source: Path, budget: dict, *, recheck_keeps: bool = False) -> Batch:
     """Deduplicate before applying the page limit. Do not propose boards or change any run files."""
     room = capacity(run, budget)
     if not room or budget["fingerprint"] != _fingerprint(run, directory):
         raise ValueError("No current sweep capacity for an extension")
     prior = runs.read_jsonl(directory / "candidates.jsonl")
-    seen = _seen(directory, prior)
+    postings = runs.read_jsonl(directory / "postings.jsonl")
+    seen = _seen(postings, prior)
+    checkable = _keeps(directory, postings) if recheck_keeps else {}
     plan = set(run["query_plan"])
     batch = Batch()
     for row in _read_links(source):
@@ -129,13 +175,16 @@ def prepare(run: dict, directory: Path, source: Path, budget: dict) -> Batch:
             batch.counts[item] += 1
             continue
         key = candidates.candidate_identity(item.model_dump())
-        if key in seen:
+        if (existing := checkable.get(key)) and item.normalized_url == existing.normalized_url:
+            # Fetch the original URL and hints under extension policy, ignoring new user-supplied hints.
+            batch.rechecks[key] = checkable.pop(key)
+            batch.links[key] = existing.model_copy(update={"query_bucket": "extension"})
+        elif key in seen:
             batch.counts["duplicates"] += 1
-        elif len(batch.links) >= room:
-            batch.counts["capped"] += 1
         else:
             batch.links[key] = item
-        seen.add(key)
+            seen.add(key)
+    _limit_batch(batch, postings, room)
     return batch
 
 
@@ -143,7 +192,8 @@ def _previous_denials(directory: Path) -> set[str]:
     return {
         domain_of(error["url"])
         for error in runs.read_jsonl(directory / "fetch_errors.jsonl")
-        if error.get("url") and (error.get("status") in {403, 429} or error.get("error") in {"blocked", "host_blocked"})
+        if error.get("url") and (error.get("policy_unavailable") or error.get("status") in {403, 429}
+                                 or error.get("error") in {"blocked", "host_blocked"})
     }
 
 
@@ -159,11 +209,23 @@ def _fetch_extra(item: CandidateUrl, client: HttpClient, allowed: list[str], pag
         return fetch.PostingFetch(error={"url": url, "error": f"{exc.scope}_budget_exhausted"})
 
 
+def _corroborated(item: CandidateUrl, job: ExtractedJob) -> bool:
+    # Search hints and a guessed company name from the domain are not independent page evidence.
+    sources = job._field_provenance
+    return (
+        sources.get("company") in {"jsonld", "microdata", "selector", "meta_og"}
+        and sources.get("title") not in {None, "ats_hint", "unknown"}
+        and bool(first_party_site(item.normalized_url, job.company))
+        and confirms_employer_detail(job, item.hit_title)
+    )
+
+
 def visit(run: dict, directory: Path, budget: dict, batch: Batch) -> dict:
     """Check individual new openings with the sweep's vendor spend, robots rules and host quarantine."""
     client = http_factory.client_for_run(
         run, stage="fetch", strict=True, max_requests=budget["requests"], require_https=True,
-        max_requests_per_host=budget["per_host"], block_threshold=1, challenge_detector=strict_challenge_html,
+        max_requests_per_host=budget["per_host"], prior_requests_by_host=budget["prior_requests"],
+        block_threshold=1, challenge_detector=strict_challenge_html,
     )
     allowed = load_allowed_domains()
     pages = fetch.successfactors_pages_for_inventory()
@@ -175,7 +237,11 @@ def visit(run: dict, directory: Path, budget: dict, batch: Batch) -> dict:
             continue
         result = _fetch_extra(item, client, allowed, pages, robots)
         if result.job is not None:
-            batch.postings.append(fetch.posting_row(item, result.job, key, ats_fingerprint=result.ats_fingerprint))
+            original = batch.rechecks.get(key, item)
+            row = fetch.posting_row(original, result.job, key, ats_fingerprint=result.ats_fingerprint)
+            if key not in batch.rechecks and _corroborated(item, result.job):
+                row["confirmed_extension"] = True
+            batch.postings.append(row)
         elif result.error:
             batch.errors.append(result.error)
     return {
@@ -192,7 +258,13 @@ def _combine(run: dict, directory: Path, batch: Batch) -> tuple[dict, dict]:
     def load(stem: str) -> list:
         return runs.read_jsonl(directory / f"{stem}.jsonl")
 
-    postings = load("postings") + batch.postings
+    refreshed = {row["identity_key"]: row for row in batch.postings}
+    # Keep the original order of reviewed openings. Drop the old evidence even when a recheck failed.
+    postings = [
+        refreshed.get(row["identity_key"], row) for row in load("postings")
+        if row["identity_key"] not in batch.rechecks or row["identity_key"] in refreshed
+    ]
+    postings.extend(row for key, row in refreshed.items() if key not in batch.rechecks)
     kept, ambiguous, discarded, _ = classify_postings(
         postings, run["profile_snapshot"], run["settings"]["llm_ambiguity_threshold"],
     )
@@ -201,16 +273,23 @@ def _combine(run: dict, directory: Path, batch: Batch) -> tuple[dict, dict]:
     before = _reviews(load("kept") + load("ambiguous"))
     after = _reviews(kept + ambiguous)
     unchanged = {key for key, entry in after.items() if before.get(key) == entry}
+    changed = (before.keys() & after.keys()) - unchanged
+    if changed:
+        # A verdict prepared before the extension must never approve different evidence by key alone.
+        run["changed_reviews"] = {
+            key: hashlib.sha256(json.dumps(after[key], sort_keys=True).encode()).hexdigest()[:16]
+            for key in sorted(changed)
+        }
     previous = load("evaluations")
     retained = [row for row in previous if row["identity_key"] in unchanged]
     records = {
-        "candidates": [*load("candidates"), *batch.links.values()],
+        "candidates": load("candidates") + [item for key, item in batch.links.items() if key not in batch.rechecks],
         "postings": postings, "fetch_errors": load("fetch_errors") + batch.errors,
         "kept": kept, "ambiguous": ambiguous, "discarded": discarded, "evaluations": retained,
     }
     return records, {
         "evaluations_retained": len(retained), "evaluations_cleared": len(previous) - len(retained),
-        "new_for_review": len(after.keys() - before.keys()),
+        "new_for_review": len(after.keys() - before.keys()), "changed_for_review": len(changed),
     }
 
 

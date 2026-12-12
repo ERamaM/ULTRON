@@ -33,6 +33,7 @@ DEFAULT_MODE = "sweep"
 STAGE_REQUIRES: dict[str, str | tuple[str, ...]] = {
     "fetch": ("discover_ats", "discover_feeds"),
     "filter": "fetch",
+    "extend": "filter",
     "finalize": "filter",
 }
 
@@ -186,12 +187,22 @@ def mark_stage(run_id: str, stage: str, *, web_inputs_changed: bool = False) -> 
     _write_run(run_id, data)
 
 
+def begin_fetch(run_id: str) -> dict:
+    """Count even interrupted attempts before spending any of this run's request allowance."""
+    data = load_run(run_id)
+    data["fetch_attempts"] = data.get("fetch_attempts", 0) + 1
+    _write_run(run_id, data)
+    return data
+
+
 def invalidate_stages(run_id: str, *stages: str) -> None:
     """Clear completion markers before replacing the artifacts they depend on."""
     data = load_run(run_id)
     previous = data.get("stages_done", [])
     current = [stage for stage in previous if stage not in stages]
     if current != previous:
+        if "fetch" in stages:
+            data.pop("changed_reviews", None)
         data["stages_done"] = current
         _write_run(run_id, data)
 

@@ -37,6 +37,7 @@ from ultron.core.rules.seniority_levels import names_below_senior_level, names_e
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
+from ultron.stages.candidates import MAX_EXTENSION_LINKS
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
 from ultron.stages.posting_copies import location_copies, same_job_id_copies, same_job_url_copies, same_text_copies
 from ultron.storage import runs
@@ -298,6 +299,25 @@ def _take_rescues(
     return [entry for _position, entry in rescued], [discard for _order, discard in left]
 
 
+def _queue_requested_reviews(requested: list[_RescueCandidate], rescued: list[dict], left: list[dict]) -> None:
+    """Append corroborated employer postings from the explicit batch, keeping ordinary rescues first.
+
+    Each additional posting passed all gates except the ATS allowlist. It still needs an agent verdict
+    and cannot consume an ordinary rescue slot or duplicate a role already selected for review.
+    """
+    if not requested:
+        return
+    groups = {rescue_group(ExtractedJob(**entry["job"])) for entry in rescued}
+    for _, _, _, entry, discard in requested[:MAX_EXTENSION_LINKS]:
+        group = rescue_group(ExtractedJob(**entry["job"]))
+        if group is None or group in groups:
+            left.append(discard)
+        else:
+            groups.add(group)
+            rescued.append(entry)
+    left.extend(item[4] for item in requested[MAX_EXTENSION_LINKS:])
+
+
 def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize) -> dict | None:
     """A web or employer-site posting outside the ATS allowlist that passes every other check, for the agent.
 
@@ -478,6 +498,7 @@ def classify_postings(
     discarded: list[dict] = []
     rescue_candidates: list[_RescueCandidate] = []
     weak_role_rescues: list[_RescueCandidate] = []
+    requested: list[_RescueCandidate] = []
     role_discards: list[_RoleDiscard] = []
     titles: list[str] = []
     reasons: Counter[str] = Counter()
@@ -530,8 +551,9 @@ def classify_postings(
             if web_entry is not None:
                 web_entry["ambiguity"] = max(threshold, scorer.score(job, evaluation, classification_signals=result["_signals"]))
                 web_entry["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
-                rescue_candidates.append((location_order(job, profile.get("criteria")),
-                                          web_entry["ambiguity"], order, web_entry, discard))
+                queue = requested if row.get("confirmed_extension") is True else rescue_candidates
+                queue.append((location_order(job, profile.get("criteria")), web_entry["ambiguity"],
+                              order, web_entry, discard))
                 continue
             if _rescuable(result, job, excluded_locations, role_signal, role_terms,
                           criteria=profile.get("criteria"), level_roles=level_roles):
@@ -581,6 +603,7 @@ def classify_postings(
     for queue in (rescue_candidates, weak_role_rescues):
         queue.sort(key=lambda item: (item[0], -item[1], item[2]))
     rescued, left = _take_rescues(rescue_candidates, deferred=weak_role_rescues)
+    _queue_requested_reviews(requested, rescued, left)
     ambiguous.extend(rescued)
     for discard in left:
         discarded.append(discard)

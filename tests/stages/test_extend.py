@@ -101,7 +101,7 @@ def test_room_is_shared_and_an_extension_cannot_repeat(traffic):
     run_id = _swept(traffic, 2)
     assert sweep.sweep_run(run_id)["extension_capacity"] == 1
     out = sweep.extend_run(run_id, _file(run_id, NEW + "two", NEW + "three"))
-    assert out["added"] == 1 and out["capped"] == 1
+    assert out["added"] == out["fetched"] == 1 and out["capped"] == 1
     assert NEW + "three" not in traffic
     assert sweep.sweep_run(run_id)["extension_capacity"] == 0
     with pytest.raises(ValueError):
@@ -250,3 +250,131 @@ def test_cli_excludes_competing_writers_and_requires_filter(traffic, capsys):
             assert main(command) != 0
             assert json.loads(capsys.readouterr().out)["error"] == "sweep_running"
     assert not traffic
+
+
+def test_listing_with_tracking_params_and_duplicate_slugs_are_not_openings(traffic):
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    add_candidates(run_id, _file(run_id, NEW + "123456-engineer"))
+    sweep.sweep_run(run_id)
+    traffic.clear()
+    rows = (NEW + "123456-other-slug", "https://example.com/careers?utm_source=web")
+    result = sweep.extend_run(run_id, _file(run_id, *rows))
+    assert not traffic
+    assert result["duplicates"] == result["listings"] == 1
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_standalone_read_consumes_the_prior_allowance_even_for_identical_results(traffic, interrupt, monkeypatch):
+    from ultron.stages import fetch
+    from ultron.stages.filter import filter_run
+
+    run_id = _swept(traffic)
+    if interrupt:
+        with monkeypatch.context() as local:
+            local.setattr(fetch, "fetch_posting", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt))
+            with pytest.raises(KeyboardInterrupt):
+                fetch.fetch(run_id)
+    else:
+        fetch.fetch(run_id)
+        filter_run(run_id)
+    traffic.clear()
+    with pytest.raises(ValueError, match="capacity"):
+        sweep.extend_run(run_id, _file(run_id, NEW + "two"))
+    assert not traffic
+
+
+def test_previously_denied_robot_host_is_not_touched(traffic, monkeypatch):
+    from ultron.core.discovery.employer_links import EMPLOYER_INDEX
+
+    def missing(request):
+        traffic.append(str(request.url))
+        return httpx.Response(403)
+
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    directory = runs.run_dir(run_id)
+    add_candidates(run_id, _file(run_id, NEW + "first"))
+    [item] = runs.read_jsonl(directory / "candidates.jsonl")
+    item["source_type"] = EMPLOYER_INDEX
+    runs.write_jsonl(directory / "candidates.jsonl", [item])
+    runs.mark_stage(run_id, "discover_ats")
+    http_factory.set_test_overrides(transport=httpx.MockTransport(missing))
+    monkeypatch.setattr(sweep, "discover_feeds", lambda *_: {})
+    monkeypatch.setattr(sweep, "discover_ats", lambda *_: {})
+    # The standalone discovery leaves an explicit derived posting for the sweep to visit first.
+    sweep.sweep_run(run_id)
+    assert traffic == ["https://open.example.com/robots.txt"]
+    traffic.clear()
+    out = sweep.extend_run(run_id, _file(run_id, NEW + "other"))
+    assert not traffic and out["failed"] == 1
+
+
+def test_old_board_identity_blocks_the_same_employer_numeric_job_id(traffic):
+    from ultron.stages import extension
+
+    run_id = _swept(traffic)
+    d = runs.run_dir(run_id)
+    [old] = runs.read_jsonl(d / "postings.jsonl")
+    old["candidate"].update(source_type="ats_api", source_key="greenhouse:acme")
+    old["identity_key"] = "greenhouse:acme:5830044"
+    old["job"]["company"] = "Acme"
+    runs.write_jsonl(d / "postings.jsonl", [old])
+    summary = {"fetched": 1, "failed": 0, "requests": 1, "requests_by_domain": []}
+    run = runs.load_run(run_id)
+    budget = extension.allowance(run, d, summary)
+    urls = ("https://acme.com/careers/5830044/engineer", "https://other.example.org/jobs/5830044/")
+    batch = extension.prepare(run, d, _file(run_id, *urls), budget)
+    assert batch.counts["duplicates"] == 1
+    assert [item.source_url for item in batch.links.values()] == [urls[1]]
+
+
+def test_extension_will_not_replay_a_verdict_about_superseded_evidence(traffic, monkeypatch):
+    from ultron.stages import extension
+    from ultron.stages.evaluate import RecordError
+
+    run_id = _swept(traffic)
+    key = _judge(run_id)
+    [old] = runs.read_jsonl(runs.run_dir(run_id) / "evaluations.jsonl")
+    classify = extension.classify_postings
+
+    def change(*a, **kw):
+        kept, ambiguous, discarded, reasons = classify(*a, **kw)
+        item = next(row for row in kept + ambiguous if row["identity_key"] == key)
+        item["location_copies"] = ["Madrid", "Lisbon"]
+        return kept, ambiguous, discarded, reasons
+
+    monkeypatch.setattr(extension, "classify_postings", change)
+    outcome = sweep.extend_run(run_id, _file(run_id, NEW + "two"))
+    assert outcome["evaluations_cleared"] == 1
+    assert "evaluate" not in runs.load_run(run_id)["stages_done"]
+    with pytest.raises(RecordError, match="review_token"):
+        record_evaluations(run_id, _file(run_id, old))
+    item = next(i for i in pending_batch(run_id)["items"] if i["identity_key"] == key)
+    assert item["other_listed_locations"] == ["Madrid", "Lisbon"]
+    record_evaluations(run_id, _file(run_id, {**old, "review_token": item["review_token"]}))
+    assert pending_batch(run_id)["pending"] == 1
+
+
+@pytest.mark.parametrize("kind", ["global", "vendor"])
+def test_error_preserves_prior_evidence(traffic, monkeypatch, kind):
+    from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
+    from ultron.stages import fetch
+
+    run_id = _swept(traffic)
+    _judge(run_id)
+    failure = VendorBlocked("workday", "open.example.com") if kind == "vendor" else RequestBudgetExceeded()
+
+    def exhausted(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(fetch, "fetch_posting", exhausted)
+    out = sweep.extend_run(run_id, _file(run_id, NEW + "two"))
+    assert out["failed"] == out["evaluations_retained"] == 1
+    [error] = runs.read_jsonl(runs.run_dir(run_id) / "fetch_errors.jsonl")
+    assert error["error"] == ("vendor_blocked" if kind == "vendor" else "global_budget_exhausted")
+
+
+def test_host_limit_still_applies_to_the_original_host(traffic):
+    run_id = _swept(traffic, 2)
+    result = sweep.extend_run(run_id, _file(run_id, BASE + "new"))
+    assert result["failed"] == result["requests"] == 1
+    assert traffic == ["https://careers.example.org/robots.txt"]

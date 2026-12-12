@@ -76,7 +76,10 @@ def _run_default(args: argparse.Namespace) -> int:
 
 def _run_sweep(args: argparse.Namespace) -> int:
     try:
-        payload = extend_run(args.run, Path(args.source)) if args.run_command == "extend" else sweep_run(args.run)
+        if args.run_command == "extend":
+            payload = extend_run(args.run, Path(args.source), recheck_keeps=args.recheck_keeps)
+        else:
+            payload = sweep_run(args.run)
     except runs.RunNotFoundError as exc:
         return fail("run_not_found", str(exc))
     except SweepRunning as exc:
@@ -122,6 +125,8 @@ def register(subparsers) -> None:
     extend = run_sub.add_parser("extend", help="check one additional batch of individual openings after a sweep")
     extend.add_argument("--run", required=True)
     extend.add_argument("--from", dest="source", required=True, help="JSONL of up to 40 direct job links")
+    extend.add_argument("--recheck-keeps", action="store_true",
+                        help="also refresh earlier accepted web postings explicitly repeated in this file")
     extend.set_defaults(func=_run_sweep)
     runs_p = subparsers.add_parser("runs", help="inspect runs")
     runs_sub = runs_p.add_subparsers(dest="runs_command", required=True, parser_class=type(runs_p))

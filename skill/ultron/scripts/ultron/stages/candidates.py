@@ -28,6 +28,8 @@ WEB_PLANNED_PASS = "web_planned"
 WEB_ADAPTIVE_PASS = "web_adaptive"
 # Employer names of dropped aggregator listings shown in the output; the sweep tries their own boards.
 AGGREGATOR_COMPANIES_SHOWN = 20
+# One explicit late batch, bounded independently of ordinary first-pass rescues.
+MAX_EXTENSION_LINKS = 40
 
 
 def candidate_identity(candidate: dict) -> str:

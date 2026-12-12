@@ -629,9 +629,13 @@ def fetch_posting(
     if reads_job_api(candidate) and (listed := _job_api_posting(candidate, client, allowed_domains)) is not None:
         return listed
     try:
-        if candidate.source_type == EMPLOYER_INDEX:
-            if not (robots or RobotsCache()).allows(client, url):
-                return PostingFetch(error={"url": url, "error": "robots_restricted"}, sent=False)
+        if candidate.source_type == EMPLOYER_INDEX or candidate.query_bucket == "extension":
+            policy = robots or RobotsCache()
+            if not policy.allows(client, url):
+                error = {"url": url, "error": "robots_restricted"}
+                if policy.unavailable(url):
+                    error["policy_unavailable"] = True
+                return PostingFetch(error=error, sent=False)
             status, final_url, html = client.get_text(url, follow_redirects=False, retry_rate_limited=False)
         elif _host_is(parsed.hostname or "", "greenhouse.io") and _GH_JOB_RE.match(parsed.path):
             # Try the job API after the first 429, before an HTML retry can trip the vendor breaker.
@@ -777,7 +781,7 @@ def _wait_out_pause(client, vendor: str | None, waited: dict[str, float]) -> Non
         client.wait(left + 0.5)
 
 
-def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:
+def posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:
     """Write the interpreted job, without duplicating transient board or feed listing fields."""
     return {"candidate": candidate.model_dump(mode="json", exclude=BOARD_LISTING_FIELDS | {"feed_valid_through"}),
             "job": job.model_dump(mode="json"), "identity_key": identity, "ats_fingerprint": ats_fingerprint}
@@ -792,19 +796,19 @@ def _listed_posting_row(
     fingerprint (``stages.feed_listing``).
     """
     if (job := feed_listing_job(candidate)) is not None:
-        return _posting_row(candidate, job, identity, ats_fingerprint=False)
+        return posting_row(candidate, job, identity, ats_fingerprint=False)
     job = board_listing_job(candidate, allow_fallback=allow_fallback)
     if job is None:
         return None
     job.apply_url = resolve_apply_url(candidate, job.apply_url, None, allowed_domains)
     job.domain = domain_of(job.apply_url)
-    return _posting_row(candidate, job, identity, ats_fingerprint=True)
+    return posting_row(candidate, job, identity, ats_fingerprint=True)
 
 
 def fetch(run_id: str) -> dict:
     """Fetch candidate job pages for ``run_id``, parse postings, and record outcomes."""
     runs.require_stage(run_id, "fetch")
-    run = runs.load_run(run_id)
+    run = runs.begin_fetch(run_id)
     out_dir = runs.run_dir(run_id)
     max_pages = run["settings"]["max_pages"]
     # Per-host caps limit seeds per API host in discovery, not page fetching: shared ATS hosts are bounded by max_pages.
@@ -927,7 +931,7 @@ def fetch(run_id: str) -> dict:
             errors.append(result.error)
             fetch_progress.record_error(out_dir, checkpoint, result.error)
             continue
-        postings.append(_posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
+        postings.append(posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
         fetch_progress.record_posting(out_dir, checkpoint, postings[-1])
 
     recovered: set[int] = set()
@@ -957,6 +961,8 @@ def fetch(run_id: str) -> dict:
                "requests_by_domain": top_hosts(client.requests_by_host()),
                "requests_by_vendor": dict(sorted(client.requests_by_vendor().items())),
                "vendors_blocked": client.vendors_blocked()}
+    if client.denied_hosts:
+        summary["denied_hosts"] = sorted(client.denied_hosts)
     if nav_stopped:
         summary["stopped"] = "navigation_failures"
     if resumed:

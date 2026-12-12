@@ -52,7 +52,7 @@ def record_evaluations(run_id: str, path: Path) -> dict:
 
     A missing file, or one with no evaluation line, raises ``RecordError``: nothing is recorded silently.
     """
-    _filtered_run(run_id)
+    run = _filtered_run(run_id)
     out_dir = runs.run_dir(run_id)
     ambiguous = {r["identity_key"] for r in runs.read_jsonl(out_dir / "ambiguous.jsonl")}
     valid = ambiguous | {r["identity_key"] for r in runs.read_jsonl(out_dir / "kept.jsonl")}
@@ -76,6 +76,10 @@ def record_evaluations(run_id: str, path: Path) -> dict:
                 "line": number, "identity_key": key,
                 "reason": "identity_key is not in this run's ambiguous or kept postings",
             })
+        expected = run.get("changed_reviews", {}).get(key)
+        if expected and row.get("review_token") != expected:
+            raise RecordError({"line": number, "identity_key": key,
+                               "reason": "Evidence changed. Copy review_token from a fresh evaluate pending item."})
         try:
             evaluation = JobEvaluation.model_validate(row.get("evaluation"))
         except ValidationError as exc:
@@ -159,8 +163,9 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
     # R15: heuristic "unsure" rows first, then rescued heuristic discards (they stay discarded unless evaluated),
     # then the keeps, and the semantic rescues of role-family discards last (stable sort keeps file order, which is
     # best score first for the semantic rescues, within each group).
-    todo.sort(key=lambda r: ("semantic_rescue" in r, (r.get("heuristic") or {}).get("verdict") != "unsure",
-                             "rescued_discard" not in r))
+    # The additional employer reviews cannot push earlier items out of a fixed agent budget.
+    todo.sort(key=lambda r: (r.get("requested_review", False), "semantic_rescue" in r,
+                             (r.get("heuristic") or {}).get("verdict") != "unsure", "rescued_discard" not in r))
     items = []
     profile = run.get("profile_snapshot") or {}
     homes = _scope_terms(profile)
@@ -180,6 +185,10 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
             "body_excerpt": excerpt,
             "geo_excerpt": build_geo_body_excerpt(body, max_chars=GEO_EXCERPT_CHARS),
         }
+        if token := run.get("changed_reviews", {}).get(row["identity_key"]):
+            item["review_token"] = token
+            if row.get("location_copies"):
+                item["other_listed_locations"] = [place[:200] for place in row["location_copies"]]
         evidence = posting_decision_evidence(body, excerpt, prompt_terms) | evaluation_salary_evidence(body)
         if evidence:
             item["decision_evidence"] = evidence

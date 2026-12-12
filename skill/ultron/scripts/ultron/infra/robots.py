@@ -53,6 +53,11 @@ class RobotsCache:
     def __init__(self) -> None:
         self._hosts: dict[str, Protego | None] = {}
 
+    def unavailable(self, url: str) -> bool:
+        """Distinguish a failed policy lookup for the whole host from a disallowed path."""
+        host = urlsplit(url).hostname
+        return bool(host and host in self._hosts and self._hosts[host] is None)
+
     def allows(self, client: HttpClient, url: str) -> bool:
         """Check the specific URL before fetching it, keeping the run's ordinary request limits."""
         parsed = urlsplit(url)

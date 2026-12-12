@@ -20,6 +20,7 @@ from ultron.core.discovery.query_plan import blocked_site_scopes, build_query_pl
 from ultron.infra import home
 from ultron.infra.file_lock import open_file_lock
 from ultron.profiles import store as profiles
+from ultron.storage import extension_recovery
 
 GATHER_META_FILE = "gather_meta.json"
 SEARCH_PROPOSALS_FILE = "seed_proposals_from_search.jsonl"
@@ -33,6 +34,7 @@ DEFAULT_MODE = "sweep"
 STAGE_REQUIRES: dict[str, str | tuple[str, ...]] = {
     "fetch": ("discover_ats", "discover_feeds"),
     "filter": "fetch",
+    "extend": "filter",
     "finalize": "filter",
 }
 
@@ -64,6 +66,7 @@ def lock_candidate_inputs(run_id: str) -> Iterator[Path]:
     except sqlite3.OperationalError as exc:
         raise RunInputBusy(f"candidate inputs for run {run_id} are already in use") from exc
     with closing(lease):
+        extension_recovery.recover(out_dir)
         _recover_candidate_inputs(out_dir)
         yield out_dir
 
@@ -186,12 +189,22 @@ def mark_stage(run_id: str, stage: str, *, web_inputs_changed: bool = False) -> 
     _write_run(run_id, data)
 
 
+def begin_fetch(run_id: str) -> dict:
+    """Count even interrupted attempts before spending any of this run's request allowance."""
+    data = load_run(run_id)
+    data["fetch_attempts"] = data.get("fetch_attempts", 0) + 1
+    _write_run(run_id, data)
+    return data
+
+
 def invalidate_stages(run_id: str, *stages: str) -> None:
     """Clear completion markers before replacing the artifacts they depend on."""
     data = load_run(run_id)
     previous = data.get("stages_done", [])
     current = [stage for stage in previous if stage not in stages]
     if current != previous:
+        if "fetch" in stages:
+            data.pop("changed_reviews", None)
         data["stages_done"] = current
         _write_run(run_id, data)
 

@@ -37,6 +37,7 @@ from ultron.core.rules.seniority_levels import names_below_senior_level, names_e
 from ultron.core.rules.term_matching import find_terms, normalize_text
 from ultron.core.rules.title_heads import other_family_head
 from ultron.core.vocabulary import active_pack
+from ultron.stages.candidates import MAX_EXTENSION_LINKS
 from ultron.stages.feed_listing import employer_copies, is_feed_listing
 from ultron.stages.posting_copies import location_copies, same_job_id_copies, same_job_url_copies, same_text_copies
 from ultron.storage import runs
@@ -90,6 +91,9 @@ def allows_outside_allowlist(row: dict) -> bool:
     domain = str((row.get("job") or {}).get("domain") or "")
     if is_feed_listing(candidate, domain):
         return True  # built from a job feed's API answer, never from the aggregator page (``stages.feed_listing``)
+    if candidate.get("query_bucket") == "extension":
+        # A vendor link in an employer page's footer cannot authorize automatic publication.
+        return False
     return row.get("ats_fingerprint") is True and not is_aggregator_host(domain)
 
 
@@ -298,6 +302,34 @@ def _take_rescues(
     return [entry for _position, entry in rescued], [discard for _order, discard in left]
 
 
+def _requested_group(entry: dict) -> tuple | None:
+    job = ExtractedJob(**entry["job"])
+    if group := rescue_group(job):
+        # A local employer may be hiring for the same role in more than one eligible place.
+        return (*group, normalize_text(job.location[:_GROUP_FIELD_CHARS]))
+    return None
+
+
+def _queue_requested_reviews(requested: list[_RescueCandidate], rescued: list[dict], left: list[dict]) -> None:
+    """Append corroborated employer postings from the explicit batch, keeping ordinary rescues first.
+
+    Each additional posting passed all gates except the ATS allowlist. It still needs an agent verdict
+    and cannot consume an ordinary rescue slot or duplicate a role already selected for review.
+    """
+    if not requested:
+        return
+    groups = {_requested_group(entry) for entry in rescued}
+    for _, _, _, entry, discard in requested[:MAX_EXTENSION_LINKS]:
+        group = _requested_group(entry)
+        if group is None or group in groups:
+            left.append(discard)
+        else:
+            groups.add(group)
+            entry["requested_review"] = True
+            rescued.append(entry)
+    left.extend(item[4] for item in requested[MAX_EXTENSION_LINKS:])
+
+
 def _web_find_rescue(row: dict, job: ExtractedJob, reason: str, *, characterize) -> dict | None:
     """A web or employer-site posting outside the ATS allowlist that passes every other check, for the agent.
 
@@ -478,6 +510,7 @@ def classify_postings(
     discarded: list[dict] = []
     rescue_candidates: list[_RescueCandidate] = []
     weak_role_rescues: list[_RescueCandidate] = []
+    requested: list[_RescueCandidate] = []
     role_discards: list[_RoleDiscard] = []
     titles: list[str] = []
     reasons: Counter[str] = Counter()
@@ -530,8 +563,9 @@ def classify_postings(
             if web_entry is not None:
                 web_entry["ambiguity"] = max(threshold, scorer.score(job, evaluation, classification_signals=result["_signals"]))
                 web_entry["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
-                rescue_candidates.append((location_order(job, profile.get("criteria")),
-                                          web_entry["ambiguity"], order, web_entry, discard))
+                queue = requested if row.get("confirmed_extension") is True else rescue_candidates
+                queue.append((location_order(job, profile.get("criteria")), web_entry["ambiguity"],
+                              order, web_entry, discard))
                 continue
             if _rescuable(result, job, excluded_locations, role_signal, role_terms,
                           criteria=profile.get("criteria"), level_roles=level_roles):
@@ -581,6 +615,7 @@ def classify_postings(
     for queue in (rescue_candidates, weak_role_rescues):
         queue.sort(key=lambda item: (item[0], -item[1], item[2]))
     rescued, left = _take_rescues(rescue_candidates, deferred=weak_role_rescues)
+    _queue_requested_reviews(requested, rescued, left)
     ambiguous.extend(rescued)
     for discard in left:
         discarded.append(discard)

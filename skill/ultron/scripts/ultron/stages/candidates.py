@@ -28,6 +28,8 @@ WEB_PLANNED_PASS = "web_planned"
 WEB_ADAPTIVE_PASS = "web_adaptive"
 # Employer names of dropped aggregator listings shown in the output; the sweep tries their own boards.
 AGGREGATOR_COMPANIES_SHOWN = 20
+# One explicit late batch, bounded independently of ordinary first-pass rescues.
+MAX_EXTENSION_LINKS = 40
 
 
 def candidate_identity(candidate: dict) -> str:
@@ -105,7 +107,8 @@ def _search_proposal(
     ))
 
 
-def _is_listing(candidate: CandidateUrl, posting_confirmed: bool) -> bool:
+def is_listing(candidate: CandidateUrl, posting_confirmed: bool) -> bool:
+    """Return whether a hit points to a careers or board index instead of an individual vacancy."""
     kind = feed_link_kind(candidate.source_url)
     if kind != "company_page":
         return kind == "board_root"
@@ -172,6 +175,29 @@ def employer_candidates(
     return candidates
 
 
+def web_candidate(row: dict, url: str, plan: set[str], number: int) -> CandidateUrl:
+    """Build a direct posting candidate from an admitted search hit."""
+    title = clean_text(row.get("title"))
+    company = clean_text(row.get("company"))
+    normalized = normalize_url(url)
+    query = str(row.get("query") or "").strip()
+    return CandidateUrl(
+        query_id=f"web:{number:03d}",
+        query=query,
+        source_url=url,
+        normalized_url=normalized,
+        domain=domain_of(normalized),
+        ats_title=title,
+        ats_company=company,
+        source_type="web_search",
+        source_key="web_search",
+        source_label="Web search",
+        search_pass=web_search_pass(query, plan),
+        hit_title=title,
+        company_hint=company,
+    )
+
+
 def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
     previous = runs.read_jsonl(out_dir / "candidates.jsonl")
     existing = primary_candidates(previous)
@@ -201,27 +227,9 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
         if "employer_index" in row:
             counts[_index_proposal(row, url, sites, new_proposals)] += 1
             continue
-        title = clean_text(row.get("title"))
-        company = clean_text(row.get("company"))
-        normalized = normalize_url(url)
-        query = str(row.get("query") or "").strip()
-        candidate = CandidateUrl(
-            query_id=f"web:{len(existing) + len(added) + 1:03d}",
-            query=query,
-            source_url=url,
-            normalized_url=normalized,
-            domain=domain_of(normalized),
-            ats_title=title,
-            ats_company=company,
-            source_type="web_search",
-            source_key="web_search",
-            source_label="Web search",
-            search_pass=web_search_pass(query, plan),
-            hit_title=title,
-            company_hint=company,
-        )
+        candidate = web_candidate(row, url, plan, len(existing) + len(added) + 1)
         identity = candidate_identity(candidate.model_dump())
-        listing = _is_listing(candidate, row.get("posting_confirmed") is True)
+        listing = is_listing(candidate, row.get("posting_confirmed") is True)
         if identity in seen_candidates or (listing and identity in seen_listings):
             counts["duplicates"] += 1
         elif listing:

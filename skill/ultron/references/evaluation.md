@@ -124,7 +124,10 @@ only when the page is a single live posting by the employer or a named client, n
 
 `{"identity_key": "<from evaluate pending>", "evaluation": { JobEvaluation }}`
 
-`identity_key` must be copied exactly from the `pending` output. A missing file or one with no
+`identity_key` must be copied exactly from the `pending` output. If an extension changed the evidence,
+read the new item, including `other_listed_locations` when present. Copy its `review_token`, when shown,
+as a field next to `identity_key` in the same JSON object. A verdict from an older batch for that item
+will fail with `invalid_evaluation`. A missing file or one with no
 evaluation line fails with `invalid_evaluation`: write the file again. `JobEvaluation` fields:
 
 | field | type / allowed values | notes |

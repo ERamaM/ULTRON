@@ -193,7 +193,7 @@ class StagedVendorBudget(VendorBudget):
         return out
 
 
-def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBudget:
+def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE, strict: bool = False) -> StagedVendorBudget:
     """The run's vendor budget, read from its run folder and saved back after every change.
 
     ``stage`` labels the requests charged through this budget in its ``requests_by_stage`` counts.
@@ -210,7 +210,7 @@ def load_vendor_budget(run: dict, *, stage: str = OTHER_STAGE) -> StagedVendorBu
     budget = StagedVendorBudget(
         stage=stage, max_requests=_vendor_cap(run), block_threshold=VENDOR_BLOCK_THRESHOLD, state=state,
         cooldowns=VENDOR_COOLDOWNS, strict_source_quarantine=(
-            os.environ.get(STRICT_SOURCE_QUARANTINE_ENV) == "1" or _has_quarantine(quarantine)
+            strict or os.environ.get(STRICT_SOURCE_QUARANTINE_ENV) == "1" or _has_quarantine(quarantine)
         ),
         on_change=(lambda budget: _save_state(path, budget)) if path is not None else None,
     )
@@ -236,9 +236,14 @@ def discover_host_cap(settings: dict) -> int:
     return max(1, floor, int(int(vendor_cap) * DISCOVER_VENDOR_SHARE))
 
 
+def stage_request_limit(settings: dict) -> int:
+    """Return the shared request allowance for a stage, including any continuation of it."""
+    return settings["max_pages"] + settings["max_seeds_per_run"] * 2
+
+
 def client_for_run(
     run: dict, *, vendor_share: float = 1.0, vendor_limit: float | None = None, stage: str = OTHER_STAGE,
-    **overrides,
+    strict: bool = False, **overrides,
 ) -> HttpClient:
     """Budgets come from the run's preset settings; ``overrides`` (transport, resolver, sleep, ...) win.
 
@@ -246,11 +251,11 @@ def client_for_run(
     ``vendor_limit`` of the cap (see ``HttpClient.vendor_allowance``).
     """
     settings = run["settings"]
-    budget = load_vendor_budget(run, stage=stage)
+    budget = load_vendor_budget(run, stage=stage, strict=strict)
     proxy_url = (os.environ.get("ULTRON_ATS_HTTPS_PROXY") or "").strip() or None
     proxy_ca = (os.environ.get("ULTRON_ATS_PROXY_CA_FILE") or "").strip() or None
     options = {
-        "max_requests": settings["max_pages"] + settings["max_seeds_per_run"] * 2,
+        "max_requests": stage_request_limit(settings),
         "max_requests_per_host": settings["max_requests_per_host"],
         "timeout": settings["ats_api_timeout"],
         "vendor_of": vendor_for_host,

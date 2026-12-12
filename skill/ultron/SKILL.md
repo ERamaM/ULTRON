@@ -88,17 +88,20 @@ A named saved search uses its saved profile. A standalone unattended command use
 | 1 | CLI | `ultron run new --profile <slug> --preset <p>` → `run_id`, `query_plan`, `new_companies_target`, `seed_deficit` (above 0: generate seeds in rounds in step 2), `cold_start` (true: add local-market and selected ATS searches) | `references/search-workflow.md` (read once at start) |
 | 2 | you + CLI | `seed_deficit` above 0: loop `ultron seeds plan --run <id>` → write the requested proposals → `ultron seeds verify --run <id> --from <file> --round` while `more_rounds`. Otherwise propose companies (JSONL; 21 ATS vendors supported) → `ultron seeds verify --run <id> --from <file>`; retry unresolved | `references/seeds.md` |
 | 3 | you + CLI | with your own web search tool (none: local SearXNG), search the first ~12–15 `query_plan` strings (`ultron runs show <id>` → `run.query_plan`), then ~10–15 adaptive follow-ups (employers found so far, role-family variants); write posting URLs (JSONL) → `ultron candidates add --run <id> --from <file>` | `references/search-workflow.md` §3 |
-| 4 | CLI | `ultron run sweep --run <id>`: in one process runs `discover feeds`, verifies the companies the feeds named, `discover ats` (verifies the boards of your search hits first), `fetch` and `filter`, then prints each stage's counts and `evaluation_queue`. Add every hit before it; run it again only to finish an interrupted sweep | `references/search-workflow.md` §4 |
+| 4 | CLI | `ultron run sweep --run <id>`: in one process runs `discover feeds`, verifies the companies the feeds named, `discover ats` (verifies the boards of your search hits first), `fetch` and `filter`, then prints each stage's counts and `evaluation_queue`. Submit all known hits first. Repeat only to finish an interrupted sweep | `references/search-workflow.md` §4 |
 | 5 | you + CLI | loop: `ultron evaluate pending --run <id> --limit 10` → judge → `ultron evaluate record --run <id> --from <file>` | `references/evaluation.md` |
+| 5a | you + CLI | If confirmed matches fall short and `extension_capacity` remains, check one optional batch of new individual openings with `ultron run extend --run <id> --from <file>` and return to step 5 within the same budgets | `references/search-workflow.md` §5 |
 | 6 | CLI | `ultron finalize --run <id>` | |
 | 7 | you | summarize the matches, coverage and next actions | `references/search-workflow.md` §7 |
 
 Order is enforced: fetch needs `discover ats` or `discover feeds` (running both gives the best coverage), filter needs fetch, evaluate and finalize need filter.
 The sweep runs them in that order. The stage commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`,
 `ultron filter`) still work, for example to re-run one stage.
-In step 5 `evaluate pending` serves heuristic `unsure` items first, then heuristic keeps. Evaluate at
-least all the unsure ones, then as many keeps as the preset's budget allows (see the workflow
-reference); unevaluated postings keep the heuristic verdict at finalize. Say how many were left to
+In step 5 `evaluate pending` serves heuristic `unsure` items first, then rescued discards, keeps
+and semantic rescues. Extra corroborated employer pages from an extension come last.
+Evaluate the unsure items and as many remaining entries as the preset's
+budget allows. Rescued discards need your verdict to appear. See the workflow reference for
+the budget. Unevaluated postings keep their heuristic verdict at finalize. Say how many were left to
 the heuristic.
 
 On later days, `ultron watch --profile <slug>` finds what is new and what closed with no agent and no

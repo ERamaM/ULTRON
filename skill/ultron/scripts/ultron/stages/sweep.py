@@ -24,6 +24,7 @@ from pathlib import Path
 from ultron import seeds
 from ultron.infra.fs import atomic_write_text
 from ultron.seeds import rounds as seed_rounds
+from ultron.stages import extension
 from ultron.stages.board_catalog import load_catalog_offer
 from ultron.stages.candidates import primary_candidates
 from ultron.stages.demand_snapshot import (
@@ -40,8 +41,8 @@ from ultron.stages.fetch import fetch
 from ultron.stages.filter import filter_run
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, VERIFY_VENDOR_SHARE, client_for_run
 from ultron.storage import runs
+from ultron.storage.extension_recovery import SWEEP_STATE_FILE
 
-SWEEP_STATE_FILE = "sweep_state.json"
 _SKIPPED = {"skipped": "already_done"}
 _FEED_COMPANIES = "feed_companies"
 _AGGREGATOR_TRIED = "aggregator_employers_tried"  # case-folded names, in the sweep fingerprint
@@ -275,6 +276,40 @@ class _Sweep:
         if evaluations and "skipped" not in self.stages["fetch"]:
             self.stages["fetch"]["evaluations_cleared"] = evaluations
 
+    def save_extension(self, first_fetch: bool) -> None:
+        """Attach headroom only to the initial complete pass. Later sweeps cannot replenish it."""
+        fetched = self.stages["fetch"]
+        if "skipped" not in fetched:
+            run = runs.load_run(self.run_id)
+            self.state["extension"] = extension.allowance(run, self.out_dir, fetched) if first_fetch else {}
+            self._save()
+
+    def _record_extension(self) -> None:
+        # Discovery already ran. These are individual hits only, with no board or directory proposals.
+        self.state["discover_ats"], _ = _discover_input(self.run_id)
+        self.state["fetch"], _ = _fetch_input(self.run_id)
+        self._save()
+
+    def extend(self, source: Path, *, recheck_keeps: bool, preview: bool) -> dict:
+        """Reserve the run's single extension before visiting any new or repeated links."""
+        run = runs.load_run(self.run_id)
+        runs.require_stage(self.run_id, "extend")
+        budget = self.state.get("extension") or {}
+        if _discover_input(self.run_id) != (self.state.get("discover_ats"), False):
+            raise ValueError("Sweep inputs changed since discovery")
+        batch = extension.prepare(run, self.out_dir, source, budget, recheck_keeps=recheck_keeps, preview=preview)
+        result = {k: batch.counts[k] for k in ("duplicates", "rejected", "blocked", "aggregator", "listings", "capped")}
+        if preview:
+            return {**result, "selected": batch.selected(), "requests": 0}
+        result.update(added=len(batch.links) - len(batch.rechecks), rechecked=len(batch.rechecks), requests=0)
+        if batch.links:
+            # Claim before the first request. A failed operation can never reset its request allowance.
+            self.state["extension"] = {}
+            self._save()
+            result.update(extension.visit(run, self.out_dir, budget, batch))
+            result.update(extension.publish(run, self.out_dir, batch, self._record_extension))
+        return {**result, "fetched": len(batch.postings), "failed": len(batch.errors)}
+
 
 def run_deterministic_stages(run_id: str) -> dict[str, dict]:
     """Feeds, feed-company verification, seed coverage, ``discover ats``, ``fetch`` and ``filter`` for ``run_id``.
@@ -283,6 +318,7 @@ def run_deterministic_stages(run_id: str) -> dict[str, dict]:
     """
     with runs.lock_candidate_inputs(run_id):
         sweep = _Sweep(run_id)
+        first_fetch = not sweep._done("fetch") and "fetch" not in sweep.state
         sweep.step("discover_feeds", "discover_feeds", discover_feeds)
         sweep.feed_companies()
         # The agent's seed rounds come before the sweep: report the gap left instead of running thin silently.
@@ -290,6 +326,7 @@ def run_deterministic_stages(run_id: str) -> dict[str, dict]:
         sweep.discover()
         sweep.fetch()
         sweep.step("filter", "filter", filter_run)
+        sweep.save_extension(first_fetch)
         return sweep.stages
 
 
@@ -302,11 +339,28 @@ def sweep_run(run_id: str) -> dict:
         stages = run_deterministic_stages(run_id)
     except runs.RunInputBusy as exc:
         raise SweepRunning(str(exc)) from exc
+    return {
+        **_next_steps(run_id),
+        "stages": stages,
+        "ran": [key for key, out in stages.items() if "skipped" not in out and key != "seed_coverage"],
+    }
+
+
+def extend_run(run_id: str, source: Path, *, recheck_keeps: bool = False, preview: bool = False) -> dict:
+    """Visit one extra batch of direct job links before finalizing, without repeating the sweep."""
+    try:
+        with runs.lock_candidate_inputs(run_id):
+            outcome = _Sweep(run_id).extend(source, recheck_keeps=recheck_keeps, preview=preview)
+            return {**_next_steps(run_id), **outcome}
+    except runs.RunInputBusy as exc:
+        raise SweepRunning(str(exc)) from exc
+
+
+def _next_steps(run_id: str) -> dict:
     pending = pending_batch(run_id, limit=0)["pending"]
     return {
         "run_id": run_id,
-        "stages": stages,
-        "ran": [key for key, out in stages.items() if "skipped" not in out and key != "seed_coverage"],
+        "extension_capacity": extension.capacity(runs.load_run(run_id), _Sweep(run_id).state.get("extension") or {}),
         "evaluation_queue": {"pending": pending},
         "next": "evaluate pending" if pending else "finalize",
     }

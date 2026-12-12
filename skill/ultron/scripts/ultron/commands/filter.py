@@ -14,7 +14,10 @@ from ultron.storage import runs
 
 def _guard(func, *args) -> int:
     try:
-        payload = func(*args)
+        with runs.lock_candidate_inputs(args[0]):
+            payload = func(*args)
+    except runs.RunInputBusy as exc:
+        return fail("sweep_running", str(exc))
     except runs.RunNotFoundError as exc:
         return fail("run_not_found", str(exc))
     except runs.StageOrderError as exc:

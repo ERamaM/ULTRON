@@ -259,6 +259,7 @@ class HttpClient:
         *,
         max_requests: int,
         max_requests_per_host: int,
+        prior_requests_by_host: Mapping[str, int] | None = None,
         max_bytes: int = 5_000_000,
         timeout: float = 20.0,
         deadline: float | None = None,
@@ -311,10 +312,14 @@ class HttpClient:
         self._sleep = sleep
         self._clock = clock
         self._wall_clock = wall_clock
+        # A continuation shares the original host limits but reports only its own traffic.
+        self._prior_host_requests = dict(prior_requests_by_host or {})
         self._per_host: dict[str, int] = {}
         self._last_request: dict[str, float] = {}
         self._host_delay: dict[str, float] = {}
         self._block_streak: dict[str, int] = {}
+        # Preserve the responding host even when a redirect or later fallback hides its denial.
+        self.denied_hosts: set[str] = set()
         self._validated: dict[str, tuple[str, ...]] = {}  # hostname -> addresses validated for the current hop
         # Vendor level (``vendor_of`` maps a host to its ATS vendor, or None): the run-wide ``vendor_budget`` caps and
         # blocks every tenant host of a vendor together; this client stops at ``vendor_share`` of the run's cap.
@@ -411,7 +416,8 @@ class HttpClient:
         """Refuse an attempt the client or shared host budget disallows."""
         if self.requests_made >= self.max_requests:
             raise RequestBudgetExceeded(f"global request budget of {self.max_requests} exhausted", scope="global")
-        if self._per_host.get(host, 0) >= self.max_requests_per_host:
+        spent = self._per_host.get(host, 0) + self._prior_host_requests.get(host, 0)
+        if spent >= self.max_requests_per_host:
             raise RequestBudgetExceeded(f"request budget of {self.max_requests_per_host} exhausted for {host}", scope="host", host=host)
         if self._host_budget is not None:
             self._host_budget.check_host(host)
@@ -625,6 +631,7 @@ class HttpClient:
                 blocked = status in (403, 429)
                 detector = self._challenge_detector if status == 200 and self.strict_source_quarantine else None
                 if blocked:
+                    self.denied_hosts.add(host)
                     self._adapt_response_delays(host, vendor, status)
                     if self._host_budget is not None:
                         retry_after = _retry_after(response, self._wall_clock(), cap=86_400)
@@ -663,6 +670,7 @@ class HttpClient:
         if detector is not None and not exceeded_limit:
             # This still holds the exact-host lock. No other request can pass the shared budget first.
             if detector(text):
+                self.denied_hosts.add(host)
                 self._host_budget.block_host(host, method, url, status, None)
                 raise SourceChallenge(host)
             if vendor is not None:

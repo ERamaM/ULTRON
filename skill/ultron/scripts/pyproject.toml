@@ -32,7 +32,7 @@ dependencies = [
     "httpcore>=1.0.9,<1.1",
     "beautifulsoup4<5",
     "pyyaml<7",
-    "pydantic>=2,<3",
+    "pydantic>=2.14.4,<3",
     "defusedxml<1",
     "dnspython<3",
     "protego<1",

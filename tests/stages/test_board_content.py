@@ -479,3 +479,23 @@ def test_an_empty_page_with_conflicting_or_unread_structured_evidence_cannot_be_
     html = f'<title>{TITLE}</title><script type="application/ld+json">{json.dumps(details)}</script>'
     _, _, rows, errors = run_board([_candidate(_ashby())], handler=lambda r: httpx.Response(200, text=html))
     assert errors or LIMIT not in rows[0]["job"]["body_text"]
+
+
+def test_empty_ashby_page_can_include_unrelated_organization_microdata(run_board):
+    candidate = _candidate(_ashby())
+    html = (f'<title>{TITLE}</title><div itemscope itemtype="https://schema.org/Organization"></div>'
+            '<script src="/app.js"></script>')
+    _, requests, rows, errors = run_board([candidate], handler=lambda r: httpx.Response(200, text=html))
+    assert requests == [ASHBY] and not errors
+    assert rows[0]["job"]["body_text"].endswith(LIMIT)
+
+
+def test_ashby_recovers_a_matching_shell_without_losing_microdata_applicant_limits(run_board):
+    candidate = _candidate(_ashby(isRemote=True, workplaceType="Remote"))
+    html = (f'<title>{TITLE}</title><div itemscope itemtype="https://schema.org/JobPosting">'
+            f'<meta itemprop="title" content="{TITLE}"><link itemprop="url" href="{ASHBY}">'
+            '<span itemscope itemprop="applicantLocationRequirements" itemtype="https://schema.org/Country">'
+            '<meta itemprop="name" content="Australia"></span></div>')
+    _, requests, rows, errors = run_board([candidate], handler=lambda r: httpx.Response(200, text=html))
+    assert requests == [ASHBY] and not errors
+    assert rows[0]["job"]["applicant_locations"] == "Australia" and rows[0]["job"]["body_text"].endswith(LIMIT)

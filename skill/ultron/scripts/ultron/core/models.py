@@ -28,6 +28,7 @@ LOCATION_NOT_SHOWN = "location_not_shown"
 SignalSource = Literal[
     "ats_hint",
     "jsonld",
+    "microdata",
     "meta_og",
     "meta_twitter",
     "selector",
@@ -161,7 +162,7 @@ class ExtractedJob(BaseModel):
     posting_date_verified: bool = False
     updated_at: str | None = None
     is_open_hint: bool = True
-    # True only when JSON-LD ``validThrough`` parses to a past deadline.
+    # True only when a structured ``validThrough`` parses to a past deadline.
     valid_through_expired: bool = False
 
 

@@ -1,4 +1,4 @@
-"""schema.org ``JobPosting`` data embedded in pages: JSON-LD parsing, deadlines and posting identity."""
+"""schema.org ``JobPosting`` data embedded in pages: JSON-LD, Microdata and deadline verification."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from ultron.core.extractors.microdata import has_jobposting, single_posting
 from ultron.core.extractors.page_title import url_slug_title_line
 from ultron.core.extractors.text import collapse_whitespace as clean_text
 from ultron.core.extractors.text import dedupe_join, html_to_text, looks_remote_workplace, same_text
@@ -168,7 +169,7 @@ _MAX_VALID_THROUGH_CHARS = 64
 
 
 def valid_through_expired(value: str, *, now: datetime | None = None) -> bool:
-    """True only when a JSON-LD ``validThrough`` parses to a deadline in the past.
+    """True only when a structured ``validThrough`` parses to a deadline in the past.
 
     A date-only value counts through the end of that UTC day. Naive date-times
     are read as UTC. Missing, unparseable or placeholder values never expire a
@@ -232,7 +233,22 @@ def _node_identity(raw: object, page_url: str) -> str:
     return _posting_identity(resolved)
 
 
-def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None) -> dict[str, str]:
+def _retain_limits(primary: dict[str, str], other: dict | None) -> dict[str, str]:
+    # Only two independently URL-matched records may corroborate restrictions on the same job.
+    if not other or not other.get("url") or not same_text(primary["title"], other["title"]):
+        return primary
+    second = _structured_fields_from_node(other)
+    if primary["company"] and second["company"] and not same_text(primary["company"], second["company"]):
+        return primary
+    if valid_through_expired(second["valid_through"]):
+        primary["valid_through"] = second["valid_through"]
+    if not primary["applicant_locations"]:
+        primary["applicant_locations"] = second["applicant_locations"]
+    return primary
+
+
+def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None, *,
+                              corroboration: dict | None = None) -> dict[str, str]:
     """Read structured facts from this posting or a JobPosting without a URL."""
     fallback: dict[str, str] = {}
     page_identity = _posting_identity(page_url) if page_url else ""
@@ -245,7 +261,7 @@ def extract_structured_fields(soup: BeautifulSoup, page_url: str | None = None) 
                 page_identity and identity_checks <= _MAX_IDENTITY_CHECKS
                 and _node_identity(node_url, page_url) == page_identity
             ):
-                return _structured_fields_from_node(job)
+                return _retain_limits(_structured_fields_from_node(job), corroboration)
             continue
         if not fallback.get("title"):
             fields = _structured_fields_from_node(job)
@@ -285,6 +301,43 @@ def _unlinked_job(
     return None
 
 
+def _bound_microdata(soup: BeautifulSoup, page_url: str) -> dict | None:
+    if len(page_url) > _MAX_IDENTITY_URL_CHARS or "#" in page_url:
+        return None
+    job = single_posting(soup, page_url)
+    if not job:
+        return None
+    page = canonical_job_identity(page_url)
+    if page.fallback_reason:
+        return None
+    parsed = urlsplit(page.canonical_url)
+    last = parsed.path.rstrip("/").rsplit("/", 1)[-1]
+    named = bool(url_slug_title_line(page.canonical_url, (job["title"],)))
+    if "url" not in job:
+        return _unlinked_job(job, last, named=named, query=parsed.query, vendor_detail=False)
+    if _node_identity(job["url"], page_url) != page.identity_key:
+        return None
+    if not _detail_route(page.identity_key, named, parsed.query, last):
+        return None
+    return job
+
+
+def _detail_route(identity: str, named: bool, query: str, last: str) -> bool:
+    return (not identity.startswith("url:") or named or has_requisition_query(query)
+            or any(c.isdigit() for c in last))
+
+
+def posting_fields(soup: BeautifulSoup, page_url: str) -> tuple[dict[str, str], str]:
+    """Prefer JSON-LD and otherwise read one URL-bound Microdata item, retaining provenance."""
+    job = _bound_microdata(soup, page_url)
+    fields = extract_structured_fields(soup, page_url, corroboration=job)
+    if fields:
+        return fields, "jsonld"
+    if job:
+        return _structured_fields_from_node(job), "microdata"
+    return {}, "unknown"
+
+
 def _description_node(
     soup: BeautifulSoup, page_url: str, title: str, *, vendor_detail: bool,
 ) -> dict | None:
@@ -294,7 +347,9 @@ def _description_node(
     if page.fallback_reason:
         return None
     nodes = list(islice(iter_jobposting_nodes(soup), _MAX_IDENTITY_CHECKS + 1))
-    if not nodes or len(nodes) > _MAX_IDENTITY_CHECKS:
+    if not nodes:
+        return _bound_microdata(soup, page_url)
+    if len(nodes) > _MAX_IDENTITY_CHECKS:
         return None
 
     parsed = urlsplit(page.canonical_url)
@@ -304,7 +359,7 @@ def _description_node(
     if len(nodes) == 1 and nodes[0].get("url") in (None, ""):
         return _unlinked_job(nodes[0], last, named=named, query=parsed.query, vendor_detail=vendor_detail and vendor_id)
 
-    if not (vendor_id or named or has_requisition_query(parsed.query) or any(c.isdigit() for c in last)):
+    if not _detail_route(page.identity_key, named, parsed.query, last):
         return None
     matches = [node for node in nodes if _node_identity(node.get("url"), page_url) == page.identity_key]
     if len(matches) != 1 or "#" in matches[0]["url"]:
@@ -313,10 +368,15 @@ def _description_node(
 
 
 def matches_empty_board_posting(html: str, page_url: str, title: str, company: str) -> bool:
-    """Check that any JSON-LD belongs to this board vacancy and contains no competing description."""
-    if "application/ld+json" not in html.lower():
+    """Check that any structured data belongs to this board vacancy and contains no competing description."""
+    lowered = html.lower()
+    has_jsonld = "application/ld+json" in lowered
+    if not has_jsonld and "itemscope" not in lowered:
         return True
-    node = _description_node(BeautifulSoup(html, "html.parser"), page_url, title, vendor_detail=True)
+    soup = BeautifulSoup(html, "html.parser")
+    if not has_jsonld and not has_jobposting(soup):
+        return True
+    node = _description_node(soup, page_url, title, vendor_detail=True)
     if not node or node.get("description") or node.get("url") not in (None, "", page_url):
         return False
     employer = _extract_company_from_jobposting(node)

@@ -389,3 +389,25 @@ def test_a_duplicate_keeps_the_request_and_first_position(board, ordinary_first,
     result = sweep.extend_run(run_id, path)
     assert result["added"] == 1 and result["new_for_review"] == 1
     assert seen.count(_URL) == 1
+
+
+def test_a_local_title_needs_the_same_observation_and_verified_live_vendor_fields():
+    title = "Senior Projektentwickler"
+    terms = ("Projektentwickler",)
+    hit = web_candidate({"title": title, "company": "Acme"}, _URL, set(), 1)
+    job = ExtractedJob(apply_url=_URL, domain=hit.domain, title=title, company="Acme", apply_available=True)
+    job._field_provenance = {"title": "jsonld", "company": "microdata"}
+    evidence = title_options.local_title_evidence
+    assert evidence(hit, job, terms) == "ats"
+    assert not evidence(hit, job, ())
+    assert not evidence(hit, job, ("Entwickler",))
+    for changes in ({"hit_title": ""}, {"hit_title": "Projektentwickler"}, {"company_hint": "Boreal"},
+                    {"source_type": "ats_api"}, {"query_bucket": "extension"}, {"unverified_employer": True},
+                    {"normalized_url": _URL.replace("https:", "http:")}):
+        assert not evidence(hit.model_copy(update=changes), job, terms)
+    for field in ("title", "company"):
+        copy = job.model_copy(deep=True)
+        copy._field_provenance[field] = "ats_hint"
+        assert not evidence(hit, copy, terms)
+    job.apply_available = False
+    assert not evidence(hit, job, terms)

@@ -165,3 +165,59 @@ def test_the_work_mode_is_not_repeated_after_a_region_that_already_names_it():
     assert phrase_query("Senior Backend Engineer", "global remote", "remote", "(jobs)") == \
         '"Senior Backend Engineer" global remote (jobs)'
     assert phrase_query("Senior Backend Engineer", "Brasil", "remoto", "(vagas)") == '"Senior Backend Engineer" Brasil remoto (vagas)'
+
+
+@pytest.mark.parametrize("build", [build_queries, build_query_plan])
+def test_declared_roles_work_in_unmapped_markets_without_guessing_a_language(build):
+    base = profile(["Tokyo"], ["Baker"])
+    data = profile(["Tokyo"], ["Baker"], localized_titles=["パン職人", "  パン職人 ", "製パン技術者"])
+    old = build(base, 20)
+    plan = build(data, 20)
+    assert [q for q in plan if q in old] == old and plan[0] == old[0]
+    assert len(plan) <= 20
+    assert sum('"パン職人" Tokyo' in q for q in plan[:4]) == 1
+    assert sum('"製パン技術者" Tokyo' in q for q in plan) == 1
+    assert infer_search_languages(data) == ("en",)
+    assert build(data, 1) == build(base, 1)
+    data["query_templates"]["languages"] = ["en"]
+    assert build(data, 20) == old
+
+
+@pytest.mark.parametrize("build", [build_queries, build_query_plan])
+def test_declared_roles_cannot_inject_search_scope_or_replace_a_full_plan(build):
+    markets = ["Seoul"]
+    base = profile(markets, ["Baker"])
+    for value in (["site:outside.example/jobs"], ["x" * 121], ['chef" OR "driver'], ["chef@example.org"]):
+        assert build(profile(markets, ["Baker"], localized_titles=value), 20) == build(base, 20)
+    many = [f"Pastry chef {i}" for i in range(20)]
+    assert build(profile(markets, many, localized_titles=["제빵사"]), 4) == build(profile(markets, many), 4)
+
+
+def test_an_explicit_quick_query_remains_an_override_in_unmapped_markets():
+    data = profile(["Tokyo"], ["Baker"], localized_titles=["パン職人"])
+    assert not any("パン職人" in q for q in build_queries(data, 20, query="Pastry Chef"))
+
+
+@pytest.mark.parametrize("build", [build_queries, build_query_plan])
+def test_local_role_can_replace_a_late_repeat_of_a_site_query(build):
+    scopes = [f"portal{i}.example" for i in range(10)]
+    data = profile(["Seoul"], ["Baker", "Pastry chef"], site_scopes=scopes)
+    old = build(data, 12)
+    data["query_templates"]["localized_titles"] = ["제빵사"]
+    plan = build(data, 12)
+    assert plan[0:2] == old[0:2]
+    assert len(set(plan)) == len(old) == 12
+    assert '"제빵사" Seoul' in plan[:4]
+    lost, = set(old) - set(plan)
+    assert lost.startswith("site:") and any(q.endswith(lost.partition(" ")[2]) for q in plan if q.startswith("site:"))
+
+
+def test_profile_terms_are_bounded_and_do_not_create_empty_or_duplicate_slots():
+    from ultron.core.discovery.localized_queries import explicit_local_titles
+
+    titles = ["  ＳＩＴＥ：invalid.example", "Baker", "A", "工人", "bakER", "ＷＷＷ．invalid", "ソフト\n次", "A" * 122]
+    data = profile(["Tokyo"], ["Baker"], localized_titles=titles)
+    assert explicit_local_titles(data) == ("Baker", "工人")
+    assert build_query_plan(data, 20) == [*build_query_plan(profile(["Tokyo"], ["Baker"]), 20), '"工人" Tokyo']
+    data["query_templates"]["localized_titles"] = "driver"
+    assert explicit_local_titles(data) == ()

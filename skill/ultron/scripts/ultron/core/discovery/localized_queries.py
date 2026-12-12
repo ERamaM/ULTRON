@@ -1,6 +1,7 @@
 """Build deterministic localized role, geography and search query variants."""
 
 import re
+import unicodedata
 from collections.abc import Iterator, Sequence
 from itertools import islice, product, zip_longest
 
@@ -117,12 +118,63 @@ def _configured_titles(profile: dict) -> tuple[str, ...]:
     return titles or _unique(_strings(criteria.get("role_focus_terms")))
 
 
+def explicit_local_titles(profile: dict) -> tuple[str, ...]:
+    """Get bounded, literal profile search titles without inferring a language or adding any synonyms."""
+    templates = profile.get("query_templates") or {}
+    raw = templates.get("localized_titles")
+    if not isinstance(raw, (tuple, list)):
+        return ()
+    if templates.get("languages") is not None and infer_search_languages(profile) == ("en",):
+        return ()
+    titles = []
+    for value in raw[:40]:
+        if not isinstance(value, str) or not 1 <= len(value) <= 120 or not value.isprintable():
+            continue
+        title = collapse_whitespace(unicodedata.normalize("NFKC", value))
+        if (len(title) <= 120 and sum(c.isalpha() for c in title) >= 2
+                and not any(c in title for c in '":!@?=\\%<>') and "//" not in title and "www." not in title.casefold()):
+            titles.append(title)
+    return _unique(titles)[:_TITLE_LIMIT]
+
+
+def _repeat_scopes(plan: list[str], priority_scope: str) -> list[int]:
+    """Keep the original opening, priority scopes and at least one scoped copy of each phrase."""
+    seen: set[str] = set()
+    repeats = []
+    for index, phrase in enumerate(plan):
+        if not phrase.startswith("site:"):
+            continue
+        key = phrase.partition(" ")[2].casefold()
+        if index >= 2 and key in seen and not (priority_scope and phrase.startswith(priority_scope)):
+            repeats.append(index)
+        seen.add(key)
+    return repeats
+
+
+def _unmapped_plan(profile: dict, english: list[str], limit: int, mode: str, priority_scope: str) -> list[str]:
+    """Use declared names verbatim in spare slots, then in place of duplicate site variants."""
+    titles = explicit_local_titles(profile)
+    if not titles:
+        return english
+    templates = profile.get("query_templates") or {}
+    regions = _strings(templates.get("regions")) or _strings(location_scope(profile)["preferred"])
+    market = regions[0] if regions else ""
+    repeats = _repeat_scopes(english, priority_scope)
+    quota = min(3, limit * 35 // 100, limit - len(english) + len(repeats))
+    if quota <= 0:
+        return english
+    existing = {name.casefold() for name in _configured_titles(profile)}
+    local = [phrase_query(title, market, mode, "") for title in titles if title.casefold() not in existing][:quota]
+    excess = max(0, len(english) + len(local) - limit)
+    skip = set(repeats[-excess:]) if excess else set()
+    return [*english[:2], *local, *(q for i, q in enumerate(english[2:], 2) if i not in skip)]
+
+
 def localized_role_titles(profile: dict, languages: Sequence[str]) -> dict[str, tuple[str, ...]]:
     """Prefer explicit titles, then matching pack synonyms, then conservative translations."""
-    templates = profile.get("query_templates") or {}
     targets = _configured_titles(profile)
     locales = tuple(lang for lang in languages if lang in _LOCAL)
-    explicit = [(title, _title_languages(title)) for title in _strings(templates.get("localized_titles"))]
+    explicit = [(title, _title_languages(title)) for title in explicit_local_titles(profile)]
     target_keys = {normalize_text(title) for title in targets}
     groups = active_pack(profile).title_synonym_groups if locales and targets else ()
     synonyms = _unique(tuple(title for group in groups if target_keys.intersection(map(normalize_text, group))
@@ -266,8 +318,10 @@ def interleave_localized_queries(
     """Reserve roughly 35% of the existing budget for distinct localized queries."""
     languages = infer_search_languages(profile)
     quota = limit * 35 // 100
-    if quota <= 0 or len(languages) == 1:
+    if quota <= 0:
         return english
+    if len(languages) == 1:
+        return _unmapped_plan(profile, english, limit, mode, priority_scope)
     titles = localized_role_titles(profile, languages)
     if not titles and not specialties:
         return english

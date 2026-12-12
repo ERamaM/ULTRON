@@ -11,6 +11,8 @@ from ultron.core.decision.ambiguity import AmbiguityScorer, RoleTitleSignal
 from ultron.core.decision.semantic_recall import RecallMatch, SemanticRecall
 from ultron.core.decision.unit import characterize_job, load_allowed_domains, profile_role_terms
 from ultron.core.discovery.employer_links import EMPLOYER_INDEX
+from ultron.core.discovery.localized_queries import explicit_local_titles
+from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.extractors.text import evidence_sentences
 from ultron.core.feeds.urls import is_aggregator_host
 from ultron.core.models import COMPANY_NOT_FOUND, TITLE_NOT_FOUND, DiscardRecord, ExtractedJob
@@ -48,6 +50,8 @@ from ultron.storage import runs
 # Evaluator-stage discards whose ambiguity score reaches the preset threshold go to the agent instead of
 # being final, at most this many per run (highest scores first). Hard evidence is never rescued.
 MAX_RESCUED_DISCARDS = 20
+# Explicit local titles can fill a final, review-only batch without reducing the extension allowance.
+MAX_LOCAL_REVIEWS = 12
 # Of those, at most this many may come from rows that name none of the profile's home places (``location_order``
 # 1 or 2). Three live finance runs filled 20 slots with such rows, almost all off-family; an overall cap of 8, under
 # the orderings tried on the labelled runs, lost judge-valid rescues of C24 and C26 that name a home place (slots
@@ -396,12 +400,27 @@ def in_review_scope(job: ExtractedJob, criteria: dict | None) -> bool:
     return any(open_region_includes(criteria, country) for country in listed_countries(job.location, job.remote_text))
 
 
+def _local_review(row: dict, job: ExtractedJob, titles: tuple[str, ...], exclusions: tuple[str, ...]) -> bool:
+    """Bind the on-page confirmation to this title and the replayed profile's own search vocabulary."""
+    evidence = row.get("local_title_evidence")
+    if not titles or evidence not in ("employer", "ats"):
+        return False
+    candidate = row.get("candidate") or {}
+    return bool(
+        candidate.get("source_type") == "web_search"
+        and candidate.get("query_bucket") != "extension"
+        and find_terms(job.title, titles)
+        and not find_terms(job.title, exclusions)
+    )
+
+
 def _alternative_role(
     row: dict, job: ExtractedJob, reason: str, *, profile: dict, role_terms: tuple[str, ...],
     level_roles: tuple[str, ...], excluded_locations: tuple[str, ...], characterize: Callable[[dict], dict],
 ) -> dict | None:
     """Let an explicit, corroborated title fill only the missing role signal for manual review."""
-    if reason == "outside_ats_allowlist" and row.get("confirmed_extension") is not True:
+    if (reason == "outside_ats_allowlist" and row.get("confirmed_extension") is not True
+            and row.get("local_title_evidence") != "employer"):
         return None
     if reason not in {SEMANTIC_RESCUE_REASON, "outside_ats_allowlist"}:
         return None
@@ -563,6 +582,9 @@ def classify_postings(
     weak_role_rescues: list[_RescueCandidate] = []
     requested: list[_RescueCandidate] = []
     alternatives: list[dict] = []
+    localized: list[dict] = []
+    local_titles = explicit_local_titles(profile)
+    local_exclusions = build_title_vocabulary(profile.get("criteria"), vocabulary=pack).excluded_terms if local_titles else ()
     role_discards: list[_RoleDiscard] = []
     titles: list[str] = []
     reasons: Counter[str] = Counter()
@@ -613,7 +635,8 @@ def classify_postings(
                 )
 
             web_entry = _web_find_rescue(row, job, reason, characterize=check)
-            if web_entry is None and row.get("role_review") is True:
+            local = _local_review(row, job, local_titles, local_exclusions)
+            if web_entry is None and (row.get("role_review") is True or local):
                 alternative = _alternative_role(
                     row, job, reason, profile=profile, role_terms=role_terms, level_roles=level_roles,
                     excluded_locations=location_scope(profile)["excluded_terms"], characterize=check,
@@ -622,7 +645,7 @@ def classify_postings(
                     alternative["ambiguity"] = threshold
                     alternative["requested_review"] = True
                     alternative["rescued_discard"] = {"reason": reason, "stage": decision["stage"]}
-                    alternatives.append(alternative)
+                    (localized if local else alternatives).append(alternative)
             if web_entry is not None and outside_profile_scope(job, profile.get("criteria")):
                 web_entry = None
             if web_entry is not None:
@@ -692,6 +715,8 @@ def classify_postings(
                                        ambiguous=ambiguous, discarded=discarded, reasons=reasons)
     if alternatives:
         discarded = _move_alternatives(alternatives, kept, ambiguous, discarded, reasons)
+    if localized:
+        discarded = _move_alternatives(localized, kept, ambiguous, discarded, reasons, limit=MAX_LOCAL_REVIEWS)
     if is_remote_required(profile.get("criteria") or {}):
         ambiguous = _merge_location_copies(ambiguous, profile.get("criteria"), discarded=discarded, reasons=reasons)
     return kept, ambiguous, discarded, reasons
@@ -754,6 +779,7 @@ def _move_semantic_rescues(
 
 def _move_alternatives(
     proposals: list[dict], kept: list[dict], ambiguous: list[dict], discarded: list[dict], reasons: Counter,
+    *, limit: int | None = None,
 ) -> list[dict]:
     """Fill a separate manual queue only after ordinary and semantic rescues have claimed their places."""
     pending = {row["identity_key"] for row in discarded}
@@ -766,6 +792,8 @@ def _move_alternatives(
         if group is not None and group not in taken:
             additions.append(entry)
             taken.add(group)
+            if len(additions) == limit:
+                break
     return _move_to_queue(additions, ambiguous, discarded, reasons)
 
 

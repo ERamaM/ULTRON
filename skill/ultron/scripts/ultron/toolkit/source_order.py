@@ -60,7 +60,10 @@ def affordable_postings(rows: list[dict], budget: VendorBudget | None) -> list[d
 
 
 def by_provider[Item, Result](
-    pool: ThreadPoolExecutor, read: Callable[[Item], Result], items: list[Item], provider: Callable[[Item], str],
+    pool: ThreadPoolExecutor,
+    read: Callable[[Item], Result],
+    items: list[Item],
+    provider: Callable[[Item], str],
 ) -> Iterator[Result]:
     """Start work on idle providers first, then yield results in the caller's original priority order.
 
@@ -73,7 +76,7 @@ def by_provider[Item, Result](
     active: Counter[str] = Counter()
     lock = Lock()
 
-    def run(_: int) -> tuple[int, Result]:
+    def run(_: int):
         with lock:
             key = min(waiting, key=lambda group: (active[group], waiting[group][0]))
             index = waiting[key].popleft()

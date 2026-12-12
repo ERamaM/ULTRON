@@ -100,7 +100,7 @@ class ReviewPool:
     sources: SourceDiscovery
     caches: list[dict]
     previous: dict[str, dict]
-    aliases: dict[str, list[dict]] = field(init=False)
+    aliases: dict[str, tuple[dict, ...]] = field(init=False)
 
     def __post_init__(self) -> None:
         self.aliases = requisition_aliases([self._merged(r) for r in self.caches], self.previous)
@@ -117,7 +117,7 @@ class ReviewPool:
         if not self.aliases:
             return dossiers
         groups = {id(group): group for d in dossiers if (group := self.aliases.get(d["id"]))}
-        peers = {p["id"]: p for group in groups.values() for p in group}
+        peers = {p["id"]: p.copy() for group in groups.values() for p in group}
         flag_memory(profile, list(peers.values()))
         blocked = {key for key, row in peers.items()
                    if blocked_by_memory(row["memory"], new_only=batch.new_only) or batch.shown(row)}

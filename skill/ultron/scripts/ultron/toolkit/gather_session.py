@@ -7,7 +7,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -279,12 +279,10 @@ def local_page(run: dict, budget: VendorBudget | None) -> Iterator[LocalPage]:
 
 
 def _check_ticket(path: Path, batch: GatherBatch) -> None:
-    try:
-        with path.with_name(_PENDING).open("rb") as stream:
-            if stream.read(35) == json.dumps(batch.ticket).encode() and batch.ticket:
-                return
-    except FileNotFoundError:
-        pass
+    # Another inspection deletes the ticket, while a new gather replaces it. Both supersede this batch.
+    with suppress(FileNotFoundError), path.with_name(_PENDING).open("rb") as stream:
+        if stream.read(35) == json.dumps(batch.ticket).encode() and batch.ticket:
+            return
     raise ValueError("This gather was superseded by another action for this profile")
 
 

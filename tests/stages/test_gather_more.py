@@ -7,7 +7,7 @@ import time
 from contextlib import closing
 
 import pytest
-from toolkit_helpers import EMPLOYER, cli, offline
+from toolkit_helpers import POSTING, cli, offline
 
 from ultron.core.models import ExtractedJob
 from ultron.profiles import store as profiles
@@ -21,6 +21,7 @@ from ultron.toolkit.mcp_server import call_tool
 from ultron.toolkit.search import SourceDiscovery
 from ultron.toolkit.shortlist import save_shortlist
 
+EXAMPLE_URL = "https://careers.example.org/jobs/opening"
 SLUG = profiles.EXAMPLE_SLUG
 GATHER = ("gather", "--profile", SLUG)
 
@@ -28,7 +29,7 @@ GATHER = ("gather", "--profile", SLUG)
 def source():
     rows = SourceDiscovery([], [], {}, set())
     for i in range(5):
-        url = f"{EMPLOYER}-{i}"
+        url = f"{EXAMPLE_URL}-{i}"
         key = gather._identity(url)
         body = "Machine learning. " * 60
         job = ExtractedJob(title="Senior ML Engineer", company=f"Agency {i}", apply_url=url, domain="careers.example.org",
@@ -117,7 +118,7 @@ def test_empty_bodies_and_listed_rows_are_not_recoverable(postings, monkeypatch)
     first = mcp(budgets, limit=1, web_provider="none")
     assert first["inspected"]["candidate_limit_omitted"] >= 3
     more = mcp(budgets, more=True)
-    expected = {EMPLOYER + "-0", EMPLOYER + "-1"} - {first["dossiers"][0]["url"]}
+    expected = {EXAMPLE_URL + "-0", EXAMPLE_URL + "-1"} - {first["dossiers"][0]["url"]}
     assert {row["url"] for row in more["dossiers"]} == expected
 
 
@@ -174,7 +175,7 @@ def test_stale_evidence_cannot_be_promoted(postings, monkeypatch, damage):
         saved = save_shortlist(SLUG, [{"id": first["dossiers"][0]["id"], "verdict": "unsure"}])
         assert saved["run_id"] and not reserve().exists()
     elif damage == "inspect":
-        result = call_tool("inspect_jobs", {"profile": SLUG, "urls": [EMPLOYER]}, budgets=budgets)
+        result = call_tool("inspect_jobs", {"profile": SLUG, "urls": [POSTING]}, budgets=budgets)
         assert not result["isError"] and not reserve().exists()
     elif damage == "search":
         result = call_tool("search_jobs", {"profile": SLUG}, budgets=budgets)
@@ -218,7 +219,7 @@ def test_more_excludes_conflicting_bodies_closures_and_tracking_aliases(postings
     budgets = {}
     first = mcp(budgets, limit=1, web_provider="none")
     assert first["inspected"]["closed"] == 1
-    assert [r["url"] for r in mcp(budgets, more=True)["dossiers"]] == [EMPLOYER + "-1"]
+    assert [r["url"] for r in mcp(budgets, more=True)["dossiers"]] == [EXAMPLE_URL + "-1"]
 
 
 def test_a_competing_inspection_blocks_late_publication(postings, monkeypatch):
@@ -238,14 +239,14 @@ def test_skip_one_large_body_when_later_readings_still_fit(postings, monkeypatch
     postings.cache[1]["job"]["body_text"] = "Long job description. " * 1300
     budgets = {}
     mcp(budgets, limit=1, web_provider="none")
-    assert [d["url"] for d in mcp(budgets, more=True)["dossiers"]] == [f"{EMPLOYER}-{i}" for i in (2, 3, 4)]
+    assert [d["url"] for d in mcp(budgets, more=True)["dossiers"]] == [f"{EXAMPLE_URL}-{i}" for i in (2, 3, 4)]
 
 
 def _duplicate_headlines(postings, bodies, *, ids=()):
     postings.dossiers.clear()
     postings.cache.clear()
     for i, body in enumerate(bodies):
-        url = f"{EMPLOYER}-{i}"
+        url = f"{EXAMPLE_URL}-{i}"
         key = gather._identity(url)
         job = ExtractedJob(title="Conservator", company="Museum", location="Madrid",
                            body_text=body, apply_url=url, domain="careers.example.org")
@@ -339,7 +340,7 @@ def test_bad_publication_cannot_hide_a_later_reliable_copy(postings):
     postings.cache.append({**postings.cache[1], "status": "closed"})
     budgets = {}
     mcp(budgets, web_provider="none")
-    assert [r["url"] for r in mcp(budgets, more=True)["dossiers"]] == [EMPLOYER + "-2"]
+    assert [r["url"] for r in mcp(budgets, more=True)["dossiers"]] == [EXAMPLE_URL + "-2"]
 
 
 @pytest.mark.parametrize("reason", ["expired", "changed", "discard", "seen", "unverified"])

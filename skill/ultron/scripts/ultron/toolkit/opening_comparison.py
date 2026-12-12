@@ -47,7 +47,7 @@ def _requisition(record: dict) -> str:
     return ""
 
 
-def requisition_aliases(caches: list[dict], previous: dict[str, dict]) -> dict[str, list[dict]]:
+def requisition_aliases(caches: list[dict], previous: dict[str, dict]) -> dict[str, tuple[dict, ...]]:
     """Group known publication IDs of one verified board requisition at the same place."""
     if not any(_requisition(r) for r in caches):
         return {}
@@ -64,7 +64,7 @@ def requisition_aliases(caches: list[dict], previous: dict[str, dict]) -> dict[s
     aliases = {}
     for group in groups.values():
         if len(group) > 1 and not current.isdisjoint(group):
-            members = list(group.values())
+            members = tuple(group.values())
             aliases.update(dict.fromkeys(group, members))
     return aliases
 

@@ -216,7 +216,7 @@ the boards of your search hits), `fetch` (4c) and `filter` (4d). It stops where 
 
 Output: `{"run_id": "...", "ran": ["discover_feeds", "feed_companies", "discover", "fetch", "filter"],
 "stages": {"discover_feeds": {...}, "feed_companies": {"tried": 25, "verified": 6, ...}, "seed_coverage": {...},
-"discover": {...}, "fetch": {...}, "filter": {...}}, "evaluation_queue": {"pending": 45}, "next": "evaluate pending"}`
+"discover": {...}, "fetch": {...}, "filter": {...}}, "extension_capacity": 40, "evaluation_queue": {"pending": 45}, "next": "evaluate pending"}`
 
 - Each entry of `stages` is that stage's own output (sections 4a–4d); a stage that did not need to run is
   `{"skipped": "already_done"}`. `seed_coverage` reports `fitting_seeds` and `seed_deficit` after verification.
@@ -224,9 +224,9 @@ Output: `{"run_id": "...", "ran": ["discover_feeds", "feed_companies", "discover
   running fails with `sweep_running`.
 - Run it again to finish a sweep that was interrupted: finished stages are skipped and a fetch cut short resumes.
   With nothing new it sends no request and keeps your evaluations.
-- Hits added after a sweep make the next sweep run `discover ats` again and fetch every page again, against vendor
+- Hits added with `candidates add` after a sweep make the next sweep run `discover ats` again and fetch every page again, against vendor
   budgets the first pass already spent, and clear recorded evaluations (`fetch.evaluations_cleared`). Treat that as
-  a costly last resort: add every hit first.
+  a costly last resort. Submit all known leads first and see step 5 for later individual openings.
 - The individual commands (`ultron discover feeds`, `ultron discover ats`, `ultron fetch`, `ultron filter`) still
   work, for example to re-run one stage. The sweep skips a stage they already ran, so hits added after running
   `discover ats` or `fetch` by hand are not picked up by a later sweep: run those commands again instead.
@@ -479,6 +479,36 @@ Rules:
   finalize (keeps stay keeps, unsure stays unsure, rescued and semantic rescues stay discarded). Tell the user how
   many were left to the heuristic.
 - Keep evaluations out of the conversation: write them to the file, do not echo them back.
+
+### Optional follow-up when confirmed matches fall short
+
+Before finalizing, check `extension_capacity` from the sweep. If it is positive, you may check
+one additional batch of individual openings. Start with permitted leads from the search log.
+If there are unused queries, a fresh search from the original role, location and requirements can
+cover gaps the plan missed. Count those queries in the same log and against the same limit as step 3.
+With no queries left, use only results already obtained. The capacity counts posting links.
+It never grants additional searches or time.
+
+1. Choose up to the reported capacity (at most 40). Check the site's terms and robots rules first.
+   Write one direct HTTPS job URL per JSONL row in your preferred order, using the step 3 format.
+   Include title, company and the exact query when known. Omit directories, redirects, aggregators,
+   and any source that denied access. Send employer and board leads in step 3 for expansion.
+2. Within an hour of starting the run, use this command once.
+
+```
+ultron run extend --run <run_id> --from <run folder>/agent_extra.jsonl
+```
+
+3. Review `added`, `duplicates`, `capped`, `fetched`, `failed` and `new_for_review`. The command
+   uses remaining page and request allowances. It checks robots and the new links without repeating
+   discovery or reloading earlier postings. It filters the combined evidence and reports
+   `evaluations_retained` and `evaluations_cleared` when it adds links. If evidence changes, such
+   as a different set of cities for one role, reassess that entry. Read a fresh `evaluate pending`
+   batch and apply the same evaluation rules and total budget before finalizing.
+
+Only an uninterrupted initial sweep with unchanged inputs has capacity. Avoid concurrent commands.
+After a failed extension, check the existing queue before continuing. A batch that started checking
+links has already claimed the opportunity to extend the run.
 
 ## 6. Finalize
 

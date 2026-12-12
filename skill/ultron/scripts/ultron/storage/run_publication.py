@@ -22,10 +22,10 @@ _FILES = {
 
 
 @contextmanager
-def _publish_files(staged: Path, dest: Path) -> Iterator[None]:
+def publish_files(staged: Path, dest: Path, names: tuple[str, ...]) -> Iterator[None]:
+    """Replace a fixed set of staged run artifacts together, restoring the originals on failure."""
     previous = staged.parent / "previous"
     previous.mkdir()
-    names = (*_FILES.values(), "run.json")
     for name in names:
         if (dest / name).is_file():
             shutil.copyfile(dest / name, previous / name)
@@ -89,5 +89,5 @@ def publish_run(
         runs.write_jsonl(staged / _FILES["finalize_discards_jsonl"], stage_discards)
         finished = {**run, "stages_done": list(dict.fromkeys([*run["stages_done"], "finalize"]))}
         atomic_write_text(staged / "run.json", json.dumps(finished, ensure_ascii=False, indent=2))
-        published.enter_context(_publish_files(staged, directory))
+        published.enter_context(publish_files(staged, directory, (*_FILES.values(), "run.json")))
     return is_new, {key: str(directory / name) for key, name in _FILES.items()}

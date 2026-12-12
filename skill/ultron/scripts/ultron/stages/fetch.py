@@ -629,7 +629,7 @@ def fetch_posting(
     if reads_job_api(candidate) and (listed := _job_api_posting(candidate, client, allowed_domains)) is not None:
         return listed
     try:
-        if candidate.source_type == EMPLOYER_INDEX:
+        if candidate.source_type == EMPLOYER_INDEX or candidate.query_bucket == "extension":
             if not (robots or RobotsCache()).allows(client, url):
                 return PostingFetch(error={"url": url, "error": "robots_restricted"}, sent=False)
             status, final_url, html = client.get_text(url, follow_redirects=False, retry_rate_limited=False)
@@ -777,7 +777,7 @@ def _wait_out_pause(client, vendor: str | None, waited: dict[str, float]) -> Non
         client.wait(left + 0.5)
 
 
-def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:
+def posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, ats_fingerprint: bool) -> dict:
     """Write the interpreted job, without duplicating transient board or feed listing fields."""
     return {"candidate": candidate.model_dump(mode="json", exclude=BOARD_LISTING_FIELDS | {"feed_valid_through"}),
             "job": job.model_dump(mode="json"), "identity_key": identity, "ats_fingerprint": ats_fingerprint}
@@ -792,13 +792,13 @@ def _listed_posting_row(
     fingerprint (``stages.feed_listing``).
     """
     if (job := feed_listing_job(candidate)) is not None:
-        return _posting_row(candidate, job, identity, ats_fingerprint=False)
+        return posting_row(candidate, job, identity, ats_fingerprint=False)
     job = board_listing_job(candidate, allow_fallback=allow_fallback)
     if job is None:
         return None
     job.apply_url = resolve_apply_url(candidate, job.apply_url, None, allowed_domains)
     job.domain = domain_of(job.apply_url)
-    return _posting_row(candidate, job, identity, ats_fingerprint=True)
+    return posting_row(candidate, job, identity, ats_fingerprint=True)
 
 
 def fetch(run_id: str) -> dict:
@@ -927,7 +927,7 @@ def fetch(run_id: str) -> dict:
             errors.append(result.error)
             fetch_progress.record_error(out_dir, checkpoint, result.error)
             continue
-        postings.append(_posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
+        postings.append(posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
         fetch_progress.record_posting(out_dir, checkpoint, postings[-1])
 
     recovered: set[int] = set()

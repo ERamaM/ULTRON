@@ -1,8 +1,9 @@
-"""``ultron run new|sweep`` and ``ultron runs list|show``."""
+"""``ultron run new|sweep|extend`` and ``ultron runs list|show``."""
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from ultron import seeds
 from ultron.commands.output import emit, fail, fail_stage_order
@@ -10,7 +11,7 @@ from ultron.core import presets
 from ultron.profiles.store import ProfileInvalidError
 from ultron.seeds import rounds as seed_rounds
 from ultron.stages.discover import COLD_START_SEEDS, eligible_seed_count
-from ultron.stages.sweep import SweepRunning, sweep_run
+from ultron.stages.sweep import SweepRunning, extend_run, sweep_run
 from ultron.stages.unattended import run_unattended
 from ultron.storage import runs
 
@@ -75,7 +76,7 @@ def _run_default(args: argparse.Namespace) -> int:
 
 def _run_sweep(args: argparse.Namespace) -> int:
     try:
-        payload = sweep_run(args.run)
+        payload = extend_run(args.run, Path(args.source)) if args.run_command == "extend" else sweep_run(args.run)
     except runs.RunNotFoundError as exc:
         return fail("run_not_found", str(exc))
     except SweepRunning as exc:
@@ -118,6 +119,10 @@ def register(subparsers) -> None:
     )
     sweep.add_argument("--run", required=True)
     sweep.set_defaults(func=_run_sweep)
+    extend = run_sub.add_parser("extend", help="check one additional batch of individual openings after a sweep")
+    extend.add_argument("--run", required=True)
+    extend.add_argument("--from", dest="source", required=True, help="JSONL of up to 40 direct job links")
+    extend.set_defaults(func=_run_sweep)
     runs_p = subparsers.add_parser("runs", help="inspect runs")
     runs_sub = runs_p.add_subparsers(dest="runs_command", required=True, parser_class=type(runs_p))
     runs_sub.add_parser("list", help="list runs").set_defaults(func=_runs_list)

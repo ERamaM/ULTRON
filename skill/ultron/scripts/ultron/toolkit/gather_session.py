@@ -224,6 +224,7 @@ class LocalPage:
 
     entries: list[dict]
     new_only: bool
+    prior: set[str]
     delivered: list[dict] = field(default_factory=list)
     consumed: int = 0
 
@@ -267,7 +268,7 @@ def local_page(run: dict, budget: VendorBudget | None) -> Iterator[LocalPage]:
         try:
             if not 0 <= time.time() - saved["gathered_at"] < GATHER_EVIDENCE_SECONDS:
                 raise ValueError(_NO_PAGE)
-            result = LocalPage(_pending(path.with_name(_PENDING), page), page["new_only"])
+            result = LocalPage(_pending(path.with_name(_PENDING), page), page["new_only"], set(saved["identities"]))
         except (OSError, KeyError, TypeError, RecursionError, ValueError) as exc:
             raise ValueError(_NO_PAGE) from exc
         yield result

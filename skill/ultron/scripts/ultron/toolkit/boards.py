@@ -96,7 +96,10 @@ def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: Prof
             status = board_status(job)
             dossier = posting_dossier(job, identity, status, detail=detail, profile=context.profile)
             dossier["board"] = seed_key(seed)
-            cache.append(cache_row(identity, status, candidate, job.model_dump(mode="json"), candidate.normalized_url))
+            reading = cache_row(identity, status, candidate, job.model_dump(mode="json"), candidate.normalized_url)
+            if candidate.provider_job_key:
+                reading["provider_job_key"] = candidate.provider_job_key
+            cache.append(reading)
         else:
             dossier = listed_dossier(posting, identity, seed.company, seed_key(seed))
             job = {"apply_url": candidate.normalized_url, "title": posting.title, "company": seed.company,

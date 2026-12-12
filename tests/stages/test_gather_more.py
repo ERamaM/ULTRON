@@ -239,3 +239,66 @@ def test_skip_one_large_body_when_later_readings_still_fit(postings, monkeypatch
     budgets = {}
     mcp(budgets, limit=1, web_provider="none")
     assert [d["url"] for d in mcp(budgets, more=True)["dossiers"]] == [f"{EMPLOYER}-{i}" for i in (2, 3, 4)]
+
+
+def _duplicate_headlines(postings, bodies, *, ids=()):
+    postings.dossiers.clear()
+    postings.cache.clear()
+    for i, body in enumerate(bodies):
+        url = f"{EMPLOYER}-{i}"
+        key = gather._identity(url)
+        job = ExtractedJob(title="Conservator", company="Museum", location="Madrid",
+                           body_text=body, apply_url=url, domain="careers.example.org")
+        postings.dossiers.append({**posting_dossier(job, key, "open"), "source": "web"})
+        row = {"identity_key": key, "status": "open", "url": url, "job": job.model_dump(mode="json"),
+               "source_type": "web_search"}
+        if ids:
+            row.update(source_type="ats_api", source_key="greenhouse:museum", provider_job_key=ids[i])
+        postings.cache.append(row)
+
+
+def test_same_headline_shows_different_evidence_after_the_standard_queue(postings):
+    body = "Conserve artwork with our team and document every restoration step. " * 60
+    a = body + "Please quote vacancy number 49023 for the eastern gallery."
+    b = body + "Please quote vacancy number 49028 for the conservation laboratory."
+    _duplicate_headlines(postings, [a, b, b, a.upper(), a.replace(" ", "   ")])
+    budgets = {}
+    first = mcp(budgets, web_provider="none")
+    original, = first["dossiers"]
+    assert first["inspected"]["ranked"] == 1
+    assert "49023" not in original["role_excerpt"] and "compare_with" not in original
+    extra = mcp(budgets, more=True)
+    alternative, = extra["dossiers"]
+    assert extra["pending_open"] == extra["requests"] == 0
+    assert alternative["url"] != original["url"]
+    contrast = alternative["compare_with"]
+    assert contrast["id"] == original["id"]
+    assert any("49023" in quote for quote in contrast["earlier"])
+    assert any("49028" in quote for quote in contrast["current"])
+    assert not mcp(budgets, more=True)["dossiers"]
+    assert set(cached_postings(SLUG)) == {original["id"], alternative["id"]}
+
+
+def test_the_same_board_can_confirm_different_openings_even_with_one_template(postings):
+    body = "Conserve artwork and report progress to the museum director each week. " * 6
+    _duplicate_headlines(postings, [body, body, body + "Small edit.", body],
+                         ids=["greenhouse:eu:1234", "greenhouse:eu:8765", "greenhouse:eu:1234", "greenhouse:eu:8765"])
+    for row in postings.dossiers:
+        row["board"] = "greenhouse:museum"
+    budgets = {}
+    initial = mcp(budgets, limit=1, web_provider="none")
+    extra = mcp(budgets, more=True, compact=True)
+    item, = extra["dossiers"]
+    assert item["compare_with"]["different_requisitions"] is True
+    assert item["compare_with"]["id"] == initial["dossiers"][0]["id"]
+    assert item["url"].endswith("-1")
+    assert "greenhouse:eu:" not in json.dumps([initial, extra])
+    assert not reserve().exists()
+
+
+def test_same_title_other_origin_is_not_a_comparison(postings):
+    _duplicate_headlines(postings, ["Apply to the paintings team. " * 5, "Maintain fragile ceramics. " * 5])
+    postings.cache[1].update(source_type="ats_api", source_key="ashby:museum")
+    budgets = {}
+    assert mcp(budgets, web_provider="none")["returned"] == 1
+    assert not mcp(budgets, more=True)["dossiers"]

@@ -36,6 +36,12 @@ _FIELDS = {"title": (5.0, 6), "location": (1.8, 5), "remote": (1.0, 4),
            "geo_excerpt": (1.3, 28), "role_excerpt": (1.5, 90), "snippet": (0.65, 38)}
 
 
+def review_role(dossier: dict) -> tuple[str, str, str]:
+    """The job labels that share one position in Quick's first review order."""
+    return (normalize_text(str(dossier.get("company") or "")), normalize_text(str(dossier.get("title") or "")),
+            normalize_text(str(dossier.get("location") or "")))
+
+
 def _tokens(text: str) -> list[str]:
     return "".join(char if char.isalnum() else " " for char in normalize_text(text)).split()
 
@@ -216,10 +222,8 @@ class LexicalRanker:
         for dossier in ranked:
             if len(result) == limit:
                 break
-            company = normalize_text(str(dossier.get("company") or ""))
-            title = normalize_text(str(dossier.get("title") or ""))
-            location = "" if diversify else normalize_text(str(dossier.get("location") or ""))
-            role = (company, title, location)
+            company, title, location = review_role(dossier)
+            role = (company, title, "" if diversify else location)
             identity = dossier["id"]
             if identity in seen_ids or (company and role in seen_roles):
                 continue

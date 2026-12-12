@@ -13,6 +13,7 @@ from ultron.toolkit.dossier import role_excerpt
 from ultron.toolkit.evidence_cache import gather_identity
 from ultron.toolkit.gather_session import MAX_PENDING_BYTES, GatherBatch, LocalPage, local_page, row_keys
 from ultron.toolkit.inspect import cache_postings, with_application_link
+from ultron.toolkit.opening_comparison import comparisons
 from ultron.toolkit.search import flag_memory, listed_cache_row, mark_watch_served
 from ultron.toolkit.shortlist import MAX_ROWS
 
@@ -42,6 +43,25 @@ def evidence_rows(returned: list[dict], caches: list[dict], boards: set[str]) ->
             row = with_application_link(row, dossier.get("application_url") or dossier["url"], dossier["listing_url"])
         rows.append(row if row is not None else listed_cache_row(dossier, boards))
     return rows
+
+
+def review_queue(ranked: list[dict], reviewed: list[dict], caches: list[dict], boards: set[str]) -> tuple[list, list]:
+    """Keep the original ranking and place same-role comparisons after all its candidates."""
+    seen = {row["id"] for row in ranked}
+    extra = {}
+    for dossier in reviewed:
+        if dossier["status"] == "open" and dossier["id"] not in seen:
+            extra.setdefault(dossier["id"], {k: v for k, v in dossier.items() if k not in {"snippet", "kind"}})
+    alternatives = list(extra.values())
+    rows = evidence_rows(ranked + alternatives, caches, boards)
+    queue, evidence = ranked.copy(), rows[:len(ranked)]
+    if alternatives:
+        for comparison, row in comparisons(ranked, alternatives, rows):
+            queue.append(comparison)
+            evidence.append(row)
+            if len(queue) - len(ranked) >= MAX_ROWS:
+                break
+    return queue, evidence
 
 
 def watch_matches(returned: list[dict], candidates: list[dict]) -> list[dict]:
@@ -90,7 +110,8 @@ def pending_text(batch: GatherBatch, ranked: list[dict], evidence: list[dict], c
         if dossier["status"] != "open" or not row["job"].get("body_text"):
             continue
         keys = row_keys(dossier)
-        if not seen.isdisjoint(keys):
+        parent = dossier.get("compare_with", {}).get("id")
+        if not seen.isdisjoint(keys) or (parent and parent not in returned):
             continue
         watch = [r["id"] for r in watch_matches([dossier], candidates)]
         entry = json.dumps({"dossier": dossier, "row": row, "watch": watch}, ensure_ascii=False)
@@ -99,6 +120,7 @@ def pending_text(batch: GatherBatch, ranked: list[dict], evidence: list[dict], c
             continue
         space -= cost
         seen.update(keys)
+        returned.add(dossier["id"])
         entries.append(entry)
         if len(entries) >= slots:
             break
@@ -107,9 +129,20 @@ def pending_text(batch: GatherBatch, ranked: list[dict], evidence: list[dict], c
 
 def _eligible(profile: str, page: LocalPage) -> list[tuple[int, dict]]:
     flag_memory(profile, [item["dossier"] for item in page.entries])
-    return [(index, item) for index, item in enumerate(page.entries)
-            if not valid_through_expired(item["row"].get("feed_valid_through") or "")
-            and not blocked_by_memory(item["dossier"]["memory"], new_only=page.new_only)]
+    eligible = []
+    visible = set(page.prior)
+    for index, item in enumerate(page.entries):
+        dossier = item["dossier"]
+        if valid_through_expired(item["row"].get("feed_valid_through") or ""):
+            continue
+        if blocked_by_memory(dossier["memory"], new_only=page.new_only):
+            continue
+        parent = dossier.get("compare_with", {}).get("id")
+        if parent and gather_identity(parent) not in visible:
+            continue
+        eligible.append((index, item))
+        visible.add(gather_identity(dossier["id"]))
+    return eligible
 
 
 def _render(item: dict, profile: dict, detail: bool) -> dict:

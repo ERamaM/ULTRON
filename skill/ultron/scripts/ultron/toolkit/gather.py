@@ -38,10 +38,10 @@ from ultron.toolkit.feed_dossiers import Catalog
 from ultron.toolkit.gather_more import (
     blocked_by_memory,
     conflicting_reads,
-    evidence_rows,
     more_candidates,
     pending_text,
     remaining_limit,
+    review_queue,
     watch_matches,
 )
 from ultron.toolkit.gather_session import (
@@ -370,6 +370,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     ranked = ranker.review_order(safe)
     additions = catalog.eligible(caches, ranked)
     supplement = [item.dossier for item in additions]
+    eligible_listings = []
     if supplement:
         flag_memory(profile_slug, supplement)
         eligible_listings = [d for d in supplement if not blocked_by_memory(d["memory"], new_only=batch.new_only)]
@@ -379,7 +380,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
         rows.extend(supplement)
     ranked = [{key: value for key, value in row.items() if key not in {"snippet", "kind"}} for row in ranked]
     returned = ranked[:limit]
-    evidence = evidence_rows(ranked, caches, sources.boards)
+    queue, evidence = review_queue(ranked, safe + eligible_listings, caches, sources.boards)
 
     counts = Counter(row["status"] for row in rows)
     usable_web = [row["id"] for row in safe if row.get("source") == "web" or row["url"] in usable_web_urls]
@@ -402,8 +403,8 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     delivered_ids = {d["id"] for d in delivered}
     selected = [r for r in evidence if r["identity_key"] in delivered_ids]
     closures = [*inspector.closures, *(r for r in rows if r["status"] == "closed")]
-    conflicts = conflicting_reads(caches, closures) if len(delivered) < len(ranked) else set()
-    pending = pending_text(batch, ranked, evidence, sources.dossiers, delivered, cache, conflicts)
+    conflicts = conflicting_reads(caches, closures) if len(delivered) < len(queue) else set()
+    pending = pending_text(batch, queue, evidence, sources.dossiers, delivered, cache, conflicts)
     save_gather_metadata(profile_slug, payload, delivered, batch=batch, web=web, usable=usable_web,
                          pending=pending, persist=lambda: cache_postings(profile_slug, closed + selected))
     _mark_gather_watch(profile_slug, delivered, sources.dossiers)

@@ -291,3 +291,38 @@ def test_failed_robots_checks_stop_before_detail_and_reuse_the_denial(monkeypatc
     client.request_text.return_value = "User-agent: *\nDisallow: /"
     monkeypatch.setattr(robots.Protego, "parse", Mock(side_effect=ValueError))
     assert not robots.RobotsCache().allows(client, SITE + "/jobs/1234")
+
+
+def test_published_catalogue_is_not_a_board_or_an_html_page(setup):
+    rid, out, add, log, pages = setup
+    feed = SITE + "/jobs.xml"
+    child = SITE + "/jobs/1234"
+    pages[feed] = (
+        f"<rss><channel><item><title>{TITLE}</title><link>{child}</link>"
+        '<description><![CDATA[<a href="https://jobs.lever.co/acme">Other</a>]]></description></item>'
+        f"<item><title>Accountant</title><link>{SITE}/jobs/3511</link></item></channel></rss>"
+    )
+    assert add({**INDEX, "url": feed})["seed_proposals"] == 1
+    result = discover_ats(rid)
+    assert log == [feed]
+    assert result["employer_openings"] == 1 and not result["search_proposals_verified"]
+    [candidate] = runs.read_jsonl(out / "candidates.jsonl")
+    assert candidate["hit_title"] == TITLE and not candidate["ats_title"]
+    assert candidate["source_url"] == child and not candidate["search_pass"]
+    pages[ROBOTS] = "User-agent: *\nDisallow: /jobs/1234\n"
+    fetch(rid)
+    assert log == [feed, ROBOTS] and not runs.read_jsonl(out / "postings.jsonl")
+
+
+def test_catalogue_prologue_does_not_hide_untrusted_cross_board_links_from_the_format_check(setup):
+    rid, _, add, log, pages = setup
+    child = SITE + "/jobs/1234"
+    pages[INDEX["url"]] = (
+        '<!-- generated --><feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+        f'<title>{TITLE}</title><link href="{child}"/>'
+        '<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">'
+        '<a href="https://jobs.lever.co/acme">Other</a></div></content></entry></feed>'
+    )
+    add(INDEX)
+    assert discover_ats(rid)["employer_openings"] == 1
+    assert log == [INDEX["url"]]

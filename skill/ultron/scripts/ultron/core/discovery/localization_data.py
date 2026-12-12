@@ -104,3 +104,11 @@ COUNTRY_CODES = {
     "india": "in", "italy": "it", "mexico": "mx", "netherlands": "nl", "new zealand": "nz", "poland": "pl",
     "singapore": "sg", "south africa": "za",
 }
+
+# Vacancy path segments used only for employer catalogue links. No job title or location is inferred here.
+VACANCY_PATH_SEGMENTS = frozenset({
+    "vacante", "vacantes", "empleos", "ofertas-de-empleo", "oferta-de-trabajo", "ofertas-de-trabajo",
+    "stellen", "stelle", "stellenangebot", "stellenangebote", "offene-stellen", "karriere",
+    "offre-emploi", "offres-emploi", "emplois", "postes", "vaga", "vagas", "vagas-de-emprego",
+    "offerte-di-lavoro", "posizioni-aperte", "vacature", "vacatures", "lediga-jobb",
+})

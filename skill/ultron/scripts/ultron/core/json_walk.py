@@ -11,10 +11,10 @@ MAX_JSON_NODES = 200_000
 
 
 def load_json_or_none(text: str) -> object | None:
-    """Parse ``text``; return None for invalid JSON or nesting too deep for the decoder."""
+    """Parse text or return None for invalid JSON, oversized integers or excessive nesting."""
     try:
         return json.loads(text)
-    except (json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):
         return None
 
 

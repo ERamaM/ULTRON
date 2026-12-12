@@ -89,6 +89,9 @@ def test_candidate_examples_separate_individual_hits_and_authorized_indexes():
     rows = _jsonl_rows(REFERENCES / "search-workflow.md")
     assert rows
     assert any(row.get("employer_index") is True for row in rows)
+    guidance = (REFERENCES / "search-workflow.md").read_text(encoding="utf-8")
+    for term in ("RSS", "Atom", "job sitemap", "JSON-LD", "same host", "Never guess"):
+        assert term in guidance
     for row in rows:
         if "employer_index" in row:
             assert set(row) == {"url", "company", "employer_index"}

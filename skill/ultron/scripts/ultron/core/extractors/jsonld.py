@@ -43,11 +43,16 @@ def iter_jobposting_nodes(soup: BeautifulSoup) -> Iterable[dict]:
         payload = _json_load_loose(raw)
         if payload is None:
             continue
-        for node in _iter_json_nodes(payload):
-            type_raw = node.get("@type")
-            candidates = type_raw if isinstance(type_raw, list) else (type_raw,)
-            if any(_schema_type_leaf(item) == "jobposting" for item in candidates):
-                yield node
+        yield from jobposting_nodes(payload)
+
+
+def jobposting_nodes(payload: object) -> Iterable[dict]:
+    """Yield JobPosting records from a decoded JSON-LD document in source traversal order."""
+    for node in _iter_json_nodes(payload):
+        type_raw = node.get("@type")
+        candidates = type_raw if isinstance(type_raw, list) else (type_raw,)
+        if any(_schema_type_leaf(item) == "jobposting" for item in candidates):
+            yield node
 
 
 # Values some ATSs (iCIMS: "UNAVAILABLE") write into schema.org fields they have no data for.

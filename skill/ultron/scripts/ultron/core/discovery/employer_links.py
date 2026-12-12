@@ -17,10 +17,10 @@ from ultron.core.discovery.employer_catalog import (
     job_references,
 )
 from ultron.core.discovery.url_filter import normalize_url
-from ultron.core.extractors.jsonld import iter_jobposting_nodes
+from ultron.core.extractors.jsonld import iter_jobposting_nodes, valid_through_expired
 from ultron.core.extractors.microdata import directory_items
 from ultron.core.extractors.page_title import url_slug_title_line
-from ultron.core.extractors.text import collapse_whitespace, is_challenge_text, visible_job_element
+from ultron.core.extractors.text import collapse_whitespace, is_challenge_text, same_text, visible_job_element
 from ultron.core.feeds.urls import feed_link_kind
 from ultron.core.job_identity import canonical_job_identity, has_requisition_query
 from ultron.infra.urlpolicy import admit_url
@@ -103,12 +103,31 @@ def _anchor_titles(anchor: Tag) -> Iterator[str]:
         yield headings[0].get_text(" ", strip=True)
 
 
-def _references(soup: BeautifulSoup) -> Iterator[Reference]:
+def _directory_cards(soup: BeautifulSoup, base: str, host: str) -> tuple[list[dict], set[str]]:
+    cards: dict[str, dict] = {}
+    rejected: set[str] = set()
+    for job in directory_items(soup, MAX_LINKS):
+        url = _target(base, host, job.get("url", ""))
+        if not url:
+            continue
+        if valid_through_expired(job.get("validThrough")) or (
+            url in cards and not same_text(cards[url]["title"], job["title"])
+        ):
+            rejected.add(url)
+        else:
+            cards[url] = job
+    return [card for url, card in cards.items() if url not in rejected], rejected
+
+
+def _references(soup: BeautifulSoup, base: str, host: str) -> Iterator[Reference]:
+    cards, rejected = _directory_cards(soup, base, host)
     for anchor in soup.find_all("a", href=True, limit=_MAX_ANCHORS):
+        if rejected and _target(base, host, str(anchor["href"]).strip()) in rejected:
+            continue
         for title in _anchor_titles(anchor):
             yield str(anchor["href"]), title, False
     yield from job_references(iter_jobposting_nodes(soup), MAX_LINKS)
-    yield from job_references(directory_items(soup, MAX_LINKS), MAX_LINKS)
+    yield from job_references(cards, MAX_LINKS)
 
 
 def _base_url(page: str, host: str, soup: BeautifulSoup) -> str:
@@ -148,7 +167,7 @@ def employer_openings(page: str, html: str) -> tuple[Opening, ...]:
         base = _base_url(page, host, soup)
         if not base or _skip_page(soup):
             return ()
-        references = _references(soup)
+        references = _references(soup, base, host)
     current = canonical_job_identity(page).identity_key
     seen: set[tuple[str, str]] = set()
     openings = []

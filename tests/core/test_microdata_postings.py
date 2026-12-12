@@ -137,3 +137,85 @@ def test_short_or_ambiguous_descriptions_do_not_replace_visible_evidence():
     assert TASKS.strip() not in parse("Verify you are human" + mark(fake)).body_text
     assert TASKS.strip() not in parse(mark(fake + EXPIRED)).body_text
     assert not parse(mark(EXPIRED, url=None), url=HOST + "/jobs/").valid_through_expired
+
+
+def test_a_related_job_with_the_same_title_does_not_close_the_page():
+    other = (
+        '<h1>Software Engineer</h1><p>Location: Madrid, Spain</p><p>Apply now</p>'
+        '<section><h2>Related roles</h2>'
+        '<article itemscope itemtype="https://schema.org/JobPosting">'
+        '<a href="/jobs/software-engineer/88222"><span itemprop="title">Software Engineer</span></a>'
+        + EXPIRED + REGION + '</article></section>'
+    )
+    job = parse(other, HOST + "/jobs/software-engineer/39127")
+    assert not job.valid_through_expired and not job.applicant_locations
+
+
+def test_a_missing_description_is_not_expanded_by_repeating_visible_text():
+    from ultron.core.extractors import ashby
+    from ultron.stages.fetch import unusable_page_reason
+
+    sentence = "Build reports for our sales team. Applicants must live in Canada."
+    html = mark(f'<p itemprop="description">{sentence}</p>') + '<script src="/app.js"></script>'
+    page = JobRawPage(url=URL, final_url=URL, html=html, status_code=200)
+    job = ashby.parse(page)
+    assert job.body_text.count(sentence) == 1
+    assert unusable_page_reason(html, job) == "js_shell"
+
+
+def test_an_unrelated_organization_does_not_block_recovery_from_the_correct_board():
+    from ultron.core.extractors.jsonld import matches_empty_board_posting
+
+    org = '<div itemscope itemtype="https://schema.org/Organization"><meta itemprop="name" content="School"></div>'
+    assert matches_empty_board_posting(org, URL, TITLE, "School")
+    assert not matches_empty_board_posting(mark(EXPIRED, url="/offers/13337"), URL, TITLE, "School")
+    assert not matches_empty_board_posting(mark("") + mark(""), URL, TITLE, "School")
+
+
+def test_two_serializations_of_the_same_vacancy_preserve_deadlines_and_applicant_limits():
+    record = {"@type": "JobPosting", "title": TITLE, "url": URL, "validThrough": "2099-12-31",
+              "hiringOrganization": {"@type": "Organization", "name": "North School"}}
+    original = f'<script type="application/ld+json">{json.dumps(record)}</script>'
+    extra = '<meta itemprop="hiringOrganization" content="North School">' + REGION
+    job = parse(original + mark(extra + EXPIRED))
+    assert job._field_provenance["title"] == "jsonld"
+    assert job.valid_through_expired and job.applicant_locations == "Canada"
+    current = parse(original + mark(extra))
+    assert current.applicant_locations == "Canada" and not current.valid_through_expired
+    different = parse(original + mark(extra.replace("North School", "West School") + EXPIRED))
+    assert not different.valid_through_expired and not different.applicant_locations
+
+
+def test_a_repeated_unlinked_title_in_a_list_has_no_identity():
+    job = parse(mark(EXPIRED + REGION, url=None).replace("h1", "h3"), HOST + "/offers/community-programme-coordinator")
+    assert not job.valid_through_expired and not job.applicant_locations
+
+
+@pytest.mark.parametrize(("path", "target"), [
+    ("file:///offers/39127", "/offers/39127"),
+    (HOST + "/openings/", "/openings/"),
+    (HOST + "/offers/39127#other", "/offers/39127"),
+])
+def test_generic_or_invalid_pages_do_not_supply_vacancy_evidence(path, target):
+    assert not parse(mark(EXPIRED, url=target), path).valid_through_expired
+
+
+def test_a_distinct_global_item_identifier_is_not_a_job_link():
+    data = mark(EXPIRED, url=None, scope='itemid="https://careers.example.org/jobs/84562"')
+    assert not parse(data, HOST + "/offers/community-programme-coordinator").valid_through_expired
+
+
+def test_a_nested_country_and_inline_heading_preserve_the_actual_work_location():
+    location = OFFICE.replace(
+        '<meta itemprop="addressCountry" content="PT">',
+        '<span itemprop="addressCountry" itemscope itemtype="https://schema.org/Country">'
+        '<span itemprop="name">Portugal</span></span>',
+    )
+    job = parse(mark(location, url=None), HOST + "/offers/community-programme-coordinator")
+    assert job.location == "Porto | Portugal"
+
+
+def test_repeated_descriptions_retain_new_restrictions():
+    text = "Work remotely with service customers."
+    data = mark(f'<p>{text}</p><meta itemprop="description" content="{text} {TASKS} Residents of Kenya only.">')
+    assert "Residents of Kenya only." in parse(data).body_text

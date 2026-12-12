@@ -14,7 +14,7 @@ from ultron.core.rules.hard_filters_data import STRONG_REMOTE_POSITIVE_TERMS
 
 def hidden_job_element(tag: Tag) -> bool:
     """Recognize hidden, navigational or inert sections of employer pages."""
-    return (tag.name in {"nav", "footer", "template", "form", "script", "style", "noscript"} or tag.has_attr("hidden")
+    return (tag.name in {"nav", "footer", "template", "form", "script", "style"} or tag.has_attr("hidden")
             or tag.get("aria-hidden") == "true" or tag.get("role") == "navigation")
 
 

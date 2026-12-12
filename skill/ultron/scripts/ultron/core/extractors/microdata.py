@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
-from ultron.core.extractors.text import hidden_job_element, visible_job_element
+from ultron.core.extractors.text import hidden_job_element, same_text, visible_job_element
 
 _JOB_TYPES = frozenset({"https://schema.org/jobposting", "http://schema.org/jobposting"})
 _LINK_FIELDS = frozenset({"title", "url", "validThrough"})
@@ -41,6 +41,11 @@ def _job_type(value: str | None) -> bool:
 
 def _scopes(soup: BeautifulSoup, limit: int) -> list[Tag]:
     return soup.find_all(attrs={"itemscope": True, "itemtype": _job_type}, limit=limit)
+
+
+def has_jobposting(soup: BeautifulSoup) -> bool:
+    """Distinguish competing job evidence from unrelated Microdata on a board page."""
+    return bool(_scopes(soup, 1))
 
 
 def _properties(scope: Tag, depth: int = 0) -> Iterator[Tag]:
@@ -124,8 +129,19 @@ def _posting(scope: Tag, fields: frozenset[str]) -> dict | None:
 def directory_items(soup: BeautifulSoup, limit: int) -> Iterator[dict]:
     """Yield vacancy references for the normal same-host URL and expiry checks."""
     for scope in _scopes(soup, limit):
+        if scope.find(attrs={"itemscope": True, "itemtype": _job_type}):
+            continue
         if job := _posting(scope, _LINK_FIELDS):
             yield job
+
+
+def _primary_heading(soup: BeautifulSoup, item: Tag, title: str) -> bool:
+    headings = soup.find_all("h1", limit=2)
+    if len(headings) != 1 or item.find("h1") is not headings[0]:
+        return False
+    heading = headings[0]
+    return (not heading.find_parent("a", href=True) and not heading.find("a", href=True)
+            and same_text(heading.get_text(" ", strip=True), title))
 
 
 def single_posting(soup: BeautifulSoup, page_url: str) -> dict | None:
@@ -136,7 +152,9 @@ def single_posting(soup: BeautifulSoup, page_url: str) -> dict | None:
     if any(p.name == "aside" for p in items[0].parents):
         return None
     if "url" not in job:
-        return None if items[0].has_attr("itemid") else job
+        if items[0].has_attr("itemid"):
+            return None
+        return job if "identifier" in job or _primary_heading(soup, items[0], job["title"]) else None
     raw = job["url"]
     if not raw.isprintable() or "#" in raw:
         return None

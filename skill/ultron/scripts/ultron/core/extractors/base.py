@@ -577,6 +577,8 @@ def recover_structured_body(
     )
     if not description or (not vendor_detail and len(description) < SHELL_TEXT_LIMIT):
         return job
+    if clean_text(description).casefold() in clean_text(visible).casefold():
+        return job
     if vendor_detail and script_placeholder(visible):
         visible = ""
     body = "\n".join(filter(None, (visible, description)))

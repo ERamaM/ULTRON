@@ -74,3 +74,37 @@ def test_microdata_can_fill_unused_capacity_without_displacing_anchors_or_jsonld
 ])
 def test_index_references_never_borrow_from_related_entities_or_skip_the_link_policy(markup):
     assert employer_openings(PAGE, markup) == ()
+
+
+def test_no_script_anchors_are_still_usable_on_employer_sites():
+    fallback = f'<noscript><a href="/jobs/39127">{TITLE}</a></noscript>'
+    assert employer_openings(PAGE, fallback) == ((HOST + "/jobs/39127", TITLE),)
+
+
+def test_an_expired_card_does_not_reenter_via_its_visible_anchor():
+    clickable = f'<a href="/position/91000" itemprop="url">{TITLE}</a>'
+    assert employer_openings(PAGE, card(clickable)) == ((HOST + "/position/91000", TITLE),)
+    expired = card(clickable + '<meta itemprop="validThrough" content="2010-03-01">')
+    assert employer_openings(PAGE, expired) == ()
+
+
+def test_different_titles_for_the_same_structured_link_are_ambiguous():
+    assert not employer_openings(PAGE, card() + card(title="Director of Operations"))
+
+
+def test_nested_vacancy_cards_cannot_supply_each_others_evidence():
+    assert not employer_openings(PAGE, card(NEXT + card(NEXT.replace("91000", "91001"), title="Unrelated")))
+
+
+@pytest.mark.parametrize("inner", [
+    '<div>' * 48 + NEXT + '</div>' * 48,
+    '<meta itemprop="ignore" content="value">' * 101 + NEXT,
+    '<meta itemprop="url" content="">',
+    '<span itemprop="url">/position/91000</span>',
+    '<meta itemprop="url" content="' + "x" * 2049 + '">',
+    NEXT + '<span itemprop="title" itemscope></span>',
+    NEXT + '<img itemprop="title" src="/employer.png">',
+    NEXT + '<span itemprop="title"><span itemscope>Another entity</span></span>',
+])
+def test_unbounded_or_ambiguous_properties_do_not_form_a_reference(inner):
+    assert not employer_openings(PAGE, card(inner))

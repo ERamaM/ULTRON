@@ -6,6 +6,7 @@ from ultron.core.rules.eligibility_evidence import eligibility_quotes
 @pytest.mark.parametrize("sentence", [
     "Candidates must reside in Germany.",
     "You must be based in Canada.",
+    "You must be based in Canada to support our office in Germany.",
     "You are required to live in Australia.",
     "To qualify, you need to be located in Switzerland.",
     "Remote work is permitted only within Germany.",

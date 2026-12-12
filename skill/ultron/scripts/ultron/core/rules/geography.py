@@ -23,7 +23,7 @@ from ultron.core.rules.city_countries import (
     us_state_code_matches,
 )
 from ultron.core.rules.constituent_countries import is_constituent_country, other_constituent
-from ultron.core.rules.eligibility_evidence import eligibility_quotes
+from ultron.core.rules.eligibility_evidence import applicant_location_clause, eligibility_quotes
 from ultron.core.rules.geo_eu import (
     EEA_NON_EU_COUNTRY_TERMS,
     EU_COUNTRY_TERMS,
@@ -838,7 +838,8 @@ def _body_eligibility_requirements(text: str) -> str:
         if _BODY_JOB_LOCATION_RE.match(sentence) or (only and not suffix and place in _COUNTRY_NAMES):
             concise.append(sentence.strip())
     # These are complete requirement sentences. Remove their terminators before using location-field matchers.
-    return "\n".join(dict.fromkeys(requirement.rstrip(".!?") for requirement in (*quotes, *concise)))
+    clauses = (applicant_location_clause(requirement.strip().rstrip(".!?")) for requirement in (*quotes, *concise))
+    return "\n".join(dict.fromkeys(clauses))
 
 
 def _applicant_country(match: re.Match[str]) -> str:

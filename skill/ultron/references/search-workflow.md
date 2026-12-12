@@ -363,6 +363,11 @@ submitted query), extracts each posting. `capped` counts candidates left out by 
 in `fetch_capped.jsonl`. A posting skipped without a request because its vendor is blocked or out of budget does not
 use a page slot. `requests_by_domain` (also in the `discover feeds` and `discover ats` outputs) lists
 the five domains with most requests, busiest first, to show where the request budget went.
+When all candidates fit, a complete Lever posting can use its public board listing directly. Ashby pages
+can add applicant restrictions, so `fetch` reads them first. After a vendor runs out of requests, complete
+Lever and explicitly on-site Ashby listings can fill spare slots once other candidates have had their turn.
+A matching listing can also supply the body of an empty page. For remote or hybrid Ashby roles, that page
+must supply applicant locations. Reusing the description never verifies board ownership.
 Failures (closed postings, 404, blocked hosts) are in `fetch_errors.jsonl`. Rows with `blocked` (captcha or
 bot-challenge page) or `js_shell` (script-rendered page with no readable text) are worth opening manually.
 `host_blocked` rows are URLs skipped because their host kept answering 403/429 during this run;

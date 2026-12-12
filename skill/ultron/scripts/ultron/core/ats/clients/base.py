@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import NoReturn, Protocol
 from urllib.parse import urlparse
@@ -27,6 +28,25 @@ class AtsPosting:
     # The posting's text when the board API already returns it (Ashby, Lever), else "".
     description: str = ""
     provider_job_key: str = ""
+    # Public board corresponding to the actual API request, for an unambiguous Ashby or Lever listing.
+    listing_board: str = ""
+
+
+def unique_listing_urls(jobs: list, field: str) -> set[str]:
+    """URLs listed just once, with no second posting claiming the same id, even among hidden or malformed rows."""
+    urls = Counter()
+    ids = Counter()
+    pairs = []
+    for row in jobs:
+        if not isinstance(row, dict):
+            continue
+        url = str(row.get(field) or "").strip()
+        key = url.partition("?")[0].partition("#")[0].rstrip("/").lower()
+        job_id = str(row.get("id") or "").strip().lower()
+        urls[key] += 1
+        ids[job_id] += 1
+        pairs.append((url, key, job_id))
+    return {url for url, key, job_id in pairs if urls[key] == 1 and (not job_id or ids[job_id] == 1)}
 
 
 class AtsClientError(RuntimeError):

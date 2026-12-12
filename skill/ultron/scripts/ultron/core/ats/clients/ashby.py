@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ultron.core.ats.clients.base import AtsClientError, AtsHTTPClient, AtsPosting
+from ultron.core.ats.clients.base import AtsClientError, AtsHTTPClient, AtsPosting, unique_listing_urls
 
 ASHBY_API_HOST = "api.ashbyhq.com"
 
@@ -15,6 +15,7 @@ def fetch_ashby_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
     if not isinstance(jobs, list):
         raise AtsClientError("unexpected_payload")
 
+    unique = unique_listing_urls(jobs, "jobUrl")
     output: list[AtsPosting] = []
     for job in jobs:
         if not isinstance(job, dict):
@@ -29,6 +30,7 @@ def fetch_ashby_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
             locations.extend(
                 str(item.get("location") or "").strip() for item in secondary_locations if isinstance(item, dict)
             )
+        description = job.get("descriptionPlain")
         output.append(AtsPosting(
             title=title,
             apply_url=job_url,
@@ -36,6 +38,7 @@ def fetch_ashby_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
             remote_hint=str(job.get("workplaceType") or "").strip(),
             posted_at=str(job.get("publishedAt") or "").strip() or None,
             raw_payload={key: value for key, value in job.items() if key not in {"descriptionHtml", "descriptionPlain"}},
-            description=str(job.get("descriptionPlain") or "").strip(),
+            description=description.strip() if isinstance(description, str) else "",
+            listing_board=f"https://jobs.ashbyhq.com/{board_identifier}" if job_url in unique else "",
         ))
     return output

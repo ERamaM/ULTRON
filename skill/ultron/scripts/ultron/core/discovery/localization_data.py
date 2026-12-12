@@ -105,10 +105,20 @@ COUNTRY_CODES = {
     "singapore": "sg", "south africa": "za",
 }
 
-# Vacancy path segments used only for employer catalogue links. No job title or location is inferred here.
+# Vacancy path segments for employer catalogues and possible employer details in search results. No job title or location is inferred here.
 VACANCY_PATH_SEGMENTS = frozenset({
     "vacante", "vacantes", "empleos", "ofertas-de-empleo", "oferta-de-trabajo", "ofertas-de-trabajo",
     "stellen", "stelle", "stellenangebot", "stellenangebote", "offene-stellen", "karriere",
     "offre-emploi", "offres-emploi", "emplois", "postes", "vaga", "vagas", "vagas-de-emprego",
     "offerte-di-lavoro", "posizioni-aperte", "vacature", "vacatures", "lediga-jobb",
 })
+
+# Explicit application actions on a vacancy page. Generic "apply" can be part of a disclaimer.
+APPLICATION_ACTIONS = (
+    "apply for this job", "apply for this position", "apply for this role", "apply for the position",
+    "submit your application", "send your application", "start application",
+    "solicitar este empleo", "enviar candidatura", "enviar mi candidatura", "postularme a esta oferta",
+    "jetzt bewerben", "online bewerben", "bewerben sie sich", "bewirb dich", "bewerbung einreichen",
+    "postuler à cette offre", "déposer ma candidature", "envoyer ma candidature",
+    "candidatar-se à vaga", "candidati ora", "solliciteer direct", "solliciteer nu",
+)

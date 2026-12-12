@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ultron.core import presets
 from ultron.core.discovery.blocked_sources import is_blocked_source
+from ultron.core.discovery.employer_routes import possible_employer_detail, requisition_detail
 from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.feeds.attribution import keeps_application_link, listing_url
 from ultron.core.feeds.urls import has_employer_job_path, looks_like_company_jobs_url
@@ -17,7 +18,7 @@ from ultron.core.ranker.lexical import LexicalRanker
 from ultron.core.web_search import searxng
 from ultron.core.web_search.cascade import provider_mode, search_web
 from ultron.core.web_search.dedup import deduplicate_hits
-from ultron.core.web_search.models import WebSearchResult
+from ultron.core.web_search.models import SearchHit, WebSearchResult
 from ultron.core.web_search.query_builder import DEFAULT_QUICK_QUERIES, build_queries, relaxed_queries
 from ultron.infra.net import HostGate
 from ultron.infra.searxng import json_health, prepare_search
@@ -59,6 +60,8 @@ DISCOVERY_SECONDS = 28.0
 TOTAL_SECONDS = 60.0
 MAX_AGGREGATOR_TARGETS = 12
 MAX_AGGREGATOR_HOST_TARGETS = 3
+MAX_EXTRA_TARGETS = 12
+MAX_EXTRA_HOST_TARGETS = 2
 _SOURCE_ORDER = {"ats_posting": 0, "listed": 1, "employer_page": 2, "aggregator": 3}
 # Hosts that never hold a posting; job sites whose terms forbid automated access are rejected by
 # ``is_blocked_source`` (``blocked_final_domains``) instead.
@@ -73,13 +76,13 @@ _NOISE_PATHS = frozenset({"login", "signin", "sign-in", "privacy", "register", "
 _CAREER_INDEXES = frozenset({
     "career", "careers", "job", "jobs", "search", "job-search", "vacancies", "positions", "openings",
     "opportunities", "all-jobs", "search-results", "apply", "join-us", "emploi", "empleo", "vacantes", "ofertas",
-    "trabaja-con-nosotros", "oferta-de-empleo",
+    "trabaja-con-nosotros", "oferta-de-empleo", "todas", "todos",
 })
 # Verified search-result routes on recruiting portals that also publish individual postings.
 _PORTAL_INDEX_PREFIXES = {"spainjobs.io": "/es/empleos/t/"}
-_EDITORIAL_PATHS = frozenset({"news", "blog", "articles", "press", "noticias", "actualidad"})
+_EDITORIAL_PATHS = frozenset({"news", "blog", "articles", "press", "noticias", "actualidad", "job-fair", "job-fairs"})
 _LOCAL_CAREER_PATHS = frozenset({"empleo", "trabajo", "vacantes", "emploi", "stellenangebote"})
-_POSTING_KEYS = frozenset({"jobid", "job_id", "job", "gh_jid", "req", "requisitionid", "postingid", "vacancyid"})
+_POSTING_KEYS = frozenset({"jobid", "job_id", "job", "gh_jid", "req", "requisitionid", "postingid", "vacancyid", "positionid"})
 
 
 def _blocked(memo: str, *, new_only: bool) -> bool:
@@ -90,7 +93,25 @@ def _identity(url: str, aliases: dict[str, str] | None = None) -> str:
     return candidate_identity(inspection_candidate(url, "web_search", aliases or {}).model_dump())
 
 
-def _classify(url: str, *, web_result: bool = False) -> str:
+def _web_employer_kind(url: str, host: str, segments: list[str], hit: SearchHit | None) -> str:
+    parts = urlsplit(url)
+    prefix = _PORTAL_INDEX_PREFIXES.get(host.removeprefix("www."))
+    if (prefix and parts.path.lower().startswith(prefix)) or _EDITORIAL_PATHS.intersection(segments):
+        return "rejected"
+    host_label = host.partition(".")[0]
+    join_posting = host_label == "join" and len(segments) == 1 and "-" in segments[0]
+    career_url = (looks_like_company_jobs_url(url) or has_employer_job_path(url)
+                  or bool(_LOCAL_CAREER_PATHS.intersection(segments)) or host_label in _LOCAL_CAREER_PATHS
+                  or join_posting)
+    posting_key = any(key.casefold() in _POSTING_KEYS and value for key, value in parse_qsl(parts.query))
+    if segments[0] and career_url and (segments[-1] not in _CAREER_INDEXES or posting_key):
+        return "employer_page"
+    return "tentative" if hit is not None and possible_employer_detail(hit) else "rejected"
+
+
+def _classify(
+    url: str, *, web_result: bool = False, hit: SearchHit | None = None, allow_root_detail: bool = False,
+) -> str:
     kind = classify_find(url).outcome
     if kind == "rejected":
         return kind
@@ -102,31 +123,32 @@ def _classify(url: str, *, web_result: bool = False) -> str:
     if any(segment in _NOISE_PATHS for segment in segments):
         return "rejected"
     if web_result and kind == "employer_page":
-        host_label = host.partition(".")[0]
-        join_posting = host_label == "join" and len(segments) == 1 and "-" in segments[0]
-        career_url = (looks_like_company_jobs_url(url) or has_employer_job_path(url)
-                      or bool(_LOCAL_CAREER_PATHS.intersection(segments)) or host_label in _LOCAL_CAREER_PATHS
-                      or join_posting)
-        posting_key = any(key.casefold() in _POSTING_KEYS and value for key, value in parse_qsl(parts.query))
-        index = not segments[0] or segments[-1] in _CAREER_INDEXES
-        prefix = _PORTAL_INDEX_PREFIXES.get(host.removeprefix("www."))
-        if (prefix and parts.path.lower().startswith(prefix)) or _EDITORIAL_PATHS.intersection(segments):
-            return "rejected"
-        return kind if career_url and (not index or posting_key) else "rejected"
-    return kind if kind == "ats_posting" or parts.path.strip("/") else "rejected"
+        return _web_employer_kind(url, host, segments, hit)
+    if kind == "ats_posting" or parts.path.strip("/"):
+        return kind
+    return kind if allow_root_detail and kind == "employer_page" and requisition_detail(url) else "rejected"
 
 
 def _web_candidates(web: WebSearchResult) -> list[dict]:
-    return [{"url": hit.url, "title": hit.title, "snippet": hit.snippet,
-             "company": aggregator_company(hit.url) or title_company(hit.title), "source": "web",
-             "status": "unread"} for hit in web.hits if _classify(hit.url, web_result=True) != "rejected"]
+    rows = []
+    for hit in web.hits:
+        kind = _classify(hit.url, web_result=True, hit=hit)
+        if kind == "rejected":
+            continue
+        row = {"url": hit.url, "title": hit.title, "snippet": hit.snippet,
+               "company": aggregator_company(hit.url) or title_company(hit.title), "source": "web",
+               "status": "unread"}
+        if kind == "tentative":
+            row["needs_confirmation"] = True
+        rows.append(row)
+    return rows
 
 
 def _candidate_pool(local: list[dict], web: WebSearchResult, aliases: dict[str, str]) -> tuple[list[dict], list[dict]]:
     open_rows, inspect = {}, {}
     for row in [*local, *_web_candidates(web)]:
         url = normalize_url(row["url"])
-        if (kind := _classify(url)) == "rejected":
+        if (kind := _classify(url, allow_root_detail=bool(row.get("needs_confirmation")))) == "rejected":
             continue
         identity = _identity(url, aliases) if url in aliases or "id" not in row else row["id"]
         # A source that asks for its application link unchanged (Himalayas) keeps it as given in the dossier.
@@ -137,7 +159,7 @@ def _candidate_pool(local: list[dict], web: WebSearchResult, aliases: dict[str, 
         item = {**row, "id": identity, "url": link, "kind": kind}
         if url not in inspect:
             inspect[url] = item
-        elif row["status"] == "unread":
+        elif row["status"] == "unread" and not row.get("needs_confirmation"):
             current = inspect[url]
             current["company"] = current.get("company") or item["company"]
             current["snippet"] = item["snippet"]
@@ -153,15 +175,32 @@ def _inspection_order(row: dict) -> int:
     return _SOURCE_ORDER["listed" if row["status"] == "listed" and row["kind"] != "ats_posting" else row["kind"]]
 
 
+def _rank_targets(prepared: list[dict], ranker: LexicalRanker) -> list[dict]:
+    # Keep the original ranking population intact. Additional, less certain routes can only fill spare slots.
+    regular = [row for row in prepared if not row.get("needs_confirmation")]
+    ranked = sorted(ranker.ordered(regular), key=_inspection_order)
+    extras = [row for row in prepared if row.get("needs_confirmation")]
+    hosts: Counter[str] = Counter()
+    for row in ranker.ordered(extras):
+        host = urlsplit(row["target"]).hostname or ""
+        if hosts[host] >= MAX_EXTRA_HOST_TARGETS:
+            continue
+        hosts[host] += 1
+        ranked.append(row)
+        if len(ranked) >= len(regular) + MAX_EXTRA_TARGETS:
+            break
+    return ranked
+
+
 def _target_plan(rows: list[dict], ranker: LexicalRanker, limit: int, known: dict[str, str]) -> list[dict]:
     # A cached employer URL counts as a direct candidate. Only uncached aggregators spend the aggregator allowance.
     prepared = []
     for row in rows:
-        target = known.get(row["url"]) or row["url"]
+        target = row["url"] if row.get("needs_confirmation") else known.get(row["url"]) or row["url"]
         kind = row["kind"] if target == row["url"] else _classify(target)
         if kind in _SOURCE_ORDER:
             prepared.append({**row, "target": target, "kind": kind})
-    ordered = sorted(ranker.ordered(prepared), key=_inspection_order)
+    ordered = _rank_targets(prepared, ranker)
     unique, identities = {}, set()
     host_counts: Counter[str] = Counter()
     aggregator_count = 0
@@ -204,9 +243,14 @@ def _lookup_targets(unresolved: list[dict], original: dict[str, dict], ranker: L
     return targets
 
 
-def _canonical(row: dict) -> bool:
-    return all(_classify(url) not in {"aggregator", "rejected"}
-               for url in (row["url"], row.get("apply_url") or row["url"]))
+def _canonical(row: dict, *, detail_titles: dict[str, str] | None = None) -> bool:
+    requested = row.get("found_at") or row["url"]
+    confirmed = bool(detail_titles and requested in detail_titles and row.get("status") == "open")
+    for url in (row["url"], row.get("apply_url") or row["url"]):
+        allow_root = confirmed and normalize_url(url) == requested
+        if _classify(url, allow_root_detail=allow_root) in {"aggregator", "rejected"}:
+            return False
+    return True
 
 
 def _inherit_sources(rows: list[dict], by_url: dict[str, dict]) -> None:
@@ -265,6 +309,21 @@ def _inspect_lookups(
             rows.append(row)
     caches.extend(row for row in result.cache if row["identity_key"] in accepted)
     return result.requests, resolved
+
+
+def _inspect_spare_targets(
+    inspector: InspectionSession, targets: list[dict], rows: list[dict], caches: list[dict], deadline: float,
+) -> tuple[int, int]:
+    if not inspector.detail_titles or time.monotonic() >= deadline:
+        return 0, 0
+    seen = {row["url"] for row in rows}
+    extra = [(r["target"], r["company"]) for r in targets if r.get("needs_confirmation") and r["target"] not in seen]
+    if not extra:
+        return 0, 0
+    result = inspector.inspect(extra)
+    rows.extend(result.dossiers)
+    caches.extend(result.cache)
+    return len(extra), result.requests
 
 
 class SearxngUnavailableError(RuntimeError):
@@ -335,7 +394,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     aliases = board_aliases(cached_postings(profile_slug))
     aliases.update(board_aliases({row["identity_key"]: row for row in sources.cache}))
     opened, candidates = _candidate_pool(sources.dossiers, web, aliases)
-    usable_web_urls = {normalize_url(row["url"]) for row in _web_candidates(web)}
+    usable_web_urls = {normalize_url(row["url"]) for row in _web_candidates(web) if not row.get("needs_confirmation")}
     flag_memory(profile_slug, candidates)
     eligible = [row for row in candidates if not _blocked(row["memory"], new_only=new_only)]
     skipped = len(candidates) - len(eligible)
@@ -349,9 +408,10 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     deadline = start + TOTAL_SECONDS
     inspector = InspectionSession(run, detail, aliases, gate=gate, vendor_budget=budget,
                                   skip_identity=skip, max_fallbacks=MAX_COMPANY_PROBES, deadline=deadline,
-                                  expand_workday=False)
+                                  expand_workday=False,
+                                  detail_titles={r["target"]: r["title"] for r in targets if r.get("needs_confirmation")})
     origins = {row["target"]: row for row in targets}
-    locations = [(url, row["company"]) for url, row in origins.items()]
+    locations = [(url, row["company"]) for url, row in origins.items() if not row.get("needs_confirmation")]
     result = inspector.inspect(locations)
     rows = [*opened, *result.dossiers]
     caches = [*sources.cache, *result.cache]
@@ -362,9 +422,11 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
                 if searx_enabled and lookup_deadline > time.monotonic() else {})
     extra_requests, resolved_urls = _inspect_lookups(inspector, followed, rows, caches)
     failed = [row for row in failed if row["url"] not in resolved_urls]
+    extra_count, spare_requests = _inspect_spare_targets(inspector, targets, rows, caches, deadline)
     remember_resolutions(inspector.resolutions)
     _inherit_sources(rows, origins)
-    verified = [row for row in rows if row["status"] in {"open", "listed"} and _canonical(row)]
+    verified = [row for row in rows if row["status"] in {"open", "listed"}
+                and _canonical(row, detail_titles=inspector.detail_titles)]
     blocked = [row for row in rows if row["status"] in {"closed", "skipped_memory"}]
     blocked_ids = {row.get("id") for row in blocked}
     blocked_urls = {url for row in blocked for url in (row["url"], row.get("found_at")) if url}
@@ -389,8 +451,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     inspected = {status: counts[status] for status in ("open", "listed", "closed", "failed", "unresolved_aggregator")}
     inspected["failed"] += counts["unusable"] + counts["rejected"]
     inspected["unresolved_aggregator"] = len(failed)
-    inspected.update(attempted=len(locations) + len(followed), skipped_memory=skipped + counts["skipped_memory"],
-                     requests=result.requests + extra_requests, ranked=len(ranked),
+    inspected.update(attempted=len(locations) + len(followed) + extra_count,
+                     skipped_memory=skipped + counts["skipped_memory"],
+                     requests=result.requests + extra_requests + spare_requests, ranked=len(ranked),
                      candidate_limit_omitted=max(0, len(ranked) - limit))
     payload = {"profile": profile_slug, "queries": queries, "web_search": metadata, "sources": sources.sources,
                "inspected": inspected, "returned": len(returned), "dossiers": returned, "unresolved": unresolved}

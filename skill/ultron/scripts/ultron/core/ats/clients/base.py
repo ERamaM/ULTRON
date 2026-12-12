@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NoReturn, Protocol
 from urllib.parse import urlparse
@@ -30,6 +31,24 @@ class AtsPosting:
     provider_job_key: str = ""
     # Public board corresponding to the actual API request, for an unambiguous Ashby or Lever listing.
     listing_board: str = ""
+
+
+@dataclass(slots=True)
+class BoardPagination:
+    """Let a caller stop between pages and identify an incomplete result for a single board."""
+
+    reserve_detail: Callable[[list[AtsPosting], int | None], bool] | None = None
+    partial: bool = False
+
+    def before_next_page(self, postings: list[AtsPosting], remaining: int | None = None) -> bool:
+        """Stop when the caller needs the remaining allowance to inspect an existing lead."""
+        self.partial = bool(postings and self.reserve_detail and self.reserve_detail(postings, remaining))
+        return self.partial
+
+    def interrupted(self, exc: Exception) -> bool:
+        """Retain completed pages only on a deadline or an intentional request reserve."""
+        self.partial = isinstance(exc, RequestBudgetExceeded) and (exc.timed_out or exc.reserved)
+        return self.partial
 
 
 def unique_listing_urls(jobs: list, field: str) -> set[str]:

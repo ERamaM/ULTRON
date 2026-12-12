@@ -13,6 +13,7 @@ from ultron.core.ats.clients.base import (
     AtsClientError,
     AtsHTTPClient,
     AtsPosting,
+    BoardPagination,
     locator_has_host,
     locator_url,
     refuse_browser_fallback,
@@ -137,6 +138,7 @@ def fetch_workday_jobs(
     max_pages: int | None = None,
     preferred_locations: tuple[str, ...] = (),
     in_family: Callable[[str], bool] | None = None,
+    pagination: BoardPagination | None = None,
 ) -> list[AtsPosting]:
     """Fetch open postings from a Workday hosted career site.
 
@@ -167,6 +169,10 @@ def fetch_workday_jobs(
         if not pages:
             break
         facets, offset, total = pages.popleft()
+        if pagination:
+            remaining = None if total is None else (total - offset + _WD_PAGE_LIMIT - 1) // _WD_PAGE_LIMIT
+            if pagination.before_next_page(out, remaining):
+                return out
         try:
             payload = fetch_json(
                 api_url,
@@ -175,6 +181,8 @@ def fetch_workday_jobs(
                 json_body={"appliedFacets": facets, "limit": _WD_PAGE_LIMIT, "offset": offset, "searchText": ""},
             )
         except RequestBudgetExceeded as exc:
+            if out and pagination and pagination.interrupted(exc):
+                return out
             if exc.scope in {"host", "vendor"} and out:
                 logger.warning(
                     "workday pagination stopped on %s budget board=%s page=%d; returning partial results (%d postings)",

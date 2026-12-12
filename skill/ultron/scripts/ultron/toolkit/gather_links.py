@@ -8,9 +8,11 @@ from ultron.core.discovery.employer_routes import possible_employer_detail, requ
 from ultron.core.feeds.urls import has_employer_job_path, looks_like_company_jobs_url
 from ultron.core.ranker.lexical import LexicalRanker
 from ultron.core.web_search.models import SearchHit, WebSearchResult
+from ultron.infra.vendor_budget import VendorBudget
 from ultron.stages.scout_resolve import classify_find
 from ultron.toolkit.aggregators import aggregator_company, title_company
 from ultron.toolkit.inspect import is_board_url
+from ultron.toolkit.source_order import affordable_postings
 
 MAX_AGGREGATOR_TARGETS = 12
 MAX_AGGREGATOR_HOST_TARGETS = 3
@@ -98,9 +100,9 @@ def _inspection_order(row: dict) -> int:
     return _SOURCE_ORDER["listed" if row["status"] == "listed" and row["kind"] != "ats_posting" else row["kind"]]
 
 
-def _rank_targets(prepared: list[dict], ranker: LexicalRanker) -> list[dict]:
+def _rank_targets(prepared: list[dict], ranker: LexicalRanker, spare_budget: VendorBudget | None) -> list[dict]:
     # Keep the original ranking population intact. Additional, less certain routes can only fill spare slots.
-    regular = [row for row in prepared if not row.get("needs_confirmation")]
+    regular = [row for row in prepared if not row.get("needs_confirmation") and not row.get("from_partial_board")]
     ranked = sorted(ranker.ordered(regular), key=_inspection_order)
     extras = [row for row in prepared if row.get("needs_confirmation")]
     hosts: Counter[str] = Counter()
@@ -112,15 +114,20 @@ def _rank_targets(prepared: list[dict], ranker: LexicalRanker) -> list[dict]:
         ranked.append(row)
         if len(ranked) >= len(regular) + MAX_EXTRA_TARGETS:
             break
+    partial = ranker.ordered([row for row in prepared if row.get("from_partial_board")])
+    ranked.extend(affordable_postings(partial, spare_budget))
     return ranked
 
 
 def _prepare(rows: list[dict], known: dict[str, str], postings_only: bool) -> list[dict]:
     prepared = []
     for row in rows:
-        target = row["url"] if row.get("needs_confirmation") else known.get(row["url"]) or row["url"]
+        direct = row.get("needs_confirmation") or row.get("from_partial_board")
+        target = row["url"] if direct else known.get(row["url"]) or row["url"]
         kind = row["kind"] if target == row["url"] else classify(target)
-        if postings_only and kind == "ats_posting" and is_board_url(target):
+        if row.get("from_partial_board") and kind != "ats_posting":
+            continue
+        if (postings_only or row.get("from_partial_board")) and kind == "ats_posting" and is_board_url(target):
             continue
         if kind in _SOURCE_ORDER:
             prepared.append({**row, "target": target, "kind": kind})
@@ -128,9 +135,9 @@ def _prepare(rows: list[dict], known: dict[str, str], postings_only: bool) -> li
 
 
 def target_plan(rows: list[dict], ranker: LexicalRanker, limit: int, known: dict[str, str], *,
-                postings_only: bool = False) -> list[dict]:
+                postings_only: bool = False, spare_budget: VendorBudget | None = None) -> list[dict]:
     """Prioritize direct postings and cap unresolved aggregator targets, including per-host limits."""
-    ordered = _rank_targets(_prepare(rows, known, postings_only), ranker)
+    ordered = _rank_targets(_prepare(rows, known, postings_only), ranker, spare_budget)
     unique, identities = {}, set()
     host_counts: Counter[str] = Counter()
     aggregator_count = 0

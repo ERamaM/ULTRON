@@ -91,7 +91,7 @@ def _run(profile: dict, snapshot: dict, *, limit: int, query: str, detail: bool)
         seeds.append(seed)
         by_board[seed_key(seed)] = [clean_posting(AtsPosting(**row["posting"])) for row in board["rows"]]
 
-    def list_board(seed: AtsBoardSeed, _client, _timeout: int) -> list[AtsPosting]:
+    def list_board(seed: AtsBoardSeed, _client, _timeout: int, *, pagination=None) -> list[AtsPosting]:
         return by_board[seed_key(seed)]
 
     as_of = date.fromisoformat(snapshot["as_of"])

@@ -9,6 +9,7 @@ from ultron.core.ats.clients.base import (
     AtsClientError,
     AtsHTTPClient,
     AtsPosting,
+    BoardPagination,
     locator_has_host,
     locator_url,
     parse_card_listings,
@@ -46,7 +47,7 @@ def _card_listings(html: str) -> list[dict[str, str]]:
 
 
 def fetch_icims_jobs(
-    board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient
+    board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient, pagination: BoardPagination | None = None,
 ) -> list[AtsPosting]:
     """Fetch open postings from an iCIMS career portal."""
     fetch_text = client.request_text
@@ -56,9 +57,13 @@ def fetch_icims_jobs(
     postings: list[AtsPosting] = []
     seen: set[str] = set()
     for page in range(_ICIMS_MAX_PAGES):
+        if pagination and pagination.before_next_page(postings):
+            break
         try:
             html = fetch_text(f"{board_url}?pr={page}&in_iframe=1", timeout=timeout)
-        except UNCHECKED_ERRORS:
+        except UNCHECKED_ERRORS as exc:
+            if postings and pagination and pagination.interrupted(exc):
+                break
             raise
         except (HttpError, URLRejected):
             # A transport failure keeps its status (404 offers recovery, 429 defers the board) on the first page.

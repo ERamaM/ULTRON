@@ -109,6 +109,18 @@ class VendorBudget:
             if self.max_requests_per_host is not None and self.host_requests.get(host, 0) >= self.max_requests_per_host:
                 raise RequestBudgetExceeded("interactive search host budget exhausted", scope="host", host=host)
 
+    def check_reserve(self, host: str, vendor: str | None, keep: int) -> None:
+        """Decline optional work when it would spend a later read's host or vendor requests."""
+        with self._lock:
+            cap = self.max_requests_per_host
+            if cap is not None and self.host_requests.get(host, 0) + keep >= cap:
+                raise RequestBudgetExceeded("host requests reserved", scope="host", host=host, reserved=True)
+            left = self.remaining(vendor) if vendor is not None else None
+            if left is not None and left <= keep:
+                raise RequestBudgetExceeded(
+                    "vendor requests reserved", scope="vendor", host=host, vendor=vendor or "", reserved=True,
+                )
+
     def charge_host(self, host: str) -> None:
         """Reserve a host request before dispatching it."""
         with self._lock:

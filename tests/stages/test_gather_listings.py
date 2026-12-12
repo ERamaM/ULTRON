@@ -239,7 +239,7 @@ def test_cached_catalog_deadline_is_checked_at_save(monkeypatch):
     _school_profile()
     _api(pages=[{"data": [_school()]}])
     item, = _gather()["dossiers"]
-    monkeypatch.setattr(evidence_cache, "valid_through_expired", lambda deadline: bool(deadline))
+    monkeypatch.setattr(evidence_cache, "valid_through_expired", bool)
     result = save_shortlist(SLUG, [{"id": item["id"], "verdict": "keep"}])
     assert result["run_id"] is None
 

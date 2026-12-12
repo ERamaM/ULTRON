@@ -169,7 +169,7 @@ class _Searcher:
         return _SourceResult(name, {**status, "results": len(found)}, found)
 
     def board(self, seed) -> _SourceResult:
-        """One ATS board's postings that match the profile; ``(seed key, status, dossiers)``."""
+        """Read one ATS board and return its matching dossiers and cached evidence."""
         try:
             with self._client() as client:
                 postings = list_board(seed, client, self.timeout)

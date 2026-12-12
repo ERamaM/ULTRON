@@ -6,6 +6,9 @@
    `ultron gather --profile <slug> --new-only --new-search`. It searches the web without third-party API keys
    and reads postings from watch, watched and inventory ATS boards, and feeds. The default batch holds
    up to 60 dossiers. If SearXNG is unavailable, follow the confirmation gate below.
+   After ordinary inspections and targeted lookups, Quick can use spare capacity for up to 12 other
+   likely employer postings (two per host). It requires a matching title and a structured posting or
+   explicit application text on the page. A search snippet alone cannot confirm a vacancy.
 2. **Judge in one pass.** Assess every `open` dossier for role, seniority, eligibility, work mode, language and
    exclusions from the profile. Keep strong fits, mark material uncertainty and discard clear mismatches.
    Read the factual excerpts first. When confirmed matches fall short, batch promising postings whose

@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from ultron.core import presets
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.decision.unit import load_allowed_domains
+from ultron.core.discovery.employer_routes import confirms_employer_detail
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.attribution import listing_url, unchanged_application_url
 from ultron.core.job_identity import canonical_job_identity
@@ -166,10 +167,12 @@ class InspectionSession:
                  gate: HostGate | None = None, vendor_budget: VendorBudget | None = None,
                  skip_identity: Callable[[str], bool] | None = None,
                  max_fallbacks: int | None = None, deadline: float | None = None,
-                 expand_workday: bool = True, cached: dict[str, dict] | None = None) -> None:
+                 expand_workday: bool = True, cached: dict[str, dict] | None = None,
+                 detail_titles: dict[str, str] | None = None) -> None:
         self.run, self.detail = run, detail
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
+        self.detail_titles = detail_titles or {}
         rows = inventory_rows(None)
         self.claims = confirmed_board_claims(rows)
         self.unconfirmed_boards = unconfirmed_board_ids(rows)
@@ -317,6 +320,8 @@ class InspectionSession:
         status = posting_status(result)
         if result.job is None:
             return failed_dossier(found.url, status, (result.error or {}).get("error", ""), identity), None
+        if url in self.detail_titles and not confirms_employer_detail(result.job, self.detail_titles[url]):
+            return failed_dossier(found.url, "unusable", "unconfirmed_employer_detail", identity), None
         # The posting's identity is the URL actually read after HTTP redirects, the one ``save`` records. A page's
         # own canonical link is page-controlled, so it never decides which posting's memory this is.
         read_url = result.final_url or found.url

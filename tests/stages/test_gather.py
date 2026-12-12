@@ -22,7 +22,7 @@ from ultron.core.web_search.models import SearchHit, WebSearchResult
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.storage import ledger, scout_memory, watchlist
-from ultron.toolkit import aggregators, gather
+from ultron.toolkit import aggregators, gather, gather_links
 from ultron.toolkit.dossier import GEO_EXCERPT, ROLE_EXCERPT, posting_dossier
 from ultron.toolkit.inspect import cache_postings, cached_postings
 from ultron.toolkit.mcp_server import call_tool
@@ -92,7 +92,7 @@ def test_gather_reads_sources_reuses_board_posts_and_caches_for_save(monkeypatch
             return httpx.Response(200, text=GH_PAGE.replace("Acme", "Extra"))
         return default_handler(request)
 
-    def web(queries, provider, *, deadline):
+    def web(queries, provider, *, deadline, variants):
         assert provider == "searxng" and len(queries) == 5
         barrier.wait(timeout=15)
         hits = (
@@ -106,7 +106,7 @@ def test_gather_reads_sources_reuses_board_posts_and_caches_for_save(monkeypatch
         )
         return WebSearchResult("ok", "searxng", len(hits), len(queries), hits)
 
-    def lookup(queries, *, deadline):
+    def lookup(queries, *, deadline, variants):
         resolution_queries.extend(queries)
         target = LOOKUP_TARGET if lookup_host == "boards.greenhouse.io" else (
             f"https://{lookup_host}/extra/jobs/188?utm_source=test"
@@ -275,7 +275,7 @@ def test_gather_limits_unresolved_aggregator_targets():
     ]
     ats = {"id": "ats", "url": POSTING, "kind": "ats_posting", "status": "unread", "title": "ML Engineer"}
     mapped = "https://jobs.example.org/positions/12345"
-    selected = gather._target_plan([*listings, ats], LexicalRanker({}, query="ML Engineer"), 40,
+    selected = gather_links.target_plan([*listings, ats], LexicalRanker({}, query="ML Engineer"), 40,
                                    {listings[9]["url"]: mapped})
     assert selected[0]["target"] == POSTING
     assert selected[1]["target"] == mapped
@@ -333,7 +333,7 @@ def test_gather_prepares_only_the_managed_provider_and_reports_docker(monkeypatc
     ("https://jobicy.com/jobs/7", "aggregator"),
 ])
 def test_web_results_require_vacancy_intent(url, kind):
-    assert gather._classify(url, web_result=True) == kind
+    assert gather_links.classify(url, web_result=True) == kind
 
 @pytest.mark.parametrize("url", [
     "https://www.michaelpage.es/job-detail/analista-financiero/ref/jn-122025-1",
@@ -346,8 +346,8 @@ def test_web_results_require_vacancy_intent(url, kind):
     "https://www.workingnomads.com/jobs/ml-engineer-1",
 ])
 def test_web_results_on_blocked_sources_are_rejected(url):
-    assert gather._classify(url, web_result=True) == "rejected"
-    assert gather._classify(url) == "rejected"
+    assert gather_links.classify(url, web_result=True) == "rejected"
+    assert gather_links.classify(url) == "rejected"
 
 
 def test_gather_reads_spanish_employer_posting_without_requesting_portal_categories(monkeypatch):
@@ -396,8 +396,8 @@ def test_gather_reads_workday_hit_without_paginating_board(monkeypatch):
 @pytest.mark.parametrize("route", ["positions", "vacancies", "openings", "apply", "join-us"])
 def test_web_filter_preserves_known_employer_posting_routes(route):
     url = f"https://example.org/{route}"
-    assert gather._classify(f"{url}/financial-analyst", web_result=True) == "employer_page"
-    assert gather._classify(url, web_result=True) == "rejected"
+    assert gather_links.classify(f"{url}/financial-analyst", web_result=True) == "employer_page"
+    assert gather_links.classify(url, web_result=True) == "rejected"
 
 
 @pytest.mark.parametrize(("tool", "limit"), [("gather_candidates", 5_500), ("search_jobs", 3_500)])

@@ -26,8 +26,11 @@
      If inspection cannot read a first-party posting, use the employer's full posting when the agent
      can verify it directly. Save it by URL, title and company with the evidence observed. A search
      snippet or aggregator copy alone is insufficient to confirm eligibility or pay.
-   - If the agent has no web search, use one narrower `gather_candidates` or `ultron gather --query`
-     follow-up in the same search. When a host is unavailable, continue with the other sources.
+   - Without an agent web search, you can still use one narrower `gather_candidates` or
+     `ultron gather --query` in the same search. If you have specific searches that would cover a
+     gap, the web-only option below lets you submit them in place of that second sweep.
+     Keep the first batch and judge the additions by the same criteria. When a host is unavailable,
+     continue with the other sources.
 4. **Save and summarize.** Pass all judged keeps, unsures and discards, best first, to `save_shortlist`
    or `ultron shortlist save --profile <slug> --from <file>`. In the user's language report three blocks.
    - **Results:** ranked links, uncertainties, main discard reasons, and the `results.md` path. Show a
@@ -49,13 +52,32 @@ Use an `open` dossier for judging. Inspect a promising `listed` dossier if more 
 ## Gather options
 
 - `--query <role>` adds a role signal and preserves the profile's role coverage. `--limit` defaults to 60 and accepts 1 to 100.
-- `--max-queries` defaults to 20 and accepts 1 to 40. The built-in DuckDuckGo HTML/Lite client tries at most 10.
+- `--max-queries` limits the initial query plan to 1–40 phrases (default 20). DuckDuckGo HTML/Lite
+  tries at most 10. Check `web_search.queries_run` for actual provider queries including automatic
+  variants and targeted lookups. Respect any smaller budget the user specified.
 - `--web-provider` accepts `auto`, `searxng`, `ddg`, `ddg_html`, `multi` and `none`.
   `auto` uses local or configured SearXNG. Approving fallback also permits DuckDuckGo.
   `none` gathers from watch, boards and feeds only.
 - `--detail` requests longer role excerpts. The response reports provider hits, usable web candidates,
   board prefilter counts, ranked candidates and any omitted by the candidate limit. An enabled web
   source with no usable candidates signals agent web fallback. Dossiers use the employer's posting URL.
+
+### Optional web-only follow-up
+
+When the first results suggest missing titles or employers, send up to `web_search.follow_up_capacity`
+new phrases in **one** call. Use a local job title, the relevant hiring area and a distinctive specialty
+where useful. A phrase is one complete search, up to 180 characters. Omit private details, links,
+search commands and site restrictions. Keep within the user's remaining budget.
+
+- MCP accepts `follow_up` as a list in `gather_candidates` with the same profile.
+- CLI accepts `ultron gather --profile <slug> --follow-up "<phrase>" --follow-up "<another phrase>"`.
+
+Use the same interface, profile, preset and search within 15 minutes, before saving. Choose one web
+provider with the same confirmation rules. Omit `--query` and `--new-search`. The first batch's
+`--new-only` still applies. Capacity is zero when web search was disabled or there is no room.
+At most three phrases can fit within the remaining 40 queries. Each runs as supplied, without automatic
+variants, a second engine or another board, watch or feed sweep. The response omits postings already
+delivered. Save all judgments together to include coverage for both batches.
 
 ## Set up local SearXNG
 
@@ -188,7 +210,8 @@ profile's watchlist.
 `ultron mcp` serves four tools over stdio: `gather_candidates` for discovery, `inspect_jobs` for more detail
 or extra `urls` and `companies`, `search_jobs` for watch, boards and feeds, and `save_shortlist` with `rows`.
 Pass data inline. For `gather_candidates`, use `profile` and optional
-`query`, `limit`, `max_queries`, `web_provider`, `allow_fallback`, `new_only` and `detail`. Register the command `ultron mcp`, using the executable path from
+`query`, `follow_up`, `limit`, `max_queries`, `web_provider`, `allow_fallback`, `new_only`, `compact` and `detail`.
+Register the command `ultron mcp`, using the executable path from
 `RUNTIME.md`, in the platform's MCP settings only when the user asks for it.
 
 MCP dossier results have a 44,000-byte UTF-8 budget. Gather omits empty fields and query strings.

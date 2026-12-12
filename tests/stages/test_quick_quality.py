@@ -8,7 +8,7 @@ from ultron.core.models import AtsBoardSeed
 from ultron.core.web_search.models import SearchHit, WebSearchResult
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
-from ultron.toolkit import evidence_cache, gather, inspect
+from ultron.toolkit import evidence_cache, gather, gather_session, inspect
 from ultron.toolkit.dossier import geo_excerpt, role_excerpt
 from ultron.toolkit.mcp_output import compact_dossiers
 
@@ -70,11 +70,11 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
     refreshed = inspect.inspect_jobs(SLUG, [url], detail=True, refresh=True)
     assert refreshed["cache_hits"] == 0
     assert refreshed["requests"] == 1
-    inspect.save_gather_metadata(SLUG, gathered, [{**gathered["dossiers"][0], "status": "listed"}])
+    gather_session.save_gather_metadata(SLUG, gathered, [{**gathered["dossiers"][0], "status": "listed"}])
     listed = inspect.inspect_jobs(SLUG, [url], detail=True)
     assert listed["cache_hits"] == 0
     assert listed["requests"] == 1
-    inspect.save_gather_metadata(SLUG, gathered, gathered["dossiers"])
+    gather_session.save_gather_metadata(SLUG, gathered, gathered["dossiers"])
     with monkeypatch.context() as expired:
         expired.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
         stale = inspect.inspect_jobs(SLUG, [url], detail=True)

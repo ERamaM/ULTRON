@@ -178,4 +178,6 @@ Use these commands to manage a local SearXNG instance bound to IPv4 loopback:
 
 `ultron gather --profile <slug>` discovers and inspects postings with keyless web search, watch, ATS boards
 and feeds. It returns factual dossiers and caches them for `ultron shortlist save`. Use `--web-provider none`
-to skip web search.
+to skip web search. After a web-enabled gather, `ultron gather --profile <slug> --follow-up "<phrase>"`
+can collect more postings once in the same search. Supply up to `web_search.follow_up_capacity` phrases by
+repeating `--follow-up` in that call. See [the toolkit guide](toolkit.md#optional-web-only-follow-up).

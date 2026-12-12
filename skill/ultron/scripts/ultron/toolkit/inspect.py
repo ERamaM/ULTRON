@@ -13,13 +13,11 @@ time, spaced across clients, and one vendor budget holds for the whole call. The
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -33,7 +31,6 @@ from ultron.core.job_identity import canonical_job_identity
 from ultron.core.models import AtsBoardSeed
 from ultron.core.text_clean import clean_text
 from ultron.infra import home
-from ultron.infra.fs import atomic_write_text
 from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
 from ultron.infra.net import HostGate
 from ultron.infra.vendor_budget import VendorBudget
@@ -46,7 +43,6 @@ from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run, loa
 from ultron.stages.role_feeds import remember_resolutions
 from ultron.stages.scout_finds import memory_flags, web_candidate
 from ultron.stages.scout_resolve import classify_find, resolve_aggregator
-from ultron.storage import runs
 from ultron.toolkit.aggregators import aggregator_company
 from ultron.toolkit.boards import (
     NETWORK_ERRORS,
@@ -59,7 +55,8 @@ from ultron.toolkit.boards import (
 )
 from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.dossier import ProfileContext, failed_dossier, posting_dossier
-from ultron.toolkit.evidence_cache import cached_detail, gather_identity, recent_gather_rows
+from ultron.toolkit.evidence_cache import cached_detail, confirmed_closures, recent_gather_rows
+from ultron.toolkit.gather_session import CACHE_DIR, gather_metadata_path
 from ultron.toolkit.posting_cache import append_cache_rows, read_cache_rows
 
 MAX_URLS = 100
@@ -67,7 +64,6 @@ MCP_INSPECTION_SECONDS = 100.0
 MAX_SAME_BOARD = 10
 MAX_COMPANIES = 20
 WORKERS = 8
-CACHE_DIR = "toolkit"
 CACHE_FILE = "inspected.jsonl"
 SHOWN = ("open", "listed")
 STATUS_ORDER = {"open": 0, "listed": 1}
@@ -168,11 +164,12 @@ class InspectionSession:
                  skip_identity: Callable[[str], bool] | None = None,
                  max_fallbacks: int | None = None, deadline: float | None = None,
                  expand_workday: bool = True, cached: dict[str, dict] | None = None,
-                 detail_titles: dict[str, str] | None = None) -> None:
+                 detail_titles: dict[str, str] | None = None, postings_only: bool = False) -> None:
         self.run, self.detail = run, detail
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
         self.detail_titles = detail_titles or {}
+        self.postings_only = postings_only
         rows = inventory_rows(None)
         self.claims = confirmed_board_claims(rows)
         self.unconfirmed_boards = unconfirmed_board_ids(rows)
@@ -231,7 +228,7 @@ class InspectionSession:
         postings first and list the board once for its other matching postings.
         """
         seed = unit.seed
-        if seed.ats == "workday" and not self.expand_workday:
+        if self.postings_only or (seed.ats == "workday" and not self.expand_workday):
             # Workday job detail can be read directly. Paginating the board delays unrelated reads.
             return self._postings(unit.items, client)
         postings: list = []
@@ -371,6 +368,8 @@ class InspectionSession:
     def inspect(self, targets: list[tuple[str, str]], companies: Iterable[str] = ()) -> InspectionBatch:
         """Inspect a bounded batch and collect facts without writing the shortlist cache."""
         work, dossiers = _plan(targets, companies)
+        if self.postings_only:
+            work = [unit for unit in work if unit.kind not in {"board", "company"}]
         if self.deadline is not None:
             work.sort(key=lambda unit: WORK_ORDER[unit.kind])
         requests = 0
@@ -415,39 +414,6 @@ def unverified_posting_identities(cache: dict[str, dict]) -> frozenset[str]:
             if url := row.get(field):
                 identities.add(canonical_job_identity(url).identity_key)
     return frozenset(identities)
-
-
-def gather_metadata_path(profile_slug: str) -> Path:
-    """Return the profile's bounded snapshot of its latest quick discovery."""
-    return home.ultron_home() / CACHE_DIR / profile_slug / runs.GATHER_META_FILE
-
-
-def save_gather_metadata(profile_slug: str, payload: dict, delivered: list[dict]) -> None:
-    """Save bounded discovery counts and fingerprints for the delivered dossiers."""
-    snapshot = {key: payload[key] for key in ("web_search", "sources", "inspected")}
-    snapshot["returned"] = len(delivered)
-    snapshot["identities"] = [gather_identity(row["id"]) for row in delivered]
-    snapshot["open_identities"] = [gather_identity(row["id"]) for row in delivered if row.get("status") == "open"]
-    atomic_write_text(gather_metadata_path(profile_slug), json.dumps(snapshot, ensure_ascii=False))
-
-
-def claim_gather_metadata(profile_slug: str, target: Path, identities: Iterable[str]) -> None:
-    """Associate the latest gather with at most one shortlist containing a delivered dossier."""
-    try:
-        gather_metadata_path(profile_slug).replace(target)
-    except FileNotFoundError:
-        return
-    try:
-        snapshot = json.loads(target.read_text(encoding="utf-8"))
-        delivered = set(snapshot.pop("identities"))
-        snapshot.pop("open_identities", None)
-    except (ValueError, TypeError, AttributeError, KeyError):
-        target.unlink()
-        return
-    if delivered.isdisjoint(map(gather_identity, identities)):
-        target.unlink()
-        return
-    atomic_write_text(target, json.dumps(snapshot, ensure_ascii=False))
 
 
 def cache_postings(profile_slug: str, rows: list[dict]) -> None:
@@ -584,12 +550,7 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     available = recent if detail and not refresh else {}
     reused, targets = cached_detail(as_targets(urls), available, run["profile_snapshot"])
     result = inspector.inspect(targets, companies)
-    for dossier in result.dossiers:
-        if dossier["status"] != "closed":
-            continue
-        previous = recent.get(dossier["url"]) or recent.get(dossier.get("found_at", ""))
-        if previous:
-            result.cache.append({**previous, "status": "closed"})
+    result.cache.extend(confirmed_closures(result.dossiers, recent))
     partial = deadline is not None and time.monotonic() >= deadline
     cache_postings(profile_slug, result.cache)
     remember_resolutions(inspector.resolutions)

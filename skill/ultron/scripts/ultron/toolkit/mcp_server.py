@@ -17,6 +17,7 @@ from typing import IO, Any
 from ultron import __version__
 from ultron.core import presets
 from ultron.core.web_search.cascade import WEB_PROVIDERS
+from ultron.core.web_search.query_builder import MAX_FOLLOW_UP, MAX_PHRASE_LENGTH
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles.store import ProfileInvalidError
 from ultron.stages.http_factory import load_vendor_budget
@@ -43,6 +44,11 @@ TOOLS: list[dict[str, Any]] = [
             "profile": PROFILE,
             "query": {"type": "string", "description": "an additional role query for the profile"},
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
+            "follow_up": {
+                "type": "array", "minItems": 1, "maxItems": MAX_FOLLOW_UP, "uniqueItems": True,
+                "items": {"type": "string", "minLength": 1, "maxLength": MAX_PHRASE_LENGTH},
+                "description": "One web-only follow-up after gather. Supply distinct role and location phrases.",
+            },
             "max_queries": {"type": "integer", "minimum": 1, "maximum": MAX_QUERIES, "default": DEFAULT_QUERIES},
             "web_provider": {"type": "string", "enum": list(WEB_PROVIDERS)},
             "allow_fallback": {"type": "boolean",
@@ -145,7 +151,10 @@ def _profile(arguments: dict) -> str:
 
 
 def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
-    allowed = {"profile", "query", "limit", "max_queries", "web_provider", "new_only", "detail", "allow_fallback", "compact"}
+    allowed = {"profile", "query", "follow_up", "limit", "max_queries", "web_provider",
+               "new_only", "detail", "allow_fallback", "compact"}
+    if "follow_up" in arguments and not isinstance(arguments["follow_up"], list):
+        raise ToolInputError("follow_up must be a list")
     if unknown := set(arguments) - allowed:
         raise ToolInputError(f"unsupported gather argument: {min(unknown)}")
     query = arguments.get("query", "")
@@ -161,6 +170,7 @@ def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
     if any(not isinstance(value, bool) for value in flags.values()):
         raise ToolInputError("new_only, detail, allow_fallback and compact must be booleans")
     return gather_candidates(_profile(arguments), query, limit=limit, max_queries=max_queries,
+                             follow_up=arguments.get("follow_up"),
                              web_provider=arguments.get("web_provider"), select_response=compact_gather,
                              vendor_budget=budget, **flags)
 

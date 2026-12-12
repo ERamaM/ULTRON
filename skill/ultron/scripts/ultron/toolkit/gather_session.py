@@ -227,6 +227,7 @@ class LocalPage:
     prior: set[str]
     delivered: list[dict] = field(default_factory=list)
     consumed: int = 0
+    aliases: set[str] = field(default_factory=set)
 
 
 def _pending(path: Path, page: dict) -> list:
@@ -246,7 +247,8 @@ def _advance(path: Path, saved: dict, result: LocalPage) -> None:
     saved["open_identities"].extend(ids)
     saved["returned"] += len(ids)
     if context := saved.get("follow_up_context"):
-        context["delivered"] = sorted(set(context["delivered"]).union(*(row_keys(row) for row in result.delivered)))
+        context["delivered"] = sorted(set(context["delivered"]).union(
+            result.aliases, *(row_keys(row) for row in result.delivered)))
     page["cursor"] += result.consumed
     if result.consumed == len(result.entries):
         page["digest"] = ""
@@ -298,7 +300,7 @@ def _batch_metadata(path: Path, batch: GatherBatch, snapshot: dict, delivered: l
         snapshot = _combine(batch, snapshot)
     else:
         context["queries"].extend(sorted(_phrases(batch.extra_queries)))
-        context["delivered"] = sorted({key for row in delivered for key in row_keys(row)})
+        context["delivered"] = sorted(batch.delivered.union(*(row_keys(row) for row in delivered)))
         snapshot.update(gathered_at=time.time(), follow_up_context=context)
     snapshot["page"] = {
         "scope": context["scope"], "new_only": batch.new_only,

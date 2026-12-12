@@ -302,3 +302,187 @@ def test_same_title_other_origin_is_not_a_comparison(postings):
     budgets = {}
     assert mcp(budgets, web_provider="none")["returned"] == 1
     assert not mcp(budgets, more=True)["dossiers"]
+
+
+def _museum_posts(postings, keys):
+    body = "Conserve artwork with the archive staff and publish your findings each week. " * 4
+    _duplicate_headlines(postings, [body + f"Manuscript department {i}." for i in range(len(keys))],
+                         ids=[f"greenhouse:eu:{key}" for key in keys])
+    for row in postings.dossiers:
+        row["board"] = "greenhouse:museum"
+
+
+def _judge(row, verdict="discard"):
+    with closing(ledger.connect()) as conn:
+        scout_memory.record_verdicts(conn, SLUG, "other", [{"identity_key": row["identity_key"], "verdict": verdict}])
+
+
+@pytest.mark.parametrize("reason", ["closed", "body", "key"])
+def test_contradictory_parent_cannot_supply_a_comparison(postings, reason):
+    _museum_posts(postings, [10, 20])
+    first = postings.cache[0]
+    other = {**first, "job": first["job"].copy()}
+    if reason == "closed":
+        other["status"] = "closed"
+    elif reason == "body":
+        other["job"]["body_text"] = "Different opening."
+    else:
+        other["provider_job_key"] = "greenhouse:eu:42"
+    postings.cache.append(other)
+    budgets = {}
+    assert mcp(budgets, web_provider="none")["returned"] == 1
+    assert mcp(budgets, more=True)["returned"] == 0
+
+
+def test_bad_publication_cannot_hide_a_later_reliable_copy(postings):
+    _museum_posts(postings, [10, 20, 20])
+    postings.cache.append({**postings.cache[1], "status": "closed"})
+    budgets = {}
+    mcp(budgets, web_provider="none")
+    assert [r["url"] for r in mcp(budgets, more=True)["dossiers"]] == [EMPLOYER + "-2"]
+
+
+@pytest.mark.parametrize("reason", ["expired", "changed", "discard", "seen", "unverified"])
+def test_delivered_comparison_parent_is_rechecked_before_more(postings, reason):
+    _museum_posts(postings, [10, 20])
+    first = postings.cache[0]
+    budgets = {}
+    assert mcp(budgets, web_provider="none", new_only=True)["returned"] == 1
+    assert reserve().exists()
+    if reason in {"discard", "seen"}:
+        _judge(first, "discard" if reason == "discard" else "keep")
+    else:
+        updates = {"expired": {"feed_valid_through": "2000-01-01"},
+                   "changed": {"job": {**first["job"], "body_text": "Start over."}},
+                   "unverified": {"unverified_employer": True}}
+        cache_postings(SLUG, [{**first, **updates[reason]}])
+    assert not mcp(budgets, more=True)["dossiers"]
+
+
+@pytest.mark.parametrize("when", ["before", "after", "parent"])
+def test_review_respects_memory_of_verified_requisition_aliases(postings, when):
+    _museum_posts(postings, [10, 20, 10] if when != "after" else [20, 10, 10])
+    if when == "before":
+        _judge(postings.cache[0])
+    budgets = {}
+    original, = mcp(budgets, web_provider="none")["dossiers"]
+    assert original["url"].endswith("-1" if when == "before" else "-0")
+    if when != "before":
+        _judge(postings.cache[2])
+    assert not mcp(budgets, more=True)["dossiers"]
+
+
+def test_prior_evidence_for_same_key_is_scoped_to_one_board_and_location(postings):
+    _museum_posts(postings, [10, 20, 20, 20, 20])
+    old = postings.cache[2:]
+    old[0]["job"]["location"] = "Lisbon"
+    old[1]["source_key"] = "greenhouse:other"
+    for row in old:
+        _judge(row)
+    postings.dossiers = postings.dossiers[:2]
+    postings.cache = postings.cache[:2]
+    cache_postings(SLUG, old[:2])
+    budgets = {}
+    mcp(budgets, web_provider="none")
+    assert mcp(budgets, more=True)["returned"] == 1
+    cache_postings(SLUG, old[2:])
+    mcp(budgets, web_provider="none")
+    assert mcp(budgets, more=True)["returned"] == 0
+
+
+def test_merge_cost_of_listed_evidence_protects_the_delivered_open_post(postings, monkeypatch):
+    monkeypatch.setattr(gather.gather_links, "target_plan", lambda *_a, **_kw: [])
+    monkeypatch.setattr(posting_cache, "COMPACT_BYTES", 32_000)
+    monkeypatch.setattr(gather_more, "MAX_PENDING_BYTES", 16_000)
+    _museum_posts(postings, [10, 20, 30])
+    first, listed, alternate = postings.cache
+    first["job"]["body_text"] = "A" * 4600
+    alternate["job"]["body_text"] = "B" * 3800
+    old = {**listed, "job": {**listed["job"], "body_text": "L" * 11000}}
+    cache_postings(SLUG, [old, {"identity_key": "old", "job": {"body_text": "x" * 12000}}])
+    postings.dossiers[1].update(status="listed", title="Senior Archivist")
+    listed.update(status="listed", job={"title": "Senior Archivist"})
+    budgets = {}
+    first_batch = mcp(budgets, web_provider="none")
+    assert first_batch["returned"] == 2
+    assert not mcp(budgets, more=True)["dossiers"]
+    assert cached_postings(SLUG)[first["identity_key"]]["job"]["body_text"] == "A" * 4600
+
+
+def test_compare_quotes_keep_a_shared_printed_reference(postings):
+    base = "Conserve artwork with the team and record your findings. " * 60 + "Job ID: 78945876. "
+    _duplicate_headlines(postings, [base + "Contact Recruitment.", base + "Contact the hiring manager."])
+    budgets = {}
+    mcp(budgets, web_provider="none")
+    row, = mcp(budgets, more=True, compact=True)["dossiers"]
+    assert all(any("Job ID: 78945876" in s for s in row["compare_with"][field]) for field in ("earlier", "current"))
+
+
+@pytest.mark.parametrize("page", [False, True])
+def test_follow_up_only_suppresses_known_aliases_of_delivered_requisitions(postings, monkeypatch, page):
+    from ultron.core.web_search.models import SearchHit, WebSearchResult
+
+    _museum_posts(postings, [10, 10, 20, 20])
+    first = WebSearchResult("ok", "ddg_html", 0, 1, ())
+    hits = tuple(SearchHit("Conservator", postings.cache[i]["url"], "", "q", "ddg_html") for i in [1, 3])
+    later = WebSearchResult("ok", "ddg_html", 2, 1, hits)
+    monkeypatch.setattr(gather, "search_web", lambda *_a, **_kw: first)
+    monkeypatch.setattr(gather, "search_phrases", lambda *_a, **_kw: later)
+    monkeypatch.setattr(gather.gather_links, "target_plan", lambda *_a, **_kw: [])
+    budgets = {}
+    assert mcp(budgets, web_provider="ddg_html")["returned"] == 1
+    if page:
+        assert mcp(budgets, more=True)["returned"] == 1
+    meta = json.loads(gather_metadata_path(SLUG).read_bytes())
+    assert len(meta["identities"]) == (2 if page else 1)
+    assert "greenhouse:eu:" not in json.dumps(meta)
+    result = mcp(budgets, web_provider="ddg_html", follow_up=["painting restoration vacancies"])
+    assert result["web_search"]["already_delivered"] == (2 if page else 1)
+
+
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_verified_comparison_never_erases_an_earlier_employer_warning(postings, earlier):
+    _museum_posts(postings, [10, 20])
+    cache_postings(SLUG, [{**postings.cache[earlier], "unverified_employer": True}])
+    budgets = {}
+    original, = mcp(budgets, web_provider="none")["dossiers"]
+    compared, = mcp(budgets, more=True)["dossiers"]
+    assert (original, compared)[earlier]["unverified_employer"]
+    assert not compared["compare_with"]["different_requisitions"]
+
+
+@pytest.mark.parametrize("verdict,new_only", [("discard", False), ("keep", True)])
+def test_a_listed_read_does_not_forget_a_previous_requisition_key(postings, verdict, new_only):
+    _museum_posts(postings, [10, 10])
+    _judge(postings.cache[1], verdict)
+    cache_postings(SLUG, [postings.cache[1]])
+    postings.dossiers.pop()
+    postings.cache[1].update(status="listed")
+    postings.cache[1].pop("provider_job_key")
+    assert not mcp({}, web_provider="none", new_only=new_only)["dossiers"]
+
+
+@pytest.mark.parametrize("page_limit", [1, 2])
+def test_parent_and_comparison_keep_the_same_warning_across_page_sizes(postings, page_limit):
+    _museum_posts(postings, [1, 2, 3])
+    postings.dossiers[0]["company"] = postings.cache[0]["job"]["company"] = "First"
+    cache_postings(SLUG, [{**postings.cache[1], "unverified_employer": True}])
+    budgets = {}
+    first, = mcp(budgets, limit=1, web_provider="none")["dossiers"]
+    assert first["company"] == "First"
+    page = mcp(budgets, more=True, limit=page_limit)
+    rest = page["dossiers"] + mcp(budgets, more=True)["dossiers"]
+    parent, other = rest
+    assert parent["unverified_employer"]
+    assert other["compare_with"]["id"] == parent["id"]
+    assert not other["compare_with"]["different_requisitions"]
+
+
+def test_a_full_ordinary_queue_never_scans_comparison_text(postings, monkeypatch):
+    _museum_posts(postings, [1, 2, 3])
+    postings.dossiers[0]["company"] = postings.cache[0]["job"]["company"] = "First"
+    monkeypatch.setattr(gather_more, "MAX_ROWS", 2)
+    monkeypatch.setattr(gather_more, "comparisons", lambda *_a: pytest.fail("no comparison slots"))
+    budgets = {}
+    mcp(budgets, limit=1, web_provider="none")
+    assert mcp(budgets, more=True)["returned"] == 1

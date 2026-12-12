@@ -134,15 +134,20 @@ class Catalog:
                 caches.append(item.cache)
         return remaining
 
-    def eligible(self, readings: list[dict], ordinary: list[dict]) -> list[FeedPosting]:
-        """Exclude closed postings, repeat identities and copies of an employer's own listing."""
+    def eligible(self, readings: list[dict], ordinary: list[dict], *,
+                 comparison_only: bool = False) -> list[FeedPosting]:
+        """Keep same-role siblings of a web-promoted catalog entry separate from ordinary additions."""
         if not self.by_identity:
             return []
         ids = {row["id"] for row in ordinary}
-        roles = {_role(row) for row in ordinary if row.get("company")}
+        roles = {_role(row) for row in ordinary if row.get("company")
+                 and (not comparison_only or row["id"] in self.by_identity)}
+        if comparison_only and not roles:
+            return []
         available = [
             item for item in self.by_identity.values()
-            if item.reviewable and item.dossier["id"] not in ids and _role(item.dossier) not in roles
+            if item.reviewable and item.dossier["id"] not in ids
+            and (_role(item.dossier) in roles) == comparison_only
         ]
         rows = [item.cache for item in available]
         visible = {r["id"] for r in ordinary if r.get("status") == "open"}

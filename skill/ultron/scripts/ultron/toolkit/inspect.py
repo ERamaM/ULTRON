@@ -471,14 +471,17 @@ def _merge_cached(rows: list[dict]) -> dict[str, dict]:
     cached: dict[str, dict] = {}
     for row in rows:
         identity = row["identity_key"]
-        previous = cached.get(identity)
-        if previous is None:
-            cached[identity] = row
-        else:
-            if row.get("status") == "listed" and previous.get("status") in {None, "open"}:
-                row, previous = previous, row
-            cached[identity] = _with_employer_marker(_credited(row, previous), previous)
+        cached[identity] = merge_cached_posting(row, cached.get(identity))
     return cached
+
+
+def merge_cached_posting(row: dict, previous: dict | None) -> dict:
+    """Return the record that a reader would see after appending this row to the cache."""
+    if previous is None:
+        return row
+    if row.get("status") == "listed" and previous.get("status") in {None, "open"}:
+        row, previous = previous, row
+    return _with_employer_marker(_credited(row, previous), previous)
 
 
 def _flag(dossiers: list[dict], profile_slug: str) -> None:

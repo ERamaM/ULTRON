@@ -460,3 +460,39 @@ def test_local_pages_keep_links_evidence_and_rank_without_new_requests(capsys, m
     saved = save_shortlist(SLUG, [{"id": d["id"], "verdict": "keep"} for d in delivered])
     rows = runs.read_jsonl(runs.run_dir(saved["run_id"]) / "judged_finds.jsonl")
     assert {(r["listing_url"], r["apply_url"]) for r in rows} == {(d["listing_url"], d["url"]) for d in delivered}
+
+
+@pytest.mark.parametrize("web_overlap", [True, False])
+def test_one_confirmed_web_hit_cannot_hide_a_distinct_vacancy_in_its_own_catalog(monkeypatch, web_overlap, capsys):
+    from toolkit_helpers import cli
+
+    from ultron.core.web_search.models import SearchHit, WebSearchResult
+
+    _school_profile()
+    body = _school()["description"]
+    requests = _api(pages=[{"data": [_school(description=body + "<p>Vacancy ID 29084.</p>"),
+                                      _school(url=CATALOG + "-2", description=body + "<p>Vacancy ID 40287.</p>")]}])
+    web = WebSearchResult("ok", "ddg_html", 1, 1, (SearchHit("School Administrator", CATALOG, "", "q", "ddg_html"),))
+    if web_overlap:
+        monkeypatch.setattr(gather, "search_web", lambda *_a, **_kw: web)
+    args = ("gather", "--profile", SLUG)
+    initial = cli(capsys, *args, "--web-provider", "ddg_html" if web_overlap else "none", "--new-search")
+    original, = initial["dossiers"]
+    assert original["url"] == original["listing_url"] == CATALOG
+    before = requests.copy()
+    continuation = cli(capsys, *args, "--more")
+    other, = continuation["dossiers"]
+    assert other["compare_with"]["id"] == original["id"]
+    assert other["listing_url"] == CATALOG + "-2"
+    assert requests == before and not continuation["requests"]
+
+
+def test_a_changed_role_feed_reading_never_backs_a_comparison(capsys):
+    from toolkit_helpers import cli
+
+    _api(_role(), _role(description=BODY + " Updated vacancy reference 98765."),
+         _role(description=BODY + " Vacancy reference 23003.", guid=GUID + "-2", applicationLink=GUID + "-2"))
+    args = ("gather", "--profile", SLUG)
+    first = cli(capsys, *args, "--web-provider", "none", "--new-search")
+    assert len(first["dossiers"]) == 1
+    assert not cli(capsys, *args, "--more")["dossiers"]

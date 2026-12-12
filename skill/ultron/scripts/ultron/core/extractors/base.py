@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 
 from ultron.core.ats.vendors import canonical_domain_for_vendor, match_vendor_by_fingerprint
-from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired
+from ultron.core.extractors.jsonld import extract_structured_fields, valid_through_expired, verified_description
 from ultron.core.extractors.location_labels import (
     is_location_label,
     postal_location_after_hybrid,
@@ -19,12 +19,16 @@ from ultron.core.extractors.location_labels import (
 from ultron.core.extractors.page_title import PAGE_TITLE_SOURCES, strip_page_title_suffix, url_slug_title_line
 from ultron.core.extractors.posting_date import posting_date_from_text
 from ultron.core.extractors.text import (
-    collapse_whitespace as clean_text,
-)
-from ultron.core.extractors.text import (
+    SHELL_TEXT_LIMIT,
     dedupe_join,
+    html_to_text,
+    is_challenge_text,
     looks_remote_workplace,
     same_text,
+    script_placeholder,
+)
+from ultron.core.extractors.text import (
+    collapse_whitespace as clean_text,
 )
 from ultron.core.models import ExtractedJob, JobRawPage
 from ultron.core.rules.geo_eu import EXTRACTOR_COMPENSATION_OVERRIDE_TERMS, EXTRACTOR_LOCATION_MARKERS
@@ -437,8 +441,7 @@ _WEAK_COMPANY_SOURCES = frozenset({"meta_og", "domain_fallback"})
 
 
 def _parse_generic_with_provenance(
-    page: JobRawPage, ats_hints: dict[str, str] | None = None, *, use_jsonld_description: bool = False,
-    defer_weak_company: bool = False,
+    page: JobRawPage, ats_hints: dict[str, str] | None = None, *, defer_weak_company: bool = False,
 ) -> tuple[ExtractedJob, dict[str, str]]:
     """Like parse_generic, but also returns the winning source per field.
 
@@ -527,11 +530,6 @@ def _parse_generic_with_provenance(
     explicitly_published = structured.get("posting_date") or posting_date_from_text(text, require_label=True)
     posting_date = explicitly_published or posting_date_from_text(text)
 
-    body_text = text
-    if use_jsonld_description and (not text or "you need to enable javascript to run this app" in text_low):
-        description = structured.get("description", "")
-        body_text = BeautifulSoup(description, "html.parser").get_text("\n", strip=True) or text
-
     extracted = ExtractedJob(
         apply_url=page.final_url,
         domain=urlparse(page.final_url).netloc.lower(),
@@ -539,7 +537,7 @@ def _parse_generic_with_provenance(
         company=company,
         location=location,
         remote_text=remote_text,
-        body_text=body_text[:30000],
+        body_text=text[:30000],
         applicant_locations=structured.get("applicant_locations", ""),
         apply_available=apply_available,
         posting_date=posting_date,
@@ -564,6 +562,34 @@ def _parse_generic_with_provenance(
     return final, provenance
 
 
+def recover_structured_body(
+    page: JobRawPage, job: ExtractedJob, *, vendor_detail: bool = False,
+) -> ExtractedJob:
+    """Supply a missing posting body after the provider's own details have had priority."""
+    visible = (job.body_text or "").strip()
+    if (len(visible) >= SHELL_TEXT_LIMIT or not job.is_open_hint or job.valid_through_expired
+            or "application/ld+json" not in page.html):
+        return job
+    if is_challenge_text(html_to_text(page.html)):
+        return job
+    description = verified_description(
+        BeautifulSoup(page.html, "html.parser"), page.final_url, job.title, vendor_detail=vendor_detail,
+    )
+    if not description or (not vendor_detail and len(description) < SHELL_TEXT_LIMIT):
+        return job
+    if vendor_detail and script_placeholder(visible):
+        visible = ""
+    body = "\n".join(filter(None, (visible, description)))
+    # Never detach a closing notice or an eligibility restriction from a long description.
+    if len(body) > 30000:
+        return job
+    result = job.model_copy(update={"body_text": body, "is_open_hint": not has_closed_status_phrase(body)})
+    if not job.posting_date_verified and (posted := posting_date_from_text(description, require_label=True)):
+        result.posting_date = posted
+        result.posting_date_verified = True
+    return result
+
+
 def parse_generic(page: JobRawPage, ats_hints: dict[str, str] | None = None) -> ExtractedJob:
     """Extract a job with the generic HTML/JSON-LD parser and ATS hints."""
     extracted, _ = _parse_generic_with_provenance(page, ats_hints=ats_hints)
@@ -582,7 +608,7 @@ def parse_with_overrides(
 ) -> ExtractedJob:
     """Extract a job using vendor selectors, preserving field provenance."""
     base, base_sources = _parse_generic_with_provenance(
-        page, ats_hints=ats_hints, use_jsonld_description=use_jsonld_description, defer_weak_company=True,
+        page, ats_hints=ats_hints, defer_weak_company=True,
     )
     hints = _clean_ats_hints(ats_hints)
     soup = BeautifulSoup(page.html, "html.parser")
@@ -655,7 +681,7 @@ def parse_with_overrides(
         ):
             provenance[field_name] = "ats_hint"
     final._field_provenance = provenance
-    return final
+    return recover_structured_body(page, final, vendor_detail=True) if use_jsonld_description else final
 
 
 def detect_ats_fingerprint(html: str) -> str | None:

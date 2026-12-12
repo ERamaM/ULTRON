@@ -8,11 +8,16 @@ class RequestBudgetExceeded(RuntimeError):
 
     ``scope`` is ``"global"``, ``"host"`` (then ``host`` names the host) or ``"vendor"`` (then ``vendor`` names
     the ATS vendor whose run budget is spent and ``host`` the tenant host that was about to be called).
+    ``timed_out`` reports a deadline, including a wait that no longer fits. ``reserved`` means
+    another stage still has an allowance. Neither changes the underlying request cap.
     """
 
-    def __init__(self, message: str = "", *, scope: str = "global", host: str = "", vendor: str = "") -> None:
+    def __init__(self, message: str = "", *, scope: str = "global", host: str = "", vendor: str = "",
+                 timed_out: bool = False, reserved: bool = False) -> None:
         super().__init__(message)
         self.scope = scope
+        self.timed_out = timed_out
+        self.reserved = reserved
         self.host = host
         self.vendor = vendor
 

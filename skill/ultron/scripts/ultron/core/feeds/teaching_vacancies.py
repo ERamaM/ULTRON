@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from ultron.core.extractors.posting_date import iso_vacancy_date
@@ -73,14 +74,16 @@ def _text(value: object) -> str:
     return clean_text(value[:500]) if isinstance(value, str) else ""
 
 
-def _row(item: object) -> dict | None:
+def _row(item: object, *, track_revisions: bool) -> dict | None:
     if not isinstance(item, dict) or item.get("@type") != "JobPosting" or not is_teaching_vacancy_url(item.get("url")):
         return None
     title = _text(item.get("title"))
     description = item.get("description")
     body = html_to_text(description[:_MAX_DESCRIPTION_CHARS]) if isinstance(description, str) else ""
     if not title or not body:
-        return None
+        # A partial version can contradict a previous complete listing. Quick keeps only the
+        # identity for its conflict check. Never expose a malformed row to a regular sweep.
+        return {"url": item["url"], "title": ""} if track_revisions else None
     organisation = item.get("hiringOrganization")
     return {
         "title": title, "url": item["url"], "source": SOURCE_ID, "description": body,
@@ -93,7 +96,9 @@ def _row(item: object) -> dict | None:
     }
 
 
-def collect_teaching_vacancies(client, source: dict, timeout: int) -> tuple[list[dict], list[dict]]:
+def collect_teaching_vacancies(
+    client, source: dict, timeout: int, *, on_page: Callable[[list[dict]], None] | None = None,
+) -> tuple[list[dict], list[dict]]:
     """Collect bounded same-endpoint pages, preserving completed pages when a later one fails."""
     if source.get("url") != _API_URL:
         raise ValueError("unexpected Teaching Vacancies API endpoint")
@@ -115,7 +120,11 @@ def collect_teaching_vacancies(client, source: dict, timeout: int) -> tuple[list
             }]
         except (HttpError, URLRejected, TypeError, ValueError):
             return rows, [{"url": url, "reason": "teaching_vacancies_api_error"}]
-        rows.extend(row for item in data[:_PAGE_SIZE] if (row := _row(item)) is not None)
+        batch = [row for item in data[:_PAGE_SIZE]
+                 if (row := _row(item, track_revisions=on_page is not None)) is not None]
+        rows.extend(batch)
+        if on_page:
+            on_page(batch)
         links = payload.get("links")
         next_url = links.get("next") if isinstance(links, dict) else None
         if not next_url:

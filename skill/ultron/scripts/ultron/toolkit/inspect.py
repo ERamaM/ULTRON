@@ -35,7 +35,13 @@ from ultron.infra.http_errors import RequestBudgetExceeded, VendorBlocked
 from ultron.infra.net import HostGate
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.profiles import store as profile_store
-from ultron.seeds.inventory import confirmed_board_claims, inventory_rows, is_unconfirmed_board, unconfirmed_board_ids
+from ultron.seeds.inventory import (
+    confirmed_board_claims,
+    inventory_rows,
+    is_unconfirmed_board,
+    make_seed_id,
+    unconfirmed_board_ids,
+)
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import seed_key
 from ultron.stages.fetch import fetch_posting, posting_status, successfactors_pages_for_inventory
@@ -48,6 +54,7 @@ from ultron.toolkit.boards import (
     NETWORK_ERRORS,
     PAYLOAD_ERRORS,
     TEXT_VENDORS,
+    board_detail_rejection,
     board_dossiers,
     cache_row,
     company_dossiers,
@@ -58,6 +65,7 @@ from ultron.toolkit.dossier import ProfileContext, failed_dossier, posting_dossi
 from ultron.toolkit.evidence_cache import cached_detail, confirmed_closures, recent_gather_rows
 from ultron.toolkit.gather_session import CACHE_DIR, discard_pending, gather_metadata_path
 from ultron.toolkit.posting_cache import append_cache_rows, read_cache_rows
+from ultron.toolkit.source_order import posting_reserve
 
 MAX_URLS = 100
 MCP_INSPECTION_SECONDS = 100.0
@@ -67,7 +75,16 @@ WORKERS = 8
 CACHE_FILE = "inspected.jsonl"
 SHOWN = ("open", "listed")
 STATUS_ORDER = {"open": 0, "listed": 1}
-WORK_ORDER = {"board_postings": 0, "board": 0, "postings": 1, "aggregator": 2, "company": 3}
+WORK_ORDER = {"board_postings": 0, "board": 0, "postings": 1, "partial": 1, "aggregator": 2, "company": 3}
+PARTIAL_UNAVAILABLE_LIMIT = 2
+
+
+def _is_unavailable_partial_detail(dossier: dict) -> bool:
+    """Return True when a partial-board detail read could not retrieve a job detail."""
+    status = dossier.get("status")
+    return status in {"failed", "closed"} or (
+        status == "unusable" and dossier.get("reason") != "out_of_review_scope"
+    )
 
 
 def run_context(profile_slug: str, preset: str) -> dict:
@@ -163,12 +180,15 @@ class InspectionSession:
                  gate: HostGate | None = None, vendor_budget: VendorBudget | None = None,
                  skip_identity: Callable[[str], bool] | None = None,
                  max_fallbacks: int | None = None, deadline: float | None = None,
-                 expand_workday: bool = True, cached: dict[str, dict] | None = None,
-                 detail_titles: dict[str, str] | None = None, postings_only: bool = False) -> None:
+                 gather_boards: set[str] | None = None, cached: dict[str, dict] | None = None,
+                 detail_titles: dict[str, str] | None = None, postings_only: bool = False,
+                 partial_titles: dict[str, str] | None = None, protect_follow_up: bool = False) -> None:
         self.run, self.detail = run, detail
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
         self.detail_titles = detail_titles or {}
+        self.partial_titles = partial_titles or {}
+        self.protect_follow_up = protect_follow_up
         self.postings_only = postings_only
         rows = inventory_rows(None)
         self.claims = confirmed_board_claims(rows)
@@ -177,7 +197,7 @@ class InspectionSession:
         self.context = ProfileContext(run["profile_snapshot"], run["profile_slug"])
         self.skip_identity = skip_identity
         self.max_fallbacks, self.deadline = max_fallbacks, deadline
-        self.expand_workday = expand_workday
+        self.gather_boards = gather_boards
         self.timeout = run["settings"]["ats_api_timeout"]
         self.allowed = load_allowed_domains()
         self.successfactors_pages = successfactors_pages_for_inventory()
@@ -190,13 +210,16 @@ class InspectionSession:
         self.fallbacks: set[str] = set()
         self._lock = threading.Lock()
 
-    def _client(self):
+    def _client(self, unit: _Work):
+        reserve = 0
+        if self.protect_follow_up and unit.kind == "partial":
+            reserve = posting_reserve(unit.seed.ats if unit.seed else None)
         return client_for_run(self.run, block_threshold=HOST_BLOCK_THRESHOLD, gate=self.gate,
-                              vendor_budget=self.vendor_budget, deadline=self.deadline)
+                              vendor_budget=self.vendor_budget, deadline=self.deadline, request_reserve=reserve)
 
     def _run_unit(self, unit: _Work) -> tuple[list[dict], list[dict], list[dict], int]:
         """``(dossiers, cache rows, misses, requests)`` for one unit of work."""
-        with self._client() as client:
+        with self._client(unit) as client:
             return self._run(unit, client)
 
     def _run(self, unit: _Work, client) -> tuple[list[dict], list[dict], list[dict], int]:
@@ -209,6 +232,8 @@ class InspectionSession:
             dossiers, cache = self._board(unit.seed, client, set())
         elif unit.kind == "board_postings":
             dossiers, cache = self._board_postings(unit, client)
+        elif unit.kind == "partial":
+            dossiers, cache = self._postings(unit.items, client, stop_after_unavailable=PARTIAL_UNAVAILABLE_LIMIT)
         else:  # aggregators and postings on employers' own sites
             dossiers, cache = self._postings(unit.items, client)
         return dossiers, cache, misses, client.requests_made
@@ -221,6 +246,12 @@ class InspectionSession:
         return board_dossiers(seed, postings, self.context, detail=self.detail, skip=skip,
                               unverified_employer=self._unverified(seed))
 
+    def _direct_detail(self, seed: AtsBoardSeed) -> bool:
+        # Never paginate Workday for a gather hit or spend a detail reserve re-listing iCIMS.
+        if self.gather_boards is None:
+            return False
+        return seed.ats == "workday" or (seed.ats == "icims" and seed_key(seed) in self.gather_boards)
+
     def _board_postings(self, unit: _Work, client) -> tuple[list[dict], list[dict]]:
         """Postings of one ATS board, with up to ``MAX_SAME_BOARD`` of its other postings that match the profile.
 
@@ -229,8 +260,7 @@ class InspectionSession:
         postings first and list the board once for its other matching postings.
         """
         seed = unit.seed
-        if self.postings_only or (seed.ats == "workday" and not self.expand_workday):
-            # Workday job detail can be read directly. Paginating the board delays unrelated reads.
+        if self.postings_only or self._direct_detail(seed):
             return self._postings(unit.items, client)
         postings: list = []
         try:
@@ -266,8 +296,11 @@ class InspectionSession:
             dossier.pop("matches", None)
         return dossiers + [d for d, _r in extra[:MAX_SAME_BOARD]], cache + [r for _d, r in extra[:MAX_SAME_BOARD]]
 
-    def _postings(self, items: list[tuple[str, str]], client) -> tuple[list[dict], list[dict]]:
+    def _postings(
+        self, items: list[tuple[str, str]], client, *, stop_after_unavailable: int | None = None,
+    ) -> tuple[list[dict], list[dict]]:
         dossiers, cache = [], []
+        opened = unavailable = 0
         for url, company in items:
             dossier, row = self._posting(url, company, client)
             dossiers.append(dossier)
@@ -278,6 +311,14 @@ class InspectionSession:
                 found, found_cache = self._company_fallback(name, url, client)
                 dossiers.extend(found)
                 cache.extend(found_cache)
+            if stop_after_unavailable is not None:
+                if dossier["status"] == "open":
+                    opened += 1
+                    unavailable = 0
+                elif not opened and _is_unavailable_partial_detail(dossier):
+                    unavailable += 1
+                    if unavailable >= stop_after_unavailable:
+                        break
         return dossiers, cache
 
     def _company_fallback(self, name: str, url: str, client) -> tuple[list[dict], list[dict]]:
@@ -318,6 +359,12 @@ class InspectionSession:
         status = posting_status(result)
         if result.job is None:
             return failed_dossier(found.url, status, (result.error or {}).get("error", ""), identity), None
+        if url in self.partial_titles and status == "open" and (
+            rejection := board_detail_rejection(
+                result.job, self.partial_titles[url], url, result.final_url, self.context.profile,
+            )
+        ):
+            return failed_dossier(url, "unusable", rejection, identity), None
         if url in self.detail_titles and not confirms_employer_detail(result.job, self.detail_titles[url]):
             return failed_dossier(found.url, "unusable", "unconfirmed_employer_detail", identity), None
         # The posting's identity is the URL actually read after HTTP redirects, the one ``save`` records. A page's
@@ -352,7 +399,10 @@ class InspectionSession:
     def _candidate(self, url: str, source_type: str):
         candidate = inspection_candidate(url, source_type, self.boards)
         board = candidate.source_key if candidate.source_type == "ats_api" else ""
-        if not board and self.unconfirmed_boards and (seed := extract_seed_from_url(url, "")):
+        if board and ":" in board:
+            vendor, _, locator = board.partition(":")
+            board = make_seed_id(vendor, locator)
+        elif not board and self.unconfirmed_boards and (seed := extract_seed_from_url(url, "")):
             board = seed_key(seed)
         candidate.unverified_employer = board in self.unconfirmed_boards
         return candidate
@@ -366,10 +416,14 @@ class InspectionSession:
         earlier = self.cached.get(requested) if requested != row["identity_key"] else None
         return _credited(row, earlier) if earlier else row
 
-    def inspect(self, targets: list[tuple[str, str]], companies: Iterable[str] = ()) -> InspectionBatch:
-        """Inspect a bounded batch and collect facts without writing the shortlist cache."""
+    def inspect(self, targets: list[tuple[str, str]], companies: Iterable[str] = (), *,
+                direct_only: bool = False) -> InspectionBatch:
+        """Inspect a bounded batch. Direct reads never start or repeat a board listing."""
         work, dossiers = _plan(targets, companies)
-        if self.postings_only:
+        if direct_only:
+            work = [_Work("partial", unit.items, unit.seed) for unit in work
+                    if unit.kind in {"board_postings", "postings"}]
+        elif self.postings_only:
             work = [unit for unit in work if unit.kind not in {"board", "company"}]
         if self.deadline is not None:
             work.sort(key=lambda unit: WORK_ORDER[unit.kind])

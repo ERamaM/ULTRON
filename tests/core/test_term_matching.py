@@ -86,3 +86,13 @@ def test_fit_signals_accept_explicit_eval_forms_and_regular_plurals():
     assert _fit_signals(specialties, "Evaluating interactive agentes and maintaining two pipelines.") == specialties
     assert _fit_signals(["eval"], "Evaluaci\u00f3n y evaluaciones de modelos.") == ["eval"]
     assert _fit_signals(["eval"], "This operation is not equivalent to previous work.") == []
+
+
+def test_catalog_literals_retain_unicode_folding_and_word_boundaries():
+    # NFKD can produce ASCII, combining characters, or other scripts. Repeated terms keep their first position.
+    text = "Ｃ＋＋, Équipe technique, אָב, Київ, 工程師. engineering, engine! r&d"
+    terms = ["C++", "EQUIPE", "אב", "Київ", "工程", "engine", "R&D", "C++", "F#", "."]
+    assert find_terms(text, terms) == ["C++", "EQUIPE", "אב", "Київ", "engine", "R&D"]
+    assert contains_term(text, "工程師")
+    assert not contains_term(text, "engineer")
+    assert normalize_text("ＦｉｎＡＮＣＥ") == "finance"

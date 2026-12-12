@@ -10,7 +10,14 @@ from collections.abc import Iterable
 def normalize_text(text: str) -> str:
     """Unicode-fold accents and lowercase ``text`` for rule matching."""
     normalized = unicodedata.normalize("NFKD", str(text or ""))
+    if normalized.isascii():  # No combining characters to remove.
+        return normalized.lower()
     return "".join(ch for ch in normalized if not unicodedata.combining(ch)).lower()
+
+
+def _whole_term(normalized: str, term: str) -> bool:
+    # A missing literal cannot satisfy either word boundary. Most catalog rows miss most terms.
+    return term in normalized and re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", normalized) is not None
 
 
 def contains_term(text: str, term: str) -> bool:
@@ -18,7 +25,7 @@ def contains_term(text: str, term: str) -> bool:
     normalized_term = normalize_text(term.strip())
     if not normalized_term:
         return False
-    return re.search(r"(?<!\w)" + re.escape(normalized_term) + r"(?!\w)", normalize_text(text)) is not None
+    return _whole_term(normalize_text(text), normalized_term)
 
 
 def find_terms(text: str, terms: Iterable[str]) -> list[str]:
@@ -28,11 +35,7 @@ def find_terms(text: str, terms: Iterable[str]) -> list[str]:
     normalized = normalize_text(text)
     for term in terms:
         normalized_term = normalize_text(term.strip())
-        if (
-            term not in seen
-            and normalized_term
-            and re.search(r"(?<!\w)" + re.escape(normalized_term) + r"(?!\w)", normalized)
-        ):
+        if term not in seen and normalized_term and _whole_term(normalized, normalized_term):
             found.append(term)
             seen.add(term)
     return found

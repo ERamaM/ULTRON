@@ -101,7 +101,7 @@ def test_workday_budget_stop_propagates_instead_of_partial_results():
     client = _http_client(handler, max_requests=7)
     with pytest.raises(RequestBudgetExceeded) as info:
         workday.fetch_workday_jobs("wd.example/External/Acme", client=client)
-    assert info.value.scope == "global"
+    assert info.value.scope == "global" and not info.value.timed_out
     assert client.requests_made == 7
 
 

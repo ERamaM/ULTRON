@@ -5,7 +5,7 @@ from collections.abc import Callable
 from ultron.core.ats.board_policy import VendorScopedClient, board_is_valid
 from ultron.core.ats.clients.ashby import fetch_ashby_jobs
 from ultron.core.ats.clients.bamboohr import fetch_bamboohr_jobs
-from ultron.core.ats.clients.base import AtsClientError, AtsHTTPClient, AtsPosting
+from ultron.core.ats.clients.base import AtsClientError, AtsHTTPClient, AtsPosting, BoardPagination
 from ultron.core.ats.clients.breezy import fetch_breezy_jobs
 from ultron.core.ats.clients.candidatemanager import fetch_candidatemanager_jobs
 from ultron.core.ats.clients.factorial import fetch_factorial_jobs
@@ -55,28 +55,32 @@ def fetch_vendor_jobs(
     vendor: str, board: str, *, client: AtsHTTPClient, timeout: int, verify_only: bool = False,
     preferred_locations: tuple[str, ...] = (), max_pages: int | None = None, include_content: bool = False,
     in_family: Callable[[str], bool] | None = None,
+    pagination: BoardPagination | None = None,
 ) -> list[AtsPosting]:
     """Spec §5.7: validate ``board`` for ``vendor`` and keep every call on the vendor's hosts.
 
     ``max_pages`` bounds Workday pagination (discover passes the board's share of the vendor budget), and
     ``in_family`` (a title test for the profile's role family) stops a Workday listing that has run dry of it.
-    ``include_content`` asks Greenhouse for each posting's text too (Ashby and Lever always return it)."""
+    ``include_content`` asks Greenhouse for each posting's text too (Ashby and Lever always return it).
+    ``pagination`` opts into retaining completed pages at a deadline or request reserve.
+    """
     fetcher = FETCHERS.get(vendor)
     if fetcher is None:
         raise AtsClientError("vendor_not_supported_yet")
     if not board_is_valid(vendor, board):
         raise AtsClientError("invalid_board")
     scoped_client = VendorScopedClient(client, vendor, board=board)
+    options = {"pagination": pagination} if pagination and not verify_only and vendor in {"workday", "icims"} else {}
     if vendor == "workday":
         return fetcher(
             board, timeout, client=scoped_client,
             max_pages=2 if verify_only else max_pages,
             preferred_locations=() if verify_only else preferred_locations,
-            in_family=None if verify_only else in_family,
+            in_family=None if verify_only else in_family, **options,
         )
     if vendor == "greenhouse" and include_content:
         return fetcher(board, timeout, client=scoped_client, include_content=True)
-    return fetcher(board, timeout, client=scoped_client)
+    return fetcher(board, timeout, client=scoped_client, **options)
 
 
 __all__ = [

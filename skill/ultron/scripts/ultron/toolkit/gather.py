@@ -11,7 +11,7 @@ from typing import Any
 from ultron.core import presets
 from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.feeds.attribution import keeps_application_link, listing_url
-from ultron.core.ranker.lexical import LexicalRanker
+from ultron.core.ranker.lexical import LexicalRanker, review_role
 from ultron.core.web_search import searxng
 from ultron.core.web_search.cascade import provider_mode, search_phrases, search_web
 from ultron.core.web_search.dedup import deduplicate_hits
@@ -67,6 +67,7 @@ from ultron.toolkit.search import (
     mark_watch_served,
     profile_for_query,
 )
+from ultron.toolkit.source_order import affordable_postings
 
 MAX_LIMIT = 100
 DEFAULT_QUERIES = DEFAULT_QUICK_QUERIES
@@ -83,7 +84,8 @@ def _identity(url: str, aliases: dict[str, str] | None = None) -> str:
 
 def _candidate_pool(local: list[dict], web: WebSearchResult, aliases: dict[str, str]) -> tuple[list[dict], list[dict]]:
     open_rows, inspect = {}, {}
-    for row in [*local, *gather_links.web_candidates(web)]:
+    combined = [*local, *gather_links.web_candidates(web)]
+    for row in sorted(combined, key=lambda item: bool(item.get("from_partial_board"))):
         url = normalize_url(row["url"])
         if (kind := gather_links.classify(url, allow_root_detail=bool(row.get("needs_confirmation")))) == "rejected":
             continue
@@ -94,6 +96,8 @@ def _candidate_pool(local: list[dict], web: WebSearchResult, aliases: dict[str, 
             open_rows.setdefault(identity, {**row, "id": identity, "url": link})
             continue
         item = {**row, "id": identity, "url": link, "kind": kind}
+        if item.get("from_partial_board"):
+            item["status"] = "unread"  # only an actual detail read can supply a dossier
         if url not in inspect:
             inspect[url] = item
         elif row["status"] == "unread" and not row.get("needs_confirmation"):
@@ -143,7 +147,7 @@ def _canonical(row: dict, *, detail_titles: dict[str, str] | None = None) -> boo
 def _inherit_sources(rows: list[dict], by_url: dict[str, dict]) -> None:
     for row in rows:
         origin = by_url.get(row.get("found_at")) or by_url.get(row["url"])
-        if origin is not None:
+        if origin is not None and (not origin.get("from_partial_board") or row.get("via") == "partial_board"):
             row["source"] = origin["source"]
             if listing := listing_url(origin.get("listing_url"), origin["url"]):
                 row.update(with_application_link({**row, "listing_url": listing}, origin["url"], listing))
@@ -183,16 +187,27 @@ def _inspect_lookups(
 def _inspect_spare_targets(
     inspector: InspectionSession, targets: list[dict], rows: list[dict], caches: list[dict], deadline: float,
 ) -> tuple[int, int]:
-    if not inspector.detail_titles or time.monotonic() >= deadline:
-        return 0, 0
-    seen = {row["url"] for row in rows}
-    extra = [(r["target"], r["company"]) for r in targets if r.get("needs_confirmation") and r["target"] not in seen]
-    if not extra:
-        return 0, 0
-    result = inspector.inspect(extra)
-    rows.extend(result.dossiers)
-    caches.extend(result.cache)
-    return len(extra), result.requests
+    attempted = requests = 0
+    # Incomplete board listings have no priority over web hits, including those needing confirmation.
+    for flag in ("needs_confirmation", "from_partial_board"):
+        if time.monotonic() >= deadline:
+            break
+        seen = {url for row in rows for url in (row["url"], row.get("found_at"))}
+        pending = [r for r in targets if r.get(flag) and r["target"] not in seen]
+        partial = flag == "from_partial_board"
+        if pending and partial and inspector.protect_follow_up:
+            pending = affordable_postings(pending, inspector.vendor_budget)
+        if not pending:
+            continue
+        result = inspector.inspect([(r["target"], r["company"]) for r in pending], direct_only=partial)
+        if partial:
+            for row in result.dossiers:
+                row["via"] = "partial_board"
+        rows.extend(result.dossiers)
+        caches.extend(result.cache)
+        attempted += len(pending)
+        requests += result.requests
+    return attempted, requests
 
 
 @dataclass(slots=True)
@@ -207,7 +222,8 @@ class _Readings:
 def _read_targets(inspector: InspectionSession, targets: list[dict], opened: list[dict], sources: SourceDiscovery,
                   ranker: LexicalRanker, *, lookups: bool, batch: GatherBatch, deadline: float) -> _Readings:
     origins = {row["target"]: row for row in targets}
-    locations = [(url, row["company"]) for url, row in origins.items() if not row.get("needs_confirmation")]
+    locations = [(url, row["company"]) for url, row in origins.items()
+                 if not row.get("needs_confirmation") and not row.get("from_partial_board")]
     result = inspector.inspect(locations)
     rows = [*opened, *result.dossiers]
     caches = [*sources.cache, *result.cache]
@@ -238,6 +254,15 @@ def _reviewable(profile_slug: str, rows: list[dict], eligible: list[dict],
                     and row["url"] not in blocked_urls and _canonical(row))
     flag_memory(profile_slug, verified)
     return [row for row in verified if not batch.shown(row) and not blocked_by_memory(row["memory"], new_only=batch.new_only)]
+
+
+def _append_board_details(ranked: list[dict], allowed: list[dict], ranker: LexicalRanker) -> None:
+    """Only add a recovered detail after the ordinary list, preserving identity and role deduplication."""
+    recovered = [d for d in allowed if d.get("via") == "partial_board" and d["status"] == "open"]
+    if recovered:
+        seen = {d["id"] for d in ranked}
+        roles = {review_role(d) for d in ranked if d.get("company")}
+        ranked.extend(d for d in ranker.review_order(recovered) if d["id"] not in seen and review_role(d) not in roles)
 
 
 def _supplement(profile_slug: str, catalog: Catalog, readings: _Readings, ranked: list[dict],
@@ -303,8 +328,13 @@ def _discover(run: dict, query: str, queries: list[str], mode: str, batch: Gathe
         run["profile_snapshot"] = profile_for_query(profile, terms, retain_profile_roles=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         web_task = pool.submit(search_web, queries, mode, deadline=deadline, variants=batch.extra_queries)
+
+        def web_finished_empty() -> bool:
+            return web_task.done() and not web_task.result().hits
+
         sources = discover_sources(run, terms, gate, budget, detail=detail, deadline=deadline,
-                                   role_terms=role_query_terms(profile, query), include_listings=True)
+                                   role_terms=role_query_terms(profile, query), include_listings=True,
+                                   web_finished_empty=web_finished_empty if queries and mode != "none" else None)
         return web_task.result(), sources
 
 
@@ -386,7 +416,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     searx_enabled = (not batch.previous and web.provider_used in {"searxng", "multi"}
                      and any(hit.provider == "searxng" for hit in web.hits))
     slots = MAX_INSPECTIONS - (MAX_LOOKUPS if searx_enabled else 0)
-    targets = gather_links.target_plan(eligible, ranker, slots, catalog.routes, postings_only=bool(batch.previous))
+    protect_follow_up = not batch.previous and web.status != "disabled" and web.queries_run < MAX_QUERIES
+    targets = gather_links.target_plan(eligible, ranker, slots, catalog.routes, postings_only=bool(batch.previous),
+                                       spare_budget=budget if protect_follow_up else None)
 
     def skip(key: str) -> bool:
         return batch.skip_identity(key) or blocked_by_memory(memory_flags(profile_slug, [key])[key], new_only=batch.new_only)
@@ -394,8 +426,10 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     deadline = start + TOTAL_SECONDS
     inspector = InspectionSession(run, detail, aliases, gate=gate, vendor_budget=budget,
                                   skip_identity=skip, max_fallbacks=0 if batch.previous else MAX_COMPANY_PROBES,
-                                  deadline=deadline, expand_workday=False, postings_only=bool(batch.previous),
-                                  detail_titles={r["target"]: r["title"] for r in targets if r.get("needs_confirmation")})
+                                  deadline=deadline, gather_boards=sources.boards, postings_only=bool(batch.previous),
+                                  detail_titles={r["target"]: r["title"] for r in targets if r.get("needs_confirmation")},
+                                  protect_follow_up=protect_follow_up,
+                                  partial_titles={r["target"]: r["title"] for r in targets if r.get("from_partial_board")})
     readings = _read_targets(inspector, targets, opened, sources, ranker, lookups=searx_enabled,
                              batch=batch, deadline=deadline)
     rows, caches = readings.rows, readings.caches
@@ -407,8 +441,9 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     pool = ReviewPool(sources, caches, cache)
     allowed = pool.allowed(profile_slug, safe, batch)
     skipped += len(safe) - len(allowed)
-    ranked = ranker.review_order(allowed)
+    ranked = ranker.review_order([row for row in allowed if row.get("via") != "partial_board"])
     eligible_listings, skipped_listings = _supplement(profile_slug, catalog, readings, ranked, ranker, batch.new_only)
+    _append_board_details(ranked, allowed, ranker)
     skipped += skipped_listings
     ranked = [pool.display(row) for row in ranked]
     returned = ranked[:limit]

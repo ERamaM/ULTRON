@@ -28,7 +28,7 @@ ENGLAND_AND_WALES = {"location_scope": {"preferred": ["England", "Wales"]}}
     ("St Austell, Saint Austell, United Kingdom", None),  # names no constituent country
     ("Newport, United Kingdom, Isle of Wight", None),
     ("Prince of Wales Hospital, London", None),  # "Wales" inside a name is no place
-    ("Sydney, New South Wales", None),
+    ("Sydney, New South Wales", "australia"),  # no Wales limit, and no England home either
 ])
 def test_a_posting_in_another_constituent_country_is_limited(location, expected):
     assert other_country_restriction(location, "", ENGLAND, "", remote_job=False) == expected

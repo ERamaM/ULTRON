@@ -33,6 +33,7 @@ _CARD_TAGS = {"li", "tr", "article"}
 _HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _MAX_URL = 2048
 _MAX_TITLE = 200
+_DOWNLOAD_ID = re.compile(r"[\w-]{1,128}")
 _ID = re.compile(r"[\w.-]{1,128}")
 _NON_PAGE = (".pdf", ".doc", ".docx", ".zip", ".jpg", ".png", ".xml", ".json")
 _BAD_PATH = frozenset({"login", "logout", "register", "delete", "subscribe", "unsubscribe", "redirect", "apply"})
@@ -54,15 +55,39 @@ def _page_host(url: str) -> str:
     return admit_url(url, allowed_ports=(443,)).hostname
 
 
-def _target(page: str, host: str, raw: str) -> str:
+def is_document_link(url: str) -> bool:
+    """Identify employer links that may only be suggested as documents, never fetched as HTML."""
+    path = unquote(urlsplit(url).path).lower()
+    folder, _, name = path.rpartition("/")
+    return path.endswith(".pdf") or (
+        folder.endswith("/download") and bool(_DOWNLOAD_ID.fullmatch(name)) and any(c.isdigit() for c in name)
+    )
+
+
+def document_route(url: str) -> bool:
+    """Accept a named document, or a suffix-free vacancy route explicitly nominated as a PDF."""
+    path = unquote(urlsplit(url).path).lower()
+    name = path.rsplit("/", 1)[-1]
+    if _BAD_PATH.intersection(path.split("/")):
+        return False
+    return is_document_link(url) or (bool(_DOWNLOAD_ID.fullmatch(name)) and catalog_job_route(url))
+
+
+def _target(page: str, host: str, raw: str, *, documents: bool = False) -> str:
     if not raw or len(raw) > _MAX_URL or raw.startswith("#") or not raw.isprintable():
         return ""
     try:
         url = urljoin(page, raw)
         if len(url) > _MAX_URL or _page_host(url) != host:
             return ""
-        path = unquote(urlsplit(url).path).lower()
-        if not path.strip("/") or path.endswith(_NON_PAGE) or _BAD_PATH.intersection(path.split("/")):
+        parsed = urlsplit(url)
+        path = unquote(parsed.path).lower()
+        if is_document_link(url):
+            if not documents or parsed.query or parsed.fragment:
+                return ""
+        elif path.endswith(_NON_PAGE):
+            return ""
+        if not path.strip("/") or _BAD_PATH.intersection(path.split("/")):
             return ""
         if any(c in path for c in ("\\", ";", "%", "?", "#")) or not path.isprintable():
             return ""
@@ -87,7 +112,7 @@ def _individual_route(url: str, title: str) -> bool:
 
 
 def _anchor_titles(anchor: Tag) -> Iterator[str]:
-    if any(rel.casefold() == "nofollow" for rel in anchor.get("rel", [])) or anchor.has_attr("download"):
+    if any(rel.casefold() == "nofollow" for rel in anchor.get("rel", [])):
         return
     if not visible_job_element(anchor):
         return
@@ -103,30 +128,40 @@ def _anchor_titles(anchor: Tag) -> Iterator[str]:
         yield headings[0].get_text(" ", strip=True)
 
 
-def _directory_cards(soup: BeautifulSoup, base: str, host: str) -> tuple[list[dict], set[str]]:
+def _directory_cards(
+    soup: BeautifulSoup, base: str, host: str, document_nodes: list[dict],
+) -> tuple[list[dict], set[str]]:
     cards: dict[str, dict] = {}
     rejected: set[str] = set()
-    for job in directory_items(soup, MAX_LINKS):
-        url = _target(base, host, job.get("url", ""))
-        if not url:
+    items = list(directory_items(soup, MAX_LINKS))
+    for index, job in enumerate([*items, *document_nodes]):
+        raw, title = job.get("url"), job.get("title")
+        if not isinstance(raw, str) or not (url := _target(base, host, raw, documents=True)):
             continue
-        if valid_through_expired(job.get("validThrough")) or (
-            url in cards and not same_text(cards[url]["title"], job["title"])
+        # A document needs a visible link. Embedded evidence may disqualify one but never supplies a link.
+        if index >= len(items) and not is_document_link(url):
+            continue
+        if not isinstance(title, str) or valid_through_expired(job.get("validThrough")) or (
+            url in cards and not same_text(cards[url]["title"], title)
         ):
             rejected.add(url)
         else:
             cards[url] = job
-    return [card for url, card in cards.items() if url not in rejected], rejected
+    return [card for url, card in cards.items() if url not in rejected and not is_document_link(url)], rejected
 
 
-def _references(soup: BeautifulSoup, base: str, host: str) -> Iterator[Reference]:
-    cards, rejected = _directory_cards(soup, base, host)
+def _references(soup: BeautifulSoup, base: str, host: str, *, documents: bool) -> Iterator[Reference]:
+    embedded = list(islice(iter_jobposting_nodes(soup), MAX_LINKS))
+    cards, rejected = _directory_cards(soup, base, host, embedded if documents else [])
     for anchor in soup.find_all("a", href=True, limit=_MAX_ANCHORS):
-        if rejected and _target(base, host, str(anchor["href"]).strip()) in rejected:
-            continue
+        href = str(anchor["href"]).strip()
+        if rejected or anchor.has_attr("download"):
+            target = _target(base, host, href, documents=documents)
+            if target in rejected or (anchor.has_attr("download") and not is_document_link(target)):
+                continue
         for title in _anchor_titles(anchor):
-            yield str(anchor["href"]), title, False
-    yield from job_references(iter_jobposting_nodes(soup), MAX_LINKS)
+            yield href, title, False
+    yield from job_references(embedded, MAX_LINKS)
     yield from job_references(cards, MAX_LINKS)
 
 
@@ -152,7 +187,7 @@ def _skip_page(soup: BeautifulSoup) -> bool:
     )
 
 
-def employer_openings(page: str, html: str) -> tuple[Opening, ...]:
+def employer_openings(page: str, html: str, *, include_documents: bool = False) -> tuple[Opening, ...]:
     """Collect distinct vacancy link and title pairs without visiting them or treating them as postings."""
     try:
         host = _page_host(page)
@@ -161,13 +196,14 @@ def employer_openings(page: str, html: str) -> tuple[Opening, ...]:
     if not host or not urlsplit(page).path.strip("/") or not html or len(html) > MAX_PAGE_CHARS:
         return ()
     if is_catalog(page, html):
+        include_documents = False
         base, references = page, catalog_references(html, MAX_LINKS)
     else:
         soup = BeautifulSoup(html, "html.parser")
         base = _base_url(page, host, soup)
         if not base or _skip_page(soup):
             return ()
-        references = _references(soup, base, host)
+        references = _references(soup, base, host, documents=include_documents)
     current = canonical_job_identity(page).identity_key
     seen: set[tuple[str, str]] = set()
     openings = []
@@ -175,8 +211,8 @@ def employer_openings(page: str, html: str) -> tuple[Opening, ...]:
         title = collapse_whitespace(text)
         if not title or len(title) > _MAX_TITLE or not title.isprintable():
             continue
-        url = _target(base, host, raw.strip())
-        if not url or not (structured or _individual_route(url, title)):
+        url = _target(base, host, raw.strip(), documents=include_documents and not structured)
+        if not url or not (structured or is_document_link(url) or _individual_route(url, title)):
             continue
         identity = canonical_job_identity(url).identity_key
         # A generic caption may precede the matching heading or JobPosting for the same URL.

@@ -9,11 +9,13 @@ from __future__ import annotations
 import json
 import re
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from ultron.core.decision.evaluation_evidence import evaluation_prompt_terms, posting_decision_evidence
+from ultron.core.extractors.notice import approval, review_token
 from ultron.core.models import JobEvaluation
 from ultron.core.rules.geography import build_geo_body_excerpt
 from ultron.core.rules.region_countries import scope_place_terms, widest_covered_region
@@ -47,6 +49,19 @@ def _filtered_run(run_id: str) -> dict:
     return run
 
 
+def _document_decision(entry: dict, row: dict, evaluation: JobEvaluation, number: int) -> dict:
+    if evaluation.verdict == "discard" and not evaluation.keep:
+        return {}
+    if evaluation.verdict == "keep" and evaluation.keep and evaluation.open_status_ok:
+        proof = approval(entry, row.get("document_evidence"), today=datetime.now(UTC).date())
+        if proof:
+            return {"document_approval": proof}
+    raise RecordError({
+        "line": number, "identity_key": entry["identity_key"],
+        "reason": "Discard or provide document_evidence quoting a future application deadline and how to apply.",
+    })
+
+
 def record_evaluations(run_id: str, path: Path) -> dict:
     """Store agent evaluation verdicts for ambiguous postings in a run.
 
@@ -54,7 +69,9 @@ def record_evaluations(run_id: str, path: Path) -> dict:
     """
     run = _filtered_run(run_id)
     out_dir = runs.run_dir(run_id)
-    ambiguous = {r["identity_key"] for r in runs.read_jsonl(out_dir / "ambiguous.jsonl")}
+    queue = runs.read_jsonl(out_dir / "ambiguous.jsonl")
+    ambiguous = {r["identity_key"] for r in queue}
+    documents = {r["identity_key"]: r for r in queue if r.get("document_review")}
     valid = ambiguous | {r["identity_key"] for r in runs.read_jsonl(out_dir / "kept.jsonl")}
 
     source = Path(path)
@@ -76,7 +93,8 @@ def record_evaluations(run_id: str, path: Path) -> dict:
                 "line": number, "identity_key": key,
                 "reason": "identity_key is not in this run's ambiguous or kept postings",
             })
-        expected = run.get("changed_reviews", {}).get(key)
+        expected = (review_token(run_id, documents[key]) if key in documents
+                    else run.get("changed_reviews", {}).get(key))
         if expected and row.get("review_token") != expected:
             raise RecordError({"line": number, "identity_key": key,
                                "reason": "Evidence changed. Copy review_token from a fresh evaluate pending item."})
@@ -86,16 +104,19 @@ def record_evaluations(run_id: str, path: Path) -> dict:
             reason = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
             raise RecordError({"line": number, "identity_key": key, "reason": reason}) from None
         evaluation.evaluation_source = "agent"
-        parsed.append((key, evaluation.model_dump(mode="json")))
+        record = {"identity_key": key, "evaluation": evaluation.model_dump(mode="json")}
+        if key in documents:
+            record.update(_document_decision(documents[key], row, evaluation, number))
+        parsed.append((key, record))
     if not parsed:
         # An empty file is almost always a write that failed: recording nothing must not look like success.
         raise RecordError({"line": 0, "reason": "the evaluation file holds no evaluations"})
 
     with closing(open_file_lock(out_dir / ".evaluations.lock", exclusive=True)):
         merged = {r["identity_key"]: r for r in runs.read_jsonl(out_dir / "evaluations.jsonl")}
-        for key, evaluation in parsed:
+        for key, record in parsed:
             merged.pop(key, None)  # re-insert so file order follows the last write
-            merged[key] = {"identity_key": key, "evaluation": evaluation}
+            merged[key] = record
         runs.write_jsonl(out_dir / "evaluations.jsonl", merged.values())
         runs.mark_stage(run_id, "evaluate")
 
@@ -192,6 +213,10 @@ def pending_batch(run_id: str, limit: int = 10) -> dict:
         evidence = posting_decision_evidence(body, excerpt, prompt_terms) | evaluation_salary_evidence(body)
         if evidence:
             item["decision_evidence"] = evidence
+        if row.get("document_review"):
+            item["document_review"] = True
+            item["review_token"] = review_token(run_id, row)
+            item["body_excerpt"] = body
         if row.get("role_review"):
             item["role_review"] = True
         if "semantic_rescue" in row:

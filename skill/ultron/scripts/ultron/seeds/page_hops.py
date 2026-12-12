@@ -70,7 +70,7 @@ class DomainScopedPages:
             return ()
         if urlsplit(source[0]).hostname != urlsplit(proposal.careers_url).hostname:
             return ()
-        return employer_openings(*source)
+        return employer_openings(*source, include_documents=True)
 
     def get_text(self, url: str) -> tuple[int, str, str]:
         """Fetch ``url`` within the page's domain or a supported ATS domain (first-party pages: HTTPS only)."""

@@ -108,3 +108,39 @@ def test_nested_vacancy_cards_cannot_supply_each_others_evidence():
 ])
 def test_unbounded_or_ambiguous_properties_do_not_form_a_reference(inner):
     assert not employer_openings(PAGE, card(inner))
+
+
+def test_document_lead_respects_card_expiry_and_conflicts():
+    clickable = f'<a href="/position/91000.pdf" itemprop="url">{TITLE}</a>'
+    assert employer_openings(PAGE, card(clickable), include_documents=True) == ((HOST + "/position/91000.pdf", TITLE),)
+    expired = card(clickable + '<meta itemprop="validThrough" content="2010-03-01">')
+    assert not employer_openings(PAGE, expired, include_documents=True)
+    conflict = card(clickable) + card(clickable.replace(TITLE, "Director of Operations"), "Director of Operations")
+    assert not employer_openings(PAGE, conflict, include_documents=True)
+
+
+def test_a_visible_document_link_cannot_revive_a_stale_jsonld_posting():
+    link = '<a href="/vacancy/open.pdf">Maintenance Supervisor</a>'
+    script = """<script type="application/ld+json">
+    {"@type":"JobPosting","url":"/vacancy/open.pdf","title":"Maintenance Supervisor","validThrough":"2009-01-20"}
+    </script>"""
+    assert not employer_openings(PAGE, link + script, include_documents=True)
+    assert not employer_openings(PAGE, script.replace("2009", "2099"), include_documents=True)
+
+
+@pytest.mark.parametrize("route", ["/jobs/download/X9920", "/files/download/7013", "/vacancy/notice.PDF"])
+def test_clear_document_downloads_stay_out_of_automatic_page_reads(route):
+    link = f'<a download href="{route}">{TITLE}</a>'
+    plain = link.replace(" download ", " ")
+    for html in (plain, link):
+        assert not employer_openings(PAGE, html)
+        assert employer_openings(PAGE, html, include_documents=True) == ((HOST + route, TITLE),)
+
+
+@pytest.mark.parametrize("route", [
+    "/files/download/7102?jobId=418", "/jobs/download/7102#section", "/files/download/home",
+    "/files/download/7102.zip", "/files/download/a.xlsx", "/logout/download/7102",
+])
+def test_unsuitable_downloads_are_not_document_suggestions(route):
+    link = f'<a href="{route}">{TITLE}</a>'
+    assert not employer_openings(PAGE, link, include_documents=True)

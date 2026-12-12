@@ -11,7 +11,7 @@ from ultron.core.ats.identity import seed_identity
 from ultron.core.ats.registry import extract_seed_from_url, infer_vendor_from_host
 from ultron.core.discovery.blocked_sources import is_blocked_source
 from ultron.core.discovery.demand import RoleFamilyTitles
-from ultron.core.discovery.employer_links import EMPLOYER_INDEX, Opening
+from ultron.core.discovery.employer_links import EMPLOYER_INDEX, Opening, is_document_link
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.urls import feed_link_kind, is_aggregator_board, is_aggregator_host, is_aggregator_name
 from ultron.core.job_identity import canonical_job_identity
@@ -158,6 +158,7 @@ def unmatched_openings(rows: list[dict], seen: set[str]) -> list[dict]:
 
 def employer_candidates(
     pages: list[tuple[str, tuple[Opening, ...]]], titles: RoleFamilyTitles, seen: set[str], *, per_site: int,
+    documents: bool = False,
 ) -> list[CandidateUrl]:
     """Unverified links that name this role family, without inherited board evidence or query attribution."""
     candidates = []
@@ -166,6 +167,8 @@ def employer_candidates(
         for url, title in openings:
             if count >= per_site:
                 break
+            if documents != is_document_link(url):
+                continue
             key = canonical_job_identity(url).identity_key
             if key in seen or not titles.matches(title) or hit_drop_reason(url):
                 continue
@@ -230,6 +233,9 @@ def _add_candidates(run: dict, out_dir: Path, rows: list[dict]) -> dict:
         if drop:
             counts[drop] += 1
             _record_aggregator_company(aggregator_companies, row, drop, titles, demand)
+            continue
+        if "employer_document" in row or is_document_link(url):
+            counts["rejected"] += 1
             continue
         if "employer_index" in row:
             counts[_index_proposal(row, url, sites, new_proposals)] += 1

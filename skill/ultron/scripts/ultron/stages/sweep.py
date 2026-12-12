@@ -283,7 +283,10 @@ class _Sweep:
         fetched = self.stages["fetch"]
         if "skipped" not in fetched:
             run = runs.load_run(self.run_id)
-            self.state["extension"] = extension.allowance(run, self.out_dir, fetched, options) if first_fetch else {}
+            budget = extension.allowance(run, self.out_dir, fetched, options) if first_fetch else {}
+            if budget and (leads := self.stages["discover"].get("employer_documents")):
+                budget["employer_documents"] = leads
+            self.state["extension"] = budget
             self._save()
 
     def _record_extension(self) -> None:
@@ -367,6 +370,7 @@ def _next_steps(run_id: str, *, suggest_titles: bool = False) -> dict:
     return {
         "run_id": run_id,
         "extension_capacity": capacity,
+        **({"employer_documents": leads} if capacity and (leads := budget.get("employer_documents")) else {}),
         **({"title_options": title_options.visible(budget) if capacity else []} if suggest_titles else {}),
         "evaluation_queue": {"pending": pending},
         "next": "evaluate pending" if pending else "finalize",

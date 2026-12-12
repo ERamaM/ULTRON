@@ -101,6 +101,11 @@ def test_resolve_slug_with_extra_location_and_non_english_characters():
     assert len(employer_openings(PAGE, html)) == 2
 
 
+def test_standalone_link_does_not_inherit_the_surrounding_page_heading():
+    page = f"<main><h1>Unrelated title</h1>{LINK}</main>"
+    assert employer_openings(PAGE, page) == (("https://careers.acme.com/jobs/1234", TITLE),)
+
+
 def test_repeated_anchors_only_deduplicate_after_a_matching_title():
     from ultron.core.discovery.demand import RoleFamilyTitles
     from ultron.stages.candidates import employer_candidates

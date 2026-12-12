@@ -97,10 +97,13 @@ def _anchor_titles(anchor: Tag) -> Iterator[str]:
     yield anchor.get_text(" ", strip=True)
     # A single-action vacancy card can put the role in a heading and use a generic link caption.
     card = anchor.find_parent(_CARD_TAGS)
-    if card and len(card.find_all("a", href=True, limit=2)) == 1:
-        headings = card.find_all(_HEADING_TAGS, limit=2)
-        if len(headings) == 1 and _visible(headings[0]):
-            yield headings[0].get_text(" ", strip=True)
+    if card is None:
+        return
+    if len(card.find_all("a", href=True, limit=2)) != 1:
+        return
+    headings = card.find_all(_HEADING_TAGS, limit=2)
+    if len(headings) == 1 and _visible(headings[0]):
+        yield headings[0].get_text(" ", strip=True)
 
 
 def _references(soup: BeautifulSoup) -> Iterator[tuple[str, str, bool]]:

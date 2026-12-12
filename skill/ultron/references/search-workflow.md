@@ -556,7 +556,7 @@ the profile's exclusions. Use either format, one entry per line.
   when known. Replace the sample key with a choice from this run. A board choice takes only its key
   and uses one page slot like any other link.
 - Use `--preview` to check the selected hosts and `review_role` flags. Only proceed for approved
-  sources. If an ordinary link and a nomination share the same URL, keep the nominated row in the
+  sources. If an ordinary link and a nomination identify the same opening, keep the nominated row in the
   preview's order. Use at most 12 nominations across both formats, including during preview.
 - A request gives no assurance of eligibility. The page must independently corroborate the title
   and employer, with application evidence or a recent verified posting date. The extra review

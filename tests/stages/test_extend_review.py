@@ -415,6 +415,26 @@ def test_an_employer_can_use_a_different_name_for_the_requested_work(employer_pa
     assert finalize(run_id)["roles"] == 1 + int(judge)
 
 
+def test_a_discarded_alternative_cannot_be_promoted_on_technical_hybrid_evidence(employer_pages):
+    _, changes = employer_pages
+    run_id = _begin(["First"])
+    _review(run_id, pending_batch(run_id)["items"])
+    title = "Senior Prediction Architect"
+    hit = {**_row("Maple"), "title": title, "review_role": True}
+    evidence = "Fully remote role building hybrid search infrastructure."
+    changes[hit["url"]] = _html("Maple", title, note=evidence)
+    assert sweep.extend_run(run_id, _write(run_id, [hit]))["new_for_review"] == 1
+    [item] = pending_batch(run_id)["items"]
+    assert item["role_review"]
+    discard = {
+        **KEEP, "keep": False, "verdict": "discard", "discard_category": "remote_policy",
+        "discard_reason": "hybrid_or_not_explicit_remote", "confidence": "medium", "is_full_remote": False,
+        "remote_evidence": evidence,
+    }
+    record_evaluations(run_id, _write(run_id, [{"identity_key": item["identity_key"], "evaluation": discard}]))
+    assert finalize(run_id)["roles"] == 1
+
+
 @pytest.mark.parametrize("value", [1, "yes", None, [], {}, 0])
 def test_review_role_is_only_a_boolean_and_cannot_be_forged_in_a_hit(employer_pages, value):
     _, _ = employer_pages

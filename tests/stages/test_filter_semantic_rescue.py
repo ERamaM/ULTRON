@@ -293,6 +293,9 @@ def test_an_explicit_role_review_rechecks_eligibility_and_does_not_change_the_pr
          "applicant_locations": "Australia"},
         {"location": "Dublin, Ireland", "body_text": "Your customers must live in Australia."},
         {"location": "Dublin, Ireland", "body_text": "You will assist clients based in Australia."},
+        {"location": "Dublin, Ireland", "applicant_locations": "France | Germany | Italy | Portugal"},
+        {"location": "Dublin, Ireland", "applicant_locations": "France | Germany | Italy | Ireland"},
+        {"location": "Dublin, Ireland", "body_text": "You must live in France, Germany, Italy or Portugal."},
     ]
     rows = []
     for n, change in enumerate(variations):
@@ -305,7 +308,7 @@ def test_an_explicit_role_review_rechecks_eligibility_and_does_not_change_the_pr
         rows.append(row)
     before = json.dumps(profile)
     kept, queued, rejected, reasons = filter_stage.classify_postings(rows, profile, NO_AMBIGUITY_RESCUE)
-    assert {q["identity_key"] for q in queued if q.get("role_review")} == {"id:0", "id:6", "id:8", "id:9"}
+    assert {q["identity_key"] for q in queued if q.get("role_review")} == {"id:0", "id:6", "id:8", "id:9", "id:11"}
     assert not kept and len(queued) + len(rejected) == len(rows)
     assert sum(reasons.values()) == len(rejected)
     assert all(q["heuristic"]["verdict"] == "discard" for q in queued)

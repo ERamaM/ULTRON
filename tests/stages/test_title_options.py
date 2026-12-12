@@ -15,7 +15,7 @@ from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.models import AtsBoardSeed, ExtractedJob
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory, sweep, title_options
-from ultron.stages.candidates import web_candidate
+from ultron.stages.candidates import add_candidates, web_candidate
 from ultron.stages.discover import posting_candidate
 from ultron.stages.evaluate import pending_batch
 from ultron.stages.finalize import finalize
@@ -75,6 +75,45 @@ def _choose(run_id, *rows):
     path = runs.run_dir(run_id) / "selected.jsonl"
     runs.write_jsonl(path, list(rows))
     return path
+
+
+@pytest.mark.parametrize("unconfirmed", [True, False])
+def test_a_board_with_only_alternatives_still_needs_ownership(board, monkeypatch, unconfirmed):
+    from ultron.stages import discover
+
+    original = discover.sweep_boards
+
+    def without_regular(*args, **kwargs):
+        outcomes = original(*args, **kwargs)
+        for outcome in outcomes.values():
+            if outcome.postings:
+                outcome.postings[:] = [p for p in outcome.postings if p.title != _ML]
+        return outcomes
+
+    monkeypatch.setattr(discover, "sweep_boards", without_regular)
+    if unconfirmed:
+        monkeypatch.setattr(discover, "is_unconfirmed_board", lambda seed, claims: True)
+    run_id = _begin_board()
+    result = sweep.sweep_run(run_id, suggest_titles=True)
+    assert not runs.read_jsonl(runs.run_dir(run_id) / "candidates.jsonl")
+    assert [entry["title"] for entry in result["title_options"]] == ([] if unconfirmed else [_TITLE])
+
+
+@pytest.mark.parametrize("initial", ["", "Baker"])
+@pytest.mark.parametrize("separate", [False, True])
+def test_a_later_relevant_aggregator_title_supplies_demand_only(board, initial, separate):
+    seen, _ = board
+    run_id = runs.new_run(profiles.EXAMPLE_SLUG, "balanced")
+    rows = [{"url": f"https://remotive.com/remote/jobs/{i}", "company": "Acme", "title": title}
+            for i, title in enumerate((initial, _ML))]
+    for batch in ([[r] for r in rows] if separate else [rows]):
+        assert add_candidates(run_id, _choose(run_id, *batch))["added"] == 0
+    [lead] = runs.read_jsonl(runs.run_dir(run_id) / "aggregator_employers.jsonl")
+    assert lead["title"] == initial
+    result = sweep.sweep_run(run_id, suggest_titles=True)
+    assert [entry["title"] for entry in result["title_options"]] == [_TITLE]
+    assert all(url.startswith("https://remotive.com/api/") for url in seen if "remotive.com" in url)
+    assert result["stages"]["feed_companies"].get("aggregator_leads", 0) == 0
 
 
 def test_a_second_title_pass_does_not_spend_a_second_board_request(board, capsys):
@@ -193,12 +232,12 @@ def test_demand_is_not_board_ownership_and_misses_must_belong_to_the_observed_bo
     acme = "greenhouse:acme"
     miss = AtsPosting(_TITLE, _URL)
     unrelated = _panel(leads=[{"company": "Acme", "title": "Baker"}])
-    unrelated.collect(acme, [_known()], [miss])
+    unrelated.collect(_seed(), [_known()], [miss])
     assert unrelated.remaining("run", []) == []
     panel = _panel(acme)
-    panel.collect(acme, [_known(unverified=True), _known("other")], [miss])
+    panel.collect(_seed(), [_known(unverified=True), _known("other")], [miss])
     assert panel.remaining("run", []) == []
-    panel.collect(acme, [_known()], [
+    panel.collect(_seed(), [_known()], [
         AtsPosting("Other job", _URL.replace("acme", "other")),
         AtsPosting("Vendor landing", f"{_HOST}/acme"),
         AtsPosting("Contact: person@example.com", _URL),
@@ -218,11 +257,11 @@ def test_rotate_boards_filter_known_links_and_limit_the_menu(monkeypatch):
     monkeypatch.setattr(title_options, "MAX_OPTIONS", 3)
     known = _known()
     for name in ("acme", "beta"):
-        panel.collect(f"greenhouse:{name}", [_known(name)], [
+        panel.collect(_seed(name), [_known(name)], [
             AtsPosting(f"Option {i}", f"{_HOST}/{name}/jobs/{4001+i}", location="City")
             for i in [0, 1, 1, 2, 3]
         ])
-    panel.collect("greenhouse:acme", [known], [])
+    panel.collect(_seed(), [known], [])
     chosen = panel.remaining("run", [known.model_dump()])
     assert [r["company"] for r in chosen] == ["Acme", "Beta", "Acme"]
     assert chosen[0]["title"] == "Option 1" and chosen[2]["title"] == "Option 2"
@@ -233,7 +272,7 @@ def test_other_vendors_use_the_reviewed_board_and_the_same_public_posting():
     url = "https://jobs.lever.co/harbor/18029bf1-33bb-4a81-83b8-8ddf44e5da97"
     old = _known("harbor", "lever", url=url[:-1] + "1")
     panel = _panel("lever:harbor")
-    panel.collect("lever:harbor", [old], [AtsPosting(_TITLE, url), AtsPosting(_ML, old.source_url)])
+    panel.collect(_seed("harbor", "lever"), [old], [AtsPosting(_TITLE, url), AtsPosting(_ML, old.source_url)])
     [entry] = panel.remaining("run", [old])
     assert entry["url"] == url
     candidate = web_candidate(entry, url, set(), 1)
@@ -258,8 +297,19 @@ def test_a_lever_alternative_keeps_the_exact_board_token_and_region(observed, li
     old = _known("Harbor", "lever", url=f"https://{observed}/{job_id}1")
     posting = AtsPosting(_TITLE, f"https://{offered}/{job_id}2", listing_board=f"https://{listed}")
     panel = _panel("lever:harbor")
-    panel.collect("lever:harbor", [old], [posting])
+    panel.collect(_seed("Harbor", "lever"), [old], [posting])
     assert bool(panel.remaining("run", [old])) is accepted
+
+
+def test_a_lever_option_with_no_matching_sibling_requires_its_listing_board():
+    source = "https://jobs.eu.lever.co/Harbor"
+    panel = _panel("lever:harbor")
+    panel.collect(_seed("Harbor", "lever"), [], [
+        AtsPosting(_TITLE, f"{source}/18029bf1-33bb-4a81-83b8-8ddf44e5da91"),
+        AtsPosting(_TITLE, f"{source}/18029bf1-33bb-4a81-83b8-8ddf44e5da92", listing_board=source),
+    ])
+    [entry] = panel.remaining("r", [])
+    assert entry["url"].endswith("da92")
 
 
 def test_a_recent_verified_date_can_back_an_opening_without_application_keywords():
@@ -281,7 +331,7 @@ def test_same_title_in_two_eligible_locations_and_deduplication_by_ordinary_link
     def opening(i, place, title=_TITLE):
         return AtsPosting(title, f"{_HOST}/acme/jobs/{i}", location=place)
     panel = _panel(leads=[{"company": "Acme", "title": _ML}])
-    panel.collect("greenhouse:acme", [_known()], [
+    panel.collect(_seed(), [_known()], [
         opening(4400, "City A"), opening(4401, "City B"),
         opening(4402, "City C"), opening(4402, "City C", "Repeated link"),
     ])
@@ -317,22 +367,24 @@ def test_known_link_does_not_hide_another_requisition_at_the_same_place(old_firs
     known = _known(url=f"{_HOST}/acme/jobs/4000")
     misses = [AtsPosting(_TITLE, known.source_url), AtsPosting(_TITLE, _URL)]
     panel = _panel("greenhouse:acme")
-    panel.collect("greenhouse:acme", [_known()], misses if old_first else misses[::-1])
+    panel.collect(_seed(), [_known()], misses if old_first else misses[::-1])
     assert [r["url"] for r in panel.remaining("r", [known])] == [_URL]
 
 
 @pytest.mark.parametrize("ordinary_first", [True, False])
-def test_an_exact_same_batch_duplicate_preserves_the_request_and_first_position(board, ordinary_first):
+@pytest.mark.parametrize("ordinary_host", [_HOST, "https://boards.greenhouse.io"])
+def test_a_duplicate_keeps_the_request_and_first_position(board, ordinary_first, ordinary_host):
     seen, pages = board
     run_id = _begin_board()
     [option] = sweep.sweep_run(run_id, suggest_titles=True)["title_options"]
-    rows = [{"url": _URL}, {"title_choice": option["title_choice"]}]
+    rows = [{"url": _URL.replace(_HOST, ordinary_host)}, {"title_choice": option["title_choice"]}]
     pages[_URL] = _page("Acme", _TITLE)
     path = _choose(run_id, *(rows if ordinary_first else rows[::-1]))
     preview = sweep.extend_run(run_id, path, preview=True)
     assert preview["duplicates"] == 1
     [chosen] = preview["selected"]
     assert chosen["row"] == (2 if ordinary_first else 1) and chosen["review_role"]
+    assert chosen["host"] == "job-boards.greenhouse.io"
     result = sweep.extend_run(run_id, path)
     assert result["added"] == 1 and result["new_for_review"] == 1
     assert seen.count(_URL) == 1

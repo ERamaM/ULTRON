@@ -644,16 +644,19 @@ class _BoardMatcher:
     per_seed: int
     claims: object
 
-    def __call__(self, seed, group: str, postings: list, *, misses: list | None = None) -> tuple[dict, list[CandidateUrl]]:
+    def __call__(
+        self, seed, group: str, postings: list, *, panel: BoardOptions | None = None,
+    ) -> tuple[dict, list[CandidateUrl]]:
         """Return the board's report row and the candidates of its first ``per_seed`` matching postings."""
         scope = self.scope
         vocabulary = self.titles.vocabulary
         title_vocabulary = self.titles.title_vocabulary
         kept = []
+        misses = []
         for posting in postings:
             coarse_match = passes_coarse_prefilter(posting, title_vocabulary=title_vocabulary, vocabulary=vocabulary)
             if not (coarse_match or self.titles.matches_board_alias(posting.title)):
-                if misses is not None:
+                if panel is not None:
                     misses.append(posting)
                 continue
             if not is_clearly_ineligible_at_discovery(
@@ -678,7 +681,10 @@ class _BoardMatcher:
                   "listed": len(postings), "matched": len(kept), "cut": max(0, len(kept) - self.per_seed)}
         unverified = is_unconfirmed_board(seed, self.claims)
         rows = [posting_candidate(seed, posting, unverified_employer=unverified) for _, posting in kept[:self.per_seed]]
-        return report, [row for row in rows if row is not None]
+        matches = [row for row in rows if row is not None]
+        if panel is not None and not unverified:
+            panel.collect(seed, matches, misses)
+        return report, matches
 
 
 def _saved_demand(out_dir: Path) -> frozenset[str]:
@@ -767,10 +773,7 @@ def discover_ats(run_id: str, *, options: list[dict] | None = None) -> dict:
         if outcome.postings is None:
             continue
         postings = [clean_posting(p) for p in outcome.postings]
-        misses = [] if panel else None
-        report, board_candidates = match(seed, group, postings, misses=misses)
-        if panel and misses:
-            panel.collect(report["seed_key"], board_candidates, misses)
+        report, board_candidates = match(seed, group, postings, panel=panel)
         board_report.append(report)
         listings.append(listing_row(seed_key(seed), seed.company, [p.title for p in postings], profile, titles))
         for candidate in board_candidates:

@@ -23,7 +23,7 @@ from ultron.core.discovery.prefilter import is_clearly_ineligible_at_discovery
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.extractors.text import collapse_whitespace
 from ultron.core.job_identity import canonical_job_identity
-from ultron.core.models import CandidateUrl, ExtractedJob
+from ultron.core.models import AtsBoardSeed, CandidateUrl, ExtractedJob
 from ultron.core.ranker.final_rows import STALE_POSTING_DAYS
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import geo_scope, location_scope
@@ -99,24 +99,24 @@ class BoardOptions:
         self.excluded = location_scope(profile)["excluded_terms"]
         self.demand = demand
         self.names = {
-            key for row in leads if titles.matches(row.get("title") or "")
+            key for row in leads if titles.matches(row.get("title") or "") or titles.matches(row.get("demand_title") or "")
             for key in observed_company_keys(row.get("company") or "")
         }
         self.queues: deque[Iterator[_Opening]] = deque()
         self._known: set[str] = set()
 
-    def collect(self, board: str, candidates: list[CandidateUrl], misses: list[AtsPosting]) -> None:
-        """Use a name as a demand hint only after separate evidence of ownership on this exact board."""
-        if not misses or len(self.queues) >= MAX_OPTIONS:
+    def collect(self, seed: AtsBoardSeed, candidates: list[CandidateUrl], misses: list[AtsPosting]) -> None:
+        """Register a confirmed board, including one where all the job titles are unconventional."""
+        if not misses or len(self.queues) >= MAX_OPTIONS or not clean_text(seed.company):
             return
-        for item in candidates:
-            if item.unverified_employer or not item.ats_company:
-                continue
-            if board not in self.demand and not self.names.intersection(observed_company_keys(item.ats_company)):
-                return
-            if _usable(item.source_url, board):
-                self.queues.append(self._openings(board, item, misses))
-                return
+        board = ":".join(seed_identity(seed.ats, seed.board_identifier))
+        if board not in self.demand and not self.names.intersection(observed_company_keys(seed.company)):
+            return
+        sibling = next((item.source_url for item in candidates
+                        if not item.unverified_employer and _usable(item.source_url, board)), "")
+        if candidates and not sibling:
+            return
+        self.queues.append(self._openings(board, seed, sibling, misses))
 
     def _eligible(self, posting: AtsPosting) -> bool:
         title = posting.title
@@ -128,7 +128,9 @@ class BoardOptions:
             posting, geo=self.geo, remote_required=self.remote, excluded_location_terms=self.excluded,
         )
 
-    def _openings(self, board: str, candidate: CandidateUrl, misses: list[AtsPosting]) -> Iterator[_Opening]:
+    def _openings(
+        self, board: str, seed: AtsBoardSeed, sibling: str, misses: list[AtsPosting],
+    ) -> Iterator[_Opening]:
         seen: set[tuple[str, str]] = set()
         for posting in misses:
             location = clean_text(" | ".join(x for x in (posting.location, posting.remote_hint) if x))
@@ -136,13 +138,13 @@ class BoardOptions:
             if key in seen or not _short(location) or not self._eligible(posting):
                 continue
             url = _posting_link(posting, board)
-            if not _usable(url, board) or not matches_listing_source(candidate, posting):
+            if not _usable(url, board) or not matches_listing_source(seed, posting, sibling):
                 continue
             identity = canonical_job_identity(url).identity_key
             if identity not in self._known:
                 self._known.add(identity)
                 seen.add(key)
-                yield _Opening(url, candidate.ats_company, posting.title, location)
+                yield _Opening(url, clean_text(seed.company), posting.title, location)
 
     def remaining(self, run_id: str, prior: list[CandidateUrl | dict]) -> list[dict]:
         """Exclude all ordinary candidates before limiting the menu, irrespective of board order."""

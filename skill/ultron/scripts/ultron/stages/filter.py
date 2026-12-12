@@ -171,7 +171,7 @@ def states_no_remote_work(job: ExtractedJob) -> bool:
     return not (has_remote_work_hint(text) or find_terms(text, WORK_FROM_HOME_TERMS))
 
 
-def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
+def outside_profile_scope(job: ExtractedJob, criteria: dict | None, *, explicit_limit: bool = False) -> bool:
     """Whether the posting is outside the profile's place scope for an agent keep: limited to a country outside the
     profile's homes and open regions, read from its location fields as finalize reads them (``stages.finalize``), or
     open only across regions that hold no preferred place (``names_only_regions_outside_scope``).
@@ -183,16 +183,18 @@ def outside_profile_scope(job: ExtractedJob, criteria: dict | None) -> bool:
     remote roles in Madrid, Warsaw, Gurugram or Kyiv (applicant country Ukraine) of that profile: a posting whose
     places, applicant locations included, all lie on other continents is outside too (``names_only_places_outside_scope``),
     unless its fields list many countries, which finalize reads as open (``names_open_country_list``).
+    An explicit applicant restriction is binding even if it enumerates many countries.
     """
     remote_job = is_full_remote_only(job.remote_text, job.body_text, job.title)
+    open_list = not explicit_limit and names_open_country_list(job.location, job.remote_text)
     if (names_only_regions_outside_scope(job.location, job.remote_text, criteria)
             or names_only_emea_regions_outside_scope(job.location, job.remote_text, criteria)
             or (names_only_places_outside_scope(job.location, job.remote_text, job.applicant_locations, criteria)
-                and not names_open_country_list(job.location, job.remote_text))):
+                and not open_list)):
         return not (remote_job and body_states_open_eligibility(job.body_text, criteria))
     limited = other_country_restriction(job.location, job.remote_text, criteria, job.body_text,
                                         remote_job=remote_job, body_lifts=False)
-    if not limited or names_open_country_list(job.location, job.remote_text):
+    if not limited or open_list:
         return False
     if remote_job and body_states_open_eligibility(job.body_text, criteria):
         return False
@@ -385,7 +387,7 @@ def _alternative_scope(job: ExtractedJob, criteria: dict | None) -> bool:
         restriction = job.model_copy(update={
             "location": limit, "remote_text": "", "body_text": "", "applicant_locations": "",
         })
-        if outside_profile_scope(restriction, criteria):
+        if outside_profile_scope(restriction, criteria, explicit_limit=True):
             return False
     if not profile_home_places(criteria) or is_full_remote_only(job.remote_text, job.body_text, job.title):
         return True

@@ -150,10 +150,9 @@ class Batch:
             item = existing.model_copy(update={"query_bucket": "extension"})
         elif key in seen:
             self.counts["duplicates"] += 1
-            if (not review_role or key in self.rechecks or key in self.role_reviews
-                    or key not in self.links or self.links[key].normalized_url != item.normalized_url):
+            if not review_role or key in self.rechecks or key in self.role_reviews or key not in self.links:
                 return
-            # Keep the original place in the batch, but preview the row that can reproduce the nomination.
+            # Equivalent URLs can be on different public hosts. Replace the entire row, including its host.
         seen.add(key)
         self.links[key] = item
         self.positions[key] = position

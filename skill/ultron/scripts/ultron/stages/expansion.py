@@ -305,19 +305,30 @@ def demanded_feed_hints(rows: list, profile: Mapping[str, Any] | None,
     return kept, len(rows) - len(kept)
 
 
-def record_aggregator_employers(out_dir: Path, hit_titles: Mapping[str, str]) -> int:
-    """Add the ``{employer name: hit title}`` of aggregator hits to ``AGGREGATOR_EMPLOYERS_FILE``; how many are new.
-
-    Names are kept once (case ignored), in first-seen order, with the first title seen.
-    """
+def record_aggregator_employers(
+    out_dir: Path, hit_titles: Mapping[str, str], *, demand: Mapping[str, str] | None = None,
+) -> int:
+    """Keep the original verification order and first title, plus one later sign of role demand per name."""
     path = out_dir / AGGREGATOR_EMPLOYERS_FILE
     rows = runs.read_jsonl(path)
-    seen = {str(row.get("company") or "").casefold() for row in rows}
-    new = [{"company": name, "title": title} for name, title in hit_titles.items()
-           if name and name.casefold() not in seen]
-    if new:
-        runs.append_jsonl(path, new)
-    return len(new)
+    original = len(rows)
+    seen = {str(row.get("company") or "").casefold(): row for row in rows}
+    changed = False
+    for name, title in hit_titles.items():
+        key = name.casefold()
+        if not key:
+            continue
+        if key not in seen:
+            seen[key] = {"company": name, "title": title}
+            rows.append(seen[key])
+        row = seen[key]
+        hint = (demand or {}).get(key)
+        if hint and hint != row.get("title") and not row.get("demand_title"):
+            row["demand_title"] = hint
+            changed = True
+    if changed or len(rows) > original:
+        runs.write_jsonl(path, rows)
+    return len(rows) - original
 
 
 def aggregator_lead_rows(profile_slug: str, out_dir: Path, tried: Iterable[str]) -> list[dict]:

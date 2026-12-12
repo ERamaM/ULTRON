@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ultron.core.ats.clients.base import UNCHECKED_ERRORS, AtsHTTPClient, AtsPosting, regional_failure
+from ultron.core.ats.clients.base import (
+    UNCHECKED_ERRORS,
+    AtsHTTPClient,
+    AtsPosting,
+    regional_failure,
+    unique_listing_urls,
+)
 from ultron.core.extractors.text import html_to_text
 
 _BARE_REMOTE = frozenset({"remote", "fully remote", "remote - anywhere", "remote position"})
@@ -30,8 +36,10 @@ def _iso_date(created_at: object) -> str | None:
         return None
 
 
-def _lever_payload(board_identifier: str, timeout: int, client: AtsHTTPClient) -> tuple[list | None, list[Exception]]:
-    """``(jobs, failures)`` of one board token: ``jobs`` is ``None`` when every host failed."""
+def _lever_payload(
+    board_identifier: str, timeout: int, client: AtsHTTPClient,
+) -> tuple[list | None, list[Exception], str]:
+    """``(jobs, failures, public board)`` of one board token: ``jobs`` is ``None`` when every host failed."""
     # EU-resident boards live on api.eu.lever.co; retry there when the
     # primary host errors or returns an empty list.
     jobs: list | None = None
@@ -47,8 +55,9 @@ def _lever_payload(board_identifier: str, timeout: int, client: AtsHTTPClient) -
             continue
         jobs = payload if isinstance(payload, list) else []
         if jobs:
-            break
-    return jobs, failures
+            board = f"https://{host.replace('api.', 'jobs.', 1)}/{board_identifier}"
+            return jobs, failures, board
+    return jobs, failures, ""
 
 
 def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTTPClient) -> list[AtsPosting]:
@@ -57,11 +66,11 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
     Lever matches board tokens case-sensitively ("Osmind" lists a board that "osmind" does not find). A token with
     upper-case letters that finds nothing on either host is tried once more in lower case, the form most boards use.
     """
-    jobs, failures = _lever_payload(board_identifier, timeout, client)
+    jobs, failures, board = _lever_payload(board_identifier, timeout, client)
     if not jobs and board_identifier != board_identifier.lower():
-        lower_jobs, lower_failures = _lever_payload(board_identifier.lower(), timeout, client)
+        lower_jobs, lower_failures, lower_board = _lever_payload(board_identifier.lower(), timeout, client)
         if lower_jobs or jobs is None:
-            jobs, failures = lower_jobs, failures + lower_failures
+            jobs, failures, board = lower_jobs, failures + lower_failures, lower_board
     if jobs is None:
         # Transport failure on every host is an error; a board that simply had
         # no postings (jobs == []) falls through and returns an empty list.
@@ -69,6 +78,7 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
             raise regional_failure(failures)
         return []
 
+    unique = unique_listing_urls(jobs, "hostedUrl")
     output: list[AtsPosting] = []
     for job in jobs:
         if not isinstance(job, dict):
@@ -93,6 +103,7 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
                 posted_at=posted_at,
                 raw_payload=job,
                 description=_lever_text(job),
+                listing_board=board if apply_url in unique else "",
             )
         )
     return output
@@ -101,7 +112,8 @@ def fetch_lever_jobs(board_identifier: str, timeout: int = 20, *, client: AtsHTT
 def _lever_text(job: dict) -> str:
     """The plain text of a Lever posting: its description and its lists (requirements, responsibilities)."""
     parts = [str(job.get("descriptionPlain") or "")]
-    for item in job.get("lists") or []:
+    sections = job.get("lists")
+    for item in sections if isinstance(sections, list) else ():
         if isinstance(item, dict):
             parts.append(str(item.get("text") or ""))
             parts.append(html_to_text(str(item.get("content") or "")))

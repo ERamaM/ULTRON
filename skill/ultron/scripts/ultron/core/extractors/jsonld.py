@@ -312,6 +312,17 @@ def _description_node(
     return matches[0]
 
 
+def matches_empty_board_posting(html: str, page_url: str, title: str, company: str) -> bool:
+    """Check that any JSON-LD belongs to this board vacancy and contains no competing description."""
+    if "application/ld+json" not in html.lower():
+        return True
+    node = _description_node(BeautifulSoup(html, "html.parser"), page_url, title, vendor_detail=True)
+    if not node or node.get("description") or node.get("url") not in (None, "", page_url):
+        return False
+    employer = _extract_company_from_jobposting(node)
+    return same_text(_schema_text(node.get("title")), title) and (not employer or same_text(employer, company))
+
+
 def verified_description(
     soup: BeautifulSoup, page_url: str, title: str, *, vendor_detail: bool = False,
 ) -> str:

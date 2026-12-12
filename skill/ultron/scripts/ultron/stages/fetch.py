@@ -62,6 +62,7 @@ from ultron.stages.board_listing import (
     board_listing_job,
     listed_job,
     reads_job_api,
+    recover_listing_body,
 )
 from ultron.stages.feed_listing import feed_listing_job
 from ultron.stages.fetch_order import fetch_order
@@ -737,6 +738,9 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
                                    "status": status})
     if not enriched:
         job = recover_structured_body(page, job)
+        recovered = recover_listing_body(candidate, page, job)
+        if recovered is not job:
+            return PostingFetch(job=recovered, ats_fingerprint=True)
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
     if not enriched and is_bodiless_workday_posting(url, job):
@@ -779,15 +783,17 @@ def _posting_row(candidate: CandidateUrl, job: ExtractedJob, identity: str, *, a
             "job": job.model_dump(mode="json"), "identity_key": identity, "ats_fingerprint": ats_fingerprint}
 
 
-def _listed_posting_row(candidate: CandidateUrl, identity: str, allowed_domains: list[str]) -> dict | None:
+def _listed_posting_row(
+    candidate: CandidateUrl, identity: str, allowed_domains: list[str], *, allow_fallback: bool = False,
+) -> dict | None:
     """The posting row of a candidate its listing fully described (no request), else ``None``.
 
-    Greenhouse supplies board listings. Himalayas and Teaching Vacancies supply feed listings without an ATS
+    Greenhouse, Lever and Ashby supply board listings. Himalayas and Teaching Vacancies supply feeds without an ATS
     fingerprint (``stages.feed_listing``).
     """
     if (job := feed_listing_job(candidate)) is not None:
         return _posting_row(candidate, job, identity, ats_fingerprint=False)
-    job = board_listing_job(candidate)
+    job = board_listing_job(candidate, allow_fallback=allow_fallback)
     if job is None:
         return None
     job.apply_url = resolve_apply_url(candidate, job.apply_url, None, allowed_domains)
@@ -836,6 +842,9 @@ def fetch(run_id: str) -> dict:
     errors: list[dict] = []
     skipped_hosts: set[str] = set()
     skipped_vendors: set[str] = set()
+    # Resolve unrequested board rows only after every other source has had its ordinary turn, including paused
+    # vendors. Keep each original error unless a valid listing actually fits into a spare slot.
+    skipped_listings: dict[int, tuple[CandidateUrl, str]] = {}
     budget_spent = nav_stopped = False
     attempted = nav_failures = 0
     while queue:
@@ -851,7 +860,11 @@ def fetch(run_id: str) -> dict:
             resumed += 1
             (postings if "posting" in previous else errors).append(previous.get("posting") or previous["error"])
             continue
-        if (listed := _listed_posting_row(candidate, identity, allowed_domains)) is not None:
+        # Reusing a Lever page early could displace another source when the queue exceeds the page cap.
+        direct = (candidate.matched_vendor != "lever" or not candidate.board_text
+                  or (len(unique) <= max_pages and "lever" not in client.vendors_blocked()
+                      and client.vendor_allowance("lever") != 0))
+        if direct and (listed := _listed_posting_row(candidate, identity, allowed_domains)) is not None:
             # The board listing already gave the posting: no request, so no budget or failure stop applies.
             postings.append(listed)
             fetch_progress.record_posting(out_dir, checkpoint, listed)
@@ -866,12 +879,15 @@ def fetch(run_id: str) -> dict:
             errors.append({"url": url, "error": "skipped_host_budget_exhausted"})
             continue
         if (vendor := client.vendor_for(candidate.domain)) in skipped_vendors:
+            if vendor == candidate.matched_vendor and candidate.board_text:
+                skipped_listings[len(errors)] = (candidate, identity)
             errors.append({"url": url, "error": "skipped_vendor_budget_exhausted", "vendor": vendor})
             slots -= 1
             continue
         if identity in deferred:
             _wait_out_pause(client, vendor, waited)
         attempted += 1
+        requests_before = client.requests_made
         try:
             result = fetch_posting(candidate, client, allowed_domains,
                                    successfactors_pages=successfactors_pages, robots=robots)
@@ -892,6 +908,10 @@ def fetch(run_id: str) -> dict:
                 errors.append({"url": url, "error": f"host_budget_exhausted: {exc.host}"})
             elif exc.scope == "vendor":
                 skipped_vendors.add(exc.vendor)
+                # Rejections during a redirect or retry may follow a response from the posting page.
+                if (exc.vendor == vendor == candidate.matched_vendor and candidate.board_text
+                        and client.requests_made == requests_before):
+                    skipped_listings[len(errors)] = (candidate, identity)
                 errors.append({"url": url, "error": f"vendor_budget_exhausted: {exc.vendor}", "vendor": exc.vendor})
                 slots -= 1
             else:
@@ -909,6 +929,16 @@ def fetch(run_id: str) -> dict:
             continue
         postings.append(_posting_row(candidate, result.job, identity, ats_fingerprint=result.ats_fingerprint))
         fetch_progress.record_posting(out_dir, checkpoint, postings[-1])
+
+    recovered: set[int] = set()
+    for index, (candidate, identity) in skipped_listings.items():
+        if slots >= max_pages:
+            break
+        if (listed := _listed_posting_row(candidate, identity, allowed_domains, allow_fallback=True)) is not None:
+            postings.append(listed)
+            recovered.add(index)
+            slots += 1
+    errors = [error for index, error in enumerate(errors) if index not in recovered]
 
     runs.invalidate_stages(run_id, "fetch", "filter", "evaluate", "finalize")
     (out_dir / "evaluations.jsonl").unlink(missing_ok=True)

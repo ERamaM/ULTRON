@@ -605,7 +605,7 @@ def posting_candidate(seed, posting, *, search_pass: str = "",
         matched_vendor=seed.ats,
         search_pass=search_pass,
         provider_job_key=posting.provider_job_key,
-        **board_listing_fields(seed.ats, posting),
+        **board_listing_fields(seed.ats, posting, seed.board_identifier),
     )
 
 

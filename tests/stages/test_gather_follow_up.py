@@ -51,7 +51,8 @@ def environment(tmp_path, monkeypatch):
     def page(request):
         url = str(request.url)
         calls["requests"].append(url)
-        return httpx.Response(calls["extra_status"] if url == EXTRA else 200, text=EMPLOYER_PAGE)
+        page = calls.get("pages", {}).get(url, EMPLOYER_PAGE)
+        return httpx.Response(calls["extra_status"] if url == EXTRA else 200, text=page)
 
     http_factory.set_test_overrides(
         transport=httpx.MockTransport(page), resolver=lambda _h, _p: ["93.184.216.34"],
@@ -368,3 +369,50 @@ def test_follow_up_never_repeats_a_phrase_on_a_second_provider(monkeypatch, mode
     assert result.queries_run == 2 and calls == [([QUERY, VARIANT], 123)]
     with pytest.raises(ValueError):
         cascade.search_phrases([QUERY], "multi", deadline=123)
+
+
+def test_local_pages_preserve_web_allowance_and_prevent_repeated_reads(environment, capsys):
+    environment["urls"] = [EMPLOYER, EXTRA]
+    environment["pages"] = {EXTRA: EMPLOYER_PAGE.replace("Example Org", "Cedar")}
+    a = invoke(capsys, [*GATHER, "--limit", "1"])
+    assert a["returned"] == 1 and a["inspected"]["ranked"] == 2
+    before = environment["requests"].copy()
+    environment["ready"] = False
+    b = invoke(capsys, [*GATHER, "--more"])
+    assert b["returned"] == 1 and b["requests"] == b["pending_open"] == 0
+    assert {a["dossiers"][0]["url"], b["dossiers"][0]["url"]} == {EMPLOYER, EXTRA}
+    assert environment["requests"] == before and environment["queries"] == [FIRST]
+    environment["ready"] = True
+    c = invoke(capsys, [*GATHER, *FLAGS])
+    assert c["web_search"]["already_delivered"] == 2
+    assert environment["requests"] == before and environment["queries"] == [FIRST, QUERY]
+    assert invoke(capsys, [*GATHER, "--more"])["returned"] == 0
+    invoke(capsys, [*GATHER, *FLAGS], success=False)
+
+
+def test_follow_up_can_be_paged_once_and_respects_the_shortlist_cap(environment, capsys, monkeypatch):
+    from ultron.toolkit import gather_more
+
+    monkeypatch.setattr(gather_more, "MAX_ROWS", 3)
+    invoke(capsys, GATHER)
+    environment["urls"] = [EXTRA, EXTRA + "1", EXTRA + "2"]
+    environment["pages"] = {url: EMPLOYER_PAGE.replace("Example Org", f"Other {n}")
+                            for n, url in enumerate(environment["urls"])}
+    early = invoke(capsys, [*GATHER, *FLAGS, "--limit", "1"])
+    assert early["returned"] == 1 and early["inspected"]["ranked"] == 3
+    more = invoke(capsys, [*GATHER, "--more"])
+    assert more["returned"] == 1 and more["pending_open"] == 0
+    assert early["dossiers"][0]["id"] != more["dossiers"][0]["id"]
+    invoke(capsys, [*GATHER, *FLAGS], success=False)
+    assert environment["queries"] == [FIRST, QUERY]
+    assert len(environment["requests"]) == 4
+
+
+def test_local_page_can_fill_the_shortlist_before_a_web_follow_up(environment, capsys, monkeypatch):
+    from ultron.toolkit import gather_more
+
+    monkeypatch.setattr(gather_more, "MAX_ROWS", 1)
+    invoke(capsys, GATHER)
+    assert invoke(capsys, [*GATHER, "--more", "--new-search"], success=False)["error"] == "invalid_input"
+    assert "save" in invoke(capsys, [*GATHER, *FLAGS], success=False)["detail"]
+    assert environment["queries"] == [FIRST]

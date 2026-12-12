@@ -44,6 +44,8 @@ TOOLS: list[dict[str, Any]] = [
             "profile": PROFILE,
             "query": {"type": "string", "description": "an additional role query for the profile"},
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
+            "more": {"type": "boolean", "description": "Next open dossiers from the same gather without requests. "
+                     "Use only with profile, limit, compact and detail."},
             "follow_up": {
                 "type": "array", "minItems": 1, "maxItems": MAX_FOLLOW_UP, "uniqueItems": True,
                 "items": {"type": "string", "minLength": 1, "maxLength": MAX_PHRASE_LENGTH},
@@ -151,7 +153,7 @@ def _profile(arguments: dict) -> str:
 
 
 def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
-    allowed = {"profile", "query", "follow_up", "limit", "max_queries", "web_provider",
+    allowed = {"profile", "query", "follow_up", "more", "limit", "max_queries", "web_provider",
                "new_only", "detail", "allow_fallback", "compact"}
     if "follow_up" in arguments and not isinstance(arguments["follow_up"], list):
         raise ToolInputError("follow_up must be a list")
@@ -166,9 +168,9 @@ def _gather(arguments: dict, budget: VendorBudget | None) -> dict:
     limit, max_queries = arguments.get("limit", DEFAULT_LIMIT), arguments.get("max_queries", DEFAULT_QUERIES)
     if any(type(value) is not int for value in (limit, max_queries)):
         raise ToolInputError("limit and max_queries must be integers")
-    flags = {key: arguments.get(key, False) for key in ("new_only", "detail", "allow_fallback", "compact")}
+    flags = {key: arguments.get(key, False) for key in ("new_only", "detail", "allow_fallback", "compact", "more")}
     if any(not isinstance(value, bool) for value in flags.values()):
-        raise ToolInputError("new_only, detail, allow_fallback and compact must be booleans")
+        raise ToolInputError("new_only, detail, allow_fallback, compact and more must be booleans")
     return gather_candidates(_profile(arguments), query, limit=limit, max_queries=max_queries,
                              follow_up=arguments.get("follow_up"),
                              web_provider=arguments.get("web_provider"), select_response=compact_gather,

@@ -35,6 +35,13 @@ from ultron.toolkit.aggregators import lookup_query, matches_lookup
 from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.evidence_cache import confirmed_closures, recent_gather_rows
 from ultron.toolkit.feed_dossiers import Catalog
+from ultron.toolkit.gather_more import (
+    ReviewPool,
+    blocked_by_memory,
+    more_candidates,
+    remaining_limit,
+    watch_matches,
+)
 from ultron.toolkit.gather_session import (
     GatherBatch,
     begin_batch,
@@ -57,7 +64,6 @@ from ultron.toolkit.search import (
     SourceDiscovery,
     discover_sources,
     flag_memory,
-    listed_cache_row,
     mark_watch_served,
     profile_for_query,
 )
@@ -69,10 +75,6 @@ MAX_COMPANY_PROBES = 20
 MAX_LOOKUPS = 8
 DISCOVERY_SECONDS = 28.0
 TOTAL_SECONDS = 60.0
-
-
-def _blocked(memo: str, *, new_only: bool) -> bool:
-    return memo in {"rejected", "applied"} or (new_only and memo != "new")
 
 
 def _identity(url: str, aliases: dict[str, str] | None = None) -> str:
@@ -151,26 +153,8 @@ def _inherit_sources(rows: list[dict], by_url: dict[str, dict]) -> None:
                 row["found_at"] = origin["url"]
 
 
-def _persist(profile: str, returned: list[dict], caches: list[dict], boards: set[str]) -> None:
-    cache = {(row["identity_key"], row["status"], normalize_url(row["url"])): row for row in caches}
-    rows = []
-    for dossier in returned:
-        key = (dossier["id"], dossier["status"], normalize_url(dossier["url"]))
-        row = cache.get(key)
-        if row is not None and dossier.get("listing_url"):
-            row = {**row, "listing_url": dossier["listing_url"]}  # the credited source it was found on
-            row = with_application_link(row, dossier.get("application_url") or dossier["url"], dossier["listing_url"])
-        rows.append(row if row is not None else listed_cache_row(dossier, boards))
-    cache_postings(profile, rows)
-
-
 def _mark_gather_watch(profile: str, returned: list[dict], candidates: list[dict]) -> None:
-    watched = [row for row in returned if row.get("source") == "watch" or row.get("listing_url")]
-    returned_ids = {row["id"] for row in watched}
-    returned_urls = {normalize_url(row.get("found_at") or row["url"]) for row in watched}
-    originals = [row for row in candidates if row["source"] == "watch"
-                 and (row["id"] in returned_ids or normalize_url(row["url"]) in returned_urls)]
-    mark_watch_served(profile, originals, origin="gather")
+    mark_watch_served(profile, watch_matches(returned, candidates), origin="gather")
 
 
 def _inspect_lookups(
@@ -253,7 +237,25 @@ def _reviewable(profile_slug: str, rows: list[dict], eligible: list[dict],
     verified.extend(row for row in eligible if row["status"] == "listed" and row["id"] not in blocked_ids
                     and row["url"] not in blocked_urls and _canonical(row))
     flag_memory(profile_slug, verified)
-    return [row for row in verified if not batch.shown(row) and not _blocked(row["memory"], new_only=batch.new_only)]
+    return [row for row in verified if not batch.shown(row) and not blocked_by_memory(row["memory"], new_only=batch.new_only)]
+
+
+def _supplement(profile_slug: str, catalog: Catalog, readings: _Readings, ranked: list[dict],
+                ranker: LexicalRanker, new_only: bool) -> tuple[list[dict], int]:
+    additions = catalog.eligible(readings.caches, ranked)
+    comparisons = catalog.eligible(readings.caches, ranked, comparison_only=True)
+    if not additions and not comparisons:
+        return [], 0
+    supplement = [item.dossier for item in additions]
+    reviewed = supplement + [item.dossier for item in comparisons]
+    flag_memory(profile_slug, reviewed)
+    allowed = [d for d in reviewed if not blocked_by_memory(d["memory"], new_only=new_only)]
+    ordinary = [d for d in supplement if not blocked_by_memory(d["memory"], new_only=new_only)]
+    if ordinary:
+        ranked.extend(ranker.review_order(ordinary))
+    readings.caches.extend(item.cache for item in additions + comparisons)
+    readings.rows.extend(supplement)
+    return allowed, len(supplement) - len(ordinary)
 
 
 class SearxngUnavailableError(RuntimeError):
@@ -314,27 +316,53 @@ def _queries(profile: dict, query: str, limit: int, mode: str, follow_up: list[s
     return follow_up_queries(follow_up, limit)
 
 
+def _inspection_counts(readings: _Readings, catalog: Catalog, skipped: int, ranked: int, limit: int) -> dict:
+    counts = Counter(row["status"] for row in readings.rows)
+    inspected = {status: counts[status] for status in ("open", "listed", "closed", "failed", "unresolved_aggregator")}
+    if catalog.by_identity:
+        inspected["feed_read"] = len(catalog.by_identity)
+        inspected["closed"] += sum(item.dossier["status"] == "closed" for item in catalog.by_identity.values())
+    inspected["failed"] += counts["unusable"] + counts["rejected"]
+    inspected["unresolved_aggregator"] = len(readings.unresolved)
+    inspected.update(attempted=readings.attempted,
+                     skipped_memory=skipped + counts["skipped_memory"],
+                     requests=readings.requests, ranked=ranked,
+                     candidate_limit_omitted=max(0, ranked - limit))
+    return inspected
+
+
+def _provider(mode: str, docker: dict, allow_fallback: bool) -> str:
+    if docker.get("json_healthy") is False:
+        return "ddg"
+    if mode == "auto" and not allow_fallback:
+        return "searxng"
+    return mode
+
+
 def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAULT_LIMIT,
                       max_queries: int = DEFAULT_QUERIES, web_provider: str | None = None,
                       new_only: bool = False, detail: bool = False, allow_fallback: bool = False,
                       preset: str = presets.DEFAULT_PRESET, follow_up: list[str] | None = None,
-                      select_response: Callable[[dict], dict] | None = None,
+                      more: bool = False, select_response: Callable[[dict], dict] | None = None,
                       vendor_budget: VendorBudget | None = None, compact: bool = False) -> dict:
     """Cache ranked dossiers and mark only the watch postings selected for the response as served."""
     if not 1 <= limit <= MAX_LIMIT or not 1 <= max_queries <= MAX_QUERIES:
         raise ValueError("limit must be 1-100 and max_queries must be 1-40")
+    if more and (query or new_only or follow_up is not None or web_provider or allow_fallback
+                 or max_queries != DEFAULT_QUERIES):
+        raise ValueError("use more with the same profile and preset and only limit, compact or detail")
     run = run_context(profile_slug, preset)
+    if more:
+        return more_candidates(run, vendor_budget, limit, compact=compact, detail=detail, select_response=select_response)
     profile = run["profile_snapshot"]
     mode = provider_mode(web_provider)
     queries = _queries(profile, query, max_queries, mode, follow_up)
     batch = plan_batch(run, vendor_budget, queries, follow_up=follow_up is not None, new_only=new_only)
+    limit = remaining_limit(batch, limit)
     docker_status = _searxng_status(queries, mode, allow_fallback)
     budget = vendor_budget or load_vendor_budget(run)
     begin_batch(run, budget, batch)
-    if docker_status.get("json_healthy") is False:
-        mode = "ddg"
-    elif mode == "auto" and not allow_fallback:
-        mode = "searxng"
+    mode = _provider(mode, docker_status, allow_fallback)
     start = time.monotonic()
     gate = HostGate()
     web, sources = _discover(run, query, queries, mode, batch, detail=detail, gate=gate, budget=budget,
@@ -352,7 +380,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     already_delivered = pool_size - len(candidates)
     usable_web_urls = {normalize_url(row["url"]) for row in gather_links.web_candidates(web) if not row.get("needs_confirmation")}
     flag_memory(profile_slug, candidates, resolutions=catalog.routes)
-    eligible = [row for row in candidates if not _blocked(row["memory"], new_only=batch.new_only)]
+    eligible = [row for row in candidates if not blocked_by_memory(row["memory"], new_only=batch.new_only)]
     skipped = len(candidates) - len(eligible)
     ranker = LexicalRanker(profile, query=query)
     searx_enabled = (not batch.previous and web.provider_used in {"searxng", "multi"}
@@ -361,7 +389,7 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     targets = gather_links.target_plan(eligible, ranker, slots, catalog.routes, postings_only=bool(batch.previous))
 
     def skip(key: str) -> bool:
-        return batch.skip_identity(key) or _blocked(memory_flags(profile_slug, [key])[key], new_only=batch.new_only)
+        return batch.skip_identity(key) or blocked_by_memory(memory_flags(profile_slug, [key])[key], new_only=batch.new_only)
 
     deadline = start + TOTAL_SECONDS
     inspector = InspectionSession(run, detail, aliases, gate=gate, vendor_budget=budget,
@@ -371,41 +399,31 @@ def gather_candidates(profile_slug: str, query: str = "", *, limit: int = DEFAUL
     readings = _read_targets(inspector, targets, opened, sources, ranker, lookups=searx_enabled,
                              batch=batch, deadline=deadline)
     rows, caches = readings.rows, readings.caches
+    closed = []
     if batch.previous:
         recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)
-        cache_postings(profile_slug, confirmed_closures(rows, recent))
+        closed = confirmed_closures(rows, recent)
     safe = _reviewable(profile_slug, rows, eligible, inspector.detail_titles, batch)
-    ranked = ranker.review_order(safe)
-    additions = catalog.eligible(caches, ranked)
-    supplement = [item.dossier for item in additions]
-    if supplement:
-        flag_memory(profile_slug, supplement)
-        eligible_listings = [d for d in supplement if not _blocked(d["memory"], new_only=batch.new_only)]
-        skipped += len(supplement) - len(eligible_listings)
-        ranked.extend(ranker.review_order(eligible_listings))
-        caches.extend(item.cache for item in additions)
-        rows.extend(supplement)
-    returned = [{key: value for key, value in row.items() if key not in {"snippet", "kind"}}
-                for row in ranked[:limit]]
-    _persist(profile_slug, returned, caches, sources.boards)
+    pool = ReviewPool(sources, caches, cache)
+    allowed = pool.allowed(profile_slug, safe, batch)
+    skipped += len(safe) - len(allowed)
+    ranked = ranker.review_order(allowed)
+    eligible_listings, skipped_listings = _supplement(profile_slug, catalog, readings, ranked, ranker, batch.new_only)
+    skipped += skipped_listings
+    ranked = [pool.display(row) for row in ranked]
+    returned = ranked[:limit]
 
-    counts = Counter(row["status"] for row in rows)
-    usable_web = [row["id"] for row in safe if row.get("source") == "web" or row["url"] in usable_web_urls]
+    usable_web = [row["id"] for row in allowed if row.get("source") == "web" or row["url"] in usable_web_urls]
     metadata = web_coverage(web, docker_status, batch, usable_web, already_delivered)
-    inspected = {status: counts[status] for status in ("open", "listed", "closed", "failed", "unresolved_aggregator")}
-    if catalog.by_identity:
-        inspected["feed_read"] = len(catalog.by_identity)
-        inspected["closed"] += sum(item.dossier["status"] == "closed" for item in catalog.by_identity.values())
-    inspected["failed"] += counts["unusable"] + counts["rejected"]
-    inspected["unresolved_aggregator"] = len(readings.unresolved)
-    inspected.update(attempted=readings.attempted,
-                     skipped_memory=skipped + counts["skipped_memory"],
-                     requests=readings.requests, ranked=len(ranked),
-                     candidate_limit_omitted=max(0, len(ranked) - limit))
+    inspected = _inspection_counts(readings, catalog, skipped, len(ranked), limit)
     payload = {"profile": profile_slug, "queries": queries, "web_search": metadata, "sources": sources.sources,
                "inspected": inspected, "returned": len(returned), "dossiers": returned, "unresolved": readings.unresolved}
     response = select_evidence_response(payload, caches, profile, compact=compact, detail=detail,
                                         select_response=select_response)
-    save_gather_metadata(profile_slug, payload, response["dossiers"], batch=batch, web=web, usable=usable_web)
-    _mark_gather_watch(profile_slug, response["dossiers"], sources.dossiers)
+    delivered = response["dossiers"]
+    closures = [*inspector.closures, *(r for r in rows if r["status"] == "closed")]
+    selected, pending = pool.reserve(batch, ranked, allowed + eligible_listings, delivered, closures)
+    save_gather_metadata(profile_slug, payload, delivered, batch=batch, web=web, usable=usable_web,
+                         pending=pending, persist=lambda: cache_postings(profile_slug, closed + selected))
+    _mark_gather_watch(profile_slug, delivered, sources.dossiers)
     return response

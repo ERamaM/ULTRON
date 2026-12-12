@@ -11,6 +11,8 @@ from ultron.exports import xlsx
 from ultron.exports.html_report import render_html
 from ultron.stages import feeds, scout_verified
 from ultron.stages.scout_finds import web_candidate
+from ultron.toolkit import gather
+from ultron.toolkit.gather_more import evidence_rows
 
 GREENHOUSE = "https://boards.greenhouse.io/acme/jobs/4012345"
 REMOTIVE = "https://remotive.com/remote-jobs/software-dev/ml-engineer-1"
@@ -158,15 +160,11 @@ def test_xlsx_shows_the_source_and_its_listing():
     assert "listing_url" not in {column.field for column in xlsx._role_columns(xlsx._roles([_report_row()]))}
 
 
-def test_gather_carries_the_credited_listing_to_the_inspect_cache(monkeypatch):
-    from ultron.toolkit import gather
-
+def test_gather_carries_the_credited_listing_to_the_inspect_cache():
     rows = [{"url": GREENHOUSE, "found_at": REMOTIVE, "id": "k", "status": "open"}]
     gather._inherit_sources(rows, {REMOTIVE: {"url": REMOTIVE, "source": "Remotive"}})
     assert rows[0]["listing_url"] == REMOTIVE and rows[0]["source"] == "Remotive"
-    saved: list[dict] = []
-    monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
-    gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
+    saved = evidence_rows(rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
     assert saved[0]["listing_url"] == REMOTIVE
 
 
@@ -246,10 +244,9 @@ def test_shortlist_rows_take_the_application_link_only_from_the_cache():
     assert candidate.application_url == HICO and candidate.normalized_url == GREENHOUSE
 
 
-def test_gather_keeps_the_himalayas_link_from_dossier_to_cache(monkeypatch):
+def test_gather_keeps_the_himalayas_link_from_dossier_to_cache():
     from ultron.core.discovery.url_filter import normalize_url
     from ultron.core.web_search.models import WebSearchResult
-    from ultron.toolkit import gather
 
     dossier = {"id": "k", "url": HICO, "status": "listed", "listing_url": HICO_LISTING, "title": "ML",
                "company": "Hico", "source": "himalayas"}
@@ -258,20 +255,14 @@ def test_gather_keeps_the_himalayas_link_from_dossier_to_cache(monkeypatch):
     rows = [{"url": normalize_url(HICO), "found_at": HICO, "id": "k", "status": "open"}]
     gather._inherit_sources(rows, {HICO: {**dossier}})
     assert rows[0]["url"] == HICO and rows[0]["listing_url"] == HICO_LISTING
-    saved: list[dict] = []
-    monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
-    gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": normalize_url(HICO), "job": {}}],
-                    set())
+    saved = evidence_rows(rows, [{"identity_key": "k", "status": "open", "url": normalize_url(HICO), "job": {}}],
+                          set())
     assert saved[0]["url"] == HICO and saved[0]["listing_url"] == HICO_LISTING
 
 
-def test_gather_keeps_a_redirected_himalayas_link_beside_the_posting_read(monkeypatch):
-    from ultron.toolkit import gather
-
+def test_gather_keeps_a_redirected_himalayas_link_beside_the_posting_read():
     rows = [{"url": GREENHOUSE, "found_at": HICO, "id": "k", "status": "open"}]
     gather._inherit_sources(rows, {HICO: {"url": HICO, "listing_url": HICO_LISTING, "source": "himalayas"}})
     assert rows[0]["url"] == GREENHOUSE and rows[0]["application_url"] == HICO and rows[0]["found_at"] == HICO
-    saved: list[dict] = []
-    monkeypatch.setattr(gather, "cache_postings", lambda _profile, cached: saved.extend(cached))
-    gather._persist("p", rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
+    saved = evidence_rows(rows, [{"identity_key": "k", "status": "open", "url": GREENHOUSE, "job": {}}], set())
     assert saved[0]["url"] == GREENHOUSE and saved[0]["application_url"] == HICO

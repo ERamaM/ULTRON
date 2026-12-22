@@ -13,6 +13,7 @@ from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.profiles import store as profile_store
 from ultron.storage import runs
 from ultron.toolkit.gather import DEFAULT_QUERIES, SearxngUnavailableError, gather_candidates
+from ultron.toolkit.index_batch import DEFAULT_BATCH, MAX_BATCH, index_batch
 from ultron.toolkit.inspect import inspect_jobs
 from ultron.toolkit.mcp_server import serve
 from ultron.toolkit.search import DEFAULT_LIMIT, search_jobs
@@ -118,6 +119,15 @@ def _gather(args: argparse.Namespace) -> int:
     return 0
 
 
+def _index(args: argparse.Namespace) -> int:
+    if (code := _check(args.profile, args.preset)) is not None:
+        return code
+    if not 1 <= args.limit <= MAX_BATCH or args.offset < 0:
+        return fail("invalid_input", f"--limit accepts 1 to {MAX_BATCH} and --offset 0 or more")
+    emit(index_batch(args.profile, limit=args.limit, offset=args.offset, new_only=args.new_only, preset=args.preset))
+    return 0
+
+
 def _save(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
@@ -169,6 +179,14 @@ def register(subparsers) -> None:
     gather.add_argument("--detail", action="store_true", help="longer role excerpts")
     gather.add_argument("--preset", default=presets.DEFAULT_PRESET)
     gather.set_defaults(func=_gather)
+
+    index = subparsers.add_parser("index", help="postings of the public employer-board index with their text, best first")
+    index.add_argument("--profile", required=True)
+    index.add_argument("--limit", type=int, default=DEFAULT_BATCH, help=f"postings per batch (1-{MAX_BATCH})")
+    index.add_argument("--offset", type=int, default=0, help="start of the batch: next_offset of the previous one")
+    index.add_argument("--new-only", action="store_true", help="only postings the profile has never seen")
+    index.add_argument("--preset", default=presets.DEFAULT_PRESET)
+    index.set_defaults(func=_index)
 
     search = subparsers.add_parser("search", help="postings from the watch, watched boards and role job APIs")
     search.add_argument("--profile", required=True)

@@ -57,10 +57,14 @@ MAX_TERMS = 60
 MAX_TITLES = 3_000
 MAX_POSTINGS = 400
 MAX_PER_COMPANY = 8
-# Judging from the index opens no page, so a large employer may take more places there.
+# Judging from the index opens no page: it ranks many more postings by fit, and a large employer may take more places.
+MAX_POSTINGS_BROAD = 2_000
 MAX_PER_COMPANY_BROAD = 20
 # With this many postings in the profile's cities, on-site postings elsewhere in the country are left out.
 ENOUGH_IN_CITIES = 40
+_REMOTE_PLACE = "remote|home.?based|anywhere|worldwide"
+_REGION_PLACE = "europe|emea|latam|latin america|apac|global"
+_EUROPE_PLACE = "(^|[^a-z])(eu|eea|emea|europe)([^a-z]|$)"
 _WORD = re.compile(r"[a-z0-9+#]+")
 _FILLER = frozenset({"and", "the", "for", "of", "in", "de", "del", "la", "el", "los", "las", "y", "e", "und", "der",
                      "die", "et", "du", "des", "le", "senior", "sr", "mid", "level", "ii"})
@@ -130,7 +134,11 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
     if not groups or not (homes or countries or europe):
         return None
     may_be_remote = "is_remote IS NOT FALSE AND coalesce(workplace_type, '') NOT IN ('onsite', 'hybrid')"
-    says_remote = "(is_remote OR workplace_type = 'remote')"
+    # Some boards (Greenhouse) leave the remote fields empty and say it only in the location: "Remote - Europe".
+    says_remote = ("(is_remote OR workplace_type = 'remote' OR (is_remote IS NULL AND workplace_type IS NULL "
+                   f"AND (regexp_matches(lower(location), '{_REMOTE_PLACE}') "
+                   # A region alone is a remote job; "Milano, Europe, Italy" is an office.
+                   f"OR (country_iso IS NULL AND regexp_matches(lower(location), '{_REGION_PLACE}')))))")
     places, params = [], [list(EMPLOYER_SOURCES)]
     if homes:
         at_home = "list_contains(?, country_iso)"
@@ -142,7 +150,7 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
             in_region.append("list_contains(?, country_iso)")
             params.append(countries)
         if europe:
-            in_region.append("region = 'Europe'")
+            in_region.append(f"region = 'Europe' OR regexp_matches(lower(location), '{_EUROPE_PLACE}')")
         places.append(f"({says_remote} AND ({' OR '.join(in_region)}))")
     titles, words = _title_condition(groups)
     where = (f"list_contains(?, ats_type) AND is_stale IS NOT TRUE AND ({' OR '.join(places)}) AND ({titles})")
@@ -162,7 +170,8 @@ def family_rows(profile: Mapping[str, Any], titles: list[dict[str, Any]], *, bro
     matches = RoleFamilyTitles.from_profile(profile).matches
     criteria = profile.get("criteria") or {}
     # Excluded levels and roles would only use up the places of postings that fit.
-    excluded = (*((criteria.get("seniority") or {}).get("excluded_terms") or ()), *(criteria.get("exclusion_terms") or ()))
+    excluded = (*((criteria.get("seniority") or {}).get("excluded_terms") or ()), *(criteria.get("exclusion_terms") or ()),
+                *((profile.get("query_templates") or {}).get("exclusion_terms") or ()))
     verdicts: dict[str, bool | None] = {}
     kept, others = [], []
     for item in titles:
@@ -190,8 +199,8 @@ def _open_place(row: Mapping[str, Any]) -> bool:
 
 
 def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]], *,
-               per_company: int = MAX_PER_COMPANY) -> list[dict[str, Any]]:
-    """Feed rows of the best ``MAX_POSTINGS``: the profile's cities first, then its role family, then the newest, a few
+               per_company: int = MAX_PER_COMPANY, limit: int = MAX_POSTINGS) -> list[dict[str, Any]]:
+    """Feed rows of the best ``limit``: the profile's cities first, then its role family, then the newest, a few
     per employer."""
     matches = RoleFamilyTitles.from_profile(profile).matches
     cities = _home_cities(profile)
@@ -227,7 +236,7 @@ def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]], *
     enough = sum(not away for away, _row in chosen) >= ENOUGH_IN_CITIES
     if enough and not is_remote_required(profile.get("criteria")):
         chosen = [(away, row) for away, row in chosen if not away or _open_place(row)]
-    return [row for _away, row in chosen[:MAX_POSTINGS]]
+    return [row for _away, row in chosen[:limit]]
 
 
 def text_positions(rows: Iterable[dict[str, Any]]) -> list[int]:

@@ -65,6 +65,12 @@ def test_only_a_broad_search_adds_titles_outside_the_role_family():
     assert set(family_rows(ONSITE, titles, broad=True)) == {1, 2}
 
 
+def test_the_profiles_template_exclusions_apply_to_titles():
+    profile = {**ONSITE, "query_templates": {"exclusion_terms": ["remote"]}}
+    titles = [{"row": 1, "title": "Demand Planner"}, {"row": 2, "title": "Demand Planner Remote Tools"}]
+    assert family_rows(profile, titles, broad=True) == [1]
+
+
 def test_the_command_prints_a_batch_and_checks_its_range(snapshot, monkeypatch, capsys):  # noqa: F811
     from ultron.commands import toolkit
 

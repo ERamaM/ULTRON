@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core import presets
+from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.extractors.jsonld import valid_through_expired
 from ultron.core.feeds.open_index import SOURCE_ID
 from ultron.core.ranker.lexical import LexicalRanker
@@ -23,6 +24,7 @@ from ultron.toolkit.search import flag_memory, listed_cache_row, listed_row
 
 DEFAULT_BATCH = 60
 MAX_BATCH = 100
+MAX_RANKED = 600  # postings past this rank almost never fit
 
 
 def _with_text(dossier: dict, text: str, profile: dict) -> dict:
@@ -48,7 +50,10 @@ def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 
     eligible = {posting.apply_url for posting in location_matches(as_postings(rows), profile)}
     rows = [row for row in rows if row["url"] in eligible]
     by_url = {row["url"]: row for row in rows}
-    dossiers = LexicalRanker(profile).ordered([listed_row(row, SOURCE_ID) for row in rows])
+    in_family = RoleFamilyTitles.from_profile(profile).matches
+    # Words shared by many roles ("engineer") score as much as the role itself, so the role family comes first.
+    dossiers = sorted(LexicalRanker(profile).ordered([listed_row(row, SOURCE_ID) for row in rows]),
+                      key=lambda dossier: not in_family(dossier["title"]))[:MAX_RANKED]
     flag_memory(profile_slug, dossiers)
     if new_only:
         dossiers = [dossier for dossier in dossiers if dossier["memory"] == "new"]

@@ -13,6 +13,9 @@ posting's work mode is remote (``himalayas.WORK_MODE``) and its place list is on
 
 Teaching Vacancies supplies the description and deadline for every posting. Fetch uses those fields instead
 of requesting the public vacancy page, and the same filter checks the deadline before the ATS allowlist.
+
+The public employer-board index (``core.feeds.open_index``) supplies the text of postings whose page needs a browser.
+Every other posting it names is read on the employer's site, which also shows whether it is still open.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from ultron.core.extractors.jsonld import valid_through_expired
 from ultron.core.extractors.location_labels import explicit_work_location
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.feeds.himalayas import WORK_MODE
+from ultron.core.feeds.open_index import SOURCE_ID as OPEN_INDEX
 from ultron.core.feeds.teaching_vacancies import HOST as TEACHING_VACANCIES_HOST
 from ultron.core.feeds.teaching_vacancies import SOURCE_ID as TEACHING_VACANCIES
 from ultron.core.feeds.teaching_vacancies import is_teaching_vacancy_url
@@ -58,6 +62,13 @@ def listing_fields(row: dict, posting: SimpleNamespace, *, source_id: str) -> di
             "board_published_at": str(row.get("posted") or ""),
             "feed_valid_through": str(row.get("valid_through") or ""),
         }
+    if source_id == OPEN_INDEX and len(text) >= MIN_BOARD_TEXT_CHARS:
+        return {
+            "board_text": text[:MAX_BOARD_TEXT_CHARS],
+            "board_posting_url": normalize_url(link),
+            "board_published_at": str(row.get("posted") or ""),
+            "feed_valid_through": str(row.get("valid_through") or ""),
+        }
     # A Himalayas excerpt alone is not a full posting description.
     if not _on_himalayas(link) or row.get("full_description") is not True or len(text) < MIN_BOARD_TEXT_CHARS:
         return {}
@@ -83,6 +94,9 @@ def is_feed_listing(candidate: dict, job_domain: str) -> bool:
     """Whether a job came from an approved API listing and remains on its provider's domain."""
     source = str(candidate.get("source_type") or "")
     listing = candidate.get("listing_url")
+    if source == FEED_SOURCE_PREFIX + OPEN_INDEX:
+        # The index only lists postings on the employer's own board or site, so the posting must still be there.
+        return bool(job_domain) and job_domain == candidate.get("domain")
     return ((_is_himalayas_listing(source, listing) and _on_himalayas(f"https://{job_domain}/"))
             or (_is_teaching_vacancies_listing(source, listing) and job_domain == TEACHING_VACANCIES_HOST))
 
@@ -93,7 +107,8 @@ def feed_listing_job(candidate: CandidateUrl) -> ExtractedJob | None:
     source, url = candidate.source_type, candidate.board_posting_url
     himalayas = _is_himalayas_listing(source, url) and len(text) >= MIN_BOARD_TEXT_CHARS
     teaching = _is_teaching_vacancies_listing(source, url) and bool(text)
-    if not (himalayas or teaching):
+    indexed = source == FEED_SOURCE_PREFIX + OPEN_INDEX and len(text) >= MIN_BOARD_TEXT_CHARS
+    if not (himalayas or teaching or indexed):
         return None
     job = listed_job(
         candidate, title=candidate.ats_title, company=candidate.ats_company, location=candidate.ats_location,

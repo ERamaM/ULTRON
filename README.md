@@ -133,6 +133,8 @@ ULTRON queries job boards directly through vendor-scoped clients (preventing SSR
 
 `Ashby` · `BambooHR` · `Breezy` · `CandidateManager` · `Comeet` · `Factorial` · `Greenhouse` · `HireHive` · `Homerun` · `iCIMS` · `JazzHR` · `Jobvite` · `Lever` · `Occupop` · `Personio` · `Pinpoint` · `Recruitee` · `SAP SuccessFactors` · `Taleo` · `Teamtailor` · `Workable` · `Workday`
 
+The first source of `gather`, `search` and `discover feeds` is the public daily index of employer job boards published by [Stapply](https://data.stapply.ai) (CC0 1.0). ULTRON reads only the parts it needs and filters them on your machine.
+
 Interactive `gather` / `search` and `watch` query keyless role APIs (`Remotive`, `Himalayas`, `Jobicy`, `Arbeitnow`, `Hacker News`) plus opt-in `Adzuna` only when the user sets its environment keys. Public structured feed and curated remote-company list endpoints for planned and unattended sweeps live in `skill/ultron/data/feeds.yaml` and are executed by `discover feeds`.
 
 ## Search Presets

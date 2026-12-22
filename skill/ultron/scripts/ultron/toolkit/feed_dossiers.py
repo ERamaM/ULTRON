@@ -11,6 +11,7 @@ from ultron.core.extractors.jsonld import valid_through_expired
 from ultron.core.extractors.posting_date import iso_vacancy_date
 from ultron.core.feeds.attribution import credited_source
 from ultron.core.feeds.himalayas import same_job_links
+from ultron.core.feeds.open_index import SOURCE_ID as OPEN_INDEX
 from ultron.core.feeds.teaching_vacancies import SOURCE_ID as TEACHING_VACANCIES
 from ultron.core.feeds.teaching_vacancies import is_teaching_vacancy_url
 from ultron.core.feeds.urls import redirect_targets
@@ -53,7 +54,8 @@ def _matches_source(row: dict, source_id: str) -> bool:
         return False
     if source_id == ROLE_SOURCE_PREFIX + "himalayas":
         return same_job_links(url, row.get("listing_url"))
-    return source_id == TEACHING_VACANCIES and is_teaching_vacancy_url(url)
+    # The index's selection already keeps only employers' own postings.
+    return source_id == OPEN_INDEX or (source_id == TEACHING_VACANCIES and is_teaching_vacancy_url(url))
 
 
 def read_listing(row: dict, source_id: str, profile: dict, *, detail: bool) -> FeedPosting | None:
@@ -76,7 +78,8 @@ def read_listing(row: dict, source_id: str, profile: dict, *, detail: bool) -> F
     # Keep the application link exactly as supplied, including the source's tracking query.
     job.apply_url = candidate.application_url or job.apply_url
     dossier = posting_dossier(job, identity, status, detail=detail, profile=profile)
-    dossier.update(source=credited_source(candidate.listing_url), listing_url=candidate.listing_url)
+    source = OPEN_INDEX if source_id == OPEN_INDEX else credited_source(candidate.listing_url)
+    dossier.update(source=source, listing_url=candidate.listing_url)
     cached = cache_row(identity, status, candidate, job.model_dump(mode="json"), job.apply_url)
     cached.update(listing_url=candidate.listing_url, feed_valid_through=candidate.feed_valid_through,
                   feed_display={key: dossier[key] for key in ("title", "company")})

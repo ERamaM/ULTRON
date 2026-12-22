@@ -257,6 +257,9 @@ company lists). No agent input is needed. It does three things:
   still picked up as a seed. A link to a whole ATS board or to a company home page or careers index is
   not fetched as a posting either (`feed_links_not_postings`): its board becomes a seed and its company
   a hint. Feed rows are ranked by title fit and geography scope.
+- The first source is `open_index` (`source_type` `feed:open_index`), a public daily index of employers' own
+  job boards filtered on this machine by the profile's titles, exclusions and places. Its postings are fetched
+  from the employer's site like any other candidate, and its companies do not become seeds or hints.
 - Besides the configured feeds, the keyless role-search APIs (Remotive, Himalayas, Jobicy) are asked for
   the profile's first target titles, without seniority words. Himalayas is asked for up to six target
   titles and focus terms (first page only, at most 6 requests, AI-training gigs left out), narrowed to

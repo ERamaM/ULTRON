@@ -148,6 +148,8 @@ returned when it returned one. Sources:
 
 - `watch`: postings `ultron watch` found since the last session. They are served once.
 - a `vendor:board` key: watched boards and matching inventory boards.
+- `open_index`: a public daily index of employers' own job boards, filtered on this machine by the profile's
+  titles and places. The first search of the day takes longer because it downloads part of the index.
 - `Remotive`, `Himalayas`, `Jobicy`: public job APIs searched by role, with no key.
 - `arbeitnow`, `hn_who_is_hiring`: keyless feeds filtered by the profile.
 - `Adzuna`: only when the user sets `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ADZUNA_COUNTRY` in the

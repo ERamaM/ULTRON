@@ -21,6 +21,7 @@ from ultron.core.discovery.title_vocabulary import build_title_vocabulary
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.feeds.attribution import credited_source, listing_url, unchanged_application_url
 from ultron.core.feeds.collectors import COLLECTORS
+from ultron.core.feeds.open_index import SOURCE_ID as OPEN_INDEX
 from ultron.core.feeds.role_search import SOURCES as ROLE_SOURCES
 from ultron.core.feeds.teaching_vacancies import SOURCE_ID as TEACHING_VACANCIES
 from ultron.core.feeds.urls import (
@@ -56,6 +57,7 @@ from ultron.stages.discover import profile_seed_scope
 from ultron.stages.feed_listing import listing_fields
 from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, feed_for_search, load_sources, source_matches_profile
 from ultron.stages.http_factory import client_for_run
+from ultron.stages.open_index import open_index_rows
 from ultron.storage import runs
 
 FEED_PREFIX = "feed:"
@@ -295,6 +297,20 @@ def _role_search_batches(client, profile: dict, timeout: int, errors: list[dict]
         yield source, rows, {"failed": "failed", role_feeds.RATE_LIMITED: "skipped"}.get(status["status"], "ok")
 
 
+def _open_index_batches(profile: dict, errors: list[dict]):
+    """``(source, rows, status)`` of the public employer-board index, when it covers the profile's market.
+
+    Its links are postings to read, not company hints.
+    """
+    status, rows = open_index_rows(profile)
+    if status["status"] == "no_query":
+        return
+    source = {"id": OPEN_INDEX, "company_hints": False}
+    if status.get("error"):
+        errors.append(_error(source, status["error"]))
+    yield source, rows, "failed" if status["status"] == "failed" else "ok"
+
+
 def takes_technology_companies(profile: dict) -> bool:
     """Whether the bundled company lists (all of them tech companies) fit the profile.
 
@@ -343,6 +359,7 @@ def discover_feeds(run_id: str) -> dict:
     takes_tech = takes_technology_companies(profile)
 
     def batches():
+        yield from _open_index_batches(profile, errors)
         for feed in load_sources():
             if not source_matches_profile(feed, criteria) or (feed.get("company_list") and not takes_tech):
                 yield feed, [], "skipped"
@@ -371,10 +388,11 @@ def discover_feeds(run_id: str) -> dict:
             posting = _posting_like(row)
             relevant = passes_coarse_prefilter(posting, title_vocabulary=title_vocabulary, vocabulary=pack)
             ats_hit = False
-            urls = [posting.apply_url] if source["id"] == TEACHING_VACANCIES else candidate_urls_from_row(
+            urls = [posting.apply_url] if source["id"] in {TEACHING_VACANCIES, OPEN_INDEX} else candidate_urls_from_row(
                 row, on_invalid=lambda source=source: errors.append(_error(source, "invalid_feed_url")),
             )
-            for url in urls:
+            # The index names thousands of boards: its postings are read one by one, not added to the inventory.
+            for url in urls if source["id"] != OPEN_INDEX else ():
                 for link in (url, *redirect_targets(url)):
                     seed = extract_seed_from_url(link, company)
                     if seed is None:

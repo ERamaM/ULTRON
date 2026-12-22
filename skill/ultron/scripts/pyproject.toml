@@ -36,6 +36,8 @@ dependencies = [
     "defusedxml<1",
     "dnspython<3",
     "protego<1",
+    # Reads the public index of employer postings by column over HTTP (infra.remote_parquet).
+    "duckdb>=1.4,<3",
 ]
 
 [project.urls]

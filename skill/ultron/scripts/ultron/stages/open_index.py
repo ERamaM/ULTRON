@@ -1,0 +1,63 @@
+"""Postings of the public employer-board index for a profile, read once a day and cached (``core.feeds.open_index``).
+
+Separate passes keep the download small: the first reads only the titles of the profile's market, the second the other
+columns of the titles that fit, and the last the text of the few whose page needs a browser. A failure costs this
+source and nothing else: every search goes on without it.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+from ultron.core.feeds.open_index import (
+    POSTING_COLUMNS,
+    SNAPSHOT_URL,
+    TEXT_COLUMNS,
+    TITLE_COLUMNS,
+    IndexQuery,
+    family_rows,
+    index_query,
+    index_rows,
+    text_positions,
+    with_texts,
+)
+from ultron.infra import home
+from ultron.infra.remote_parquet import RemoteParquet, RemoteParquetError
+from ultron.stages.role_feeds import cached_rows
+
+TTL_HOURS = 12.0
+TIMEOUT_SECONDS = 150.0
+CACHE_NAME = "open_index"
+
+
+def _at(positions: list[int]) -> str:
+    # Positions are integers DuckDB returned; written in the query, they let it skip the other row groups.
+    return f"file_row_number IN ({', '.join(str(int(row)) for row in positions)})"
+
+
+def _read(profile: dict, query: IndexQuery, timeout: float) -> list[dict]:
+    with RemoteParquet(SNAPSHOT_URL, home.ultron_home() / "toolkit" / "duckdb", timeout=timeout) as snapshot:
+        wanted = family_rows(profile, snapshot.rows(TITLE_COLUMNS, query.where, list(query.params)))
+        if not wanted:
+            return []
+        rows = index_rows(profile, snapshot.rows(POSTING_COLUMNS, _at(wanted), []))
+        unreadable = text_positions(rows)
+        return with_texts(rows, snapshot.rows(TEXT_COLUMNS, _at(unreadable), []) if unreadable else [])
+
+
+def open_index_rows(profile: dict, *, deadline: float | None = None) -> tuple[dict, list[dict]]:
+    """``(status, rows)`` of the index for ``profile``. ``deadline`` is a ``time.monotonic()`` instant."""
+    query = index_query(profile)
+    if query is None:
+        return {"status": "no_query"}, []
+    timeout = TIMEOUT_SECONDS if deadline is None else min(TIMEOUT_SECONDS, deadline - time.monotonic())
+    # The rows are already chosen by the profile's cities, exclusions and levels, so any change to it reads again.
+    key = json.dumps([SNAPSHOT_URL, query.where, query.params, profile], ensure_ascii=False, sort_keys=True, default=str)
+    try:
+        rows, status = cached_rows(CACHE_NAME, key, TTL_HOURS, lambda: _read(profile, query, timeout))
+    except RemoteParquetError as exc:
+        return {"status": "failed", "error": str(exc)}, []
+    except OSError as exc:
+        return {"status": "failed", "error": type(exc).__name__}, []
+    return {"status": status}, rows

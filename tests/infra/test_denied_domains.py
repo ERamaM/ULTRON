@@ -91,7 +91,7 @@ def test_scout_rejects_a_blocked_find_without_any_request():
     "employers.glassdoor.co.in", "glassdoor.com.br", "jobs.michaelpage.com.sg",
     "welcometothejungle.com", "www.infojobs.net", "remote.es", "www.tecnoempleo.com",
     "jobs.arbeitsagentur.de", "workingnomads.com", "www.reed.co.uk", "www.amazon.jobs",
-    "jobs.smartrecruiters.com", "jobs.comeet.com", "tenant.careers-page.com",
+    "jobs.smartrecruiters.com", "jobs.comeet.com", "tenant.careers-page.com", "join.com",
 ])
 def test_owner_sources_are_denied_by_default_without_dns_or_transport(host):
     calls = []

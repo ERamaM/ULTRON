@@ -17,6 +17,7 @@ from ultron.core.feeds.open_index import (
     index_rows,
     title_terms,
 )
+from ultron.infra import remote_parquet
 from ultron.infra.net import HostGate
 from ultron.infra.remote_parquet import RemoteParquet, RemoteParquetError
 from ultron.profiles import store as profiles
@@ -125,6 +126,20 @@ def test_a_query_past_its_allowance_is_interrupted(snapshot, tmp_path):
     with RemoteParquet(open_index.SNAPSHOT_URL, tmp_path / "ext", timeout=60) as reader:
         reader._interrupt()
         with pytest.raises(RemoteParquetError, match="timeout"):
+            reader.rows(("title",), "true", [])
+
+
+def test_an_oversized_index_is_cut_or_refused(snapshot, tmp_path, monkeypatch):
+    snapshot([_row(description="x" * 500), _row(company="Second")])
+    with RemoteParquet(open_index.SNAPSHOT_URL, tmp_path / "ext", timeout=60) as reader:
+        monkeypatch.setattr(remote_parquet, "MAX_CELL_CHARS", 100)
+        assert len(reader.rows(("description",), "true", [])[0]["description"]) == 100
+        monkeypatch.setattr(remote_parquet, "MAX_TOTAL_CHARS", 50)
+        with pytest.raises(RemoteParquetError, match="too_large"):
+            reader.rows(("description",), "true", [])
+        monkeypatch.setattr(remote_parquet, "MAX_TOTAL_CHARS", 10_000)
+        monkeypatch.setattr(remote_parquet, "MAX_ROWS", 1)
+        with pytest.raises(RemoteParquetError, match="too_large"):
             reader.rows(("title",), "true", [])
 
 

@@ -11,6 +11,8 @@ import json
 import time
 
 from ultron.core.feeds.open_index import (
+    MAX_PER_COMPANY_BROAD,
+    MAX_POSTINGS_BROAD,
     POSTING_COLUMNS,
     SNAPSHOT_URL,
     TEXT_COLUMNS,
@@ -36,26 +38,44 @@ def _at(positions: list[int]) -> str:
     return f"file_row_number IN ({', '.join(str(int(row)) for row in positions)})"
 
 
-def _read(profile: dict, query: IndexQuery, timeout: float) -> list[dict]:
+def _read(profile: dict, query: IndexQuery, timeout: float, broad: bool) -> list[dict]:
     with RemoteParquet(SNAPSHOT_URL, home.ultron_home() / "toolkit" / "duckdb", timeout=timeout) as snapshot:
-        wanted = family_rows(profile, snapshot.rows(TITLE_COLUMNS, query.where, list(query.params)))
+        wanted = family_rows(profile, snapshot.rows(TITLE_COLUMNS, query.where, list(query.params)), broad=broad)
         if not wanted:
             return []
-        rows = index_rows(profile, snapshot.rows(POSTING_COLUMNS, _at(wanted), []))
+        postings = snapshot.rows(POSTING_COLUMNS, _at(wanted), [])
+        if broad:  # the texts are read later, batch by batch
+            return with_texts(index_rows(profile, postings, per_company=MAX_PER_COMPANY_BROAD,
+                                         limit=MAX_POSTINGS_BROAD), [])
+        rows = index_rows(profile, postings)
         unreadable = text_positions(rows)
         return with_texts(rows, snapshot.rows(TEXT_COLUMNS, _at(unreadable), []) if unreadable else [])
 
 
-def open_index_rows(profile: dict, *, deadline: float | None = None) -> tuple[dict, list[dict]]:
-    """``(status, rows)`` of the index for ``profile``. ``deadline`` is a ``time.monotonic()`` instant."""
+def read_texts(rows: list[dict]) -> list[dict]:
+    """``rows`` with the text the index holds for each; raises ``RemoteParquetError`` when it cannot be read."""
+    missing = [row["index_row"] for row in rows if not row.get("description")]
+    if not missing:
+        return rows
+    with RemoteParquet(SNAPSHOT_URL, home.ultron_home() / "toolkit" / "duckdb", timeout=TIMEOUT_SECONDS) as snapshot:
+        read = with_texts(rows, snapshot.rows(TEXT_COLUMNS, _at(missing), []))
+    return [{**new, "description": new.get("description") or old.get("description", "")}
+            for new, old in zip(read, rows, strict=True)]
+
+
+def open_index_rows(profile: dict, *, deadline: float | None = None, broad: bool = False) -> tuple[dict, list[dict]]:
+    """``(status, rows)`` of the index for ``profile``. ``deadline`` is a ``time.monotonic()`` instant.
+
+    ``broad`` also returns titles outside the role family that name the profile's words (``family_rows``).
+    """
     query = index_query(profile)
     if query is None:
         return {"status": "no_query"}, []
     timeout = TIMEOUT_SECONDS if deadline is None else min(TIMEOUT_SECONDS, deadline - time.monotonic())
     # The rows are already chosen by the profile's cities, exclusions and levels, so any change to it reads again.
-    key = json.dumps([SNAPSHOT_URL, query.where, query.params, profile], ensure_ascii=False, sort_keys=True, default=str)
+    key = json.dumps([SNAPSHOT_URL, query.where, query.params, broad, profile], ensure_ascii=False, sort_keys=True, default=str)
     try:
-        rows, status = cached_rows(CACHE_NAME, key, TTL_HOURS, lambda: _read(profile, query, timeout))
+        rows, status = cached_rows(CACHE_NAME, key, TTL_HOURS, lambda: _read(profile, query, timeout, broad))
     except RemoteParquetError as exc:
         return {"status": "failed", "error": str(exc)}, []
     except OSError as exc:

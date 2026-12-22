@@ -96,6 +96,20 @@ def test_a_remote_profile_reads_its_region_and_never_onsite_postings(snapshot):
     assert {row["company_name"] for row in rows} == {"unknown mode", "remote in europe", "remote anywhere"}
 
 
+def test_a_remote_posting_named_only_by_its_location_is_read(snapshot):
+    def posting(company, location, country, region):
+        return _row("AI Engineer", company=company, location=location, country_iso=country, region=region,
+                    ats_type="greenhouse", url=f"https://boards.greenhouse.io/{company.lower()}/jobs/1")
+    snapshot([
+        posting("Region", "Remote - Europe", None, None), posting("Wide", "Europe", None, None),
+        posting("Several", "Tel Aviv, Israel; Remote - Europe", "IL", "Asia"),
+        posting("Office", "Milano, Europe, Italy", "IT", "Europe"),
+        posting("Elsewhere", "Remote - United States", "US", "North America"),
+    ])
+    _status, rows = open_index.open_index_rows(REMOTE, broad=True)
+    assert {row["company_name"] for row in rows} == {"Region", "Wide", "Several"}
+
+
 def test_a_second_search_the_same_day_uses_the_cache(snapshot, monkeypatch):
     snapshot([_row()])
     open_index.open_index_rows(ONSITE)

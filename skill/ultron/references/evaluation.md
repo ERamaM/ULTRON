@@ -110,6 +110,16 @@ for the user, so prefer it over guessing. A stated fact that fails a check is a 
 office-based role for a remote-only profile, another role family, an excluded level, an office the user
 cannot work from, or remote work limited to a country the user cannot work from.
 
+**Priority.** A keep only says that the posting passes the profile. `priority` orders the keeps in the
+results, before their scores, so judge it against the profile and not against the other items of the batch:
+
+- `1`: the main duties are the work the profile asks for, in a sector or specialty it names, at its level.
+- `2`: the right role, with a gap: a neighbouring sector or specialty, a different core tool, or few details.
+- `3`: it passes, but most duties are a different job under a similar title, or a mandatory requirement is
+  not in the profile. The user should see it last.
+
+Give `1` only when the duties you read support it, never from the title alone.
+
 **Rescued discards.** Except for document reviews below, an item whose `heuristic.verdict` is `"discard"` (with its `discard_reason`) is a
 borderline rejection the CLI sent you instead of dropping it: it already passed the remote, geography
 and open-status gates, and only the heuristic evaluator rejected it. Judge it with the same rubric;
@@ -165,6 +175,7 @@ evaluation line fails with `invalid_evaluation`: write the file again. `JobEvalu
 | `confidence` | `"low"`, `"medium"`, `"high"` | default `medium` |
 | `eligibility` | `"confirmed"`, `"high"`, `"medium"`, `"unknown"`, or `null` | see rubric step 4 |
 | `eligibility_evidence` | string | quote or paraphrase, max ~16 words |
+| `priority` | `1`, `2`, `3` | **set it on every keep**: how closely the job fits, see below |
 | `fit_signals` | list of strings | profile specialties/domains the posting shows, e.g. `["LLM", "RAG"]` |
 | `open_status_ok` | bool | posting is open (default `false`, so set it) |
 | `seniority_evidence` | string | max ~16 words |
@@ -184,7 +195,7 @@ Remote Europe / Remote EMEA). From the profile's `worked_examples`, completed wi
 - Posting B: "Senior Frontend Engineer, Remote EU, React dashboards." → discard, `role_family`.
 
 ```jsonl
-{"identity_key": "greenhouse:examplelabs:4012345678", "evaluation": {"verdict": "keep", "keep": true, "discard_category": null, "discard_reason": null, "confidence": "high", "is_senior": true, "is_allowed_family": true, "is_full_remote": true, "eligibility": "high", "eligibility_evidence": "Remote EU", "fit_signals": ["LLM", "MLOps"], "open_status_ok": true, "seniority_evidence": "Senior in title", "remote_evidence": "Remote EU", "role_evidence": "ML engineer building an LLM platform", "open_status_evidence": "accepting applications"}}
+{"identity_key": "greenhouse:examplelabs:4012345678", "evaluation": {"verdict": "keep", "keep": true, "discard_category": null, "discard_reason": null, "confidence": "high", "is_senior": true, "is_allowed_family": true, "is_full_remote": true, "eligibility": "high", "eligibility_evidence": "Remote EU", "priority": 1, "fit_signals": ["LLM", "MLOps"], "open_status_ok": true, "seniority_evidence": "Senior in title", "remote_evidence": "Remote EU", "role_evidence": "ML engineer building an LLM platform", "open_status_evidence": "accepting applications"}}
 {"identity_key": "lever:example:0b1c2d3e-4f50-6789-abcd-ef0123456789", "evaluation": {"verdict": "discard", "keep": false, "discard_category": "role_family", "discard_reason": "frontend role, not AI/ML engineering", "confidence": "high", "is_senior": true, "is_allowed_family": false, "is_full_remote": true, "eligibility": "high", "eligibility_evidence": "Remote EU", "fit_signals": [], "open_status_ok": true, "seniority_evidence": "Senior in title", "remote_evidence": "Remote EU", "role_evidence": "Frontend engineer building React dashboards", "open_status_evidence": "no closure notice"}}
 ```
 
@@ -195,7 +206,7 @@ Brazil, Argentina and Mexico; UTC-3 to UTC-5 overlap." keeps with `eligibility: 
 `eligibility_scope`:
 
 ```jsonl
-{"identity_key": "workable:latamco:3F1A9C", "evaluation": {"verdict": "keep", "keep": true, "discard_category": null, "discard_reason": null, "confidence": "high", "is_senior": true, "is_allowed_family": true, "is_full_remote": true, "eligibility": "high", "eligibility_evidence": "open to candidates in Brazil, Argentina, Mexico", "fit_signals": ["Go", "APIs"], "open_status_ok": true, "seniority_evidence": "Senior in title", "remote_evidence": "remote", "role_evidence": "backend engineer building Go services", "open_status_evidence": "accepting applications"}}
+{"identity_key": "workable:latamco:3F1A9C", "evaluation": {"verdict": "keep", "keep": true, "discard_category": null, "discard_reason": null, "confidence": "high", "is_senior": true, "is_allowed_family": true, "is_full_remote": true, "eligibility": "high", "eligibility_evidence": "open to candidates in Brazil, Argentina, Mexico", "priority": 1, "fit_signals": ["Go", "APIs"], "open_status_ok": true, "seniority_evidence": "Senior in title", "remote_evidence": "remote", "role_evidence": "backend engineer building Go services", "open_status_evidence": "accepting applications"}}
 {"identity_key": "lever:usco:7a8b9c0d-1111-2222-3333-444455556666", "evaluation": {"verdict": "discard", "keep": false, "discard_category": "eligibility_scope", "discard_reason": "requires US work authorization", "confidence": "high", "is_senior": true, "is_allowed_family": true, "is_full_remote": true, "eligibility": null, "eligibility_evidence": "must be authorized to work in the United States", "fit_signals": [], "open_status_ok": true, "seniority_evidence": "Senior in title", "remote_evidence": "remote", "role_evidence": "backend engineer", "open_status_evidence": "no closure notice"}}
 ```
 

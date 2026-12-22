@@ -117,3 +117,20 @@ def test_an_aggregator_row_ranks_after_an_equal_employer_row():
                   apply_url="https://himalayas.app/companies/bbb/jobs/engineer")
     ranked = rank_final_rows([aggregator, better, employer], use_match_score=True)
     assert [row.company for row in ranked] == ["Zzz", "Bbb", "Aaa"]
+
+
+def test_the_agents_priority_orders_its_keeps_before_their_scores():
+    last = _row(company="Last", match_score=100, match_band="strong", priority=3)
+    unset = _row(company="Unset", match_score=100, match_band="strong")
+    first = _row(company="First", match_score=80, match_band="good", priority=1)
+    unjudged = _row(company="Unjudged", match_score=100, match_band="strong")
+    rows = [unjudged, last, unset, first]
+    ranked = rank_final_rows(rows, use_match_score=True, agent_keeps={id(last), id(unset), id(first)})
+    assert [row.company for row in ranked] == ["First", "Unset", "Last", "Unjudged"]
+
+
+def test_a_priority_on_an_unconfirmed_row_changes_nothing():
+    better = _row(company="Better", match_score=100, match_band="strong")
+    claimed = _row(company="Claimed", match_score=80, match_band="good", priority=1)
+    ranked = rank_final_rows([claimed, better], use_match_score=True)
+    assert [row.company for row in ranked] == ["Better", "Claimed"]

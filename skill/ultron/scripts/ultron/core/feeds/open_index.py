@@ -49,7 +49,7 @@ _REGION_COUNTRIES = {"latam": _LATAM, "latin america": _LATAM, "latinoamerica": 
 TITLE_COLUMNS = ("title",)
 POSTING_COLUMNS = ("title", "company", "location", "url", "is_remote", "workplace_type", "posted_at",
                    "application_deadline", "ats_type")
-TEXT_COLUMNS = ("description",)
+TEXT_COLUMNS = ("url", "description")
 # Their posting pages are built by scripts, so the text comes from the index instead of the page.
 TEXT_SOURCES = frozenset({"adp", "cornerstone", "dayforce", "oracle", "ukg"})
 
@@ -57,8 +57,14 @@ MAX_TERMS = 60
 MAX_TITLES = 3_000
 MAX_POSTINGS = 400
 MAX_PER_COMPANY = 8
+# Judging from the index opens no page: it ranks many more postings by fit, and a large employer may take more places.
+MAX_POSTINGS_BROAD = 2_000
+MAX_PER_COMPANY_BROAD = 20
 # With this many postings in the profile's cities, on-site postings elsewhere in the country are left out.
 ENOUGH_IN_CITIES = 40
+_REMOTE_PLACE = "remote|home.?based|anywhere|worldwide"
+_REGION_PLACE = "europe|emea|latam|latin america|apac|global"
+_EUROPE_PLACE = "(^|[^a-z])(eu|eea|emea|europe)([^a-z]|$)"
 _WORD = re.compile(r"[a-z0-9+#]+")
 _FILLER = frozenset({"and", "the", "for", "of", "in", "de", "del", "la", "el", "los", "las", "y", "e", "und", "der",
                      "die", "et", "du", "des", "le", "senior", "sr", "mid", "level", "ii"})
@@ -128,7 +134,11 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
     if not groups or not (homes or countries or europe):
         return None
     may_be_remote = "is_remote IS NOT FALSE AND coalesce(workplace_type, '') NOT IN ('onsite', 'hybrid')"
-    says_remote = "(is_remote OR workplace_type = 'remote')"
+    # Some boards (Greenhouse) leave the remote fields empty and say it only in the location: "Remote - Europe".
+    says_remote = ("(is_remote OR workplace_type = 'remote' OR (is_remote IS NULL AND workplace_type IS NULL "
+                   f"AND (regexp_matches(lower(location), '{_REMOTE_PLACE}') "
+                   # A region alone is a remote job; "Milano, Europe, Italy" is an office.
+                   f"OR (country_iso IS NULL AND regexp_matches(lower(location), '{_REGION_PLACE}')))))")
     places, params = [], [list(EMPLOYER_SOURCES)]
     if homes:
         at_home = "list_contains(?, country_iso)"
@@ -140,30 +150,40 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
             in_region.append("list_contains(?, country_iso)")
             params.append(countries)
         if europe:
-            in_region.append("region = 'Europe'")
+            in_region.append(f"region = 'Europe' OR regexp_matches(lower(location), '{_EUROPE_PLACE}')")
         places.append(f"({says_remote} AND ({' OR '.join(in_region)}))")
     titles, words = _title_condition(groups)
     where = (f"list_contains(?, ats_type) AND is_stale IS NOT TRUE AND ({' OR '.join(places)}) AND ({titles})")
     return IndexQuery(where, (*params, *words))
 
 
-def family_rows(profile: Mapping[str, Any], titles: list[dict[str, Any]]) -> list[int]:
-    """File positions of the titles in the profile's role family, spread evenly over the file when there are too many."""
+def _sampled(rows: list[int], limit: int) -> list[int]:
+    return rows if len(rows) <= limit else [rows[i * len(rows) // limit] for i in range(limit)]
+
+
+def family_rows(profile: Mapping[str, Any], titles: list[dict[str, Any]], *, broad: bool = False) -> list[int]:
+    """File positions of the titles in the profile's role family, spread evenly over the file when there are too many.
+
+    ``broad`` adds, in the places left, the other titles the query found: they name the profile's words and none of its
+    exclusions, and the agent can tell the role from the text.
+    """
     matches = RoleFamilyTitles.from_profile(profile).matches
     criteria = profile.get("criteria") or {}
     # Excluded levels and roles would only use up the places of postings that fit.
-    excluded = (*((criteria.get("seniority") or {}).get("excluded_terms") or ()), *(criteria.get("exclusion_terms") or ()))
-    verdicts: dict[str, bool] = {}
-    kept = []
+    excluded = (*((criteria.get("seniority") or {}).get("excluded_terms") or ()), *(criteria.get("exclusion_terms") or ()),
+                *((profile.get("query_templates") or {}).get("exclusion_terms") or ()))
+    verdicts: dict[str, bool | None] = {}
+    kept, others = [], []
     for item in titles:
         title = str(item["title"] or "")
         if title not in verdicts:
-            verdicts[title] = matches(title) and not find_terms(title, excluded)
+            verdicts[title] = None if find_terms(title, excluded) else matches(title)
         if verdicts[title]:
             kept.append(int(item["row"]))
-    if len(kept) <= MAX_TITLES:
-        return kept
-    return [kept[i * len(kept) // MAX_TITLES] for i in range(MAX_TITLES)]
+        elif verdicts[title] is False:
+            others.append(int(item["row"]))
+    kept = _sampled(kept, MAX_TITLES)
+    return kept + _sampled(others, MAX_TITLES - len(kept)) if broad and len(kept) < MAX_TITLES else kept
 
 
 def _home_cities(profile: Mapping[str, Any]) -> tuple[str, ...]:
@@ -178,8 +198,11 @@ def _open_place(row: Mapping[str, Any]) -> bool:
     return row["remote_hint"] == "remote" or normalize_text(row["location"]).strip(" .,") in {"", *ISO_COUNTRIES}
 
 
-def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Feed rows of the best ``MAX_POSTINGS``: the profile's cities first, then the newest, a few per employer."""
+def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]], *,
+               per_company: int = MAX_PER_COMPANY, limit: int = MAX_POSTINGS) -> list[dict[str, Any]]:
+    """Feed rows of the best ``limit``: the profile's cities first, then its role family, then the newest, a few
+    per employer."""
+    matches = RoleFamilyTitles.from_profile(profile).matches
     cities = _home_cities(profile)
     rows = []
     for item in postings:
@@ -194,17 +217,17 @@ def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]]) -
             "location": location, "remote_hint": "" if mode == "onsite_or_remote" else mode,
             "posted": str(item.get("posted_at") or "")[:10],
             "valid_through": str(item.get("application_deadline") or ""), "source": SOURCE_ID,
-            "needs_text": item["row"] if item.get("ats_type") in TEXT_SOURCES else None,
+            "index_row": int(item["row"]), "needs_text": item.get("ats_type") in TEXT_SOURCES,
         }))
     rows.sort(key=lambda row: row[1]["posted"], reverse=True)
-    rows.sort(key=lambda row: row[0])
+    rows.sort(key=lambda row: (row[0], not matches(row[1]["title"])))
     taken: dict[str, int] = {}
     seen: set[tuple[str, str, str]] = set()
     chosen = []
     for away, row in rows:
         company = row["company_name"].casefold()
         key = (company, row["title"].casefold(), row["location"].casefold())
-        if key in seen or taken.get(company, 0) >= MAX_PER_COMPANY:
+        if key in seen or taken.get(company, 0) >= per_company:
             continue
         seen.add(key)
         taken[company] = taken.get(company, 0) + 1
@@ -213,21 +236,22 @@ def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]]) -
     enough = sum(not away for away, _row in chosen) >= ENOUGH_IN_CITIES
     if enough and not is_remote_required(profile.get("criteria")):
         chosen = [(away, row) for away, row in chosen if not away or _open_place(row)]
-    return [row for _away, row in chosen[:MAX_POSTINGS]]
+    return [row for _away, row in chosen[:limit]]
 
 
 def text_positions(rows: Iterable[dict[str, Any]]) -> list[int]:
     """File positions of the rows whose page cannot be read without a browser."""
-    return [int(row["needs_text"]) for row in rows if row["needs_text"] is not None]
+    return [row["index_row"] for row in rows if row["needs_text"]]
 
 
 def with_texts(rows: Iterable[dict[str, Any]], texts: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows with the index's own text where it was asked for, and without their file positions."""
-    by_position = {int(item["row"]): str(item["description"] or "") for item in texts}
+    """The rows with the index's own text where it was read. The snapshot changes daily, so a text counts only while its
+    file position still holds the same posting."""
+    by_posting = {(int(item["row"]), str(item["url"]).strip()): str(item["description"] or "") for item in texts}
     out = []
     for row in rows:
         public = {key: value for key, value in row.items() if key != "needs_text"}
-        if text := by_position.get(row["needs_text"]):
+        if text := by_posting.get((row["index_row"], row["url"])):
             public["description"] = text
         out.append(public)
     return out

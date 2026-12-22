@@ -13,6 +13,7 @@ from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.profiles import store as profile_store
 from ultron.storage import runs
 from ultron.toolkit.gather import DEFAULT_QUERIES, SearxngUnavailableError, gather_candidates
+from ultron.toolkit.index_batch import DEFAULT_BATCH, MAX_BATCH, index_batch
 from ultron.toolkit.inspect import inspect_jobs
 from ultron.toolkit.mcp_server import serve
 from ultron.toolkit.search import DEFAULT_LIMIT, search_jobs
@@ -73,7 +74,7 @@ def _inspect(args: argparse.Namespace) -> int:
     try:
         emit(_discover_with_budget(args, lambda budget: inspect_jobs(
             args.profile, urls, companies, detail=args.detail, show_all=args.all, preset=args.preset,
-            vendor_budget=budget, refresh=args.refresh, compact=args.compact,
+            vendor_budget=budget, refresh=args.refresh, compact=args.compact, check=args.check,
         )))
     except SearchBudgetError as exc:
         return fail("search_budget_unavailable", str(exc))
@@ -115,6 +116,15 @@ def _gather(args: argparse.Namespace) -> int:
     except ValueError as error:
         return fail("invalid_input", str(error))
     emit(result)
+    return 0
+
+
+def _index(args: argparse.Namespace) -> int:
+    if (code := _check(args.profile, args.preset)) is not None:
+        return code
+    if not 1 <= args.limit <= MAX_BATCH or args.offset < 0:
+        return fail("invalid_input", f"--limit accepts 1 to {MAX_BATCH} and --offset 0 or more")
+    emit(index_batch(args.profile, limit=args.limit, offset=args.offset, new_only=args.new_only, preset=args.preset))
     return 0
 
 
@@ -170,6 +180,14 @@ def register(subparsers) -> None:
     gather.add_argument("--preset", default=presets.DEFAULT_PRESET)
     gather.set_defaults(func=_gather)
 
+    index = subparsers.add_parser("index", help="postings of the public employer-board index with their text, best first")
+    index.add_argument("--profile", required=True)
+    index.add_argument("--limit", type=int, default=DEFAULT_BATCH, help=f"postings per batch (1-{MAX_BATCH})")
+    index.add_argument("--offset", type=int, default=0, help="start of the batch: next_offset of the previous one")
+    index.add_argument("--new-only", action="store_true", help="only postings the profile has never seen")
+    index.add_argument("--preset", default=presets.DEFAULT_PRESET)
+    index.set_defaults(func=_index)
+
     search = subparsers.add_parser("search", help="postings from the watch, watched boards and role job APIs")
     search.add_argument("--profile", required=True)
     search.add_argument("--query", help="a role query instead of the profile's target titles")
@@ -185,6 +203,8 @@ def register(subparsers) -> None:
     inspect.add_argument("--company", action="append", help="a company name whose ATS board to list (repeatable)")
     inspect.add_argument("--from", dest="source", help="file with one URL per line, or JSONL with url/company")
     inspect.add_argument("--refresh", action="store_true", help="read the current source, bypassing recent gather evidence")
+    inspect.add_argument("--check", action="store_true",
+                         help="only whether each URL is open now: every outcome, no board listings or excerpts")
     inspect.add_argument("--compact", action="store_true", help="focused detail with source eligibility quotes")
     inspect.add_argument("--detail", action="store_true", help="longer role excerpts")
     inspect.add_argument("--all", action="store_true", help="also return closed, failed and unresolved results")

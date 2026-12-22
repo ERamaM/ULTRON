@@ -88,10 +88,11 @@ def listed(identity: str, row: dict, source: str) -> dict[str, Any]:
 
 def matching_rows(rows: list[dict], profile: dict, label: str) -> list[dict]:
     """Dossiers of the feed ``rows`` that match the profile's titles and location rules."""
-    return [_listed_row(row, label) for row in matching_feed_rows(rows, profile)]
+    return [listed_row(row, label) for row in matching_feed_rows(rows, profile)]
 
 
-def _listed_row(row: dict, label: str) -> dict:
+def listed_row(row: dict, label: str) -> dict:
+    """The dossier of one feed row: a link open at its source and not read yet."""
     candidate = web_candidate(row["url"], {"title": row["title"], "company": row.get("company_name", ""),
                                             "location": row.get("location", "")}, f"search:{label}")
     return listed(candidate_identity(candidate.model_dump()), row, label)
@@ -147,7 +148,7 @@ class _Searcher:
             country = profile_home_country(self.profile.get("criteria")) or ""
             status, rows = role_source_rows(source, self.role_terms, client, self.timeout, country=country, **options)
         matched = pages.matched if pages else matching_feed_rows(rows, self.profile)
-        found = [_listed_row(row, source.label) for row in matched]
+        found = [listed_row(row, source.label) for row in matched]
         listings = pages.complete(status) if pages else []
         return _SourceResult(source.name, {**status, "results": len(found)} if rows else status, found, listings=listings)
 

@@ -38,6 +38,7 @@ from ultron.core.extractors.base import (
     parse_generic,
     recover_structured_body,
 )
+from ultron.core.extractors.phenom import is_removed, job_detail, phenom_job
 from ultron.core.extractors.text import (
     CHALLENGE_TEXT_LIMIT,
     SHELL_TEXT_LIMIT,
@@ -676,6 +677,12 @@ def fetch_posting(
         if job is None:
             return PostingFetch(error={"url": url, "error": reason, "status": status})
         return PostingFetch(job=job, ats_fingerprint=True, final_url=normalize_url(final_url))
+    if (detail := job_detail(html)) is not None:
+        if is_removed(detail):
+            return PostingFetch(error={"url": url, "error": "expired_or_closed", "status": status})
+        page_url = normalize_url(final_url)
+        if job := phenom_job(detail, page_url, company_hint=clean_text(candidate.ats_company)):
+            return PostingFetch(job=job, ats_fingerprint=True, final_url=page_url)
     result = _extract_page(candidate, client, allowed_domains, (status, final_url, html), use_hints=use_hints)
     result.final_url = normalize_url(final_url)
     return result
@@ -687,6 +694,7 @@ def redirected_to_home_page(url: str, final_url: str) -> bool:
     return start.path.strip("/") != "" and end.path.strip("/") == "" and not end.query
 
 
+PLACEHOLDER_BODY_LIMIT = 300
 _PLACEHOLDER_TITLES = frozenset({"careers", "jobs", "workday", "job details"})
 
 
@@ -754,10 +762,22 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
             return PostingFetch(job=recovered, ats_fingerprint=True)
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
-    if not enriched and is_bodiless_workday_posting(url, job):
+    if not enriched and (is_bodiless_workday_posting(url, job) or _is_empty_posting_page(url, job)):
         return PostingFetch(error={"url": url, "error": "js_shell", "status": status})
     return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or wd_enriched or bamboo_enriched
                                                       or has_ats_fingerprint(html)))
+
+
+def _is_empty_posting_page(url: str, job: ExtractedJob) -> bool:
+    """True when a script renders the posting and the page text is only its title (Workable without an API answer) or a
+    placeholder title over a site footer (Dayforce): nothing says what the job is or whether it is open."""
+    body, title = clean_text(job.body_text), clean_text(job.title).casefold()
+    if _host_is(urlsplit(url).hostname or "", "workable.com"):
+        empty = len(body) < SHELL_TEXT_LIMIT
+    else:
+        empty = title in _PLACEHOLDER_TITLES and len(body) < PLACEHOLDER_BODY_LIMIT
+    # A short closure notice is evidence, not an empty page.
+    return empty and is_open_status_ok(body, job.apply_available, job.is_open_hint, expired=job.valid_through_expired)
 
 
 def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:

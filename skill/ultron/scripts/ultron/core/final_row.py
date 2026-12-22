@@ -222,6 +222,7 @@ def _assemble_final_row(
         updated_at=extracted.updated_at,
         unverified_date=extracted.posting_date if not extracted.posting_date_verified else None,
         evaluation_verdict=evaluation.verdict,
+        priority=evaluation.priority,
         source_type=candidate.source_type or "unknown",
         source_key=candidate.source_key or candidate.query_id,
         source_label=candidate.source_label or candidate.query or "Unknown source",

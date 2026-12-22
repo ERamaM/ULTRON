@@ -60,14 +60,18 @@ MAX_RESOLVED = 20  # aggregator pages followed to the employer posting per watch
 
 def profile_matches(postings: list, profile: dict) -> list:
     """Board postings that match the profile's titles or role family and are not clearly ineligible."""
-    criteria = profile.get("criteria") or {}
-    pack, geo, scope = active_pack(profile), geo_scope(profile), location_scope(profile)
-    vocabulary = build_title_vocabulary(criteria, vocabulary=pack)
-    remote = is_remote_required(criteria)
-    return [p for p in postings
-            if passes_coarse_prefilter(p, title_vocabulary=vocabulary, vocabulary=pack)
-            and not is_clearly_ineligible_at_discovery(p, geo=geo, remote_required=remote,
-                                                       excluded_location_terms=scope["excluded_terms"])]
+    pack = active_pack(profile)
+    vocabulary = build_title_vocabulary(profile.get("criteria") or {}, vocabulary=pack)
+    return location_matches([p for p in postings
+                             if passes_coarse_prefilter(p, title_vocabulary=vocabulary, vocabulary=pack)], profile)
+
+
+def location_matches(postings: list, profile: dict) -> list:
+    """Postings whose place or remote scope does not clearly rule the profile out, whatever their title."""
+    geo, remote = geo_scope(profile), is_remote_required(profile.get("criteria") or {})
+    excluded = location_scope(profile)["excluded_terms"]
+    return [p for p in postings if not is_clearly_ineligible_at_discovery(
+        p, geo=geo, remote_required=remote, excluded_location_terms=excluded)]
 
 
 def _query(seed, client, timeout: int) -> tuple[list, str | None]:

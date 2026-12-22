@@ -20,7 +20,7 @@ from ultron.infra.file_lock import open_file_lock
 from ultron.infra.fs import atomic_write_text, is_link
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.storage import runs
-from ultron.toolkit.evidence_cache import GATHER_EVIDENCE_SECONDS, gather_identity
+from ultron.toolkit.evidence_cache import gather_identity, is_fresh
 from ultron.toolkit.posting_cache import COMPACT_BYTES
 
 CACHE_DIR = "toolkit"
@@ -82,7 +82,7 @@ def row_keys(row: dict) -> set[str]:
 
 def _snapshot(path: Path) -> dict:
     try:
-        if is_link(path) or not 0 <= time.time() - path.stat().st_mtime < GATHER_EVIDENCE_SECONDS:
+        if is_link(path) or not is_fresh(path.stat().st_mtime):
             return {}
         with path.open("rb") as stream:
             raw = stream.read(MAX_SNAPSHOT_BYTES + 1)
@@ -123,7 +123,7 @@ def _prior_context(saved: dict, scope: str, queries: list[str]) -> dict:
     if not isinstance(context, dict) or context.get("scope") != scope:
         raise ValueError(_INACTIVE)
     try:
-        if not 0 <= time.time() - saved["gathered_at"] < GATHER_EVIDENCE_SECONDS:
+        if not is_fresh(saved["gathered_at"]):
             raise ValueError(_INACTIVE)
         if saved["web_search"]["status"] == "disabled":
             raise ValueError(_INACTIVE)
@@ -268,7 +268,7 @@ def local_page(run: dict, budget: VendorBudget | None) -> Iterator[LocalPage]:
         if not marker or not isinstance(page, dict) or page.get("scope") != scope:
             raise ValueError(_NO_PAGE)
         try:
-            if not 0 <= time.time() - saved["gathered_at"] < GATHER_EVIDENCE_SECONDS:
+            if not is_fresh(saved["gathered_at"]):
                 raise ValueError(_NO_PAGE)
             result = LocalPage(_pending(path.with_name(_PENDING), page), page["new_only"], set(saved["identities"]))
         except (OSError, KeyError, TypeError, RecursionError, ValueError) as exc:

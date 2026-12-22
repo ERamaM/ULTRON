@@ -1,4 +1,4 @@
-"""Bounded HTTP response-body decoding: decompressed output never grows past the caller's byte cap."""
+"""Bounded decoding of HTTP response bodies; decompressed output never grows past the caller's byte cap."""
 
 from __future__ import annotations
 

@@ -6,6 +6,7 @@ import random
 import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -221,6 +222,14 @@ def test_a_failing_verification_still_releases_its_page_hop_turn(monkeypatch, wo
     monkeypatch.setattr(verify_batch, "verify_proposal", fake)
     with pytest.raises(RuntimeError):
         verify_proposals([Proposal(f"Co {i}") for i in range(3)], client=None, timeout=5, workers=workers)
+
+
+def test_a_failed_call_releases_a_proposal_waiting_for_a_cancelled_one():
+    hops = verify_batch.OrderedPageHops(PageHops(), 2)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting = pool.submit(hops.take, 1, "h")  # proposal 0 was cancelled: it never finishes its turn
+        hops.close()
+        assert waiting.result(timeout=10) is False
 
 
 def test_explicit_guesses_are_sent_as_given_without_deferral():

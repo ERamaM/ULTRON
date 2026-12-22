@@ -74,7 +74,7 @@ def _inspect(args: argparse.Namespace) -> int:
     try:
         emit(_discover_with_budget(args, lambda budget: inspect_jobs(
             args.profile, urls, companies, detail=args.detail, show_all=args.all, preset=args.preset,
-            vendor_budget=budget, refresh=args.refresh, compact=args.compact,
+            vendor_budget=budget, refresh=args.refresh, compact=args.compact, check=args.check,
         )))
     except SearchBudgetError as exc:
         return fail("search_budget_unavailable", str(exc))
@@ -203,6 +203,8 @@ def register(subparsers) -> None:
     inspect.add_argument("--company", action="append", help="a company name whose ATS board to list (repeatable)")
     inspect.add_argument("--from", dest="source", help="file with one URL per line, or JSONL with url/company")
     inspect.add_argument("--refresh", action="store_true", help="read the current source, bypassing recent gather evidence")
+    inspect.add_argument("--check", action="store_true",
+                         help="only whether each URL is open now: every outcome, no board listings or excerpts")
     inspect.add_argument("--compact", action="store_true", help="focused detail with source eligibility quotes")
     inspect.add_argument("--detail", action="store_true", help="longer role excerpts")
     inspect.add_argument("--all", action="store_true", help="also return closed, failed and unresolved results")

@@ -38,6 +38,7 @@ from ultron.core.extractors.base import (
     parse_generic,
     recover_structured_body,
 )
+from ultron.core.extractors.phenom import is_removed, job_detail, phenom_job
 from ultron.core.extractors.text import (
     CHALLENGE_TEXT_LIMIT,
     SHELL_TEXT_LIMIT,
@@ -676,6 +677,12 @@ def fetch_posting(
         if job is None:
             return PostingFetch(error={"url": url, "error": reason, "status": status})
         return PostingFetch(job=job, ats_fingerprint=True, final_url=normalize_url(final_url))
+    if (detail := job_detail(html)) is not None:
+        if is_removed(detail):
+            return PostingFetch(error={"url": url, "error": "expired_or_closed", "status": status})
+        page_url = normalize_url(final_url)
+        if job := phenom_job(detail, page_url, company_hint=clean_text(candidate.ats_company)):
+            return PostingFetch(job=job, ats_fingerprint=True, final_url=page_url)
     result = _extract_page(candidate, client, allowed_domains, (status, final_url, html), use_hints=use_hints)
     result.final_url = normalize_url(final_url)
     return result

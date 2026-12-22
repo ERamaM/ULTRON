@@ -157,14 +157,30 @@ def test_partial_boards_use_only_spare_targets_and_never_replace_a_direct_hit(ru
 def test_an_unfinished_board_cannot_supply_a_different_origin(run, monkeypatch, link):
     seed = _seed("icims", "careers-acme.icims.com")
 
-    def page(*_, on_partial):
-        on_partial()
+    def page(*_, pagination, **_kwargs):
+        pagination.partial = True
         return [AtsPosting(title="Senior Machine Learning Engineer", apply_url=link)]
 
     monkeypatch.setattr(search, "list_board", page)
     monkeypatch.setattr(search, "search_seeds", lambda _run: ([seed], 0, 1))
     result = search.discover_sources(run, [], HostGate(), None, deadline=15)
     assert not result.dossiers and not result.cache
+    assert result.sources["boards"]["partial"] == 1 and result.sources["boards"]["failed"] == 0
+
+
+@pytest.mark.parametrize(("middle", "read"), [("out_of_review_scope", 4), ("unconfirmed_board_detail", 2)])
+def test_only_consecutive_unavailable_details_stop_a_partial_board(run, monkeypatch, middle, read):
+    from ultron.toolkit import inspect
+
+    outcomes = iter([
+        {"status": "failed", "reason": "HttpError"}, {"status": "unusable", "reason": middle},
+        {"status": "closed", "reason": ""}, {"status": "open"},
+    ])
+    inspector = inspect.InspectionSession(run, False, {})
+    monkeypatch.setattr(inspector, "_posting", lambda *_: (next(outcomes), None))
+    items = [(f"https://careers-acme.icims.com/jobs/{i}/job", "Acme") for i in range(4)]
+    dossiers, _ = inspector._postings(items, None, stop_after_unavailable=inspect.PARTIAL_UNAVAILABLE_LIMIT)
+    assert len(dossiers) == read
 
 
 def test_a_partial_posting_never_inherits_a_stored_aggregator_destination(run):

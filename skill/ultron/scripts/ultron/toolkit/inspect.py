@@ -319,6 +319,8 @@ class InspectionSession:
                     unavailable += 1
                     if unavailable >= stop_after_unavailable:
                         break
+                elif dossier.get("reason") == "out_of_review_scope":
+                    unavailable = 0  # the detail was read, so the misses are not consecutive
         return dossiers, cache
 
     def _company_fallback(self, name: str, url: str, client) -> tuple[list[dict], list[dict]]:

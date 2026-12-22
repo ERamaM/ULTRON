@@ -25,6 +25,7 @@ from ultron.stages import http_factory, open_index, role_feeds
 from ultron.stages.feed_listing import feed_listing_job, is_feed_listing
 from ultron.storage import runs
 from ultron.toolkit import search
+from ultron.toolkit.feed_dossiers import Catalog
 from ultron.toolkit.inspect import run_context
 
 SCHEMA = {"title": "VARCHAR", "company": "VARCHAR", "location": "VARCHAR", "url": "VARCHAR", "ats_type": "VARCHAR",
@@ -227,3 +228,49 @@ def test_onsite_postings_elsewhere_leave_once_the_home_cities_supply_enough():
     assert {r["company_name"] for r in index_rows(ONSITE, [*near[1:], *far])} >= {"Far", "Remote", "Country"}
     kept = {r["company_name"] for r in index_rows(ONSITE, [*near, *far])}
     assert "Far" not in kept and {"Remote", "Country"} <= kept
+
+
+def test_profiles_that_differ_only_in_their_city_do_not_share_results(snapshot):
+    snapshot([_row(f"Demand Planner {i}", company=f"North {i}") for i in range(ENOUGH_IN_CITIES)]
+             + [_row(company="West", location="Guadalajara, Mexico")])
+    scope = {"preferred": ["Guadalajara", "Mexico"], "eligibility_terms": ["mexico", "guadalajara"]}
+    west = {"criteria": {**ONSITE["criteria"], "location_scope": scope}}
+    assert "West" not in {row["company_name"] for row in open_index.open_index_rows(ONSITE)[1]}
+    status, rows = open_index.open_index_rows(west)
+    assert status == {"status": "ok"} and rows[0]["company_name"] == "West"
+
+
+def test_one_large_employer_at_home_does_not_push_out_other_cities():
+    near = [_row(f"Demand Planner {i}", row=i) for i in range(ENOUGH_IN_CITIES)]
+    rows = index_rows(ONSITE, [*near, _row(company="Far", location="Tijuana, Mexico", row=99)])
+    assert [r["company_name"] for r in rows] == ["Acme"] * MAX_PER_COMPANY + ["Far"]
+
+
+@pytest.mark.parametrize(("scope", "inside", "outside"), [
+    ("Remote LATAM", {"MX", "CR", "BR"}, {"US", "CA", "ES"}), ("Remote APAC", {"AU", "NZ", "IN"}, {"US", "AE", "ES"})])
+def test_a_wide_region_reads_all_its_countries_and_no_others(snapshot, scope, inside, outside):
+    snapshot([_row("AI Engineer", company=code, country_iso=code, region="any", is_remote=True)
+              for code in sorted(inside | outside)])
+    profile = {"criteria": {**REMOTE["criteria"], "location_scope": {"preferred": [scope], "eligibility_terms": []}}}
+    assert {row["company_name"] for row in open_index.open_index_rows(profile)[1]} == inside
+
+
+def test_gather_reads_a_script_page_from_the_index_without_a_request(tmp_path, monkeypatch):
+    offline(tmp_path, monkeypatch)
+    text = "Build ranking models with the research team. Remote in Spain. " * 5
+    url = "https://acme.fa.us2.oraclecloud.com/job/7"
+    rows = [_example_row(), {**_example_row(url), "company_name": "Script page", "description": text}]
+    monkeypatch.setattr(search, "SOURCES", ())
+    monkeypatch.setattr(search, "local_feeds", list)
+    monkeypatch.setattr(search, "search_seeds", lambda _run: ([], 0, 0))
+    monkeypatch.setattr(search, "open_index_rows", lambda _p, deadline: ({"status": "ok"}, rows))
+    run = run_context(profiles.EXAMPLE_SLUG, "fast")
+    found = search.discover_sources(run, role_feeds.query_terms(run["profile_snapshot"]), HostGate(), None,
+                                    include_listings=True)
+    [item] = found.listings
+    assert item.reviewable and (item.dossier["url"], item.dossier["source"]) == (url, "open_index")
+    opened, caches = [], []
+    remaining = Catalog(found.listings, {}).reuse(
+        [{**row, "kind": "posting"} for row in found.dossiers], opened, caches)
+    assert [row["url"] for row in remaining] == [_example_row()["url"]]
+    assert [row["url"] for row in opened] == [url] and caches[0]["source_type"] == "feed:open_index"

@@ -39,8 +39,12 @@ EMPLOYER_SOURCES = (
     "taleo_enterprise", "talentbrew", "talentsoft", "teamtailor", "ukg", "varbi", "workable", "workday", "zoho_recruit",
 )
 
-# Continents an open remote scope names ("Remote LATAM"). Europe comes from ``is_european_scope``.
-_CONTINENTS = {"latam": "South America", "latin america": "South America", "apac": "Asia", "asia": "Asia"}
+# Countries of the regions an open remote scope names ("Remote LATAM"): neither region is one continent of the index.
+# Europe, which is one, comes from ``is_european_scope``.
+_LATAM = ("AR", "BO", "BR", "CL", "CO", "CR", "CU", "DO", "EC", "GT", "HN", "MX", "NI", "PA", "PE", "PY", "SV", "UY", "VE")
+_APAC = ("AU", "BD", "CN", "HK", "ID", "IN", "JP", "KH", "KR", "LK", "MY", "NP", "NZ", "PH", "PK", "SG", "TH", "TW", "VN")
+_REGION_COUNTRIES = {"latam": _LATAM, "latin america": _LATAM, "latinoamerica": _LATAM, "apac": _APAC,
+                     "asia pacific": _APAC, "asia": _APAC}
 
 TITLE_COLUMNS = ("title",)
 POSTING_COLUMNS = ("title", "company", "location", "url", "is_remote", "workplace_type", "posted_at",
@@ -103,13 +107,15 @@ def _title_condition(groups: Iterable[tuple[str, ...]]) -> tuple[str, list[str]]
     return " OR ".join(clauses), params
 
 
-def _open_continents(preferred: Iterable[str]) -> list[str]:
-    places = [normalize_text(place) for place in preferred]
-    wide = [name for key, name in _CONTINENTS.items() if any(key in place for place in places)]
+def _open_countries(places: Iterable[str]) -> list[str]:
+    """Countries of the wide regions outside Europe that the profile's places name."""
+    named = (codes for place in places for key, codes in _REGION_COUNTRIES.items() if key in place)
+    return list(dict.fromkeys(code for codes in named for code in codes))
+
+
+def _open_to_europe(places: Iterable[str]) -> bool:
     remote = [place for place in places if "remote" in place or place in {"europe", "eu", "emea"}]
-    if any(re.search(r"\b(?:eu|europe|emea|eea)\b", place) for place in remote) and is_european_scope(remote):
-        wide.append("Europe")
-    return list(dict.fromkeys(wide))
+    return any(re.search(r"\b(?:eu|europe|emea|eea)\b", place) for place in remote) and is_european_scope(remote)
 
 
 def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
@@ -117,8 +123,9 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
     criteria = profile.get("criteria") or {}
     groups = title_terms(profile)
     homes = list(dict.fromkeys(ISO_COUNTRIES[c] for c in profile_home_countries(criteria) if c in ISO_COUNTRIES))
-    continents = _open_continents(location_scope(profile)["preferred"])
-    if not groups or not (homes or continents):
+    scope = [normalize_text(place) for place in location_scope(profile)["preferred"]]
+    countries, europe = _open_countries(scope), _open_to_europe(scope)
+    if not groups or not (homes or countries or europe):
         return None
     may_be_remote = "is_remote IS NOT FALSE AND coalesce(workplace_type, '') NOT IN ('onsite', 'hybrid')"
     says_remote = "(is_remote OR workplace_type = 'remote')"
@@ -127,9 +134,14 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
         at_home = "list_contains(?, country_iso)"
         places.append(f"({at_home} AND {may_be_remote})" if is_remote_required(criteria) else at_home)
         params.append(homes)
-    if continents:
-        places.append(f"({says_remote} AND (country_iso IS NULL OR list_contains(?, region)))")
-        params.append(continents)
+    if countries or europe:
+        in_region = ["country_iso IS NULL"]
+        if countries:
+            in_region.append("list_contains(?, country_iso)")
+            params.append(countries)
+        if europe:
+            in_region.append("region = 'Europe'")
+        places.append(f"({says_remote} AND ({' OR '.join(in_region)}))")
     titles, words = _title_condition(groups)
     where = (f"list_contains(?, ats_type) AND is_stale IS NOT TRUE AND ({' OR '.join(places)}) AND ({titles})")
     return IndexQuery(where, (*params, *words))
@@ -184,24 +196,24 @@ def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]]) -
             "valid_through": str(item.get("application_deadline") or ""), "source": SOURCE_ID,
             "needs_text": item["row"] if item.get("ats_type") in TEXT_SOURCES else None,
         }))
-    if not is_remote_required(profile.get("criteria")) and sum(not away for away, _row in rows) >= ENOUGH_IN_CITIES:
-        rows = [(away, row) for away, row in rows if not away or _open_place(row)]
     rows.sort(key=lambda row: row[1]["posted"], reverse=True)
     rows.sort(key=lambda row: row[0])
     taken: dict[str, int] = {}
     seen: set[tuple[str, str, str]] = set()
-    out = []
-    for _away, row in rows:
+    chosen = []
+    for away, row in rows:
         company = row["company_name"].casefold()
         key = (company, row["title"].casefold(), row["location"].casefold())
         if key in seen or taken.get(company, 0) >= MAX_PER_COMPANY:
             continue
         seen.add(key)
         taken[company] = taken.get(company, 0) + 1
-        out.append(row)
-        if len(out) == MAX_POSTINGS:
-            break
-    return out
+        chosen.append((away, row))
+    # Counted after the copies and the employer limit, so dropped postings cannot push out other cities.
+    enough = sum(not away for away, _row in chosen) >= ENOUGH_IN_CITIES
+    if enough and not is_remote_required(profile.get("criteria")):
+        chosen = [(away, row) for away, row in chosen if not away or _open_place(row)]
+    return [row for _away, row in chosen[:MAX_POSTINGS]]
 
 
 def text_positions(rows: Iterable[dict[str, Any]]) -> list[int]:

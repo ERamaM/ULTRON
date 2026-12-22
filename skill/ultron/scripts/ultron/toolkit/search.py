@@ -155,7 +155,13 @@ class _Searcher:
         """The public index of employer postings: links to read, for employers no board or web hit named."""
         status, rows = open_index_rows(self.profile, deadline=self.deadline)
         found = matching_rows(rows, self.profile, OPEN_INDEX)
-        return _SourceResult(OPEN_INDEX, {**status, "results": len(found)} if rows else status, found)
+        listings = []
+        if self.include_listings:
+            # The few postings whose page needs a browser come with their text, so they are not requested.
+            pages = self._pages(OPEN_INDEX)
+            pages.accept([row for row in rows if row.get("description")])
+            listings = pages.complete(status)
+        return _SourceResult(OPEN_INDEX, {**status, "results": len(found)} if rows else status, found, listings=listings)
 
     def local_feed(self, source: dict) -> _SourceResult:
         """One keyless feed, filtered by the profile and the role terms."""

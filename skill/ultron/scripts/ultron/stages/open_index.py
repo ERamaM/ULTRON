@@ -1,7 +1,8 @@
 """Postings of the public employer-board index for a profile, read once a day and cached (``core.feeds.open_index``).
 
 Separate passes keep the download small: the first reads only the titles of the profile's market, the second the other
-columns of the titles that fit, and the last the text of the few whose page needs a browser. A failure costs this source and nothing else: every search goes on without it.
+columns of the titles that fit, and the last the text of the few whose page needs a browser. A failure costs this
+source and nothing else: every search goes on without it.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ def open_index_rows(profile: dict, *, deadline: float | None = None) -> tuple[di
     if query is None:
         return {"status": "no_query"}, []
     timeout = TIMEOUT_SECONDS if deadline is None else min(TIMEOUT_SECONDS, deadline - time.monotonic())
-    key = json.dumps([SNAPSHOT_URL, query.where, query.params], ensure_ascii=False)
+    # The rows are already chosen by the profile's cities, exclusions and levels, so any change to it reads again.
+    key = json.dumps([SNAPSHOT_URL, query.where, query.params, profile], ensure_ascii=False, sort_keys=True, default=str)
     try:
         rows, status = cached_rows(CACHE_NAME, key, TTL_HOURS, lambda: _read(profile, query, timeout))
     except RemoteParquetError as exc:

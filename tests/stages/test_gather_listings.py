@@ -188,7 +188,7 @@ def test_stale_evidence_does_not_authorize_an_aggregator_listing(monkeypatch):
     requests = _api(_role())
     item, = _gather()["dossiers"]
     before = len(requests)
-    monkeypatch.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
+    monkeypatch.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", -10)
     result = save_shortlist(SLUG, [{"id": item["id"], "verdict": "keep"}])
     assert result["run_id"] is None
     assert len(requests) == before

@@ -13,6 +13,12 @@ from ultron.core.models import ExtractedJob
 from ultron.toolkit.dossier import posting_dossier
 
 GATHER_EVIDENCE_SECONDS = 900
+_CLOCK_SKEW = 2.0  # a file just written can carry a time slightly ahead of time.time() (Windows, Python 3.12)
+
+
+def is_fresh(stamp: float) -> bool:
+    """Whether evidence stamped at ``stamp`` is still usable; a stamp clearly in the future is not trusted."""
+    return -_CLOCK_SKEW <= time.time() - stamp < GATHER_EVIDENCE_SECONDS
 
 
 def gather_identity(identity: str) -> str:
@@ -23,15 +29,15 @@ def gather_identity(identity: str) -> str:
 def recent_gather_rows(path: Path, cache: dict[str, dict]) -> dict[str, dict]:
     """Read fresh, full evidence for the identities delivered by gather."""
     try:
-        if not 0 <= time.time() - path.stat().st_mtime < GATHER_EVIDENCE_SECONDS:
+        if not is_fresh(path.stat().st_mtime):
             return {}
         snapshot = json.loads(path.read_text(encoding="utf-8"))
         # A follow-up must not renew old evidence simply by writing new coverage totals.
-        if "gathered_at" in snapshot and not 0 <= time.time() - snapshot["gathered_at"] < GATHER_EVIDENCE_SECONDS:
+        if "gathered_at" in snapshot and not is_fresh(snapshot["gathered_at"]):
             return {}
         delivered = set(snapshot["open_identities"])
         initial = snapshot.get("initial_evidence")
-        if initial and 0 <= time.time() - initial["at"] < GATHER_EVIDENCE_SECONDS:
+        if initial and is_fresh(initial["at"]):
             delivered.update(initial["ids"])
     except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError):
         return {}

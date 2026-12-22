@@ -76,7 +76,7 @@ def test_detail_reuses_recent_gather_and_invalidates_confirmed_closure(monkeypat
     assert listed["requests"] == 1
     gather_session.save_gather_metadata(SLUG, gathered, gathered["dossiers"])
     with monkeypatch.context() as expired:
-        expired.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", 0)
+        expired.setattr(evidence_cache, "GATHER_EVIDENCE_SECONDS", -10)
         stale = inspect.inspect_jobs(SLUG, [url], detail=True)
     assert stale["cache_hits"] == 0
     assert stale["requests"] == 1

@@ -30,7 +30,9 @@ def test_a_batch_carries_the_text_of_its_postings_best_fit_first(snapshot):  # n
     first = out["dossiers"][0]
     assert first["status"] == "listed" and "Forecast demand" in first["role_excerpt"]
     # The agent can save a posting by its id alone.
-    assert cached_postings(SLUG)[first["id"]]["job"]["title"] == "Demand Planner"
+    job = cached_postings(SLUG)[first["id"]]["job"]
+    assert job["title"] == "Demand Planner"
+    assert job["posting_date"] == "2026-12-20" and job["salary"] == first["salary"]
 
 
 def test_batches_follow_each_other_without_repeats(snapshot):  # noqa: F811
@@ -39,6 +41,17 @@ def test_batches_follow_each_other_without_repeats(snapshot):  # noqa: F811
     second = module.index_batch(SLUG, limit=3, offset=first["next_offset"])
     ids = [d["id"] for d in first["dossiers"] + second["dossiers"]]
     assert len(set(ids)) == 5 and second["next_offset"] is None and second["status"] == "cached"
+
+
+def test_seen_postings_do_not_use_up_the_ranking_limit(snapshot, monkeypatch):  # noqa: F811
+    snapshot([_row(company="Seen"), _row(company="Fresh")])
+    monkeypatch.setattr(module, "MAX_RANKED", 1)
+
+    def flag(_slug, dossiers):
+        for dossier in dossiers:
+            dossier["memory"] = "seen" if dossier["company"] == "Seen" else "new"
+    monkeypatch.setattr(module, "flag_memory", flag)
+    assert [d["company"] for d in module.index_batch(SLUG, new_only=True)["dossiers"]] == ["Fresh"]
 
 
 def test_postings_without_a_readable_text_are_still_returned(snapshot, monkeypatch):  # noqa: F811
@@ -52,7 +65,7 @@ def test_postings_without_a_readable_text_are_still_returned(snapshot, monkeypat
 
 def test_a_text_is_dropped_when_the_snapshot_moved_the_posting(snapshot):  # noqa: F811
     snapshot([_row()])
-    _status, [row] = open_index.open_index_rows(ONSITE, broad=True)
+    [row] = open_index.open_index_rows(ONSITE, broad=True)[1]
     snapshot([_row("Nurse", description="Another job entirely.")])
     assert open_index.read_texts([row])[0]["description"] == ""
 

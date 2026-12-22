@@ -4,7 +4,7 @@ import json
 
 import httpx
 import pytest
-from toolkit_helpers import EMPLOYER, POSTING, offline
+from toolkit_helpers import DEAD_AGGREGATOR, EMPLOYER, POSTING, offline
 
 from ultron.core.extractors.phenom import job_detail, phenom_job
 from ultron.profiles import store as profiles
@@ -74,6 +74,12 @@ def test_a_check_lists_no_board_and_returns_no_excerpts(requests):
     assert not [url for url in requests if url.rstrip("/").endswith("/boards/acme/jobs")]
 
 
+def test_a_check_does_not_look_for_the_company_of_an_unresolved_listing(requests):
+    result = inspect.inspect_jobs(SLUG, [{"url": DEAD_AGGREGATOR, "company": "Acme"}], check=True)
+    assert result["status"] == {"unresolved_aggregator": 1}
+    assert not [url for url in requests if "greenhouse" in url]
+
+
 def test_an_unreadable_page_keeps_the_facts_its_listing_gave():
     listed = {"identity_key": "a", "status": "listed", "job": {"title": "Planner"}}
     unread = {"identity_key": "a", "status": "unusable", "job": {"title": ""}}
@@ -81,15 +87,16 @@ def test_an_unreadable_page_keeps_the_facts_its_listing_gave():
     assert inspect.merge_cached_posting({**unread, "status": "closed"}, listed)["status"] == "closed"
 
 
-@pytest.mark.parametrize(("url", "text"), [
-    ("https://apply.workable.com/acme-care/j/ADCC98B15D", "Registered Nurse"),
+@pytest.mark.parametrize(("url", "text", "status"), [
+    ("https://apply.workable.com/acme-care/j/ADCC98B15D", "Registered Nurse", "unusable"),
+    ("https://apply.workable.com/acme-care/j/ADCC98B15D", "This job is no longer available.", "closed"),
     (LIVE, ("Job Details | Jobs. Skip to Content. Sign In. All Rights Reserved. Privacy Policy. Cookie Preferences. "
-           "A site footer that is longer than the empty-page limit.")),
+           "A site footer that is longer than the empty-page limit."), "unusable"),
 ])
-def test_a_page_without_its_posting_is_not_reported_open(tmp_path, monkeypatch, url, text):
+def test_a_page_without_its_posting_is_not_reported_open(tmp_path, monkeypatch, url, text, status):
     offline(tmp_path, monkeypatch)
     page = f"<html><head><title>{text.split(' |')[0]}</title></head><body>{text}</body></html>"
     http_factory.set_test_overrides(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=page)),
                                     resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None,
                                     min_interval_per_host=0.0)
-    assert inspect.inspect_jobs(SLUG, [url], check=True)["status"] == {"unusable": 1}
+    assert inspect.inspect_jobs(SLUG, [url], check=True)["status"] == {status: 1}

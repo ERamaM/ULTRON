@@ -612,7 +612,8 @@ def inspect_jobs(profile_slug: str, urls: Iterable[Any] = (), companies: Iterabl
     detail = detail or compact
     refresh, show_all = refresh or check, show_all or check
     inspector = InspectionSession(run, detail, board_aliases(cache), deadline=deadline, vendor_budget=vendor_budget,
-                                  cached=cache, postings_only=check)
+                                  cached=cache, postings_only=check,
+                                  max_fallbacks=0 if check else None)
     recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)
     available = recent if detail and not refresh else {}
     reused, targets = cached_detail(as_targets(urls), available, run["profile_snapshot"])

@@ -40,6 +40,13 @@ def _with_text(dossier: dict, text: str, profile: dict) -> dict:
     return out
 
 
+def _cache_row(dossier: dict, facts: dict) -> dict:
+    """The inspect-cache row with the date and pay of the index, which stand when the page cannot be read."""
+    row = listed_cache_row(dossier, set())
+    known = {"posting_date": facts.get("posted"), "salary": facts.get("salary")}
+    return {**row, "job": {**row["job"], **{key: value for key, value in known.items() if value}}}
+
+
 def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 0, new_only: bool = False,
                 preset: str = presets.DEFAULT_PRESET) -> dict[str, Any]:
     """The postings from ``offset`` on, best fit first, with their text. They are ``listed``: open in the last daily
@@ -53,10 +60,11 @@ def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 
     in_family = RoleFamilyTitles.from_profile(profile).matches
     # Words shared by many roles ("engineer") score as much as the role itself, so the role family comes first.
     dossiers = sorted(LexicalRanker(profile).ordered([listed_row(row, SOURCE_ID) for row in rows]),
-                      key=lambda dossier: not in_family(dossier["title"]))[:MAX_RANKED]
+                      key=lambda dossier: not in_family(dossier["title"]))
     flag_memory(profile_slug, dossiers)
     if new_only:
         dossiers = [dossier for dossier in dossiers if dossier["memory"] == "new"]
+    dossiers = dossiers[:MAX_RANKED]  # after the memory filter, so a repeated search reaches new postings
     batch = dossiers[offset:offset + limit]
     chosen = [by_url[dossier["url"]] for dossier in batch]
     try:
@@ -64,8 +72,9 @@ def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 
     except RemoteParquetError as exc:
         status = {**status, "text_error": str(exc)}
         texts = [row.get("description", "") for row in chosen]
-    cache_postings(profile_slug, [listed_cache_row(dossier, set()) for dossier in batch])
+    judged = [_with_text(dossier, text, profile) for dossier, text in zip(batch, texts, strict=True)]
+    cache_postings(profile_slug, [_cache_row(dossier, facts) for dossier, facts in zip(batch, judged, strict=True)])
     end = offset + len(batch)
     return {"profile": profile_slug, **status, "total": len(dossiers), "offset": offset, "returned": len(batch),
             "next_offset": end if end < len(dossiers) else None,
-            "dossiers": [_with_text(dossier, text, profile) for dossier, text in zip(batch, texts, strict=True)]}
+            "dossiers": judged}

@@ -773,8 +773,11 @@ def _is_empty_posting_page(url: str, job: ExtractedJob) -> bool:
     placeholder title over a site footer (Dayforce): nothing says what the job is or whether it is open."""
     body, title = clean_text(job.body_text), clean_text(job.title).casefold()
     if _host_is(urlsplit(url).hostname or "", "workable.com"):
-        return len(body) < SHELL_TEXT_LIMIT
-    return title in _PLACEHOLDER_TITLES and len(body) < PLACEHOLDER_BODY_LIMIT
+        empty = len(body) < SHELL_TEXT_LIMIT
+    else:
+        empty = title in _PLACEHOLDER_TITLES and len(body) < PLACEHOLDER_BODY_LIMIT
+    # A short closure notice is evidence, not an empty page.
+    return empty and is_open_status_ok(body, job.apply_available, job.is_open_hint, expired=job.valid_through_expired)
 
 
 def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:

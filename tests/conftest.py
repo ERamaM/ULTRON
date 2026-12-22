@@ -41,6 +41,15 @@ def _no_live_successfactors_dns(monkeypatch):
     monkeypatch.setattr(dns.resolver, "resolve", empty_answer)
 
 
+@pytest.fixture(autouse=True)
+def _no_live_open_index(monkeypatch):
+    """Leave the employer-board index out of every search; its own tests build a local one."""
+    from ultron.stages import open_index
+
+    monkeypatch.setattr(open_index, "SNAPSHOT_URL", "missing-open-index.parquet")
+    monkeypatch.setattr(open_index, "index_query", lambda _profile: None)
+
+
 @pytest.fixture
 def fixed_hn_datetime(monkeypatch):
     from datetime import UTC, datetime

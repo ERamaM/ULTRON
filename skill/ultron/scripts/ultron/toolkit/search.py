@@ -30,6 +30,7 @@ from ultron.core import presets
 from ultron.core.ats.clients.base import BoardPagination
 from ultron.core.discovery.url_filter import normalize_url
 from ultron.core.feeds.attribution import keeps_application_link, listing_url, unchanged_application_url
+from ultron.core.feeds.open_index import SOURCE_ID as OPEN_INDEX
 from ultron.core.feeds.role_search import SOURCES, RoleSource
 from ultron.core.rules.geography import profile_home_country
 from ultron.infra import home
@@ -41,6 +42,7 @@ from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import clean_posting, profile_seeds, seed_key, seed_request_host
 from ultron.stages.feed_sources import ROLE_SOURCE_PREFIX, quick_catalogs
 from ultron.stages.http_factory import HOST_BLOCK_THRESHOLD, client_for_run, load_vendor_budget
+from ultron.stages.open_index import open_index_rows
 from ultron.stages.role_feeds import (
     known_resolutions,
     local_feed_rows,
@@ -148,6 +150,12 @@ class _Searcher:
         found = [_listed_row(row, source.label) for row in matched]
         listings = pages.complete(status) if pages else []
         return _SourceResult(source.name, {**status, "results": len(found)} if rows else status, found, listings=listings)
+
+    def open_index(self, _source: str) -> _SourceResult:
+        """The public index of employer postings: links to read, for employers no board or web hit named."""
+        status, rows = open_index_rows(self.profile, deadline=self.deadline)
+        found = matching_rows(rows, self.profile, OPEN_INDEX)
+        return _SourceResult(OPEN_INDEX, {**status, "results": len(found)} if rows else status, found)
 
     def local_feed(self, source: dict) -> _SourceResult:
         """One keyless feed, filtered by the profile and the role terms."""
@@ -379,7 +387,7 @@ def discover_sources(run: dict, terms: list[str], gate: HostGate, vendor_budget:
     profile_slug = run["profile_slug"]
     seeds, watched_count, inventory_count = search_seeds(run)
     boards_to_query = [(searcher.board, seed) for seed in seeds]
-    feeds_to_query = [(searcher.role_source, source) for source in SOURCES]
+    feeds_to_query = [(searcher.open_index, OPEN_INDEX), *((searcher.role_source, source) for source in SOURCES)]
     feeds_to_query += [(searcher.local_feed, source) for source in local_feeds()]
     if include_listings:
         per_host = run["settings"]["max_requests_per_host"]

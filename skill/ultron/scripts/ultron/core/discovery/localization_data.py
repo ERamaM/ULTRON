@@ -122,3 +122,20 @@ APPLICATION_ACTIONS = (
     "postuler à cette offre", "déposer ma candidature", "envoyer ma candidature",
     "candidatar-se à vaga", "candidati ora", "solliciteer direct", "solliciteer nu",
 )
+
+# ISO 3166-1 codes of the country names a profile may use, as the public posting index stores them.
+ISO_COUNTRIES = {
+    "argentina": "AR", "australia": "AU", "austria": "AT", "belgium": "BE", "bolivia": "BO", "brasil": "BR",
+    "brazil": "BR", "bulgaria": "BG", "canada": "CA", "chile": "CL", "china": "CN", "colombia": "CO",
+    "costa rica": "CR", "croatia": "HR", "cyprus": "CY", "czech republic": "CZ", "czechia": "CZ", "denmark": "DK",
+    "deutschland": "DE", "dominican republic": "DO", "ecuador": "EC", "egypt": "EG", "espana": "ES", "estonia": "EE",
+    "finland": "FI", "france": "FR", "germany": "DE", "greece": "GR", "guatemala": "GT", "holland": "NL",
+    "hong kong": "HK", "hungary": "HU", "iceland": "IS", "india": "IN", "indonesia": "ID", "ireland": "IE",
+    "israel": "IL", "italy": "IT", "japan": "JP", "kenya": "KE", "latvia": "LV", "lithuania": "LT", "luxembourg": "LU",
+    "malaysia": "MY", "malta": "MT", "mexico": "MX", "morocco": "MA", "netherlands": "NL", "new zealand": "NZ",
+    "nigeria": "NG", "norway": "NO", "pakistan": "PK", "panama": "PA", "paraguay": "PY", "peru": "PE",
+    "philippines": "PH", "poland": "PL", "portugal": "PT", "romania": "RO", "saudi arabia": "SA", "serbia": "RS",
+    "singapore": "SG", "slovakia": "SK", "slovenia": "SI", "south africa": "ZA", "south korea": "KR", "spain": "ES",
+    "sweden": "SE", "switzerland": "CH", "taiwan": "TW", "thailand": "TH", "turkey": "TR", "ukraine": "UA",
+    "united arab emirates": "AE", "united kingdom": "GB", "united states": "US", "uruguay": "UY", "vietnam": "VN",
+}

@@ -47,6 +47,20 @@ The viewer's `exports/web_static/` assets use ES modules with no build step. `ap
   folders of their own file, so they can move between packages.
 
 
+### Public employer-board index
+
+`core/feeds/open_index.py` selects a profile's postings from the daily job snapshot that
+[Stapply](https://data.stapply.ai) publishes under CC0 1.0, `stages/open_index.py` reads and caches it for
+12 hours, and `infra/remote_parquet.py` reads the Parquet file by byte ranges through DuckDB. Quick searches
+and `discover feeds` both use it first, so a first search does not depend on an existing board inventory.
+
+- Nothing about the profile is sent to a search service: the file is filtered on the user's machine, and
+  its host only sees which byte ranges are read. DuckDB downloads its `httpfs` extension once, from its own servers.
+- `EMPLOYER_SOURCES` is an allowlist. Job boards, and vendors whose terms ULTRON does not accept, stay out.
+- A posting is read on the employer's own site, which also shows whether it is still open. Only vendors whose
+  pages need a browser (`TEXT_SOURCES`) use the text of the index.
+- A failure or timeout costs only this source; the search goes on with the others.
+
 ### Teaching Vacancies
 
 `discover feeds` uses the Department for Education's

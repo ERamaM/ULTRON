@@ -20,6 +20,9 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+# A test stuck this many seconds prints the stack of every thread, which names it in the CI log.
+faulthandler_timeout = 180
+faulthandler_exit_on_timeout = true
 testpaths = ["tests"]
 # Run tests in parallel on every core (pytest-xdist). Use `-n0` to debug a single test serially.
 addopts = "-n auto --dist load"

@@ -56,11 +56,14 @@ the JSON as a short table or list in the user's language; never paste raw JSON u
 ### search
 
 - For a generic search, ask in the user's language whether to run **Quick search** (~2–3 minutes,
-  SearXNG, feeds and about 40 ATS boards) or **Full sweep** (~15–25 minutes, company discovery and
+  SearXNG, feeds and about 40 ATS boards), **Index search** (~10–15 minutes, recommended: postings judged from the
+  public employer-board index plus your own web finds) or **Full sweep** (~15–25 minutes, company discovery and
   up to 180–350 ATS boards). Combine this with profile selection if needed and wait for the answer.
 - An explicit interactive Quick search or `gather` uses `ultron gather --profile <slug> --new-only --new-search`,
   then `ultron shortlist save`. If SearXNG is unavailable, ask before retrying with `--allow-fallback`.
   See `references/toolkit.md`.
+- An Index search follows `references/index-first.md`: `ultron index --profile <slug>`, your own web search,
+  `ultron inspect --check`, then `ultron shortlist save`.
 - `search planned [profile] [preset]` or an explicit full or deep search uses the Full sweep in SKILL.md.
   Preset defaults to `deep`. Use `balanced` or `fast` only for a shorter sweep the user asks for.
 - `search quick [profile] [preset]` and explicit unattended requests use

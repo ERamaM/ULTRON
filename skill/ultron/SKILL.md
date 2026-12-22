@@ -74,6 +74,8 @@ Use these estimates when presenting the choice:
   or `ultron shortlist save`. If you need more matches, check for additional readings and same-title openings with
   `more: true` or `ultron gather --profile <slug> --more` before making new requests.
   Follow `references/toolkit.md` for evidence, fallback and output.
+- **Index search (~10–15 minutes, recommended):** judge postings of the public employer-board index from the first
+  minute, add your own web finds and open only what you would keep. Follow `references/index-first.md`.
 - **Full sweep (~20–35 minutes):** discover and verify companies, mine feeds, web-search the head of
   the query plan plus adaptive follow-ups with your own web search tool (local SearXNG if you have none)
   and sweep up to 400 ATS boards across 21 vendors. For an explicit full or deep search or

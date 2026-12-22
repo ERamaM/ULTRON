@@ -140,7 +140,7 @@ def _duplicate_quality(row: FinalRow, agent_keeps: Collection[int]) -> tuple[int
         id(row) not in agent_keeps,
         _VERDICT_RANK.get(row.evaluation_verdict, 2),
         bool(credited_source(row.apply_url)),
-        row.priority if row.priority is not None else 2,
+        _priority(row),
         _ELIGIBILITY_RANK.get(row.eligibility, 4),
         -row.match_score if row.match_score is not None else float("inf"),
         str(row.location or "").strip().lower() in {"", LOCATION_NOT_SHOWN},
@@ -362,6 +362,10 @@ def _flag_stale(row: FinalRow, today: date) -> bool:
     return True
 
 
+def _priority(row: FinalRow) -> int:
+    return row.priority if row.priority is not None else 2
+
+
 def rank_final_rows(
     rows: list[FinalRow], *, use_match_score: bool = False, today: date | None = None,
     agent_keeps: Collection[int] = frozenset(),
@@ -376,7 +380,9 @@ def rank_final_rows(
     the agent did not confirm (never judged, or left unsure), whatever their bands and scores, unless its band is
     ``ineligible``: the agent read the whole posting, while an unjudged keep only matched words, and heuristic
     scores saturate at 100 (A/B session fs1: unjudged keeps filled the top 25 and the role cap cut 10 of 65 agent
-    keeps). Without agent keeps the order is unchanged.
+    keeps). Among them the agent's ``priority`` decides first, because a keep only says that the posting passes the
+    profile (A/B session ix-mat: every keep scored 96 or 100, and plant-design roles filled the top 10 above the
+    product-development ones). Without agent keeps the order is unchanged.
     """
     today = today if today is not None else datetime.now(UTC).date()
     stale = {id(row) for row in rows if use_match_score and _flag_stale(row, today)}
@@ -399,8 +405,10 @@ def rank_final_rows(
             )
         # Within a band, a keep comes before an unsure: scores saturate at 100, so a row the agent left unsure
         # (eligibility unknown) would otherwise outrank confirmed keeps of the same band.
+        tier = agent_tier(row)
         return (
-            agent_tier(row),
+            tier,
+            _priority(row) if tier == 0 else 0,
             _BAND_RANK.get(row.match_band, 2),
             _VERDICT_RANK.get(row.evaluation_verdict, 2),
             id(row) in stale,
@@ -432,6 +440,6 @@ def rank_scout_rows(rows: list[FinalRow]) -> list[FinalRow]:
     return sorted(rows, key=lambda row: (
         _tier(row),
         _VERDICT_RANK.get(row.evaluation_verdict, 2),
-        row.priority if row.priority is not None else 2,
+        _priority(row),
         position[id(row)],
     ))

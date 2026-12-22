@@ -75,6 +75,7 @@ class OrderedPageHops:
         self._hops = hops
         self._done = [False] * count
         self._prefix = 0  # every proposal before this index has finished
+        self._closed = False
         self._cond = threading.Condition()
 
     def _spent(self, host: str) -> bool:
@@ -86,8 +87,8 @@ class OrderedPageHops:
         with self._cond:
             if self._spent(host):
                 return False
-            self._cond.wait_for(lambda: self._prefix >= index)
-            return self._hops.take(host)
+            self._cond.wait_for(lambda: self._closed or self._prefix >= index)
+            return not self._closed and self._hops.take(host)
 
     def finish(self, index: int) -> None:
         """Record that proposal ``index`` will take no more page hops."""
@@ -95,6 +96,12 @@ class OrderedPageHops:
             self._done[index] = True
             while self._prefix < len(self._done) and self._done[self._prefix]:
                 self._prefix += 1
+            self._cond.notify_all()
+
+    def close(self) -> None:
+        """Grant no more hops and release every waiting proposal: the call failed, so earlier ones may never run."""
+        with self._cond:
+            self._closed = True
             self._cond.notify_all()
 
     def turn(self, index: int) -> HopTurn:
@@ -157,6 +164,11 @@ def verify_proposals(
         return []
     results: list[VerifyResult | None] = [None] * len(proposals)
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(proposals)))) as pool:
-        for turn, result in enumerate(pool.map(run, range(len(proposals)))):
-            results[order[turn]] = result
+        try:
+            for turn, result in enumerate(pool.map(run, range(len(proposals)))):
+                results[order[turn]] = result
+        except BaseException:
+            # The pool cancels proposals that have not started, so they never finish their turn.
+            hops.close()
+            raise
     return results

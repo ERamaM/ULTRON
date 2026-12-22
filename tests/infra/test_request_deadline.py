@@ -28,9 +28,10 @@ def test_deadline_caps_request_timeout_and_prevents_retry():
 
     with (
         _client(handler, deadline=1.2, clock=lambda: 1.0) as client,
-        pytest.raises(RequestBudgetExceeded, match="retry"),
+        pytest.raises(RequestBudgetExceeded, match="retry") as stopped,
     ):
         client.get_text("https://example.org/jobs")
+    assert stopped.value.timed_out and stopped.value.scope == "global"
     assert len(requests) == 1
 
 
@@ -106,3 +107,33 @@ def test_bounded_worker_signals_interrupted_operation(monkeypatch):
         run_bounded(interrupted, slots=slots, remaining=lambda: 1, timeout_error=TimeoutError)
     assert slots.acquire(timeout=1)
     slots.release()
+
+
+@pytest.mark.parametrize("constrained", ["host", "vendor"])
+def test_reserve_applies_to_redirects_without_charging_the_last_request(constrained):
+    from ultron.infra.vendor_budget import VendorBudget
+
+    budget = VendorBudget(max_requests=2 if constrained == "vendor" else 10,
+                          max_requests_per_host=2 if constrained == "host" else 10)
+    calls, gated = [], []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/moved"})
+        return httpx.Response(200, text="ok")
+
+    shared = {"gate": HostGate(), "vendor_budget": budget, "vendor_of": lambda _: "ats",
+              "min_interval_per_host": 0.0, "request_gate": gated.append}
+    with (
+        _client(respond, request_reserve=1, **shared) as client,
+        pytest.raises(RequestBudgetExceeded) as stopped,
+    ):
+        client.get_text("https://example.org/start")
+    assert stopped.value.reserved and not stopped.value.timed_out
+    assert stopped.value.scope == constrained
+    assert budget.requests == {"ats": 1} and budget.host_requests == {"example.org": 1}
+    with _client(respond, **shared) as ordinary:
+        assert ordinary.get_text("https://example.org/direct")[-1] == "ok"
+    assert calls == ["/start", "/direct"]
+    assert gated == ["https://example.org/start", "https://example.org/direct"]

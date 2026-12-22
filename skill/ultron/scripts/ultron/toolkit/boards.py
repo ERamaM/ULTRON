@@ -11,9 +11,11 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
-from ultron.core.ats.clients.base import AtsPosting
+from ultron.core.ats.clients.base import AtsPosting, BoardPagination
+from ultron.core.discovery.employer_routes import confirms_employer_detail
 from ultron.core.discovery.url_filter import domain_of, normalize_url
 from ultron.core.extractors.posting_date import iso_vacancy_date
+from ultron.core.extractors.text import same_text
 from ultron.core.models import AtsBoardSeed, ExtractedJob
 from ultron.core.rules.hard_filters import is_open_status_ok
 from ultron.infra.http_errors import HostBlocked, HttpError, RequestBudgetExceeded, VendorBlocked
@@ -24,8 +26,10 @@ from ultron.seeds.naming import company_key, slug_candidates
 from ultron.seeds.ownership import guessed_board_ownership
 from ultron.seeds.proposal import Proposal
 from ultron.seeds.store import SeedFileError, add_seeds
+from ultron.stages.board_listing import MIN_BOARD_TEXT_CHARS
 from ultron.stages.candidates import candidate_identity
 from ultron.stages.discover import clean_posting, posting_candidate, profile_seed_scope, seed_key
+from ultron.stages.filter import in_review_scope
 from ultron.stages.watch import profile_matches
 from ultron.toolkit.dossier import ProfileContext, listed_dossier, posting_dossier
 
@@ -64,10 +68,41 @@ def board_status(job: ExtractedJob) -> str:
     return "open" if open_ok else "closed"
 
 
-def list_board(seed: AtsBoardSeed, client, timeout: int) -> list[AtsPosting]:
-    """Every posting a board lists (raises the network errors)."""
-    return [clean_posting(p) for p in fetch_vendor_jobs(seed.ats, seed.board_identifier, client=client,
-                                                        timeout=timeout, include_content=True)]
+def list_board(seed: AtsBoardSeed, client, timeout: int, *,
+               pagination: BoardPagination | None = None) -> list[AtsPosting]:
+    """Read a board, optionally retaining complete pages at a discovery deadline or reserve."""
+    jobs = fetch_vendor_jobs(seed.ats, seed.board_identifier, client=client, timeout=timeout,
+                             include_content=True, pagination=pagination)
+    return [clean_posting(p) for p in jobs]
+
+
+def _confirms_listed_title(job: ExtractedJob, title: str) -> bool:
+    evidence = job._field_provenance
+    if evidence.get("posting_detail") == "workday_cxs":
+        return same_text(job.title, title)
+    if evidence.get("title") in {None, "ats_hint", "unknown"}:
+        return False
+    if confirms_employer_detail(job, title):
+        return True
+    # Vendor selectors can supersede an identical structured title on a page with a single-word button.
+    return (evidence["title"] == "selector" and evidence.get("company") in {"jsonld", "microdata"}
+            and job.apply_available and same_text(job.title, title))
+
+
+def board_detail_rejection(job: ExtractedJob, title: str, requested: str, final: str, profile: dict) -> str:
+    """Return the rejection reason for a partial board's detail page, or empty string when confirmed."""
+    expected = normalize_url(requested)
+    if not (all(normalize_url(url) == expected for url in (final, job.apply_url) if url)
+            and len(job.body_text.strip()) >= MIN_BOARD_TEXT_CHARS and _confirms_listed_title(job, title)):
+        return "unconfirmed_board_detail"
+    if not in_review_scope(job, profile.get("criteria")):
+        return "out_of_review_scope"
+    return ""
+
+
+def confirms_board_detail(job: ExtractedJob, title: str, requested: str, final: str, profile: dict) -> bool:
+    """Verify a partial board's hint against the actual posting at the same destination."""
+    return not board_detail_rejection(job, title, requested, final, profile)
 
 
 def board_dossiers(seed: AtsBoardSeed, postings: list[AtsPosting], context: ProfileContext, *,

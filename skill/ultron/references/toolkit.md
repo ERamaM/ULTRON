@@ -12,6 +12,14 @@
    Quick also reads complete postings from approved role APIs and scoped vacancy catalogs. They fill
    remaining review slots after ordinary candidates. `inspected.feed_read` counts these distinct
    readings, including closed ones. No detail request is needed for the provider's own posting.
+   If a paginated source reports `partial`, Quick can still use complete postings from the pages it read.
+   `sources.boards.partial` counts boards cut short by discovery time or a request reserve. When web search
+   is enabled, Quick leaves room to open a web result. If the web search finishes without a hit and the
+   board has just one page left, Quick can spend the redirect allowance on that page. A later follow-up
+   may then have less room. If a long board has already shown a matching title, Quick may stop paging
+   early to check that posting. Later pages can remain unread. Quick checks these postings only in spare
+   slots. A title alone cannot establish that a job is open. Include any employer verification warning
+   when presenting a result.
 2. **Judge in one pass.** Assess every `open` dossier for role, seniority, eligibility, work mode, language and
    exclusions from the profile. Keep strong fits, mark material uncertainty and discard clear mismatches.
    Read the factual excerpts first. If you still need matches, check for

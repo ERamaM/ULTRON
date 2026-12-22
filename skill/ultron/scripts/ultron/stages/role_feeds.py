@@ -151,18 +151,21 @@ class _OutboundStopped(Exception):
 def _ends_source(exc: Exception, read_any: bool, errors: list[str]) -> bool:
     """Whether no further request can be sent: the source said 429, or the run client's budget is spent.
 
-    A spent client budget cuts the terms like ``max_terms`` does, so it is an error only when nothing was read.
+    A request-count cap cuts the terms like ``max_terms``. A deadline still reports an incomplete read.
     """
     if isinstance(exc, HostBlocked) or (isinstance(exc, HttpError) and exc.status_code == 429):
         errors.append(_error_name(exc))
     elif not (isinstance(exc, RequestBudgetExceeded) and exc.scope in ("global", "host")):
         return False
-    elif not read_any:
+    elif not read_any or exc.timed_out:
         errors.append(_error_name(exc))
     return True
 
 
-def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "") -> tuple[dict, list]:
+def role_source_rows(
+    source: RoleSource, terms: list[str], client, timeout: int, *, country: str = "",
+    on_page: Callable[[list[dict]], None] | None = None,
+) -> tuple[dict, list]:
     """Ask one role API for its first ``max_terms`` terms, one request each: ``(status, rows)``.
 
     A keyed source without keys reports ``not_configured``. ``country`` narrows the sources that filter by country
@@ -194,15 +197,20 @@ def role_source_rows(source: RoleSource, terms: list[str], client, timeout: int,
             continue
         rows.extend(got)
         statuses.add(status)
+        if on_page:
+            on_page(got)
     return _source_status(statuses, errors), rows
 
 
-def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
+def local_feed_rows(
+    source: dict, client, timeout: int, *, on_page: Callable[[list[dict]], None] | None = None,
+) -> tuple[dict, list]:
     """One keyless feed with no role query, read whole: ``(status, rows)``; the caller filters the rows."""
     catalog = source.get("quick_listings") is True
 
     def fetch() -> list[dict]:
-        rows, errors = COLLECTORS[source["parser"]](client, source, timeout)
+        options = {"on_page": on_page} if catalog and on_page else {}
+        rows, errors = COLLECTORS[source["parser"]](client, source, timeout, **options)
         if catalog:
             # Keep source deadlines and the description for revalidation, including on a cache hit.
             if errors:
@@ -218,6 +226,8 @@ def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
     key = source["url"]
     if catalog:
         key += f"|listing:{source['parser']}:{source['max_pages']}"
+        if on_page:
+            key += "|revisions"  # Earlier responses discarded malformed versions of a posting.
     try:
         rows, status = cached_rows(source["id"], key, FEED_TTL_HOURS, fetch)
     except IncompleteFetch as exc:
@@ -230,6 +240,8 @@ def local_feed_rows(source: dict, client, timeout: int) -> tuple[dict, list]:
         return {"status": "failed", "error": type(exc).__name__}, []
     except PAYLOAD_ERRORS as exc:
         return {"status": "failed", "error": f"unexpected_payload: {type(exc).__name__}"}, []
+    if status == "cached" and catalog and on_page:
+        on_page(rows)
     return {"status": status}, rows
 
 

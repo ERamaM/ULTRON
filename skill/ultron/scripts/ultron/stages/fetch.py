@@ -345,7 +345,7 @@ def _workday_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> t
     location = str(info.get("location") or candidate.ats_location or job.location).strip()
     company = candidate.ats_company or job.company
     posting_date, verified = _workday_publication(info, job)
-    return job.model_copy(update={
+    enriched = job.model_copy(update={
         "title": clean_text(info.get("title") or candidate.ats_title or job.title),
         "company": clean_text(company),
         "location": clean_text(location),
@@ -353,7 +353,11 @@ def _workday_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> t
         "body_text": desc,
         "posting_date": posting_date,
         "posting_date_verified": verified,
-    }), True
+    })
+    # Only a title and body supplied together by this posting's API corroborate a board hint.
+    if isinstance(info.get("title"), str) and info["title"].strip() and isinstance(info.get("jobDescription"), str):
+        enriched._field_provenance = {**job._field_provenance, "posting_detail": "workday_cxs"}
+    return enriched, True
 
 
 def _bamboohr_api_enrich(candidate: CandidateUrl, job: ExtractedJob, client) -> tuple[ExtractedJob, bool]:

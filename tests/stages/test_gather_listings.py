@@ -12,7 +12,7 @@ from ultron.core.feeds.teaching_vacancies import HOST
 from ultron.profiles import store as profiles
 from ultron.stages import http_factory
 from ultron.storage import runs
-from ultron.toolkit import gather
+from ultron.toolkit import feed_dossiers, gather
 from ultron.toolkit.inspect import cached_postings, inspect_jobs
 from ultron.toolkit.shortlist import save_shortlist
 
@@ -65,13 +65,15 @@ def _school(**updates):
     }
 
 
-def _api(*roles, pages=()):
+def _api(*roles, pages=(), fail_later_terms=False):
     requests = []
 
     def respond(request):
         url = request.url
         requests.append(url)
         if url.host == "himalayas.app" and url.path == "/jobs/api/search":
+            if fail_later_terms and sum(u.host == url.host and u.path == url.path for u in requests) > 1:
+                return httpx.Response(500)
             return httpx.Response(200, json={"jobs": list(roles)})
         if url.host == HOST and url.path == "/api/v1/jobs.json":
             page = int(url.params.get("page", 1))
@@ -389,27 +391,23 @@ def test_same_identity_closure_beats_another_query_spelling():
 
 
 def test_expired_phase_does_not_read_cached_postings(monkeypatch):
-    from ultron.toolkit import search
-
     _api(_role())
     assert _gather()["returned"] == 1
-    monkeypatch.setattr(search, "read_listing", lambda *_a, **_kw: pytest.fail("read beyond deadline"))
+    monkeypatch.setattr(feed_dossiers, "read_listing", lambda *_a, **_kw: pytest.fail("read beyond deadline"))
     monkeypatch.setattr(gather, "DISCOVERY_SECONDS", 0)
     status = _gather()["sources"]["himalayas"]
     assert status["status"] == "partial" and status["listing_timeout"] is True
 
 
 def test_overlapping_role_api_responses_read_one_copy(monkeypatch):
-    from ultron.toolkit import search
-
     seen = []
-    read = search.read_listing
+    read = feed_dossiers.read_listing
 
     def counted(*args, **kwargs):
         seen.append(args[1])
         return read(*args, **kwargs)
 
-    monkeypatch.setattr(search, "read_listing", counted)
+    monkeypatch.setattr(feed_dossiers, "read_listing", counted)
     _api(_role(), _role())
     assert _gather()["returned"] == 1
     assert seen == ["role_himalayas"]
@@ -496,3 +494,139 @@ def test_a_changed_role_feed_reading_never_backs_a_comparison(capsys):
     first = cli(capsys, *args, "--web-provider", "none", "--new-search")
     assert len(first["dossiers"]) == 1
     assert not cli(capsys, *args, "--more")["dossiers"]
+
+
+@pytest.mark.parametrize("role_api", [True, False])
+def test_slow_second_response_keeps_the_first_complete_page(monkeypatch, role_api):
+    from types import SimpleNamespace
+
+    if role_api:
+        host, link, key = "himalayas.app", LINK, "himalayas"
+        requests = _api(_role(), fail_later_terms=True)
+    else:
+        _school_profile()
+        host, link, key = HOST, CATALOG, "teaching_vacancies"
+        page = {"data": [_school()], "links": {"next": f"https://{HOST}/api/v1/jobs.json?page=2"}}
+        requests = _api(pages=[page, 500])
+
+    def calls():
+        return sum(r.host == host and "/api/" in r.path for r in requests)
+
+    monkeypatch.setattr(feed_dossiers, "time", SimpleNamespace(monotonic=lambda: 0 if calls() < 2 else float("inf")))
+    result = _gather()
+    assert calls() >= 2
+    assert [d["url"] for d in result["dossiers"]] == [link]
+    assert result["inspected"]["attempted"] == 0
+    assert result["sources"][key]["status"] == "partial"
+    assert cached_postings(SLUG)[result["dossiers"][0]["id"]]["status"] == "open"
+
+
+def test_a_revised_listing_after_timeout_cannot_reopen_an_earlier_version(monkeypatch):
+    from types import SimpleNamespace
+
+    _school_profile()
+    other = _school(url=CATALOG + "-other", hiringOrganization={"name": "Other School"})
+    first = {"data": [_school(url=CATALOG + "?a="), other],
+             "links": {"next": f"https://{HOST}/api/v1/jobs.json?page=2"}}
+    last = {"data": [other, _school(url=CATALOG + "?a", validThrough="2000-01-01")]}
+    requests = _api(pages=[first, last])
+    clock = SimpleNamespace(monotonic=lambda: float("inf") if any("page" in r.params for r in requests) else 0)
+    monkeypatch.setattr(feed_dossiers, "time", clock)
+    result = _gather()
+    assert result["sources"]["teaching_vacancies"]["listing_timeout"] is True
+    assert [r["url"] for r in result["dossiers"]] == [other["url"]]
+
+
+@pytest.mark.parametrize("changes", [
+    {"title": "Catering Assistant", "validThrough": "2000-01-01"},
+    {"title": "", "validThrough": "2000-01-01"},
+    {"description": "", "validThrough": "2000-01-01"},
+    {"hiringOrganization": {}},
+    {"description": "Incomplete text. " * 9000},
+])
+@pytest.mark.parametrize("first_bad", [True, False])
+def test_an_unusable_revision_cannot_back_an_opening_in_another_page(changes, first_bad):
+    _school_profile()
+    bad = _school(url=CATALOG + "?a", **changes)
+    good = _school(url=CATALOG + "?a=")
+    early, late = (bad, good) if first_bad else (good, bad)
+    _api(pages=[{"data": [early], "links": {"next": f"https://{HOST}/api/v1/jobs.json?page=2"}},
+                {"data": [late]}])
+    assert not _gather()["dossiers"]
+    assert not _gather()["dossiers"]  # The same rule applies to cached pages read as one batch.
+
+
+def test_unmatched_revision_of_a_role_opening_does_not_trigger_a_blind_detail_fallback():
+    requested = _api(_role(), _role(title="Field Technician", expiryDate="2001-01-01"))
+    result = _gather()
+    assert not result["dossiers"]
+    assert result["inspected"]["attempted"] == 0
+    assert not [r for r in requested if r.path.startswith("/companies/")]
+
+
+def test_listing_expiring_between_pages_cannot_survive_as_open_evidence(monkeypatch):
+    from ultron.core.extractors import jsonld
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz)
+
+    instant = datetime(2033, 5, 6, 23, 59, 48, tzinfo=UTC)
+    monkeypatch.setattr(jsonld, "datetime", Clock)
+    pages = feed_dossiers.ListingPages("role_himalayas", profiles.load_profile(SLUG), detail=False, deadline=None)
+    row = {"title": TITLE, "company_name": "Cedar", "description": BODY, "location": "Spain",
+           "url": LINK, "listing_url": GUID, "full_description": True, "valid_through": instant.date().isoformat()}
+    pages.accept([row])
+    instant += timedelta(seconds=16)
+    pages.accept([row.copy()])
+    postings = pages.complete({})
+    catalog = feed_dossiers.Catalog(postings, {})
+    assert not catalog.eligible([], [])
+    item, = catalog.by_identity.values()
+    assert item.dossier["status"] == item.cache["status"] == "closed"
+    assert item.cache["job"]["valid_through_expired"]
+    assert not catalog.reuse([{"id": item.dossier["id"]}], [], [])
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_catalog_leaves_room_to_read_a_web_result_on_its_host(monkeypatch, redirect):
+    from ultron.core.web_search.models import SearchHit, WebSearchResult
+    from ultron.infra.vendor_budget import VendorBudget
+    from ultron.toolkit import search
+
+    _school_profile()
+    monkeypatch.setattr(search, "SOURCES", ())
+    monkeypatch.setattr(search, "local_feeds", list)
+    monkeypatch.setattr(search, "quick_catalogs", lambda _profile, cap: [{
+        "id": "teaching_vacancies", "parser": "teaching_vacancies", "quick_listings": True,
+        "max_pages": min(8, cap), "url": f"https://{HOST}/api/v1/jobs.json",
+    }])
+    start = CATALOG + "-alternate" if redirect else CATALOG
+    hit = SearchHit("School Administrator", start, "", "q", "ddg_html")
+    web = WebSearchResult("ok", "ddg_html", 1, 1, (hit,))
+    monkeypatch.setattr(gather, "search_web", lambda *_a, **_kw: web)
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == "/api/v1/jobs.json":
+            page = len(calls)
+            other = _school(title="Catering Assistant", url=f"{CATALOG}-other-{page}")
+            return httpx.Response(200, json={"data": [other], "links": {
+                "next": f"https://{HOST}/api/v1/jobs.json?page={page + 1}",
+            }})
+        if redirect and str(request.url) == start:
+            return httpx.Response(302, headers={"location": CATALOG})
+        return httpx.Response(200, text=EMPLOYER_PAGE.replace("Senior ML Engineer", "School Administrator"))
+
+    http_factory.set_test_overrides(transport=httpx.MockTransport(respond), resolver=lambda *_: ["93.184.216.34"],
+                                    sleep=lambda _: None, min_interval_per_host=0.0)
+    web_calls = (["/jobs/school-administrator-alternate"] if redirect else []) + ["/jobs/school-administrator"]
+    for pages in (6, 0):
+        budget = VendorBudget(max_requests=120, max_requests_per_host=8)
+        result = gather.gather_candidates(SLUG, web_provider="ddg_html", preset="fast", vendor_budget=budget)
+        assert [r["url"] for r in result["dossiers"]] == [CATALOG]
+        assert calls == ["/api/v1/jobs.json"] * pages + web_calls
+        assert budget.host_requests[HOST] == pages + len(web_calls)
+        calls.clear()

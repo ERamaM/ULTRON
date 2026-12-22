@@ -274,6 +274,7 @@ class HttpClient:
         block_threshold: int | None = None,
         vendor_of: Callable[[str], str | None] | None = None,
         vendor_budget: VendorBudget | None = None,
+        request_reserve: int = 0,
         vendor_share: float = 1.0,
         vendor_base: Mapping[str, int] | None = None,
         vendor_limit: float = 1.0,
@@ -326,6 +327,7 @@ class HttpClient:
         # Requests to hosts of one vendor are also spaced by the vendor's interval, whichever tenant they go to.
         self._vendor_of = vendor_of
         self.vendor_budget = vendor_budget
+        self.request_reserve = max(0, request_reserve)
         self.vendor_share = vendor_share
         # With ``vendor_base`` (the run's spend per vendor when this client was built), ``vendor_share`` counts from
         # that spend instead of from zero, never past ``vendor_limit`` of the cap.
@@ -386,7 +388,7 @@ class HttpClient:
             return maximum
         remaining = self.deadline - self._clock()
         if remaining <= 0:
-            raise RequestBudgetExceeded("request time budget exhausted")
+            raise RequestBudgetExceeded("request time budget exhausted", timed_out=True)
         return min(remaining, maximum)
 
     def _check_attempt_time(self, stop: float) -> None:
@@ -400,7 +402,7 @@ class HttpClient:
 
     def _budget_sleep(self, seconds: float) -> None:
         if self._remaining(seconds) < seconds:
-            raise RequestBudgetExceeded("request time budget exhausted during retry or throttling")
+            raise RequestBudgetExceeded("request time budget exhausted during retry or throttling", timed_out=True)
         self._sleep(seconds)
 
     def _lock_host(self, stack: ExitStack, key: str) -> None:
@@ -410,7 +412,7 @@ class HttpClient:
         elif lock.acquire(timeout=self._remaining(threading.TIMEOUT_MAX)):
             stack.callback(lock.release)
         else:
-            raise RequestBudgetExceeded("request time budget exhausted while waiting for the host")
+            raise RequestBudgetExceeded("request time budget exhausted while waiting for the host", timed_out=True)
 
     def _check_budget(self, host: str) -> None:
         """Refuse an attempt the client or shared host budget disallows."""
@@ -543,7 +545,7 @@ class HttpClient:
             return resolve()
         return run_bounded(
             resolve, slots=_DNS_SLOTS, remaining=lambda: self._remaining(threading.TIMEOUT_MAX),
-            timeout_error=lambda: RequestBudgetExceeded("request time budget exhausted while resolving proxy host"),
+            timeout_error=lambda: RequestBudgetExceeded("request time budget exhausted while resolving proxy host", timed_out=True),
         )
 
     def _get_proxy_client(self) -> httpx.Client:
@@ -566,6 +568,9 @@ class HttpClient:
         with ExitStack() as stack:
             for key in keys:
                 self._lock_host(stack, key)
+            # The gate serializes sends to both keys. Check before claiming any persistent source allowance.
+            if self.request_reserve and self.vendor_budget is not None:
+                self.vendor_budget.check_reserve(host, vendor, self.request_reserve)
             attempt = stack.enter_context(self._host_quarantine.reserve(host)) if self._host_quarantine else None
             result = self._send_unlocked(
                 method, url, host, timeout, json_body, max_bytes, headers, use_proxy=use_proxy,
@@ -691,7 +696,7 @@ class HttpClient:
             return resolve()
         return run_bounded(
             resolve, slots=_DNS_SLOTS, remaining=lambda: self._remaining(threading.TIMEOUT_MAX),
-            timeout_error=lambda: RequestBudgetExceeded("request time budget exhausted while resolving host"),
+            timeout_error=lambda: RequestBudgetExceeded("request time budget exhausted while resolving host", timed_out=True),
         )
 
     def _fetch(

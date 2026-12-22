@@ -694,6 +694,7 @@ def redirected_to_home_page(url: str, final_url: str) -> bool:
     return start.path.strip("/") != "" and end.path.strip("/") == "" and not end.query
 
 
+PLACEHOLDER_BODY_LIMIT = 300
 _PLACEHOLDER_TITLES = frozenset({"careers", "jobs", "workday", "job details"})
 
 
@@ -761,10 +762,19 @@ def _extract_page(candidate: CandidateUrl, client, allowed_domains: list[str], p
             return PostingFetch(job=recovered, ats_fingerprint=True)
     if not enriched and (reason := unusable_page_reason(html, job)):
         return PostingFetch(error={"url": url, "error": reason, "status": status})  # left for the agent to open
-    if not enriched and is_bodiless_workday_posting(url, job):
+    if not enriched and (is_bodiless_workday_posting(url, job) or _is_empty_posting_page(url, job)):
         return PostingFetch(error={"url": url, "error": "js_shell", "status": status})
     return PostingFetch(job=job, ats_fingerprint=bool(gh_enriched or wd_enriched or bamboo_enriched
                                                       or has_ats_fingerprint(html)))
+
+
+def _is_empty_posting_page(url: str, job: ExtractedJob) -> bool:
+    """True when a script renders the posting and the page text is only its title (Workable without an API answer) or a
+    placeholder title over a site footer (Dayforce): nothing says what the job is or whether it is open."""
+    body, title = clean_text(job.body_text), clean_text(job.title).casefold()
+    if _host_is(urlsplit(url).hostname or "", "workable.com"):
+        return len(body) < SHELL_TEXT_LIMIT
+    return title in _PLACEHOLDER_TITLES and len(body) < PLACEHOLDER_BODY_LIMIT
 
 
 def is_bodiless_workday_posting(url: str, job: ExtractedJob) -> bool:

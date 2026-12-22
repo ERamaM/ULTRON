@@ -79,3 +79,17 @@ def test_an_unreadable_page_keeps_the_facts_its_listing_gave():
     unread = {"identity_key": "a", "status": "unusable", "job": {"title": ""}}
     assert inspect.merge_cached_posting(unread, listed)["job"]["title"] == "Planner"
     assert inspect.merge_cached_posting({**unread, "status": "closed"}, listed)["status"] == "closed"
+
+
+@pytest.mark.parametrize(("url", "text"), [
+    ("https://apply.workable.com/acme-care/j/ADCC98B15D", "Registered Nurse"),
+    (LIVE, ("Job Details | Jobs. Skip to Content. Sign In. All Rights Reserved. Privacy Policy. Cookie Preferences. "
+           "A site footer that is longer than the empty-page limit.")),
+])
+def test_a_page_without_its_posting_is_not_reported_open(tmp_path, monkeypatch, url, text):
+    offline(tmp_path, monkeypatch)
+    page = f"<html><head><title>{text.split(' |')[0]}</title></head><body>{text}</body></html>"
+    http_factory.set_test_overrides(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=page)),
+                                    resolver=lambda h, p: ["93.184.216.34"], sleep=lambda s: None,
+                                    min_interval_per_host=0.0)
+    assert inspect.inspect_jobs(SLUG, [url], check=True)["status"] == {"unusable": 1}

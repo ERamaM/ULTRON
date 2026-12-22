@@ -33,7 +33,7 @@ EMPLOYER_SOURCES = (
     "adp", "applicantpro", "applicantstack", "applitrack", "ashby", "avature", "bamboohr", "bite", "bizneo", "brassring",
     "breezy", "career_site", "careerplug", "catsone", "clearcompany", "cornerstone", "coveto", "darwinbox", "dayforce",
     "dvinci", "eightfold", "gem", "gr8people", "greenhouse", "gupy", "gusto", "hireology", "hiringthing", "homerun",
-    "icims", "isolved_hire", "jazzhr", "jibe", "jobtoolz", "jobvite", "join_com", "keka", "lever", "onapply", "onlyfy",
+    "icims", "isolved_hire", "jazzhr", "jibe", "jobtoolz", "jobvite", "keka", "lever", "onapply", "onlyfy",
     "oracle", "pageup", "paradox", "paylocity", "peopleadmin", "personio", "phenom", "pinpoint", "reachmee",
     "recruitee", "recruiterbox", "recruiterflow", "rippling", "softgarden", "successfactors", "taleo",
     "taleo_enterprise", "talentbrew", "talentsoft", "teamtailor", "ukg", "varbi", "workable", "workday", "zoho_recruit",
@@ -186,7 +186,13 @@ def family_rows(profile: Mapping[str, Any], titles: list[dict[str, Any]], *, bro
     return kept + _sampled(others, MAX_TITLES - len(kept)) if broad and len(kept) < MAX_TITLES else kept
 
 
-def _home_cities(profile: Mapping[str, Any]) -> tuple[str, ...]:
+def outside_home_cities(row: Mapping[str, Any], cities: tuple[str, ...]) -> bool:
+    """Whether a feed row is an on-site posting outside ``cities`` (``home_cities``)."""
+    place = normalize_text(row["location"])
+    return bool(cities) and not any(city in place for city in cities) and not _open_place(row)
+
+
+def home_cities(profile: Mapping[str, Any]) -> tuple[str, ...]:
     """The profile's own places below country level, which come first among its country's postings."""
     scope = location_scope(profile)
     names = (normalize_text(place) for place in (*scope["preferred"], *scope["eligibility_terms"]))
@@ -199,11 +205,15 @@ def _open_place(row: Mapping[str, Any]) -> bool:
 
 
 def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]], *,
-               per_company: int = MAX_PER_COMPANY, limit: int = MAX_POSTINGS) -> list[dict[str, Any]]:
+               per_company: int = MAX_PER_COMPANY, limit: int = MAX_POSTINGS,
+               whole_country: bool = False) -> list[dict[str, Any]]:
     """Feed rows of the best ``limit``: the profile's cities first, then its role family, then the newest, a few
-    per employer."""
+    per employer.
+
+    ``whole_country`` keeps on-site postings outside the cities even when the cities supply enough.
+    """
     matches = RoleFamilyTitles.from_profile(profile).matches
-    cities = _home_cities(profile)
+    cities = home_cities(profile)
     rows = []
     for item in postings:
         url = str(item.get("url") or "").strip()
@@ -234,7 +244,7 @@ def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]], *
         chosen.append((away, row))
     # Counted after the copies and the employer limit, so dropped postings cannot push out other cities.
     enough = sum(not away for away, _row in chosen) >= ENOUGH_IN_CITIES
-    if enough and not is_remote_required(profile.get("criteria")):
+    if enough and not whole_country and not is_remote_required(profile.get("criteria")):
         chosen = [(away, row) for away, row in chosen if not away or _open_place(row)]
     return [row for _away, row in chosen[:limit]]
 

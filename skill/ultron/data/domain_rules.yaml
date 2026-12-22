@@ -63,6 +63,8 @@ blocked_final_domains:
   - amazon.jobs
   # Retired ATS. Disable automatic access across its hosts.
   - smartrecruiters.com
+  # JOIN's terms (read 2026-12-22) forbid automated access and data mining of its platform.
+  - join.com
   # Hosted Comeet careers pages are outside the documented API.
   - comeet.com
   - comeet.co

@@ -46,7 +46,7 @@ def _read(profile: dict, query: IndexQuery, timeout: float, broad: bool) -> list
         postings = snapshot.rows(POSTING_COLUMNS, _at(wanted), [])
         if broad:  # the texts are read later, batch by batch
             return with_texts(index_rows(profile, postings, per_company=MAX_PER_COMPANY_BROAD,
-                                         limit=MAX_POSTINGS_BROAD), [])
+                                         limit=MAX_POSTINGS_BROAD, whole_country=True), [])
         rows = index_rows(profile, postings)
         unreadable = text_positions(rows)
         return with_texts(rows, snapshot.rows(TEXT_COLUMNS, _at(unreadable), []) if unreadable else [])

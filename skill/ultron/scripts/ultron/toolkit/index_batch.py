@@ -12,7 +12,7 @@ from typing import Any
 from ultron.core import presets
 from ultron.core.discovery.demand import RoleFamilyTitles
 from ultron.core.extractors.jsonld import valid_through_expired
-from ultron.core.feeds.open_index import SOURCE_ID
+from ultron.core.feeds.open_index import SOURCE_ID, home_cities, outside_home_cities
 from ultron.core.ranker.lexical import LexicalRanker
 from ultron.core.rules.language_requirements import has_required_language_conflict
 from ultron.infra.remote_parquet import RemoteParquetError
@@ -59,8 +59,11 @@ def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 
     by_url = {row["url"]: row for row in rows}
     in_family = RoleFamilyTitles.from_profile(profile).matches
     # Words shared by many roles ("engineer") score as much as the role itself, so the role family comes first.
+    # On-site postings in the rest of the country come after those in the profile's own cities.
+    cities = home_cities(profile)
+    away = {row["url"] for row in rows if outside_home_cities(row, cities)}
     dossiers = sorted(LexicalRanker(profile).ordered([listed_row(row, SOURCE_ID) for row in rows]),
-                      key=lambda dossier: not in_family(dossier["title"]))
+                      key=lambda dossier: (not in_family(dossier["title"]), dossier["url"] in away))
     flag_memory(profile_slug, dossiers)
     if new_only:
         dossiers = [dossier for dossier in dossiers if dossier["memory"] == "new"]

@@ -43,6 +43,13 @@ def test_batches_follow_each_other_without_repeats(snapshot):  # noqa: F811
     assert len(set(ids)) == 5 and second["next_offset"] is None and second["status"] == "cached"
 
 
+def test_the_rest_of_the_country_comes_after_the_profile_cities(snapshot):  # noqa: F811
+    snapshot([_row(company="Far", location="Tijuana, Mexico"), _row(company="Near"),
+              _row(company="Home office", location="Tijuana, Mexico", is_remote=True)])
+    companies = [d["company"] for d in module.index_batch(SLUG)["dossiers"]]
+    assert companies[-1] == "Far" and set(companies) == {"Far", "Near", "Home office"}
+
+
 def test_seen_postings_do_not_use_up_the_ranking_limit(snapshot, monkeypatch):  # noqa: F811
     snapshot([_row(company="Seen"), _row(company="Fresh")])
     monkeypatch.setattr(module, "MAX_RANKED", 1)

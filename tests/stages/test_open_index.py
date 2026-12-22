@@ -257,6 +257,8 @@ def test_onsite_postings_elsewhere_leave_once_the_home_cities_supply_enough():
     assert {r["company_name"] for r in index_rows(ONSITE, [*near[1:], *far])} >= {"Far", "Remote", "Country"}
     kept = {r["company_name"] for r in index_rows(ONSITE, [*near, *far])}
     assert "Far" not in kept and {"Remote", "Country"} <= kept
+    everywhere = {r["company_name"] for r in index_rows(ONSITE, [*near, *far], whole_country=True)}
+    assert {"Far", "Remote", "Country"} <= everywhere
 
 
 def test_profiles_that_differ_only_in_their_city_do_not_share_results(snapshot):

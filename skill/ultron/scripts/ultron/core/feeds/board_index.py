@@ -1,15 +1,14 @@
-"""ULTRON's compact board index: the employer postings of the public snapshot, arranged so one search reads a few MB.
+"""The local map of employers: which boards publish which roles in which places, kept on the user's machine.
 
-The public snapshot (``core.feeds.open_index``) is ordered by applicant system, so the postings of one country are spread
-over the whole file and a first search downloads hundreds of MB. The compact index keeps only what choosing needs
-(title, employer, place, link and dates, no posting text) and orders it by remote work, area, country and role: the
-postings a profile wants lie together. ``tools/build_board_index.py`` builds it once a day; the text of a posting comes
-from its own page, which also shows that it is still open.
+Stapply publishes one file per applicant system every day. ULTRON reads only the columns that choosing needs (title,
+employer, place, link and dates, no posting text; about 140 MB in all) and writes them in one local file, ordered by
+remote work, area, country and role so a profile finds its postings at once. Employers change slowly, so the map serves
+every search for days; the postings themselves are read live from the employers' boards (``toolkit.find``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ultron.core.discovery.localization_data import ISO_COUNTRIES
@@ -28,7 +27,7 @@ from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import location_scope, profile_home_countries
 from ultron.core.rules.term_matching import normalize_text
 
-INDEX_URL = "https://github.com/ERamaM/ULTRON/releases/download/board-index/board-index.parquet"
+SOURCE_BASE = "https://storage.stapply.ai/jobs/v1"
 ROW_GROUP = 8_192  # small groups let a query skip almost the whole file
 
 _PLACE = "lower(coalesce(location, ''))"
@@ -42,18 +41,33 @@ _MAIN_TITLE = r"regexp_replace(split_part(split_part(split_part(title, ' - ', 1)
 _ROLE_ORDER = f"array_to_string(list_reverse(regexp_extract_all(strip_accents(lower({_MAIN_TITLE})), '[a-z0-9+#]+')), ' ')"
 
 
-def build_sql(source: str, target: str) -> str:
-    """The DuckDB statement that writes the compact index of ``source`` to ``target``. Both are the builder's own paths."""
+def _quoted(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def map_sources(manifest: Mapping[str, Any]) -> list[str]:
+    """The files of the accepted applicant systems that the publisher's ``manifest`` lists today.
+
+    The addresses are ULTRON's own: the manifest only says which systems have a file.
+    """
+    listed = manifest.get("by_ats")
+    listed = listed if isinstance(listed, Mapping) else {}
+    return [f"{SOURCE_BASE}/{name}/jobs.parquet" for name in EMPLOYER_SOURCES if name in listed]
+
+
+def build_sql(sources: Iterable[str], target: str) -> str:
+    """The DuckDB statement that writes the map of ``sources`` to ``target``: ULTRON's own addresses and path."""
     vendors = ", ".join(f"'{name}'" for name in EMPLOYER_SOURCES)
+    files = ", ".join(_quoted(source) for source in sources)
     return f"""
         COPY (
             SELECT title, company, location, url, coalesce(country_iso, '') AS country, {_AREA} AS area, {_REMOTE} AS remote,
                    is_remote, workplace_type, left(CAST(posted_at AS VARCHAR), 10) AS posted_at,
                    left(CAST(application_deadline AS VARCHAR), 10) AS application_deadline, ats_type
-            FROM read_parquet('{source}')
+            FROM read_parquet([{files}], union_by_name = true)
             WHERE is_stale IS NOT TRUE AND ats_type IN ({vendors}) AND starts_with(url, 'https://')
             ORDER BY remote, area, country, {_ROLE_ORDER}, company
-        ) TO '{target}' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 12, ROW_GROUP_SIZE {ROW_GROUP})"""
+        ) TO {_quoted(target)} (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 12, ROW_GROUP_SIZE {ROW_GROUP})"""
 
 
 def index_queries(profile: Mapping[str, Any]) -> list[IndexQuery]:

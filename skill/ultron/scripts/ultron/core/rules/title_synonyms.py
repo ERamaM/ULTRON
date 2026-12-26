@@ -92,6 +92,7 @@ def normalize_role_title(title: str) -> str:
     return normalize_title_separators(normalized).strip()
 
 
+_SHORT = 200
 _HORIZONTAL_WS = frozenset((" ", "\t"))
 _TITLE_DASHES = frozenset("-\u2013\u2014")
 
@@ -106,6 +107,16 @@ def _skip_hws(text: str, start: int) -> int:
 
 def normalize_title_separators(title: str) -> str:
     """Replace space-delimited dash separators with a single space in linear time."""
+    # Titles and terms come back thousands of times in one search; whole posting texts must not stay in memory.
+    return _short_separators(title) if len(title) <= _SHORT else _separators(title)
+
+
+@lru_cache(maxsize=32_768)
+def _short_separators(title: str) -> str:
+    return _separators(title)
+
+
+def _separators(title: str) -> str:
     out: list[str] = []
     i = 0
     length = len(title)

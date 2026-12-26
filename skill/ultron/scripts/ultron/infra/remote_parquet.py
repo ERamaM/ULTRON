@@ -63,6 +63,18 @@ class RemoteParquet:
         self._timed_out = True
         self._conn.interrupt()
 
+    def text(self, url: str) -> str:
+        """The content of a small public text file."""
+        return str(self._execute("SELECT content FROM read_text(?)", [url]).fetchone()[0])
+
+    def count(self) -> int:
+        """The number of rows of the file."""
+        return int(self._execute("SELECT count(*) FROM read_parquet(?)", [self.source]).fetchone()[0])
+
+    def run(self, sql: str) -> None:
+        """Run one statement written by the caller, without outside text in it."""
+        self._execute(sql)
+
     def _execute(self, sql: str, params: list[Any] | None = None):
         if self._timed_out:
             raise RemoteParquetError("timeout")

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ultron.core.discovery.blocked_sources import is_blocked_source
-from ultron.core.discovery.demand import RoleFamilyTitles
+from ultron.core.discovery.demand import RoleFamilyTitles, family_titles
 from ultron.core.discovery.localization_data import ISO_COUNTRIES
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import is_european_scope, location_scope, profile_home_countries
@@ -163,17 +163,21 @@ def _sampled(rows: list[int], limit: int) -> list[int]:
     return rows if len(rows) <= limit else [rows[i * len(rows) // limit] for i in range(limit)]
 
 
+def excluded_title_terms(profile: Mapping[str, Any]) -> tuple[str, ...]:
+    """The levels and roles the profile rules out: such titles would only use up the places of postings that fit."""
+    criteria = profile.get("criteria") or {}
+    return (*((criteria.get("seniority") or {}).get("excluded_terms") or ()), *(criteria.get("exclusion_terms") or ()),
+            *((profile.get("query_templates") or {}).get("exclusion_terms") or ()))
+
+
 def family_rows(profile: Mapping[str, Any], titles: list[dict[str, Any]], *, broad: bool = False) -> list[int]:
     """File positions of the titles in the profile's role family, spread evenly over the file when there are too many.
 
     ``broad`` adds, in the places left, the other titles the query found: they name the profile's words and none of its
     exclusions, and the agent can tell the role from the text.
     """
-    matches = RoleFamilyTitles.from_profile(profile).matches
-    criteria = profile.get("criteria") or {}
-    # Excluded levels and roles would only use up the places of postings that fit.
-    excluded = (*((criteria.get("seniority") or {}).get("excluded_terms") or ()), *(criteria.get("exclusion_terms") or ()),
-                *((profile.get("query_templates") or {}).get("exclusion_terms") or ()))
+    matches = family_titles(profile)
+    excluded = excluded_title_terms(profile)
     verdicts: dict[str, bool | None] = {}
     kept, others = [], []
     for item in titles:
@@ -214,7 +218,7 @@ def index_rows(profile: Mapping[str, Any], postings: Iterable[dict[str, Any]], *
 
     ``whole_country`` keeps on-site postings outside the cities even when the cities supply enough.
     """
-    matches = RoleFamilyTitles.from_profile(profile).matches
+    matches = family_titles(profile)
     cities = home_cities(profile)
     rows = []
     for item in postings:

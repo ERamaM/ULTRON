@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ultron.core import presets
-from ultron.core.discovery.demand import RoleFamilyTitles
+from ultron.core.discovery.demand import family_titles
 from ultron.core.extractors.jsonld import valid_through_expired
 from ultron.core.feeds.open_index import SOURCE_ID, home_cities, outside_home_cities
 from ultron.core.ranker.lexical import LexicalRanker
@@ -52,7 +52,7 @@ def ranked_listings(profile_slug: str, profile: dict, rows: list[dict], *, new_o
     rows = [row for row in rows if not valid_through_expired(row["valid_through"])]
     eligible = {posting.apply_url for posting in location_matches(as_postings(rows), profile)}
     rows = [row for row in rows if row["url"] in eligible]
-    in_family = RoleFamilyTitles.from_profile(profile).matches
+    in_family = family_titles(profile)
     # Words shared by many roles ("engineer") score as much as the role itself, so the role family comes first.
     # On-site postings in the rest of the country come after those in the profile's own cities.
     cities = home_cities(profile)

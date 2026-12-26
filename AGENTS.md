@@ -58,9 +58,8 @@ blocker is deliberate. None of this removes the need to confirm risky or destruc
 ### Approvals
 
 These routine steps need no approval: creating your own worktree and branch, running tests, linters
-and builds, committing on your branch, pushing it, opening its pull request, requesting Codex
-reviews, replying to review findings and resolving the threads you addressed, re-running a failed CI
-job, and removing your own worktree and branches after the merge.
+and builds, committing on your branch, pushing it, opening its pull request, replying
+to review findings and resolving the threads you addressed, re-running a failed CI job, and removing your own worktree and branches after the merge.
 
 Ask before actions that are hard to reverse and outside that workflow, such as deleting files or
 folders you did not create, force-pushing a branch someone else uses, changing repository settings,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
+from functools import lru_cache
 
 # Generic groups only; family-specific groups come from the active vocabulary pack
 # (``VocabularyPack.title_synonym_groups``).
@@ -81,6 +82,7 @@ def unify_compound_spellings(text: str) -> str:
     return _COMPOUND_SPELLINGS_RE.sub(_join_compound, text)
 
 
+@lru_cache(maxsize=32_768)  # one search scores thousands of titles against the same role terms
 def normalize_role_title(title: str) -> str:
     """Normalize dash separators, compound spellings, Spanish and French gender alternatives and level word order."""
     normalized = re.sub(r"(?<=\w)(o/a|a/o)\b", lambda match: match[0][0], _normalize_term(title))
@@ -135,6 +137,11 @@ def expand_role_terms(
     terms: Iterable[str] | None, *, extra_groups: Sequence[Sequence[str]] = ()
 ) -> list[str]:
     """Expand focus terms with known synonyms (generic plus ``extra_groups``), preserving order."""
+    return list(_expanded(tuple(str(term) for term in terms or ()), tuple(tuple(group) for group in extra_groups)))
+
+
+@lru_cache(maxsize=256)
+def _expanded(terms: tuple[str, ...], extra_groups: tuple[tuple[str, ...], ...]) -> tuple[str, ...]:
     groups = tuple(tuple(normalize_role_title(member) for member in group)
                    for group in (*TITLE_SYNONYM_GROUPS, *extra_groups))
     expanded: list[str] = []
@@ -146,8 +153,8 @@ def expand_role_terms(
             seen.add(low)
             expanded.append(low)
 
-    for term in terms or ():
-        low = normalize_role_title(str(term))
+    for term in terms:
+        low = normalize_role_title(term)
         _add(low)
         for group in groups:
             if low in group:
@@ -156,4 +163,4 @@ def expand_role_terms(
     for term in expanded[:]:  # a snapshot: variants are appended while iterating
         for variant in modifier_variants(term):
             _add(variant)
-    return expanded
+    return tuple(expanded)

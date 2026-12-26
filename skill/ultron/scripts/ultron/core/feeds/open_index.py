@@ -62,9 +62,9 @@ MAX_POSTINGS_BROAD = 2_000
 MAX_PER_COMPANY_BROAD = 20
 # With this many postings in the profile's cities, on-site postings elsewhere in the country are left out.
 ENOUGH_IN_CITIES = 40
-_REMOTE_PLACE = "remote|home.?based|anywhere|worldwide"
-_REGION_PLACE = "europe|emea|latam|latin america|apac|global"
-_EUROPE_PLACE = "(^|[^a-z])(eu|eea|emea|europe)([^a-z]|$)"
+REMOTE_PLACE = "remote|home.?based|anywhere|worldwide"
+REGION_PLACE = "europe|emea|latam|latin america|apac|global"
+EUROPE_PLACE = "(^|[^a-z])(eu|eea|emea|europe)([^a-z]|$)"
 _WORD = re.compile(r"[a-z0-9+#]+")
 _FILLER = frozenset({"and", "the", "for", "of", "in", "de", "del", "la", "el", "los", "las", "y", "e", "und", "der",
                      "die", "et", "du", "des", "le", "senior", "sr", "mid", "level", "ii"})
@@ -97,7 +97,8 @@ def title_terms(profile: Mapping[str, Any]) -> list[tuple[str, ...]]:
     return list(groups)[:MAX_TERMS]
 
 
-def _title_condition(groups: Iterable[tuple[str, ...]]) -> tuple[str, list[str]]:
+def title_condition(groups: Iterable[tuple[str, ...]]) -> tuple[str, list[str]]:
+    """The SQL condition that a title holds every word of a group, and the words to bind."""
     title = "strip_accents(lower(title))"
     clauses, params = [], []
     for group in groups:
@@ -113,13 +114,14 @@ def _title_condition(groups: Iterable[tuple[str, ...]]) -> tuple[str, list[str]]
     return " OR ".join(clauses), params
 
 
-def _open_countries(places: Iterable[str]) -> list[str]:
+def open_countries(places: Iterable[str]) -> list[str]:
     """Countries of the wide regions outside Europe that the profile's places name."""
     named = (codes for place in places for key, codes in _REGION_COUNTRIES.items() if key in place)
     return list(dict.fromkeys(code for codes in named for code in codes))
 
 
-def _open_to_europe(places: Iterable[str]) -> bool:
+def open_to_europe(places: Iterable[str]) -> bool:
+    """Whether the profile's normalized places accept remote work from anywhere in Europe."""
     remote = [place for place in places if "remote" in place or place in {"europe", "eu", "emea"}]
     return any(re.search(r"\b(?:eu|europe|emea|eea)\b", place) for place in remote) and is_european_scope(remote)
 
@@ -130,15 +132,15 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
     groups = title_terms(profile)
     homes = list(dict.fromkeys(ISO_COUNTRIES[c] for c in profile_home_countries(criteria) if c in ISO_COUNTRIES))
     scope = [normalize_text(place) for place in location_scope(profile)["preferred"]]
-    countries, europe = _open_countries(scope), _open_to_europe(scope)
+    countries, europe = open_countries(scope), open_to_europe(scope)
     if not groups or not (homes or countries or europe):
         return None
     may_be_remote = "is_remote IS NOT FALSE AND coalesce(workplace_type, '') NOT IN ('onsite', 'hybrid')"
     # Some boards (Greenhouse) leave the remote fields empty and say it only in the location: "Remote - Europe".
     says_remote = ("(is_remote OR workplace_type = 'remote' OR (is_remote IS NULL AND workplace_type IS NULL "
-                   f"AND (regexp_matches(lower(location), '{_REMOTE_PLACE}') "
+                   f"AND (regexp_matches(lower(location), '{REMOTE_PLACE}') "
                    # A region alone is a remote job; "Milano, Europe, Italy" is an office.
-                   f"OR (country_iso IS NULL AND regexp_matches(lower(location), '{_REGION_PLACE}')))))")
+                   f"OR (country_iso IS NULL AND regexp_matches(lower(location), '{REGION_PLACE}')))))")
     places, params = [], [list(EMPLOYER_SOURCES)]
     if homes:
         at_home = "list_contains(?, country_iso)"
@@ -150,9 +152,9 @@ def index_query(profile: Mapping[str, Any]) -> IndexQuery | None:
             in_region.append("list_contains(?, country_iso)")
             params.append(countries)
         if europe:
-            in_region.append(f"region = 'Europe' OR regexp_matches(lower(location), '{_EUROPE_PLACE}')")
+            in_region.append(f"region = 'Europe' OR regexp_matches(lower(location), '{EUROPE_PLACE}')")
         places.append(f"({says_remote} AND ({' OR '.join(in_region)}))")
-    titles, words = _title_condition(groups)
+    titles, words = title_condition(groups)
     where = (f"list_contains(?, ats_type) AND is_stale IS NOT TRUE AND ({' OR '.join(places)}) AND ({titles})")
     return IndexQuery(where, (*params, *words))
 

@@ -74,8 +74,8 @@ Use these estimates when presenting the choice:
   or `ultron shortlist save`. If you need more matches, check for additional readings and same-title openings with
   `more: true` or `ultron gather --profile <slug> --more` before making new requests.
   Follow `references/toolkit.md` for evidence, fallback and output.
-- **Index search (~10–15 minutes, recommended):** judge postings of the public employer-board index from the first
-  minute, add your own web finds and open only what you would keep. Follow `references/index-first.md`.
+- **Index search (~5–10 minutes, recommended):** `ultron find` prints a table of open postings from the public
+  employer-board index in 1–2 minutes; choose lines by number and add your own web finds. Follow `references/index-first.md`.
 - **Full sweep (~20–35 minutes):** discover and verify companies, mine feeds, web-search the head of
   the query plan plus adaptive follow-ups with your own web search tool (local SearXNG if you have none)
   and sweep up to 400 ATS boards across 21 vendors. For an explicit full or deep search or
@@ -148,6 +148,7 @@ After Quick search or Full sweep, report these three points in the user's langua
 | review, mark, add notes or feedback on found jobs | `references/jobs-ledger.md` |
 | what is new since the last run | `ultron jobs new-since <run_id>`; `references/jobs-ledger.md` |
 | what is new or closed since the last shortlist, or the watched boards | `ultron watch`, `ultron watchlist list`; `references/toolkit.md` |
+| why a posting page cannot be read, or before opening many pages of one vendor | `references/ats-behavior.md` |
 | to know why a job did not show up | `ultron diagnose <url>`; `references/diagnose.md` |
 | to start from a CV, or create or edit a profile | `ultron cv extract`; `references/profile.md` |
 | expected salary range from a CV or profile | `ultron salary analyze`, `ultron salary save`; `references/salary.md` |

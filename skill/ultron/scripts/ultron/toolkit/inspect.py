@@ -183,8 +183,11 @@ class InspectionSession:
                  max_fallbacks: int | None = None, deadline: float | None = None,
                  gather_boards: set[str] | None = None, cached: dict[str, dict] | None = None,
                  detail_titles: dict[str, str] | None = None, postings_only: bool = False,
-                 partial_titles: dict[str, str] | None = None, protect_follow_up: bool = False) -> None:
-        self.run, self.detail = run, detail
+                 partial_titles: dict[str, str] | None = None, protect_follow_up: bool = False,
+                 workers: int = WORKERS, paced_vendors: frozenset[str] = frozenset()) -> None:
+        self.run, self.detail, self.workers = run, detail, workers
+        # Vendors that limit all their customers' boards together: their pages are read one at a time.
+        self.paced_vendors = paced_vendors
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
         self.detail_titles = detail_titles or {}
@@ -433,8 +436,10 @@ class InspectionSession:
         requests = 0
         cache: list[dict] = []
         misses: list[dict] = []
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            for unit_dossiers, unit_cache, unit_misses, unit_requests in pool.map(self._run_unit, work):
+        with ThreadPoolExecutor(max_workers=self.workers) as pool, ThreadPoolExecutor(max_workers=1) as lane:
+            running = [(lane if unit.seed is not None and unit.seed.ats in self.paced_vendors else pool)
+                       .submit(self._run_unit, unit) for unit in work]
+            for unit_dossiers, unit_cache, unit_misses, unit_requests in (future.result() for future in running):
                 dossiers.extend(unit_dossiers)
                 cache.extend(unit_cache)
                 misses.extend(unit_misses)

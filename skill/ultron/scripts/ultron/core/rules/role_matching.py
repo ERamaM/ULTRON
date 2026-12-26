@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import dropwhile
 from typing import Any
 
@@ -194,11 +195,16 @@ def role_family_nouns(allowed_terms: Iterable[str] | None) -> set[str]:
     "Senior Data Analyst" -> "analyst", "clinical nurse" -> "nurse", "design lead" -> "design". A level word
     ("senior") or a qualifier ("clinical", "data") shared with a title does not make it the same family.
     """
+    return set(_family_nouns(tuple(str(term or "") for term in allowed_terms or ())))
+
+
+@lru_cache(maxsize=1_024)
+def _family_nouns(terms: tuple[str, ...]) -> frozenset[str]:
     nouns: set[str] = set()
-    for term in allowed_terms or ():
+    for term in terms:
         # Each part of a compound term ("Occupational Therapist - Graduate Program", "Engineer, Backend") has its
         # own head.
-        for part in re.split(r"\s[-–—|]\s|[,;/()]", str(term or "").lower()):
+        for part in re.split(r"\s[-–—|]\s|[,;/()]", term.lower()):
             words = re.findall(r"\w+", part)
             # Romance titles name the role before its field ("ingeniero de software", "analista de datos").
             preposition = next((i for i, word in enumerate(words) if word in rules_data.ROLE_FIELD_PREPOSITIONS), None)
@@ -212,7 +218,7 @@ def role_family_nouns(allowed_terms: Iterable[str] | None) -> set[str]:
             first = normalize_text(words[0]) if len(words) > 1 else ""
             if len(first) >= 4 and not is_role_level_word(first) and first.endswith(_ROMANCE_ROLE_ENDINGS):
                 nouns.add(words[0])
-    return nouns
+    return frozenset(nouns)
 
 
 def _shares_stem(word_stem: str, stem: str) -> bool:

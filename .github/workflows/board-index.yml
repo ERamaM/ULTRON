@@ -1,0 +1,38 @@
+name: Board index
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: board-index
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish the compact board index
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --locked --no-build --no-install-workspace
+      - name: Build
+        env:
+          PYTHONPATH: skill/ultron/scripts
+        run: uv run --locked --no-build --no-sync python tools/build_board_index.py
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view board-index >/dev/null 2>&1 || gh release create board-index --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Board index (data)" \
+            --notes "Daily index of open employer postings used by 'ultron find'. Data from Stapply (https://data.stapply.ai), CC0 1.0."
+          gh release upload board-index board-index.parquet --clobber

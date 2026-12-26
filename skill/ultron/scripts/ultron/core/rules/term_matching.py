@@ -5,11 +5,25 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable
+from functools import lru_cache
+
+_SHORT = 200
 
 
 def normalize_text(text: str) -> str:
     """Unicode-fold accents and lowercase ``text`` for rule matching."""
-    normalized = unicodedata.normalize("NFKD", str(text or ""))
+    text = str(text or "")
+    # Terms and titles come back thousands of times in one search; whole posting texts do not.
+    return _fold_short(text) if len(text) <= _SHORT else _fold(text)
+
+
+@lru_cache(maxsize=65_536)
+def _fold_short(text: str) -> str:
+    return _fold(text)
+
+
+def _fold(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
     if normalized.isascii():  # No combining characters to remove.
         return normalized.lower()
     return "".join(ch for ch in normalized if not unicodedata.combining(ch)).lower()

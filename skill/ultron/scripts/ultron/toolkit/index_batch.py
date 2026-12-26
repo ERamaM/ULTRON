@@ -47,16 +47,11 @@ def _cache_row(dossier: dict, facts: dict) -> dict:
     return {**row, "job": {**row["job"], **{key: value for key, value in known.items() if value}}}
 
 
-def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 0, new_only: bool = False,
-                preset: str = presets.DEFAULT_PRESET) -> dict[str, Any]:
-    """The postings from ``offset`` on, best fit first, with their text. They are ``listed``: open in the last daily
-    snapshot, not checked today."""
-    profile = run_context(profile_slug, preset)["profile_snapshot"]
-    status, rows = open_index_rows(profile, broad=True)
+def ranked_listings(profile_slug: str, profile: dict, rows: list[dict], *, new_only: bool = False) -> list[dict]:
+    """The dossiers of index ``rows`` that ``profile`` may apply to, best fit first, with their memory flags."""
     rows = [row for row in rows if not valid_through_expired(row["valid_through"])]
     eligible = {posting.apply_url for posting in location_matches(as_postings(rows), profile)}
     rows = [row for row in rows if row["url"] in eligible]
-    by_url = {row["url"]: row for row in rows}
     in_family = RoleFamilyTitles.from_profile(profile).matches
     # Words shared by many roles ("engineer") score as much as the role itself, so the role family comes first.
     # On-site postings in the rest of the country come after those in the profile's own cities.
@@ -67,13 +62,23 @@ def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 
     flag_memory(profile_slug, dossiers)
     if new_only:
         dossiers = [dossier for dossier in dossiers if dossier["memory"] == "new"]
-    dossiers = dossiers[:MAX_RANKED]  # after the memory filter, so a repeated search reaches new postings
+    return dossiers[:MAX_RANKED]  # after the memory filter, so a repeated search reaches new postings
+
+
+def index_batch(profile_slug: str, *, limit: int = DEFAULT_BATCH, offset: int = 0, new_only: bool = False,
+                preset: str = presets.DEFAULT_PRESET) -> dict[str, Any]:
+    """The postings from ``offset`` on, best fit first, with their text. They are ``listed``: open in the last daily
+    snapshot, not checked today."""
+    profile = run_context(profile_slug, preset)["profile_snapshot"]
+    status, rows = open_index_rows(profile, broad=True)
+    by_url = {row["url"]: row for row in rows}
+    dossiers = ranked_listings(profile_slug, profile, rows, new_only=new_only)
     batch = dossiers[offset:offset + limit]
     chosen = [by_url[dossier["url"]] for dossier in batch]
     try:
         texts = [row["description"] for row in read_texts(chosen)]
     except RemoteParquetError as exc:
-        status = {**status, "text_error": str(exc)}
+        status = {**status, "status": "partial", "text_error": str(exc)}
         texts = [row.get("description", "") for row in chosen]
     judged = [_with_text(dossier, text, profile) for dossier, text in zip(batch, texts, strict=True)]
     cache_postings(profile_slug, [_cache_row(dossier, facts) for dossier, facts in zip(batch, judged, strict=True)])

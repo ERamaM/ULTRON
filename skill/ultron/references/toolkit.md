@@ -101,7 +101,7 @@ count the position once and explain the uncertainty. When saving, put the best m
 
 The reading window lasts 15 minutes from each gather. Use local pages before a fresh inspection,
 another discovery call or saving. A web follow-up replaces the remaining local pages with its own.
-Paging leaves the web query budget unchanged. Allow room in the 200 judgments per save for any
+Paging leaves the web query budget unchanged. Allow room in the 600 judgments per save for any
 additional searches. A full judgment file must be saved before a web follow-up.
 
 ### Optional web-only follow-up

@@ -58,7 +58,8 @@ and `discover feeds` both use it first, so a first search does not depend on an 
   text, ordered by remote work, area, country and role, so one profile downloads a few MB. It opens the best-ranked
   pages in parallel, except those that need a browser (`core/ats/page_access.py`), and prints one line per posting. `tools/build_board_index.py` builds the file and the
   `board-index.yml` workflow publishes it as a release asset. While it cannot be read, the full snapshot is used.
-  `ULTRON_BOARD_INDEX` points to another copy.
+  `ULTRON_BOARD_INDEX` points to another copy. The table's notes quote what a posting says
+  about languages (`core/rules/posting_language.py`).
 - `ultron index` ranks many more of its postings by fit and returns them with their text in batches; the agent judges
   them first and `inspect --check` opens only the ones it keeps (`references/index-first.md`).
 - Nothing about the profile is sent to a search service: the file is filtered on the user's machine, and

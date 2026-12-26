@@ -75,6 +75,8 @@ def index_queries(profile: Mapping[str, Any]) -> list[IndexQuery]:
         parts.append(("remote AND area = 'Europe'", ()))
     parts.extend(("remote AND country = ?", (code,)) for code in countries if code not in homes)
     if parts and (europe or countries):
-        parts.append(("remote AND country = '' AND area = ''", ()))
+        # Postings that name no country; those of another region are left to the profile's place rules.
+        parts.append(("remote AND country = '' AND area <> 'Europe'" if countries
+                      else "remote AND country = '' AND area = ''", ()))
     titles, words = title_condition(groups)
     return [IndexQuery(f"{where} AND ({titles})", (*params, *words)) for where, params in parts]

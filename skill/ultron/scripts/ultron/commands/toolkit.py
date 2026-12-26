@@ -132,20 +132,24 @@ def _index(args: argparse.Namespace) -> int:
 def _find(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
-    if args.top or args.keep or args.unsure or args.source:
-        try:
-            own = runs.read_jsonl(args.source) if args.source else []
-            emit(find.save_selection(args.profile, top=args.top, keep=args.keep, unsure=args.unsure,
-                                     discard_rest=args.discard_rest, own=own, preset=args.preset))
-        except (OSError, ValueError) as exc:
-            return fail("invalid_input", str(exc))
-        return 0
-    if not 1 <= args.limit <= find.MAX_LIMIT or args.offset < 0:
+    saving = bool(args.top or args.keep or args.unsure or args.source or args.discard_rest)
+    if not saving and (not 1 <= args.limit <= find.MAX_LIMIT or args.offset < 0):
         return fail("invalid_input", f"--limit accepts 1 to {find.MAX_LIMIT} and --offset 0 or more")
     try:
-        print(find.find_postings(args.profile, limit=args.limit, offset=args.offset, new_only=not args.all,
-                                 preset=args.preset))
-    except find.SelectionError as exc:
+        own = runs.read_jsonl(args.source) if args.source else []
+        with cli_search_budget(args.profile, args.preset) as (budget, state):
+            if not saving:
+                print(find.find_postings(args.profile, limit=args.limit, offset=args.offset, new_only=not args.all,
+                                         preset=args.preset, vendor_budget=budget))
+                return 0
+            result = find.save_selection(args.profile, top=args.top, keep=args.keep, unsure=args.unsure, own=own,
+                                         discard_rest=args.discard_rest, preset=args.preset, vendor_budget=budget)
+            if result["run_id"] is not None:
+                state.unlink(missing_ok=True)
+        emit(result)
+    except SearchBudgetError as exc:
+        return fail("search_budget_unavailable", str(exc))
+    except (OSError, ValueError) as exc:
         return fail("invalid_input", str(exc))
     return 0
 

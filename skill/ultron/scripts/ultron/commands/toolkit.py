@@ -12,6 +12,7 @@ from ultron.core import presets
 from ultron.core.web_search.cascade import WEB_PROVIDERS
 from ultron.profiles import store as profile_store
 from ultron.storage import runs
+from ultron.toolkit import find
 from ultron.toolkit.gather import DEFAULT_QUERIES, SearxngUnavailableError, gather_candidates
 from ultron.toolkit.index_batch import DEFAULT_BATCH, MAX_BATCH, index_batch
 from ultron.toolkit.inspect import inspect_jobs
@@ -128,6 +129,27 @@ def _index(args: argparse.Namespace) -> int:
     return 0
 
 
+def _find(args: argparse.Namespace) -> int:
+    if (code := _check(args.profile, args.preset)) is not None:
+        return code
+    if args.top or args.keep or args.unsure or args.source:
+        try:
+            own = runs.read_jsonl(args.source) if args.source else []
+            emit(find.save_selection(args.profile, top=args.top, keep=args.keep, unsure=args.unsure,
+                                     discard_rest=args.discard_rest, own=own, preset=args.preset))
+        except (OSError, ValueError) as exc:
+            return fail("invalid_input", str(exc))
+        return 0
+    if not 1 <= args.limit <= find.MAX_LIMIT or args.offset < 0:
+        return fail("invalid_input", f"--limit accepts 1 to {find.MAX_LIMIT} and --offset 0 or more")
+    try:
+        print(find.find_postings(args.profile, limit=args.limit, offset=args.offset, new_only=not args.all,
+                                 preset=args.preset))
+    except find.SelectionError as exc:
+        return fail("invalid_input", str(exc))
+    return 0
+
+
 def _save(args: argparse.Namespace) -> int:
     if (code := _check(args.profile, args.preset)) is not None:
         return code
@@ -180,6 +202,18 @@ def register(subparsers) -> None:
     gather.add_argument("--preset", default=presets.DEFAULT_PRESET)
     gather.set_defaults(func=_gather)
 
+    found = subparsers.add_parser("find", help="a table of open postings that may fit, or save the lines you choose")
+    found.add_argument("--profile", required=True)
+    found.add_argument("--limit", type=int, default=find.DEFAULT_LIMIT, help=f"postings to open (1-{find.MAX_LIMIT})")
+    found.add_argument("--offset", type=int, default=0, help="continue the table: the number after next")
+    found.add_argument("--all", action="store_true", help="also postings the profile has already seen")
+    found.add_argument("--top", default="", help="save: lines of the best fits, best first (1,4,7-9)")
+    found.add_argument("--keep", default="", help="save: lines of the other fits")
+    found.add_argument("--unsure", default="", help="save: lines worth a look by the user")
+    found.add_argument("--discard-rest", action="store_true", help="save: never show the lines not chosen again")
+    found.add_argument("--from", dest="source", default="", metavar="FILE", help="save: JSONL with your own finds")
+    found.add_argument("--preset", default=presets.DEFAULT_PRESET)
+    found.set_defaults(func=_find)
     index = subparsers.add_parser("index", help="postings of the public employer-board index with their text, best first")
     index.add_argument("--profile", required=True)
     index.add_argument("--limit", type=int, default=DEFAULT_BATCH, help=f"postings per batch (1-{MAX_BATCH})")

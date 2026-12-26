@@ -26,7 +26,7 @@ from ultron.toolkit.feed_dossiers import listing_evidence
 from ultron.toolkit.gather_session import claim_gather_metadata, gather_metadata_path
 from ultron.toolkit.inspect import board_aliases, cached_postings, unverified_posting_identities
 
-MAX_ROWS = 200
+MAX_ROWS = 600
 FILLED_FIELDS = ("title", "company", "location")
 
 

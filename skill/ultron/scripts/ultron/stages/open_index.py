@@ -8,8 +8,10 @@ source and nothing else: every search goes on without it.
 from __future__ import annotations
 
 import json
+import os
 import time
 
+from ultron.core.feeds import board_index
 from ultron.core.feeds.open_index import (
     MAX_PER_COMPANY_BROAD,
     MAX_POSTINGS_BROAD,
@@ -31,6 +33,8 @@ from ultron.stages.role_feeds import cached_rows
 TTL_HOURS = 12.0
 TIMEOUT_SECONDS = 150.0
 CACHE_NAME = "open_index"
+COMPACT_CACHE_NAME = "board_index"
+COMPACT_ENV = "ULTRON_BOARD_INDEX"  # another copy of the compact index: an https URL or a local file
 
 
 def _at(positions: list[int]) -> str:
@@ -50,6 +54,30 @@ def _read(profile: dict, query: IndexQuery, timeout: float, broad: bool) -> list
         rows = index_rows(profile, postings)
         unreadable = text_positions(rows)
         return with_texts(rows, snapshot.rows(TEXT_COLUMNS, _at(unreadable), []) if unreadable else [])
+
+
+def _read_compact(profile: dict, source: str) -> list[dict]:
+    with RemoteParquet(source, home.ultron_home() / "toolkit" / "duckdb", timeout=TIMEOUT_SECONDS) as index:
+        titles = {row["row"]: row for query in board_index.index_queries(profile)
+                  for row in index.rows(TITLE_COLUMNS, query.where, list(query.params))}
+        wanted = family_rows(profile, list(titles.values()), broad=True)
+        postings = index.rows(POSTING_COLUMNS, _at(wanted), []) if wanted else []
+    rows = index_rows(profile, postings, per_company=MAX_PER_COMPANY_BROAD, limit=MAX_POSTINGS_BROAD, whole_country=True)
+    return with_texts(rows, [])
+
+
+def board_index_rows(profile: dict) -> tuple[dict, list[dict]]:
+    """``(status, rows)`` of the compact index for ``profile``, or of the public snapshot when it cannot be read."""
+    if not board_index.index_queries(profile):
+        return {"status": "no_query"}, []
+    source = os.environ.get(COMPACT_ENV, "").strip() or board_index.INDEX_URL
+    key = json.dumps([source, profile], ensure_ascii=False, sort_keys=True, default=str)
+    try:
+        rows, status = cached_rows(COMPACT_CACHE_NAME, key, TTL_HOURS, lambda: _read_compact(profile, source))
+        return {"status": status}, rows
+    except (RemoteParquetError, OSError) as exc:
+        status, rows = open_index_rows(profile, broad=True)
+        return {**status, "compact_index_error": str(exc) or type(exc).__name__}, rows
 
 
 def read_texts(rows: list[dict]) -> list[dict]:

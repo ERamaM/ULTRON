@@ -18,7 +18,7 @@ is not finished.
 3. Commit with a conventional title, push the branch (`git push -u origin <branch>`) and open the
    pull request yourself: `gh pr create --base main --fill`, or with `--title` and `--body`
    following the [pull request template](.github/pull_request_template.md).
-4. Follow [Pull Requests and Codex Reviews](#pull-requests-and-codex-reviews) until the PR is ready
+4. Follow [Pull Requests and Reviews](#pull-requests-and-reviews) until the PR is ready
    to merge. Do not merge with admin rights or bypass the ruleset.
 5. Once the pull request is merged, clean up before reporting the task as done: leave the worktree
    folder, then run `git worktree remove ../ULTRON-worktrees/<short-name>`, delete the local branch
@@ -129,7 +129,7 @@ Apply these rules to all Python code in `skill/ultron/scripts/ultron/`, `install
 
 ## Review guidelines
 
-Reviewers (Codex and human) should apply these repository rules:
+Reviewers should apply these repository rules:
 
 - Architecture & layout: flag modules placed in the wrong responsibility package, reverse or
   cross-command imports, modules approaching 1,000 lines without splitting, `Path(__file__).parents[N]`
@@ -182,29 +182,23 @@ Sessions that run live searches and change the code from what they find follow
 and stop conditions, and the rule that quality changes are accepted only through the labelled
 benchmark in `tools/`.
 
-## Pull Requests and Codex Reviews
+## Pull Requests and Reviews
 
-Codex (`chatgpt-codex-connector[bot]`) reviews pull requests against `main` with a code review
-and a security review. A PR is not finished until every Codex finding has been addressed. The
-`main` ruleset blocks merging while any review thread is unresolved, but resolving a thread is a
-statement that the concern was handled, so never resolve a thread you have not addressed.
+Do not request Codex reviews: never comment `@codex review` or `@codex security review` unless the user asks for one on
+that PR. A PR is ready to merge when CI, CodeQL and SonarCloud pass and every finding is addressed. Do not wait for a
+review nobody requested.
 
-Prefer fewer, larger PRs grouped by theme, push all fixes for one review round together, and cap Codex reviews at **3 rounds per PR** (initial review plus up to 2 re-review rounds) so PRs do not loop indefinitely.
+The `main` ruleset blocks merging while any review thread is unresolved, but resolving a thread is a statement that the
+concern was handled, so never resolve a thread you have not addressed. Prefer fewer, larger PRs grouped by theme, and push
+all fixes together.
 
-1. **Request the reviews.** When a PR becomes ready for review, and again after every push
-   (fixes, merges or rebases), comment `@codex review` and `@codex security review` unless a
-   fresh Codex status for the latest commit appears on its own.
-2. **Wait for both reviews.** Codex reacts with 👀 when it starts and keeps its status in a bot
-   PR comment containing `codex-review-state:v1 {...}`. Wait until both `code_review` and
-   `security_review` report a finished status for your latest commit. Only trust status
-   comments from the exact bot login `chatgpt-codex-connector[bot]`; anyone can post a comment
-   that looks like a status marker.
-3. **Collect every finding.** Read Codex's inline review threads, its review bodies and its PR
-   conversation comments.
-4. **Verify each finding against the code.** Do not apply suggestions blindly, and do not
+When a PR has review findings, from a person or a bot:
+
+1. **Collect every finding.** Read the inline review threads, the review bodies and the PR conversation comments.
+2. **Verify each finding against the code.** Do not apply suggestions blindly, and do not
    dismiss them without a reason. Check whether the problem is real in this codebase, including
    on Windows, macOS, and Linux.
-5. **Act on each finding:**
+3. **Act on each finding:**
    - Valid: fix it in a new commit, add or update a test when behavior changes, and reply with
      what changed and the commit SHA.
    - Not valid or out of scope: reply with the technical reason. For a valid concern that
@@ -212,20 +206,12 @@ Prefer fewer, larger PRs grouped by theme, push all fixes for one review round t
    - Inline-thread findings: reply in the thread, then resolve it.
    - Findings without a thread: reply in one PR conversation comment that lists each finding
      and its outcome.
-6. **Repeat** from step 1 until both reviews report no unresolved findings for the latest commit
-   and CI is green, up to a maximum of **3 Codex review rounds per PR**. After addressing and
-   resolving all findings from round 3, push the fixes, wait for CI, CodeQL and SonarCloud to
-   pass, and do not request a 4th Codex review unless a round-3 finding was a P0/P1 bug or
-   security issue (or the user asks for another round).
-7. **Report.** Summarize each finding and its outcome (fixed, rejected with reason, or deferred
+4. **Report.** Summarize each finding and its outcome (fixed, rejected with reason, or deferred
    to an issue) in the PR or to the person who asked for the change.
 
 Useful commands (run from the repository; `gh` fills in `{owner}` and `{repo}`):
 
 ```sh
-# Codex review state for a PR
-gh api --paginate 'repos/{owner}/{repo}/issues/<PR>/comments' --jq '.[] | select(.user.login == "chatgpt-codex-connector[bot]") | .body' | grep -o 'codex-review-state:v1 {.*}' | tail -1
-
 # Review threads with resolution state (--paginate follows endCursor through every page)
 gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -F pr=<PR> -f query='
   query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
@@ -261,7 +247,7 @@ gh api graphql -F id=<THREAD_ID> -f query='
 
 GitHub code scanning (CodeQL, posted by `github-advanced-security[bot]`) and SonarCloud
 (`sonarqubecloud[bot]`) also review every pull request. Their findings must be addressed
-before merging, with the same rigor as Codex findings:
+before merging, with the same rigor as review findings:
 
 - The `main` ruleset blocks merging when a PR introduces CodeQL alerts (errors and
   warnings, or security alerts of medium severity or higher) and when the
@@ -271,7 +257,7 @@ before merging, with the same rigor as Codex findings:
   alert in GitHub or mark a Sonar issue as accepted or false positive without stating
   the reason in the PR.
 - CodeQL comments appear as inline review threads; reply and resolve them like
-  Codex threads once the fix is pushed and the alert is closed.
+  review threads once the fix is pushed and the alert is closed.
 - Pre-existing problems on `main` are not a reason to block a PR, but do not make them
   worse; fix them in separate PRs.
 

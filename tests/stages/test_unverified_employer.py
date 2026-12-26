@@ -153,7 +153,7 @@ def test_quick_uses_warned_canonical_identity_for_ats_url_alias(monkeypatch):
     assert rows[_posting().title]["unverified_employer"] is True
     assert rows["Data Lead"]["unverified_employer"] is False
 
-    monkeypatch.setattr("ultron.toolkit.inspect.list_board", lambda *_args: [_posting()])
+    monkeypatch.setattr("ultron.toolkit.inspect.list_board", lambda *_args, **_options: [_posting()])
     [dossier] = inspect_jobs(slug, [alias], refresh=True)["dossiers"]
     assert dossier["unverified_employer"] is True
 

@@ -247,6 +247,17 @@ def _title_has_family_noun(title_low: str, nouns: set[str]) -> bool:
     return False
 
 
+@lru_cache(maxsize=256)
+def _noun_sources(terms: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    """The role terms that give each family noun. Callers only read it."""
+    distinct = list(dict.fromkeys(" ".join(normalize_text(term).split()) for term in terms if term.strip()))
+    sources: dict[str, list[str]] = {}
+    for term in distinct:
+        for noun in role_family_nouns([term]):
+            sources.setdefault(noun, []).append(term)
+    return {noun: tuple(found) for noun, found in sources.items()}
+
+
 def title_names_role_family(title: str, terms: Iterable[str]) -> bool:
     """True when the title holds a family noun of the profile's role terms (see ``role_family_nouns``).
 
@@ -254,11 +265,7 @@ def title_names_role_family(title: str, terms: Iterable[str]) -> bool:
     noun that only one term gives ("engineer" of "analytics engineer") counts only with one of that term's
     qualifiers ("Analytics Engineer", not "Customer Engineer"). Without a shared noun every noun counts alone.
     """
-    distinct = list(dict.fromkeys(" ".join(normalize_text(term).split()) for term in terms if str(term or "").strip()))
-    sources: dict[str, list[str]] = {}
-    for term in distinct:
-        for noun in role_family_nouns([term]):
-            sources.setdefault(noun, []).append(term)
+    sources = _noun_sources(tuple(str(term or "") for term in terms))
     has_family = any(len(found) >= 2 for found in sources.values())
     title_words = set(re.findall(r"\w+", normalize_text(title)))
 
@@ -411,6 +418,11 @@ def _normalized_role_terms(
     return terms
 
 
+@lru_cache(maxsize=256)
+def _effective_negatives(negative_terms: tuple[str, ...], focus: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(filter_negatives_against_focus(negative_terms, focus))
+
+
 def score_role_family(
     title: str,
     body_text: str,
@@ -446,10 +458,10 @@ def score_role_family(
 
     # Built-in penalties yield when a complete negative phrase is part of the role focus.
     focus = tuple(allowed_terms or ()) if custom_role_terms else ()
-    effective_management = filter_negatives_against_focus(rules_data.ROLE_FAMILY_MANAGEMENT_TERMS_WB, focus)
-    effective_lead_substr = filter_negatives_against_focus(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR, focus)
-    effective_non_tech = filter_negatives_against_focus(negatives.title_terms, focus)
-    effective_negative_body = filter_negatives_against_focus(negatives.body_terms, focus)
+    effective_management = _effective_negatives(tuple(rules_data.ROLE_FAMILY_MANAGEMENT_TERMS_WB), focus)
+    effective_lead_substr = _effective_negatives(tuple(rules_data.DISALLOWED_TITLE_TERMS_SUBSTR), focus)
+    effective_non_tech = _effective_negatives(tuple(negatives.title_terms), focus)
+    effective_negative_body = _effective_negatives(tuple(negatives.body_terms), focus)
 
     if (vocabulary.role_terms or not custom_exact_title_match) and contains_any_word_boundary(
         t, rules_data.JUNIOR_TITLE_TERMS_WB

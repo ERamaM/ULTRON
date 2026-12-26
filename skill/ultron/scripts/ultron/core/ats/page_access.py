@@ -8,6 +8,9 @@ from urllib.parse import urlsplit
 _BROWSER_ONLY = re.compile(r"(?:^|\.)(?:oraclecloud\.com|csod\.com|zohorecruit\.[a-z.]{2,6})$")
 _RATE_LIMITED = {"myworkdayjobs.com": "Workday", "workable.com": "Workable"}
 
+# Their pages answer few requests and seldom carry the text, so a posting its board lists is not opened again.
+RATE_LIMITED_PAGES = frozenset({"workable"})
+
 
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()

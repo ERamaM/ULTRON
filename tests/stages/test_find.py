@@ -1,8 +1,8 @@
 """``ultron find``: the compact index, the table of opened postings and saving by line number."""
 
-import importlib.util
 import json
-from pathlib import Path
+import os
+import time
 from types import SimpleNamespace
 
 import duckdb
@@ -13,31 +13,26 @@ from ultron.cli import main
 from ultron.commands import toolkit
 from ultron.core.feeds import board_index
 from ultron.infra import home
-from ultron.infra.remote_parquet import RemoteParquetError
-from ultron.stages import open_index
+from ultron.stages import board_map
 from ultron.toolkit import find
 from ultron.toolkit.inspect import cached_postings
 
 SLUG = "planner"
 LONG = "Lead the planning work. " * 12
-_spec = importlib.util.spec_from_file_location(
-    "build_board_index", Path(__file__).resolve().parents[2] / "tools" / "build_board_index.py")
-builder = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(builder)
-
-
 @pytest.fixture
 def compact(tmp_path, monkeypatch):
-    """Build the compact index of some snapshot rows and point the reader at it."""
+    """Publish snapshot rows as one source file; the map is built from it on first use."""
     def write(rows):
-        source, target = tmp_path / "all.parquet", tmp_path / "board-index.parquet"
+        source = tmp_path / "jobs.parquet"
         with duckdb.connect() as conn:
             conn.execute(f"CREATE TABLE jobs ({', '.join(f'{k} {v}' for k, v in SCHEMA.items())})")
             conn.executemany(f"INSERT INTO jobs VALUES ({', '.join('?' * len(SCHEMA))})",
                              [[row[key] for key in SCHEMA] for row in rows])
             conn.execute(f"COPY jobs TO '{source.as_posix()}' (FORMAT parquet)")
-        monkeypatch.setenv(open_index.COMPACT_ENV, target.as_posix())
-        return builder.build(source.as_posix(), target.as_posix(), min_rows=0)
+        (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(board_index, "SOURCE_BASE", tmp_path.as_posix())
+        monkeypatch.setattr(board_index, "map_sources", lambda _manifest: [source.as_posix()])
+        monkeypatch.setattr(board_map, "MIN_ROWS", 0)
     return write
 
 
@@ -52,6 +47,7 @@ def pages(monkeypatch):
 
         def inspect(self, targets):
             dossiers, cache = [], []
+            dossiers.extend(dict(row) for row in answers.get("more", ()))
             for url, company in targets:
                 answer = answers.get(company, {})
                 changes = {"status": answer} if isinstance(answer, str) else dict(answer)
@@ -74,19 +70,53 @@ def _lines(text):
     return [line.split("|") for line in text.splitlines()[4:]]
 
 
-def test_the_compact_index_keeps_only_open_employer_postings(compact):
-    assert compact([_row(), _row(is_stale=True), _row(ats_type="builtin"), _row(url="http://acme.example/1")]) == 1
+def _map():
+    return home.ultron_home() / "toolkit" / board_map.FILE
 
 
-def test_a_build_that_lost_most_postings_fails(tmp_path, compact):
+def test_the_map_holds_only_open_employer_postings(compact):
+    compact([_row(), _row(is_stale=True), _row(ats_type="builtin"), _row(url="http://acme.example/1")])
+    path, error = board_map.ensure_map()
+    assert (path, error) == (_map(), "")
+    with duckdb.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM read_parquet(?)", [path.as_posix()]).fetchone() == (1,)
+
+
+def test_a_map_is_built_once_and_again_when_it_is_old(compact, monkeypatch):
     compact([_row()])
-    with pytest.raises(ValueError, match="incomplete"):
-        builder.build((tmp_path / "all.parquet").as_posix(), (tmp_path / "again.parquet").as_posix())
+    builds = []
+    build = board_map._build
+    monkeypatch.setattr(board_map, "_build", lambda path: (builds.append(path), build(path)))
+    board_map.ensure_map()
+    board_map.ensure_map()
+    assert len(builds) == 1
+    week_ago = time.time() - 8 * 86_400
+    os.utime(_map(), (week_ago, week_ago))
+    board_map.ensure_map()
+    assert len(builds) == 2
 
 
-def test_the_builder_writes_the_index_in_the_current_folder(monkeypatch, capsys):
-    monkeypatch.setattr(builder, "build", lambda source, target: 7 if target == "board-index.parquet" else 0)
-    assert builder.main() == 0 and capsys.readouterr().out == "7 postings\n"
+def test_an_old_map_is_kept_when_the_new_one_is_incomplete(compact, monkeypatch):
+    compact([_row()])
+    board_map.ensure_map()
+    week_ago = time.time() - 8 * 86_400
+    os.utime(_map(), (week_ago, week_ago))
+    monkeypatch.setattr(board_map, "MIN_ROWS", 5)
+    status, rows = board_map.map_rows(ONSITE)
+    assert status["map_error"] == "map_incomplete" and status["status"] == "ok" and len(rows) == 1
+    assert not _map().with_suffix(".new").exists()
+
+
+def test_a_manifest_that_is_not_json_builds_nothing(compact, tmp_path):
+    compact([_row()])
+    (tmp_path / "manifest.json").write_text("<html>", encoding="utf-8")
+    assert board_map.ensure_map() == (None, "manifest_unreadable")
+
+
+def test_the_manifest_only_chooses_among_accepted_systems():
+    listed = {"by_ats": {"ashby": {"parquet": "https://evil.example/x"}, "linkedin": {}}}
+    assert board_index.map_sources(listed) == ["https://storage.stapply.ai/jobs/v1/ashby/jobs.parquet"]
+    assert board_index.map_sources({"by_ats": []}) == []
 
 
 def test_a_remote_profile_reads_remote_and_unstated_postings_of_its_area(compact):
@@ -98,22 +128,46 @@ def test_a_remote_profile_reads_remote_and_unstated_postings_of_its_area(compact
         _row("AI Engineer", **spain, workplace_type="onsite", company="onsite"), _row("AI Engineer", **germany, company="berlin"),
         _row("AI Engineer", country_iso="US", is_remote=True, company="us"),
     ])
-    status, rows = open_index.board_index_rows(REMOTE)
-    assert status == {"status": "ok"} and {row["company_name"] for row in rows} == {"unstated", "europe", "anywhere"}
-    assert open_index.board_index_rows(REMOTE)[0] == {"status": "cached"}
+    status, rows = board_map.map_rows(REMOTE)
+    assert status["status"] == "ok" and status["employers_from"] and {row["company_name"] for row in rows} == {"unstated", "europe", "anywhere"}
 
 
 def test_a_profile_without_roles_or_places_asks_nothing():
     assert board_index.index_queries({"criteria": {}}) == []
-    assert open_index.board_index_rows({"criteria": {}}) == ({"status": "no_query"}, [])
+    assert board_map.map_rows({"criteria": {}}) == ({"status": "no_query"}, [])
 
 
-def test_the_public_snapshot_replaces_an_unreadable_compact_index(monkeypatch):
-    def broken(*_args):
-        raise RemoteParquetError("HTTP 404")
-    monkeypatch.setattr(open_index, "_read_compact", broken)
-    monkeypatch.setattr(open_index, "open_index_rows", lambda _profile, broad: ({"status": "ok"}, [broad]))
-    assert open_index.board_index_rows(ONSITE) == ({"status": "ok", "compact_index_error": "HTTP 404"}, [True])
+def test_the_public_snapshot_replaces_a_missing_map(monkeypatch):
+    monkeypatch.setattr(board_map, "ensure_map", lambda: (None, "timeout"))
+    monkeypatch.setattr(board_map, "open_index_rows", lambda _profile, broad: ({"status": "ok"}, [broad]))
+    assert board_map.map_rows(ONSITE) == ({"status": "ok", "map_error": "timeout"}, [True])
+
+
+def test_an_unreadable_map_falls_back_to_the_snapshot(monkeypatch, tmp_path):
+    broken = tmp_path / "map.parquet"
+    broken.write_text("not parquet", encoding="utf-8")
+    monkeypatch.setattr(board_map, "ensure_map", lambda: (broken, ""))
+    monkeypatch.setattr(board_map, "open_index_rows", lambda _profile, broad: ({"status": "ok"}, []))
+    assert board_map.map_rows(ONSITE)[0]["map_error"]
+
+
+def test_other_open_postings_of_an_employer_follow_its_own(compact, pages, monkeypatch):
+    compact([_row(company="First"), _row(company="Second")])
+    pages["First"] = {"board": "lever:first"}
+    pages["more"] = [
+        {"id": "lever:first:9", "title": "Demand Planner II", "company": "First", "via": "same_board", "on_board": True,
+         "status": "listed", "board": "lever:first", "url": "https://jobs.lever.co/first/9", "location": "Monterrey"},
+        {"id": "lever:first:8", "title": "Seen Planner", "company": "First", "via": "same_board", "on_board": True,
+         "status": "open", "board": "lever:first", "url": "https://jobs.lever.co/first/8", "location": "Monterrey"}]
+    flag = find.flag_memory
+    monkeypatch.setattr(find, "flag_memory", lambda slug, rows: (flag(slug, rows), [
+        row.update(memory="seen") for row in rows if row["title"].startswith("Seen")]))
+    text = find.find_postings(SLUG)
+    lines = _lines(text)
+    assert "1 more from their employers" in text and "Seen Planner" not in text
+    at = next(i for i, line in enumerate(lines) if line[1] == "Demand Planner II")
+    assert lines[at - 1][2] == "First" and lines[at][6] == "open on the employer's board, text not read"
+    assert find._table_rows(SLUG)[at]["read"] is True
 
 
 def test_the_table_has_one_line_per_posting_that_is_not_closed(compact, pages):
@@ -204,7 +258,7 @@ def test_control_characters_never_reach_the_terminal():
 def test_a_country_less_posting_of_an_accepted_region_is_read(compact):
     compact([_row("AI Engineer", company="Region", location="LATAM", country_iso=None, region="South America", is_remote=True)])
     profile = {"criteria": {**REMOTE["criteria"], "location_scope": {"preferred": ["Remote LATAM"], "eligibility_terms": []}}}
-    assert [row["company_name"] for row in open_index.board_index_rows(profile)[1]] == ["Region"]
+    assert [row["company_name"] for row in board_map.map_rows(profile)[1]] == ["Region"]
 
 
 @pytest.mark.parametrize("text", ["0", "6", "3-2", "x", "1-9"])

@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ultron.core import presets
+from ultron.core.ats.page_access import RATE_LIMITED_PAGES
 from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.decision.unit import load_allowed_domains
 from ultron.core.discovery.employer_routes import confirms_employer_detail
@@ -64,6 +65,7 @@ from ultron.toolkit.compact_evidence import select_evidence_response
 from ultron.toolkit.dossier import ProfileContext, failed_dossier, posting_dossier
 from ultron.toolkit.evidence_cache import cached_detail, confirmed_closures, recent_gather_rows
 from ultron.toolkit.gather_session import CACHE_DIR, discard_pending, gather_metadata_path
+from ultron.toolkit.live_boards import LIVE_VENDORS, LiveBoards
 from ultron.toolkit.posting_cache import append_cache_rows, read_cache_rows
 from ultron.toolkit.source_order import posting_reserve
 
@@ -184,10 +186,13 @@ class InspectionSession:
                  gather_boards: set[str] | None = None, cached: dict[str, dict] | None = None,
                  detail_titles: dict[str, str] | None = None, postings_only: bool = False,
                  partial_titles: dict[str, str] | None = None, protect_follow_up: bool = False,
-                 workers: int = WORKERS, paced_vendors: frozenset[str] = frozenset()) -> None:
+                 workers: int = WORKERS, paced_vendors: frozenset[str] = frozenset(),
+                 live: LiveBoards | None = None) -> None:
         self.run, self.detail, self.workers = run, detail, workers
         # Vendors that limit all their customers' boards together: their pages are read one at a time.
         self.paced_vendors = paced_vendors
+        # What a ``postings_only`` session still takes from the boards it can read with one request.
+        self.live = live
         # The inspect cache by identity: a link that redirects to another posting keeps the credit recorded for it.
         self.cached = cached or {}
         self.detail_titles = detail_titles or {}
@@ -250,6 +255,9 @@ class InspectionSession:
         return board_dossiers(seed, postings, self.context, detail=self.detail, skip=skip,
                               unverified_employer=self._unverified(seed))
 
+    def _is_live(self, seed: AtsBoardSeed) -> bool:
+        return self.live is not None and seed.ats in LIVE_VENDORS
+
     def _direct_detail(self, seed: AtsBoardSeed) -> bool:
         # Never paginate Workday for a gather hit or spend a detail reserve re-listing iCIMS.
         if self.gather_boards is None:
@@ -264,21 +272,22 @@ class InspectionSession:
         postings first and list the board once for its other matching postings.
         """
         seed = unit.seed
-        if self.postings_only or self._direct_detail(seed):
+        if (self.postings_only and not self._is_live(seed)) or self._direct_detail(seed):
             return self._postings(unit.items, client)
         postings: list = []
         try:
-            postings = list_board(seed, client, self.timeout)
+            postings = list_board(seed, client, self.timeout, keep=self.live)
         except NETWORK_ERRORS + PAYLOAD_ERRORS:
             postings = []
-        on_board, board_cache = board_dossiers(seed, postings, self.context, detail=self.detail,
-                                               keep_all=seed.ats in TEXT_VENDORS,
+        listing, board_cache = board_dossiers(seed, postings, self.context, detail=self.detail,
+                                               keep_all=seed.ats in TEXT_VENDORS or self._is_live(seed),
                                                unverified_employer=self._unverified(seed))
         # Matched by posting identity, which is the same for boards., job-boards. and .eu. Greenhouse URLs.
-        by_id = {d["id"]: (d, row) for d, row in zip(on_board, board_cache, strict=True)}
-        url_ids = {normalize_url(d["url"]): d["id"] for d in on_board}
+        by_id = {d["id"]: (d, row) for d, row in zip(listing, board_cache, strict=True)}
+        url_ids = {normalize_url(d["url"]): d["id"] for d in listing}
         dossiers, cache = [], []
         unread = []
+        on_board: dict[str, tuple[dict, dict]] = {}  # listed right now, without their text
         for url, company in unit.items:
             key = url_ids.get(normalize_url(url)) or canonical_job_identity(url).identity_key
             hit = by_id.pop(key, None)
@@ -288,14 +297,19 @@ class InspectionSession:
                     dossier["found_at"] = url
                 dossiers.append(dossier)
                 cache.append(cached)
-            else:
+                continue
+            if hit is not None and self._is_live(seed):
+                on_board[url] = hit
+            if url not in on_board or seed.ats not in RATE_LIMITED_PAGES:
                 unread.append((url, company))
         read, read_cache = self._postings(unread, client)
+        read, read_cache = _prefer_board(read, read_cache, on_board)
         dossiers, cache = dossiers + read, cache + read_cache
         wanted = {d["id"] for d in dossiers if "id" in d}
-        extra = [(d, row) for d, row in by_id.values() if d["id"] not in wanted and d.get("matches", True)]
+        extra = [(d, row) for d, row in by_id.values() if d["id"] not in wanted and (self.live is not None or d.get("matches", True))]
         for dossier, _row in extra[:MAX_SAME_BOARD]:
             dossier["via"] = "same_board"
+            dossier["on_board"] = True
         for dossier in [*dossiers, *(d for d, _r in extra)]:
             dossier.pop("matches", None)
         return dossiers + [d for d, _r in extra[:MAX_SAME_BOARD]], cache + [r for _d, r in extra[:MAX_SAME_BOARD]]
@@ -460,6 +474,16 @@ class InspectionBatch:
     cache: list[dict]
     misses: list[dict]
     requests: int
+
+
+def _prefer_board(read: list[dict], cache: list[dict], on_board: dict[str, tuple[dict, dict]]) -> tuple[list[dict], list[dict]]:
+    """A posting its board lists right now is open, even when its own page could not be read."""
+    kept = [dossier for dossier in read
+            if dossier["status"] in {"open", "closed"} or (dossier.get("found_at") or dossier["url"]) not in on_board]
+    answered = {dossier.get("found_at") or dossier["url"] for dossier in kept}
+    listed = [(url, hit) for url, hit in on_board.items() if url not in answered]
+    return ([*kept, *({**dossier, "found_at": url, "on_board": True} for url, (dossier, _row) in listed)],
+            [*cache, *(row for _url, (_dossier, row) in listed)])
 
 
 def board_aliases(cache: dict[str, dict]) -> dict[str, str]:

@@ -8,6 +8,7 @@ board that lists postings; no HTML is scraped.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ultron.core.ats.clients import AtsClientError, fetch_vendor_jobs
@@ -69,11 +70,15 @@ def board_status(job: ExtractedJob) -> str:
 
 
 def list_board(seed: AtsBoardSeed, client, timeout: int, *,
-               pagination: BoardPagination | None = None) -> list[AtsPosting]:
-    """Read a board, optionally retaining complete pages at a discovery deadline or reserve."""
+               pagination: BoardPagination | None = None,
+               keep: Callable[[AtsPosting], bool] | None = None) -> list[AtsPosting]:
+    """Read a board, optionally retaining complete pages at a discovery deadline or reserve.
+
+    ``keep`` leaves out postings before their text is cleaned, which a large board needs.
+    """
     jobs = fetch_vendor_jobs(seed.ats, seed.board_identifier, client=client, timeout=timeout,
                              include_content=True, pagination=pagination)
-    return [clean_posting(p) for p in jobs]
+    return [clean_posting(p) for p in jobs if keep is None or keep(p)]
 
 
 def _confirms_listed_title(job: ExtractedJob, title: str) -> bool:

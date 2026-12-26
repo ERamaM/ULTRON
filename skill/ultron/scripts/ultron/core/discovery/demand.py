@@ -7,8 +7,10 @@ only guesses a board for a feed company name when such a posting named it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import json
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any
 
@@ -124,6 +126,20 @@ class RoleFamilyTitles:
     def keeps_board_listing_open(self, title: str) -> bool:
         """Whether a title is positive evidence for continuing a bounded board listing."""
         return self.matches_board_alias(title) or self.matches(title)
+
+
+def family_titles(profile: Mapping[str, Any]) -> Callable[[str], bool]:
+    """``RoleFamilyTitles.matches`` for ``profile``, answering each title once per process.
+
+    A search asks about the same titles when it picks, orders and shows its postings.
+    """
+    return _family_titles(json.dumps(profile, ensure_ascii=False, sort_keys=True, default=str))
+
+
+@lru_cache(maxsize=4)
+def _family_titles(profile: str) -> Callable[[str], bool]:
+    return lru_cache(maxsize=100_000)(RoleFamilyTitles.from_profile(json.loads(profile)).matches)
+
 
 
 def candidate_title(row: Mapping[str, Any]) -> str:

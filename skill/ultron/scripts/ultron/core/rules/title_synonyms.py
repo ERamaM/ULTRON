@@ -104,6 +104,7 @@ def _skip_hws(text: str, start: int) -> int:
     return end
 
 
+@lru_cache(maxsize=32_768)
 def normalize_title_separators(title: str) -> str:
     """Replace space-delimited dash separators with a single space in linear time."""
     out: list[str] = []

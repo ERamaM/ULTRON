@@ -18,6 +18,7 @@ from typing import Any
 
 from ultron.core import presets
 from ultron.core.ats.page_access import needs_browser, unread_reason
+from ultron.core.ats.registry import extract_seed_from_url
 from ultron.core.discovery.demand import family_titles
 from ultron.core.discovery.localized_queries import market_languages
 from ultron.core.feeds.open_index import SOURCE_ID
@@ -29,6 +30,7 @@ from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.stages.board_map import map_rows
+from ultron.stages.discover import seed_key
 from ultron.toolkit.index_batch import ranked_listings
 from ultron.toolkit.inspect import InspectionSession, cache_postings, run_context
 from ultron.toolkit.live_boards import LiveBoards
@@ -174,13 +176,15 @@ def _read(run: dict, listed: list[dict], known_ids: set[str], live: LiveBoards, 
         page = pages.get(dossier["url"])
         if page is not None and page["status"] in _CLOSED:
             counts["closed"] += 1
-            continue
-        shown = _shown(dossier, page, cached)
-        counts["open" if _checked(shown) else "not_read"] += 1
-        if shown is dossier:
-            unread.append(listed_cache_row(dossier, set()))
-        add(shown)
-        for other in more.pop(str(shown.get("board")), ()):
+        else:
+            shown = _shown(dossier, page, cached)
+            counts["open" if _checked(shown) else "not_read"] += 1
+            if shown is dossier:
+                unread.append(listed_cache_row(dossier, set()))
+            add(shown)
+        # Also after a closed posting: its employer may have opened another one since the map was made.
+        seed = extract_seed_from_url(dossier["url"], "")
+        for other in more.pop(seed_key(seed), ()) if seed else ():
             counts["more_from_their_employers"] += add(other)
     cache_postings(run["profile_slug"], [*unread, *batch.cache])
     return _Reading(found, {key: str(row["job"].get("body_text") or "") for key, row in cached.items()}, counts)
@@ -195,7 +199,7 @@ def find_postings(profile_slug: str, *, limit: int = DEFAULT_LIMIT, offset: int 
     status, rows = map_rows(profile)
     ranked = ranked_listings(profile_slug, profile, rows, new_only=new_only)
     chosen = ranked[offset:offset + limit]
-    reading = _read(run, chosen, {row["id"] for row in previous}, LiveBoards(profile, rows), new_only=new_only,
+    reading = _read(run, chosen, {row["id"] for row in previous}, LiveBoards(profile, rows, [dossier["url"] for dossier in chosen]), new_only=new_only,
                     budget=vendor_budget)
     known = _known_languages(profile)
     remote = is_remote_required(profile.get("criteria"))

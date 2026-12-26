@@ -151,9 +151,11 @@ def test_an_unreadable_map_falls_back_to_the_snapshot(monkeypatch, tmp_path):
     assert board_map.map_rows(ONSITE)[0]["map_error"]
 
 
-def test_other_open_postings_of_an_employer_follow_its_own(compact, pages, monkeypatch):
-    compact([_row(company="First"), _row(company="Second")])
-    pages["First"] = {"board": "lever:first"}
+@pytest.mark.parametrize("first", ["open", "closed"])
+def test_other_open_postings_of_an_employer_follow_its_own(compact, pages, monkeypatch, first):
+    lever = {"ats_type": "lever", "url": "https://jobs.lever.co/first/1"}
+    compact([_row(company="First", **lever), _row(company="Second")])
+    pages["First"] = first  # the reading of a page does not name its board
     pages["more"] = [
         {"id": "lever:first:9", "title": "Demand Planner II", "company": "First", "via": "same_board", "on_board": True,
          "status": "listed", "board": "lever:first", "url": "https://jobs.lever.co/first/9", "location": "Monterrey"},
@@ -166,7 +168,7 @@ def test_other_open_postings_of_an_employer_follow_its_own(compact, pages, monke
     lines = _lines(text)
     assert "1 more from their employers" in text and "Seen Planner" not in text
     at = next(i for i, line in enumerate(lines) if line[1] == "Demand Planner II")
-    assert lines[at - 1][2] == "First" and lines[at][6] == "open on the employer's board, text not read"
+    assert (lines[at - 1][2] == "First") is (first == "open" and at > 0) and lines[at][6] == "open on the employer's board, text not read"
     assert find._table_rows(SLUG)[at]["read"] is True
 
 

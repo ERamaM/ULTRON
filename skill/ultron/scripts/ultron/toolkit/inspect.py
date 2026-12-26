@@ -306,7 +306,7 @@ class InspectionSession:
         read, read_cache = _prefer_board(read, read_cache, on_board)
         dossiers, cache = dossiers + read, cache + read_cache
         wanted = {d["id"] for d in dossiers if "id" in d}
-        extra = [(d, row) for d, row in by_id.values() if d["id"] not in wanted and (self.live is not None or d.get("matches", True))]
+        extra = [(d, row) for d, row in by_id.values() if d["id"] not in wanted and d["status"] in {"open", "listed"} and (self.live is not None or d.get("matches", True))]
         for dossier, _row in extra[:MAX_SAME_BOARD]:
             dossier["via"] = "same_board"
             dossier["on_board"] = True

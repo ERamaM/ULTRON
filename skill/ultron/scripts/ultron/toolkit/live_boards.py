@@ -34,16 +34,15 @@ def _places(location: str) -> set[str]:
 
 
 class LiveBoards:
-    """The filter of one search: the postings it asks for and what else fits ``profile``.
+    """The filter of one search: the postings it ``asked`` for and what else fits ``profile``.
 
     A new posting must name a place that the map already holds for this profile. That is stricter than ruling out the
     places that are clearly wrong, which lets through every city ULTRON does not know.
     """
 
-    def __init__(self, profile: Mapping[str, Any], rows: Iterable[Mapping[str, Any]]) -> None:
-        rows = list(rows)
+    def __init__(self, profile: Mapping[str, Any], rows: Iterable[Mapping[str, Any]], asked: Iterable[str]) -> None:
         self._profile = dict(profile)
-        self._asked = {canonical_job_identity(row["url"]).identity_key for row in rows}
+        self._asked = {canonical_job_identity(url).identity_key for url in asked}
         self._places = {_place(str(row.get("location") or "")) for row in rows} - {""}
         self._words = title_terms(profile)
         self._excluded = excluded_title_terms(profile)

@@ -84,3 +84,21 @@ def test_the_cv_of_the_profile_is_read_or_its_problem_named(tmp_path, monkeypatc
 
 def test_only_a_noun_of_several_role_terms_is_shared():
     assert shared_role_nouns(["Data Analyst", "Product Analyst", "Reporting Specialist"]) == ("analyst",)
+
+
+def test_the_spelling_of_a_skill_does_not_change_the_fit():
+    text = FILL + "SQL and Python are required."
+    fits = [job_fit.job_fit(job_fit.CvFacts((name,), frozenset({name}), 0.0), text) for name in ("SQL", "sql")]
+    assert fits[0].score == fits[1].score and [len(fit.has) for fit in fits] == [1, 1]
+
+
+def test_a_skill_also_required_on_its_own_is_still_missing(facts):
+    fit = job_fit.job_fit(facts, FILL + "Tableau or Python preferred. Python required for automation.")
+    assert fit.lacks == ("Python",)
+
+
+@pytest.mark.parametrize("text", ["## Education\nMSc\n\n## Skills\nSQL", "## Experience\nAnalyst at Acme\n\n## Skills\nSQL", ""])
+def test_a_cv_without_dated_jobs_is_still_compared(text):
+    facts = job_fit.cv_facts(text, PROFILE, today=TODAY)
+    assert facts.years == 0 and facts.recent == set(facts.skills)
+    assert job_fit.job_fit(facts, FILL + "Tableau. 5 years of experience.").years_short == 0

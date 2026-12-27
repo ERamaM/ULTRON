@@ -174,7 +174,7 @@ def test_other_open_postings_of_an_employer_follow_its_own(compact, pages, monke
         row.update(memory="seen") for row in rows if row["title"].startswith("Seen")]))
     text = _find(SLUG)
     lines = _lines(text)
-    assert "1 more from their employers" in text and "Seen Planner" not in text
+    assert "1 more on the same boards" in text and "Seen Planner" not in text
     at = next(i for i, line in enumerate(lines) if line[1] == "Demand Planner II")
     assert (lines[at - 1][2] == "First") is (first == "open" and at > 0) and lines[at][6] == "open on the employer's board, text not read"
     assert find._table_rows(SLUG)[at]["read"] is True

@@ -59,3 +59,7 @@ def test_skills_in_a_language_and_unnamed_languages_are_quoted():
 
 def test_a_language_menu_is_not_a_requirement():
     assert language_passage("Cambiar idioma Español Francés Inglés Deutsch", {"es", "en"}) == ""
+
+
+def test_a_list_of_required_languages_is_not_a_menu():
+    assert "Dutch" in language_passage("Languages: English, Dutch and German required.", {"en"})

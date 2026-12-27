@@ -79,9 +79,10 @@ def _recent_text(lines: list[str], today: date) -> str:
     entries = sorted(parse_date_ranges_from_lines(lines, as_of=today), key=lambda entry: entry.heading_line_index)
     now = today.year * 12 + today.month - 1
     parts = []
-    for entry, following in zip(entries, [*entries[1:], None], strict=True):
+    for position, entry in enumerate(entries):
+        end = entries[position + 1].heading_line_index if position + 1 < len(entries) else None
         if now - entry.end_index <= RECENT_MONTHS:
-            parts.extend(lines[entry.heading_line_index:following.heading_line_index if following else None])
+            parts.extend(lines[entry.heading_line_index:end])
     return "\n".join(parts)
 
 
@@ -120,20 +121,24 @@ def job_fit(facts: CvFacts, text: str) -> JobFit | None:
     """The fit of ``facts`` with a posting's ``text``, or ``None`` when the text says too little to compare."""
     if len(text) < _MIN_TEXT:
         return None
-    vocabulary = dict.fromkeys((*facts.skills, *KNOWN_SKILL_TERMS))
     owned = {normalize_text(skill) for skill in facts.skills}
+    # One spelling per skill, the candidate's first: "sql" and "SQL" are the same one.
+    vocabulary = (*facts.skills, *(term for term in KNOWN_SKILL_TERMS if normalize_text(term) not in owned))
     named = _named(text, vocabulary)
     weights: dict[str, float] = {}
     alternatives: list[tuple[str, ...]] = []
+    single: set[str] = set()  # asked for on their own somewhere
     for group in classify_requirements(text, named):
         terms = tuple(group["alternatives"])
         if len(terms) > 1:
             alternatives.append(terms)
+        else:
+            single.update(terms)
         for term in terms:
             weights[term] = max(weights.get(term, 0.0), _WEIGHTS[group["category"]])
     has = [term for term in named if normalize_text(term) in owned]
     # "Power BI or Tableau": either of them is enough.
-    covered = {term for terms in alternatives if set(terms) & set(has) for term in terms}
+    covered = {term for terms in alternatives if set(terms) & set(has) for term in terms} - single
     lacks = [term for term in named if normalize_text(term) not in owned and term not in covered]
     gained = sum(weights.get(term, 2.0) * (1.0 if term in facts.recent else _OLD_SKILL) for term in has)
     asked = sum(weights.get(term, 2.0) for term in (*has, *lacks))

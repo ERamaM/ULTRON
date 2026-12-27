@@ -40,6 +40,7 @@ _SKILL = re.compile(
     r"kenntnis|fließend|sprach|wort|nivel|idioma|courant|maîtris|langue|livello|skill|communicat|vaardig|kommunikat|comunicaci|compéten|[bc][12]\b)", re.IGNORECASE)
 # Words of a language menu as much as of a requirement: beside several language names they prove nothing.
 _MENU = re.compile(r"\b(?:language|taal|sprach|idioma|langue)\w*", re.IGNORECASE)
+_ASKED = re.compile(r"\b(?:requir|must|mandatory|essential|need|obligatori|imprescindible|erforderlich|vereist|exigé|richiest)", re.IGNORECASE)
 _OTHERS = re.compile(r"\b(?:other|another|second|additional)\s(?:european\s|foreign\s)?languages?\b", re.IGNORECASE)
 _MAX_CHARS = 30_000
 _MIN_WORDS = 40
@@ -88,4 +89,4 @@ def language_passage(text: str, known: set[str]) -> str:
 def _is_menu(passage: str) -> bool:
     """Whether ``passage`` lists a site's languages rather than asking for one."""
     names = sum(bool(pattern.search(passage)) for pattern in _NAME.values())
-    return names >= 3 and not _SKILL.search(_MENU.sub(" ", passage))
+    return names >= 3 and not _ASKED.search(passage) and not _SKILL.search(_MENU.sub(" ", passage))

@@ -46,7 +46,7 @@ class Reading:
     def __init__(self, run: dict, listed: list[dict], known_ids: Iterable[str], *, new_only: bool) -> None:
         self.run, self.new_only = run, new_only
         self._proves = role_proof(run["profile_snapshot"])
-        self.counts = {"open": 0, "closed": 0, "not_read": 0, "other_roles": 0, "more_from_their_employers": 0}
+        self.counts = {"open": 0, "closed": 0, "not_read": 0, "other_roles": 0, "more_on_the_same_boards": 0}
         self._waiting = [(dossier, extract_seed_from_url(dossier["url"], "")) for dossier in listed]
         self._answered = {dossier["url"] for dossier in listed if needs_browser(dossier["url"])}
         self._pages: dict[str, dict] = {}
@@ -111,7 +111,7 @@ class Reading:
                     self._add(part, shown)
             # Also after a closed posting: its employer may have opened another one since the map was made.
             for other in self._siblings(seed_key(seed)) if seed else ():
-                self.counts["more_from_their_employers"] += self._add(part, other)
+                self.counts["more_on_the_same_boards"] += self._add(part, other)
         read = [self._cached[dossier["id"]] for dossier in part.found if dossier["id"] in self._cached]
         cache_postings(self.run["profile_slug"], [*unread, *read])
         return part

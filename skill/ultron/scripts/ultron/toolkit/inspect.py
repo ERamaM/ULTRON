@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -451,13 +451,32 @@ class InspectionSession:
         cache: list[dict] = []
         misses: list[dict] = []
         with ThreadPoolExecutor(max_workers=self.workers) as pool, ThreadPoolExecutor(max_workers=1) as lane:
-            running = [(lane if unit.seed is not None and unit.seed.ats in self.paced_vendors else pool)
-                       .submit(self._run_unit, unit) for unit in work]
+            running = self._submit(work, pool, lane)
             for unit_dossiers, unit_cache, unit_misses, unit_requests in (future.result() for future in running):
                 dossiers.extend(unit_dossiers)
                 cache.extend(unit_cache)
                 misses.extend(unit_misses)
                 requests += unit_requests
+        return self._batch(dossiers, cache, misses, requests)
+
+    def stream(self, targets: list[tuple[str, str]]) -> Iterator[InspectionBatch]:
+        """Read the postings of ``targets`` and yield each board's or site's as soon as it is done."""
+        work, early = _plan(targets, ())
+        if early:
+            yield self._batch(early, [], [], 0)
+        with ThreadPoolExecutor(max_workers=self.workers) as pool, ThreadPoolExecutor(max_workers=1) as lane:
+            units = [unit for unit in work if unit.kind not in {"board", "company"}]
+            running = dict(zip(self._submit(units, pool, lane), units, strict=True))
+            for future in as_completed(running):
+                batch = self._batch(*future.result())
+                batch.asked = [url for url, _company in running[future].items]
+                yield batch
+
+    def _submit(self, work: list[_Work], pool: ThreadPoolExecutor, lane: ThreadPoolExecutor) -> list[Future]:
+        return [(lane if unit.seed is not None and unit.seed.ats in self.paced_vendors else pool)
+                .submit(self._run_unit, unit) for unit in work]
+
+    def _batch(self, dossiers: list[dict], cache: list[dict], misses: list[dict], requests: int) -> InspectionBatch:
         for rows, key in ((dossiers, "id"), (cache, "identity_key")):
             for row in rows:
                 if row.get(key) in self.unverified_identities:
@@ -474,6 +493,7 @@ class InspectionBatch:
     cache: list[dict]
     misses: list[dict]
     requests: int
+    asked: list[str] = field(default_factory=list)  # by ``stream``: the URLs this batch answers
 
 
 def _prefer_board(read: list[dict], cache: list[dict], on_board: dict[str, tuple[dict, dict]]) -> tuple[list[dict], list[dict]]:
@@ -498,8 +518,8 @@ def unverified_posting_identities(cache: dict[str, dict]) -> frozenset[str]:
         if row.get("unverified_employer") is not True:
             continue
         identities.add(identity)
-        for field in ("url", "application_url"):
-            if url := row.get(field):
+        for name in ("url", "application_url"):
+            if url := row.get(name):
                 identities.add(canonical_job_identity(url).identity_key)
     return frozenset(identities)
 

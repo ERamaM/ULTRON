@@ -27,6 +27,7 @@ from ultron.toolkit.gather_session import claim_gather_metadata, gather_metadata
 from ultron.toolkit.inspect import board_aliases, cached_postings, unverified_posting_identities
 
 MAX_ROWS = 600
+FULL_LIST = 100  # presets that keep fewer roles ask for a short list
 FILLED_FIELDS = ("title", "company", "location")
 
 
@@ -108,7 +109,9 @@ def save_shortlist(
     cache = cached_postings(profile_slug)
     rows = [_judgment_fields(row) if isinstance(row, dict) else row for row in rows[:MAX_ROWS]]
     rows = _with_cache(rows, cache)
-    run_id = runs.new_run(profile_slug, preset, mode="scout")
+    # The agent chose every row, so a preset's general cap must not drop some of them; a short preset still does.
+    whole = {"max_roles": MAX_ROWS} if presets.resolve(preset)["max_roles"] >= FULL_LIST else None
+    run_id = runs.new_run(profile_slug, preset, whole, mode="scout")
     run = runs.load_run(run_id)
     # Board context comes only from ULTRON's own cache, never from the rows, so a row cannot claim an identity.
     recent = recent_gather_rows(gather_metadata_path(profile_slug), cache)

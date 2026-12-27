@@ -33,7 +33,7 @@ slug: data-eng-remote-spain          # ^[a-z0-9][a-z0-9-]*$, same as the file na
 name: Senior Data Engineer - Remote Spain/EU
 description: one line for humans
 enabled: true
-source_cv: /home/me/cv/cv.pdf        # optional: path of the CV this profile was generated from (metadata only; null/absent otherwise)
+source_cv: /home/me/cv/cv.pdf        # optional: path of the CV this profile was generated from; `ultron find` compares postings with it (null/absent otherwise)
 prompt: Salary floor 60k EUR. Avoid gambling companies.   # optional notes for you; the CLI never applies them
 criteria:
   sectors: [technology]              # picks the bundled seed packs (see below)
@@ -53,7 +53,7 @@ criteria:
     eligibility_terms: [spain, remote eu, remote europe, within eu, cet]
     excluded_terms: [us only, uk only, north america only]
   exclusion_terms: [manager, director, intern]       # titles with these are skipped when boards and feeds are listed; later they only lower the score
-  specialties: [Spark, dbt, Airflow, streaming]      # shown as fit signals
+  specialties: [Spark, dbt, Airflow, streaming]      # the user's own skills, in the languages postings use; fit signals and CV fit
   fallback_fit_signals: [Data]
   role_signal_terms: [data pipeline, etl, data warehouse, spark, dbt]  # body terms that confirm the family
   role_ambiguity_terms: [data, pipeline]             # terms that make a title ambiguous

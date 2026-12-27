@@ -139,8 +139,9 @@ def _find(args: argparse.Namespace) -> int:
         own = runs.read_jsonl(args.source) if args.source else []
         with cli_search_budget(args.profile, args.preset) as (budget, state):
             if not saving:
-                print(find.find_postings(args.profile, limit=args.limit, offset=args.offset, new_only=not args.all,
-                                         preset=args.preset, vendor_budget=budget))
+                for piece in find.find_postings(args.profile, limit=args.limit, offset=args.offset, new_only=not args.all,
+                                                preset=args.preset, vendor_budget=budget):
+                    print(piece, flush=True)
                 return 0
             result = find.save_selection(args.profile, top=args.top, keep=args.keep, unsure=args.unsure, own=own,
                                          discard_rest=args.discard_rest, preset=args.preset, vendor_budget=budget)

@@ -14,7 +14,7 @@ from ultron.commands import toolkit
 from ultron.core.feeds import board_index
 from ultron.infra import home
 from ultron.stages import board_map
-from ultron.toolkit import find
+from ultron.toolkit import find, find_reading, shortlist
 from ultron.toolkit.inspect import cached_postings
 
 SLUG = "planner"
@@ -45,9 +45,13 @@ def pages(monkeypatch):
         def __init__(self, run, *_args, **options):
             assert options["paced_vendors"] == {"workday"}
 
-        def inspect(self, targets):
+        def stream(self, targets):
+            for start in range(0, len(targets), 2):
+                yield self._read(targets[start:start + 2], first=start == 0)
+
+        def _read(self, targets, first):
             dossiers, cache = [], []
-            dossiers.extend(dict(row) for row in answers.get("more", ()))
+            dossiers.extend(dict(row) for row in answers.get("more", ()) if first)
             for url, company in targets:
                 answer = answers.get(company, {})
                 changes = {"status": answer} if isinstance(answer, str) else dict(answer)
@@ -59,15 +63,19 @@ def pages(monkeypatch):
                     cache.append({"identity_key": dossier["id"], "status": "open", "url": url, "source_type": "web_search",
                                   "source_key": "", "job": {"title": "Demand Planner", "company": company,
                                                             "apply_url": url, "body_text": body}})
-            return SimpleNamespace(dossiers=dossiers, cache=cache)
+            return SimpleNamespace(dossiers=dossiers, cache=cache, asked=[url for url, _company in targets])
 
-    monkeypatch.setattr(find, "InspectionSession", Session)
+    monkeypatch.setattr(find_reading, "InspectionSession", Session)
     monkeypatch.setattr(find, "run_context", lambda slug, _preset: {"profile_slug": slug, "profile_snapshot": ONSITE})
     return answers
 
 
+def _find(slug, **options):
+    return "\n".join(find.find_postings(slug, **options))
+
+
 def _lines(text):
-    return [line.split("|") for line in text.splitlines()[4:]]
+    return [line.split("|") for line in text.splitlines()[3:-2]]
 
 
 def _map():
@@ -161,10 +169,10 @@ def test_other_open_postings_of_an_employer_follow_its_own(compact, pages, monke
          "status": "listed", "board": "lever:first", "url": "https://jobs.lever.co/first/9", "location": "Monterrey"},
         {"id": "lever:first:8", "title": "Seen Planner", "company": "First", "via": "same_board", "on_board": True,
          "status": "open", "board": "lever:first", "url": "https://jobs.lever.co/first/8", "location": "Monterrey"}]
-    flag = find.flag_memory
-    monkeypatch.setattr(find, "flag_memory", lambda slug, rows: (flag(slug, rows), [
+    flag = find_reading.flag_memory
+    monkeypatch.setattr(find_reading, "flag_memory", lambda slug, rows: (flag(slug, rows), [
         row.update(memory="seen") for row in rows if row["title"].startswith("Seen")]))
-    text = find.find_postings(SLUG)
+    text = _find(SLUG)
     lines = _lines(text)
     assert "1 more from their employers" in text and "Seen Planner" not in text
     at = next(i for i, line in enumerate(lines) if line[1] == "Demand Planner II")
@@ -176,7 +184,7 @@ def test_the_table_has_one_line_per_posting_that_is_not_closed(compact, pages):
     compact([_row(company="Open"), _row(company="Gone"), _row(company="Shell"), _row("Planner, demand side", company="Loose")])
     pages.update({"Gone": "closed", "Shell": "unusable", "Loose": {"role_excerpt": "Plan | demand"},
                   "Open": {"body": "At least 3 years of experience. $20,000. Join us! " + LONG, "salary": "USD 20000 monthly"}})
-    text = find.find_postings(SLUG)
+    text = _find(SLUG)
     assert "source: open_index status=ok" in text and "2 open, 1 closed, 1 not read" in text and "next: none" in text
     rows = {line[2]: line for line in _lines(text)}
     assert set(rows) == {"Open", "Shell", "Loose"}
@@ -198,7 +206,7 @@ def test_an_unread_page_says_why(url, note):
 
 def test_a_page_that_needs_a_browser_is_listed_without_opening_it(compact, pages):
     compact([_row(url="https://acme.csod.com/job/1", ats_type="cornerstone")])
-    text = find.find_postings(SLUG)
+    text = _find(SLUG)
     assert "0 open, 0 closed, 1 not read" in text and _lines(text)[0][6] == "page not read (needs a browser)"
 
 
@@ -217,8 +225,8 @@ def test_dollars_and_large_numbers_are_read_with_care():
 def test_a_second_page_continues_the_numbers_and_repeats_are_left_out(compact, pages):
     compact([_row(company=f"Company {i}") for i in range(4)])
     pages["Company 1"] = {"id": "page:Company 0"}
-    first = find.find_postings(SLUG, limit=2)
-    second = find.find_postings(SLUG, limit=2, offset=2)
+    first = _find(SLUG, limit=2)
+    second = _find(SLUG, limit=2, offset=2)
     assert "next: --offset 2" in first
     numbers = [int(line[0]) for line in _lines(first) + _lines(second)]
     assert numbers == list(range(1, len(numbers) + 1))
@@ -229,7 +237,7 @@ def test_a_second_page_continues_the_numbers_and_repeats_are_left_out(compact, p
 def test_the_choice_is_saved_best_first_with_the_agents_own_finds(compact, pages, monkeypatch):
     compact([_row(company=f"Company {i}") for i in range(5)])
     pages["Company 4"] = "unusable"
-    find.find_postings(SLUG)
+    _find(SLUG)
     table = find._table_rows(SLUG)
     ids = [row["id"] for row in table]
     assert set(ids) <= set(cached_postings(SLUG))
@@ -248,7 +256,7 @@ def test_the_choice_is_saved_best_first_with_the_agents_own_finds(compact, pages
 
 def test_the_saved_posting_has_the_names_the_table_showed(compact, pages):
     compact([_row()])
-    find.find_postings(SLUG)
+    _find(SLUG)
     job = cached_postings(SLUG)["page:Acme"]["job"]
     assert (job["title"], job["company"], job["location"]) == ("Demand Planner", "Acme", "Monterrey, Mexico")
 
@@ -277,7 +285,7 @@ def test_the_command_prints_the_table_and_reports_bad_input(compact, pages, monk
     assert main(["find", "--profile", SLUG, "--limit", "0"]) == 2
     capsys.readouterr()
     assert main(["find", "--profile", SLUG]) == 0
-    assert capsys.readouterr().out.splitlines()[3] == find.COLUMNS
+    assert capsys.readouterr().out.splitlines()[2] == find.COLUMNS
     monkeypatch.setattr(find, "save_shortlist", lambda _slug, rows, **_options: {"run_id": "r", "saved": len(rows)})
     assert main(["find", "--profile", SLUG, "--keep", "1"]) == 0
     assert json.loads(capsys.readouterr().out) == {"run_id": "r", "saved": 1}
@@ -285,3 +293,68 @@ def test_the_command_prints_the_table_and_reports_bad_input(compact, pages, monk
     assert json.loads(capsys.readouterr().out)["saved"] == 1
     monkeypatch.setattr(toolkit, "_check", lambda *_: 2)
     assert main(["find", "--profile", SLUG]) == 2
+
+
+def test_each_part_can_be_saved_before_the_search_ends(compact, pages, monkeypatch):
+    monkeypatch.setattr(find_reading, "PART", 2)
+    monkeypatch.setattr(find_reading, "MAX_LATE", 0)
+    compact([_row(company=f"Company {i}") for i in range(5)])
+    pieces = find.find_postings(SLUG)
+    assert next(pieces).splitlines()[1] == "candidates: 5; opening 1-5"
+    assert len(next(pieces).splitlines()) == len(find._table_rows(SLUG)) == 2
+    assert len(list(pieces)) == 3 and len(find._table_rows(SLUG)) == 5
+
+
+def test_a_later_page_uses_the_same_list_without_asking_the_map_again(compact, pages, monkeypatch):
+    compact([_row(company=f"Company {i}") for i in range(4)])
+    _find(SLUG, limit=2)
+    monkeypatch.setattr(find, "map_rows", lambda _profile: pytest.fail("the map was read again"))
+    assert len(_lines(_find(SLUG, limit=2, offset=2))) == 2
+    (home.ultron_home() / "toolkit" / SLUG / find.RANKED_FILE).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(find, "map_rows", lambda _profile: ({"status": "ok"}, []))
+    assert "candidates: 0" in _find(SLUG, offset=2)
+
+
+def test_a_cv_orders_the_table_and_other_languages_come_last(compact, pages, monkeypatch, tmp_path):
+    cv = tmp_path / "cv.md"
+    cv.write_text("# A\n\n## Experience\nPlanner, Acme\nJan 2020 - Present\n- SQL\n\n## Skills\nSQL, demand planning\n", encoding="utf-8")
+    profile = {**ONSITE, "source_cv": str(cv)}
+    monkeypatch.setattr(find, "run_context", lambda slug, _preset: {"profile_slug": slug, "profile_snapshot": profile})
+    compact([_row(company=name) for name in ("Dutch", "Weak", "Strong", "Unread")])
+    pages["Dutch"] = {"body": "Wij zoeken een planner met SQL en demand planning voor het team bij ons en je werkt ook aan het plan. " * 6}
+    pages["Weak"] = {"body": "You need Python and SAP. " * 12}
+    pages["Strong"] = {"body": "You need SQL and demand planning. " * 12}
+    pages["Unread"] = "failed"
+    text = _find(SLUG)
+    lines = {line[2]: line for line in _lines(text)}
+    names = [line[2] for line in _lines(text)]
+    assert "cv=used" in text and find.FIT_COLUMNS in text
+    assert names[-1] == "Dutch" and names.index("Strong") < names.index("Weak")
+    assert "lacks" in lines["Weak"][6] and "SQL" in lines["Strong"][6] and lines["Unread"][6] == ""
+    row = next(row for row in find._table_rows(SLUG) if row["id"] == "page:Strong")
+    assert find._judged(row, {"verdict": "keep"})["fit_signals"] == row["has"]
+
+
+def test_a_thin_market_shows_other_titles_only_when_their_text_proves_the_role(compact, pages, monkeypatch):
+    criteria = {**ONSITE["criteria"], "target_titles": ["Data Analyst", "Product Analyst"], "role_focus_terms": [],
+                "role_signal_terms": ["dashboards"], "specialties": ["SQL", "Tableau"]}
+    monkeypatch.setattr(find, "run_context", lambda slug, _preset: {
+        "profile_slug": slug, "profile_snapshot": {"slug": SLUG, "criteria": criteria}})
+    compact([_row("Data Analyst", company="Named"), _row("Web Analyst", company="Proven"), _row("Tax Analyst", company="Other")])
+    pages["Proven"] = {"body": "SQL, Tableau and dashboards. " * 10}
+    text = _find(SLUG)
+    assert {line[2] for line in _lines(text)} == {"Named", "Proven"} and "1 other roles" in text
+
+
+def test_every_chosen_row_is_saved_above_the_presets_general_cap(monkeypatch):
+    made = []
+
+    def new_run(_slug, _preset, overrides=None, **_options):
+        made.append(overrides)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(shortlist.runs, "new_run", new_run)
+    for preset in ("deep", "fast"):
+        with pytest.raises(RuntimeError):
+            shortlist.save_shortlist(SLUG, [{"url": "https://a.example/1"}], preset=preset)
+    assert made == [{"max_roles": shortlist.MAX_ROWS}, None]

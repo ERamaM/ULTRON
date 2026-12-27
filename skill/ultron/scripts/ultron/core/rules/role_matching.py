@@ -258,6 +258,11 @@ def _noun_sources(terms: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     return {noun: tuple(found) for noun, found in sources.items()}
 
 
+def shared_role_nouns(terms: Iterable[str]) -> tuple[str, ...]:
+    """The nouns that two or more role terms share: "analyst" for a profile of data, product and BI analysts."""
+    return tuple(noun for noun, found in _noun_sources(tuple(str(term or "") for term in terms)).items() if len(found) >= 2)
+
+
 def title_names_role_family(title: str, terms: Iterable[str]) -> bool:
     """True when the title holds a family noun of the profile's role terms (see ``role_family_nouns``).
 

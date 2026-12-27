@@ -25,6 +25,7 @@ from ultron.core.feeds.open_index import (
 )
 from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.geography import location_scope, profile_home_countries
+from ultron.core.rules.role_matching import shared_role_nouns
 from ultron.core.rules.term_matching import normalize_text
 
 SOURCE_BASE = "https://storage.stapply.ai/jobs/v1"
@@ -70,10 +71,19 @@ def build_sql(sources: Iterable[str], target: str) -> str:
         ) TO {_quoted(target)} (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 12, ROW_GROUP_SIZE {ROW_GROUP})"""
 
 
-def index_queries(profile: Mapping[str, Any]) -> list[IndexQuery]:
-    """The first pass for ``profile``: one query per contiguous part of the index, none without a role or a place."""
+def family_noun_groups(profile: Mapping[str, Any]) -> list[tuple[str, ...]]:
+    """Word groups wider than the profile's titles: the noun they share, for a market with few postings."""
     criteria = profile.get("criteria") or {}
-    groups = title_terms(profile)
+    return [(noun,) for noun in shared_role_nouns((*(criteria.get("target_titles") or ()), *(criteria.get("role_focus_terms") or ())))]
+
+
+def index_queries(profile: Mapping[str, Any], groups: list[tuple[str, ...]] | None = None) -> list[IndexQuery]:
+    """The first pass for ``profile``: one query per contiguous part of the index, none without a role or a place.
+
+    ``groups`` replaces the word groups of the profile's titles.
+    """
+    criteria = profile.get("criteria") or {}
+    groups = title_terms(profile) if groups is None else groups
     scope = [normalize_text(place) for place in location_scope(profile)["preferred"]]
     homes = list(dict.fromkeys(ISO_COUNTRIES[c] for c in profile_home_countries(criteria) if c in ISO_COUNTRIES))
     countries, europe = open_countries(scope), open_to_europe(scope)

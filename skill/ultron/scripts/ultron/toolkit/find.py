@@ -2,23 +2,22 @@
 
 ULTRON does the work that needs no judgment: the local map says which employers have the profile's roles, their boards
 and pages are read live, closed postings go out, new ones of the same employers come in, and one line is printed per
-posting. The agent reads the table and answers with line numbers, so it neither reads pages nor writes rows. The table is
+posting. With the user's CV, each line also says how it fits. The agent reads the table and answers with line numbers, so it neither reads pages nor writes rows. The table is
 kept under ``ULTRON_HOME`` until the choice is saved.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import time
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from ultron.core import presets
-from ultron.core.ats.page_access import needs_browser, unread_reason
-from ultron.core.ats.registry import extract_seed_from_url
+from ultron.core.ats.page_access import unread_reason
 from ultron.core.discovery.demand import family_titles
 from ultron.core.discovery.localized_queries import market_languages
 from ultron.core.feeds.open_index import SOURCE_ID
@@ -26,28 +25,26 @@ from ultron.core.remote_requirement import is_remote_required
 from ultron.core.rules.language_requirements import valid_spoken_languages
 from ultron.core.rules.posting_language import NAMES, language_passage, written_language
 from ultron.core.rules.seniority_levels import max_experience_years
+from ultron.cv.job_fit import JobFit, job_fit, profile_cv
 from ultron.infra import home
 from ultron.infra.fs import atomic_write_text
 from ultron.infra.vendor_budget import VendorBudget
 from ultron.stages.board_map import map_rows
-from ultron.stages.discover import seed_key
+from ultron.toolkit.find_reading import Reading, checked
 from ultron.toolkit.index_batch import ranked_listings
-from ultron.toolkit.inspect import InspectionSession, cache_postings, run_context
+from ultron.toolkit.inspect import run_context
 from ultron.toolkit.live_boards import LiveBoards
-from ultron.toolkit.search import flag_memory, listed_cache_row
 from ultron.toolkit.shortlist import save_shortlist
 
 DEFAULT_LIMIT = 240
 MAX_LIMIT = 400
-READ_SECONDS = 75.0
-WORKERS = 16
-PACED_VENDORS = frozenset({"workday"})
 MAX_YEARS = 15  # a larger number is about the employer ("over 19 years of experience")
 TABLE_FILE = "find.json"
+RANKED_FILE = "find-ranked.json"
 COLUMNS = "n|title|company|place|years|pay|notes"
-_TITLE, _COMPANY, _PLACE, _NOTE = 90, 32, 48, 90
-_SHOWN = ("title", "company", "location")
-_CLOSED = frozenset({"closed", "rejected"})
+FIT_COLUMNS = "n|title|company|place|years|pay|cv fit|notes"
+_TITLE, _COMPANY, _PLACE, _NOTE, _FIT = 90, 32, 48, 90, 110
+_HAS, _LACKS = 4, 3  # skills named per line
 MIN_TEXT = 200  # a shorter text is a page that showed little more than its title
 NOT_CHECKED = "listed in the daily index, page not checked"
 _US_DOLLARS = re.compile(r"\bUSD\b|US\$|\bU\.?S\.? [Dd]ollar|United States")
@@ -104,117 +101,104 @@ def _note(dossier: dict, body: str, *, known: set[str], remote: bool, family: bo
     return "; ".join(note for note in notes if note)
 
 
-def _line(number: int, dossier: dict, body: str, *, known: set[str], remote: bool, family: bool) -> str:
+def _line(number: int, dossier: dict, body: str, *, known: set[str], remote: bool, family: bool,
+          fit: str | None = None) -> str:
     years = int(max_experience_years(body.lower()) or 0)
     pay = str(dossier.get("salary") or "")
     if pay.startswith("USD") and not _US_DOLLARS.search(body):
         pay = pay.removeprefix("USD ") + " (currency not stated)"  # a bare "$" is also the sign of pesos
     return "|".join((str(number), _cell(dossier["title"], _TITLE), _cell(dossier["company"], _COMPANY),
                      _cell(dossier.get("location"), _PLACE), f"{years}+" if 0 < years <= MAX_YEARS else "",
-                     _cell(pay, 44), _note(dossier, body, known=known, remote=remote, family=family)))
+                     _cell(pay, 44), *([] if fit is None else [fit]), _note(dossier, body, known=known, remote=remote, family=family)))
 
 
-@dataclass(slots=True)
-class _Reading:
-    """The table's postings in order, their text by identity, and how many were open, closed or not read."""
-
-    found: list[dict]
-    texts: dict[str, str]
-    counts: dict[str, int]
-
-
-def _shown(listed: dict, page: dict | None, cached: dict[str, dict]) -> dict:
-    """What the table shows of a posting: its reading, named as the map names it, or the map's row alone."""
-    if page is None or (page["status"] != "open" and not page.get("on_board")):
-        return listed
-    # The map names the posting more cleanly than many pages do ("Location (City)").
-    shown = {**page, **{key: listed[key] for key in _SHOWN if listed.get(key)}}
-    if row := cached.get(shown["id"]):  # the shortlist saves what the table showed
-        row["job"].update({key: shown[key] for key in _SHOWN})
-    return shown
+def _fit_cell(fit: JobFit | None) -> str:
+    """The comparison with the CV in few words: "72 SQL, dbt; lacks Looker; 2 years short"."""
+    if fit is None:
+        return ""
+    lacks = f"lacks {', '.join(fit.lacks[:_LACKS])}" if fit.lacks else ""
+    short = f"{fit.years_short} year{'s' * (fit.years_short > 1)} short" if fit.years_short else ""
+    return _cell("; ".join(filter(None, (f"{fit.score} {', '.join(fit.has[:_HAS])}".strip(), lacks, short))), _FIT)
 
 
-def _more_by_board(profile_slug: str, dossiers: list[dict], new_only: bool) -> dict[str, list[dict]]:
-    """The boards' other postings that fit, which the map does not rank here, by board."""
-    more = [dossier for dossier in dossiers if dossier.get("via") == "same_board"]
-    flag_memory(profile_slug, more)
-    boards: dict[str, list[dict]] = {}
-    for dossier in more:
-        if not new_only or dossier["memory"] == "new":
-            boards.setdefault(str(dossier.get("board")), []).append(dossier)
-    return boards
+def _ordered(dossiers: list[dict], fits: dict[str, JobFit | None], texts: dict[str, str], known: set[str]) -> list[dict]:
+    """The dossiers with the CV's best fits first and those in a language outside ``known`` last.
+
+    Postings without a comparison keep their place: nothing is known against them.
+    """
+    slots = [index for index, dossier in enumerate(dossiers) if fits.get(dossier["id"])]
+    ranked = sorted((dossiers[index] for index in slots), key=lambda dossier: -fits[dossier["id"]].score)
+    placed = list(dossiers)
+    for index, dossier in zip(slots, ranked, strict=True):
+        placed[index] = dossier
+    return sorted(placed, key=lambda dossier: (written_language(texts.get(dossier["id"], "")) or "") not in {"", *known})
 
 
-def _checked(dossier: dict) -> bool:
-    """Whether the posting was seen open during this search, on its page or on its employer's board."""
-    return dossier["status"] == "open" or bool(dossier.get("on_board"))
+@dataclass(frozen=True, slots=True)
+class _Candidates:
+    """The map's answer to a profile: what to open, in order, and the places its postings are in."""
+
+    status: dict
+    ranked: list[dict]
+    rows: list[dict]
 
 
-def _read(run: dict, listed: list[dict], known_ids: set[str], live: LiveBoards, *, new_only: bool,
-          budget: VendorBudget | None) -> _Reading:
-    """Read ``listed`` live: closed postings go out and what else their employers have open now comes in."""
-    session = InspectionSession(run, False, {}, postings_only=True, max_fallbacks=0, workers=WORKERS, vendor_budget=budget,
-                                paced_vendors=PACED_VENDORS, live=live, deadline=time.monotonic() + READ_SECONDS)
-    batch = session.inspect([(dossier["url"], dossier["company"]) for dossier in listed
-                             if not needs_browser(dossier["url"])])
-    pages = {dossier.get("found_at") or dossier["url"]: dossier for dossier in batch.dossiers
-             if dossier.get("via") != "same_board"}
-    cached = {row["identity_key"]: row for row in batch.cache}
-    more = _more_by_board(run["profile_slug"], batch.dossiers, new_only)
-    counts = {"open": 0, "closed": 0, "not_read": 0, "more_from_their_employers": 0}
-    found, unread, seen = [], [], set(known_ids)
-
-    def add(dossier: dict) -> bool:
-        role = tuple(str(dossier.get(key)).casefold() for key in _SHOWN)
-        if dossier["id"] in seen or role in seen:
-            return False
-        seen.update((dossier["id"], role))
-        found.append(dossier)
-        return True
-
-    for dossier in listed:
-        page = pages.get(dossier["url"])
-        if page is not None and page["status"] in _CLOSED:
-            counts["closed"] += 1
-        else:
-            shown = _shown(dossier, page, cached)
-            counts["open" if _checked(shown) else "not_read"] += 1
-            if shown is dossier:
-                unread.append(listed_cache_row(dossier, set()))
-            add(shown)
-        # Also after a closed posting: its employer may have opened another one since the map was made.
-        seed = extract_seed_from_url(dossier["url"], "")
-        for other in more.pop(seed_key(seed), ()) if seed else ():
-            counts["more_from_their_employers"] += add(other)
-    cache_postings(run["profile_slug"], [*unread, *batch.cache])
-    return _Reading(found, {key: str(row["job"].get("body_text") or "") for key, row in cached.items()}, counts)
+def _candidates(profile_slug: str, profile: dict, *, new_only: bool, again: bool) -> _Candidates:
+    """The profile's postings in the map. ``again`` continues the last table with the same list, so no line repeats
+    and the map is not searched twice."""
+    path = _table_path(profile_slug).with_name(RANKED_FILE)
+    key = hashlib.sha256(json.dumps([profile, new_only], sort_keys=True, default=str).encode()).hexdigest()
+    if again:
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved["key"] == key:
+                return _Candidates(saved["status"], saved["ranked"], saved["rows"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # searched again below
+    status, rows = map_rows(profile)
+    ranked = ranked_listings(profile_slug, profile, rows, new_only=new_only)
+    places = [{"location": place} for place in dict.fromkeys(str(row.get("location") or "") for row in rows)]
+    atomic_write_text(path, json.dumps({"key": key, "status": status, "ranked": ranked, "rows": places}, default=str))
+    return _Candidates(status, ranked, places)
 
 
 def find_postings(profile_slug: str, *, limit: int = DEFAULT_LIMIT, offset: int = 0, new_only: bool = True,
-                  preset: str = presets.DEFAULT_PRESET, vendor_budget: VendorBudget | None = None) -> str:
-    """The table of postings from ``offset`` on, as text: a header of ``key: value`` lines, then one line each."""
-    previous = _table_rows(profile_slug) if offset else []
+                  preset: str = presets.DEFAULT_PRESET, vendor_budget: VendorBudget | None = None) -> Iterator[str]:
+    """The table of postings from ``offset`` on, in pieces of text: a header, lines as they are ready, and the counts.
+
+    Every line given out can be saved by its number, also when the search is stopped before the end.
+    """
+    path = _table_path(profile_slug)
+    table = _table_rows(profile_slug) if offset else []
     run = run_context(profile_slug, preset)
     profile = run["profile_snapshot"]
-    status, rows = map_rows(profile)
-    ranked = ranked_listings(profile_slug, profile, rows, new_only=new_only)
-    chosen = ranked[offset:offset + limit]
-    reading = _read(run, chosen, {row["id"] for row in previous}, LiveBoards(profile, rows, [dossier["url"] for dossier in chosen]), new_only=new_only,
-                    budget=vendor_budget)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    candidates = _candidates(profile_slug, profile, new_only=new_only, again=bool(offset))
+    chosen = candidates.ranked[offset:offset + limit]
+    facts, cv = profile_cv(profile)
     known = _known_languages(profile)
     remote = is_remote_required(profile.get("criteria"))
     in_family = family_titles(profile)
-    path = _table_path(profile_slug)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps([*previous, *({"id": dossier["id"], "read": _checked(dossier)} for dossier in reading.found)]))
+    source = " ".join(f"{key}={value}" for key, value in candidates.status.items())
+    yield "\n".join((f"source: {SOURCE_ID} {source} cv={cv}",
+                     f"candidates: {len(candidates.ranked)}; opening {offset + 1}-{offset + len(chosen)}",
+                     FIT_COLUMNS if facts else COLUMNS))
+    reading = Reading(run, chosen, {row["id"] for row in table}, new_only=new_only)
+    atomic_write_text(path, json.dumps(table))
+    for part in reading.parts(LiveBoards(profile, candidates.rows, [dossier["url"] for dossier in chosen]), vendor_budget):
+        fits = {key: job_fit(facts, text) for key, text in part.texts.items()} if facts else {}
+        lines = []
+        for dossier in _ordered(part.found, fits, part.texts, known):
+            fit = fits.get(dossier["id"])
+            table.append({"id": dossier["id"], "read": checked(dossier), **({"has": fit.has[:_HAS]} if fit and fit.has else {})})
+            lines.append(_line(len(table), dossier, part.texts.get(dossier["id"], ""), known=known, remote=remote,
+                               family=in_family(dossier["title"]), fit=_fit_cell(fit) if facts else None))
+        atomic_write_text(path, json.dumps(table))
+        if lines:
+            yield "\n".join(lines)
     end = offset + len(chosen)
     outcome = ", ".join(f"{count} {name.replace('_', ' ')}" for name, count in reading.counts.items())
-    head = [f"source: {SOURCE_ID} {' '.join(f'{key}={value}' for key, value in status.items())}",
-            f"candidates: {len(ranked)}; opened {offset + 1}-{end}: {outcome}",
-            f"next: --offset {end}" if end < len(ranked) else "next: none", COLUMNS]
-    return "\n".join([*head, *(_line(number, dossier, reading.texts.get(dossier["id"], ""), known=known, remote=remote,
-                                     family=in_family(dossier["title"]))
-                               for number, dossier in enumerate(reading.found, len(previous) + 1))])
+    yield f"done: {outcome}\n" + (f"next: --offset {end}" if end < len(candidates.ranked) else "next: none")
 
 
 def parse_selection(text: str, total: int) -> list[int]:
@@ -231,8 +215,9 @@ def parse_selection(text: str, total: int) -> list[int]:
 
 def _judged(line: dict, judgment: dict) -> dict:
     """The shortlist row of a table line. A page that was not read is said so in the results."""
+    fit = {"fit_signals": line["has"]} if line.get("has") else {}
     unread = {} if line["read"] else {"eligibility": "unknown", "fit_signals": [NOT_CHECKED]}
-    return {"id": line["id"], **judgment, **unread}
+    return {"id": line["id"], **judgment, **fit, **unread}
 
 
 def save_selection(profile_slug: str, *, top: str = "", keep: str = "", unsure: str = "", discard_rest: bool = False,

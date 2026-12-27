@@ -76,3 +76,11 @@ ultron seeds list --profile <slug>
 ```
 
 Next: [Searches & Presets](search-and-presets.md).
+
+## Order postings by your CV
+
+A profile made from a CV keeps its path in `source_cv`. `ultron find` then adds a `cv fit` column, for example
+`72 SQL, dbt; lacks Looker; 1 year short`, and puts the best fits first in each part of the table. The comparison runs
+on your machine and only orders postings: it never removes one. Postings whose text cannot be read have an empty column.
+List your main skills in `criteria.specialties` in the languages of the postings you want, because the comparison matches
+words. To add a CV to an existing profile, save it again with `ultron profile save --source-cv <path>`.

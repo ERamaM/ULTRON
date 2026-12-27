@@ -19,6 +19,7 @@ from ultron.core.feeds.open_index import (
     MAX_POSTINGS_BROAD,
     POSTING_COLUMNS,
     TITLE_COLUMNS,
+    IndexQuery,
     family_rows,
     index_rows,
     with_texts,
@@ -32,6 +33,7 @@ FILE = "board-map.parquet"
 MAX_AGE_DAYS = 7.0
 BUILD_SECONDS = 420.0
 READ_SECONDS = 60.0
+THIN_MARKET = 150  # postings; below it the search widens to the whole role family
 MIN_ROWS = 2_000_000  # a smaller map means the publisher's files were incomplete
 
 
@@ -75,12 +77,21 @@ def ensure_map() -> tuple[Path | None, str]:
     return (path if path.is_file() else None), error
 
 
+def _titles(path: Path, queries: list[IndexQuery]) -> list[dict]:
+    with RemoteParquet(path.as_posix(), path.parent / "duckdb", timeout=READ_SECONDS) as boards:
+        return list({row["row"]: row for query in queries
+                     for row in boards.rows(TITLE_COLUMNS, query.where, list(query.params))}.values())
+
+
 def _read(profile: dict, path: Path) -> list[dict]:
     # Choosing among thousands of titles takes a while on a slow machine: it does not count as reading time.
-    with RemoteParquet(path.as_posix(), path.parent / "duckdb", timeout=READ_SECONDS) as boards:
-        titles = {row["row"]: row for query in board_index.index_queries(profile)
-                  for row in boards.rows(TITLE_COLUMNS, query.where, list(query.params))}
-    wanted = family_rows(profile, list(titles.values()), broad=True)
+    wanted = family_rows(profile, _titles(path, board_index.index_queries(profile)), broad=True)
+    nouns = board_index.family_noun_groups(profile)
+    if len(wanted) < THIN_MARKET and nouns:
+        # Few postings use the profile's own titles: add the others with its noun ("Web Analyst"). Most are other jobs,
+        # so ``ultron find`` shows only those whose text proves the role (``core.rules.role_evidence``).
+        wider = family_rows(profile, _titles(path, board_index.index_queries(profile, nouns)), broad=True)
+        wanted = list(dict.fromkeys((*wanted, *wider)))
     if not wanted:
         return []
     with RemoteParquet(path.as_posix(), path.parent / "duckdb", timeout=READ_SECONDS) as boards:

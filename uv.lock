@@ -957,7 +957,7 @@ wheels = [
 
 [[package]]
 name = "ultron"
-version = "1.9.0"
+version = "1.10.0"
 source = { editable = "skill/ultron/scripts" }
 dependencies = [
     { name = "beautifulsoup4" },
